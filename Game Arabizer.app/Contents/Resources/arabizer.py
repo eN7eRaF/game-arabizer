@@ -34,7 +34,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.177.0"
+VERSION = "5.178.0"
 
 PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل عند الفتح، ويُغلق البرنامج بعد انتهائها (اختصار Steam)
 # ---------------- ملاحظات التحديث (قسم «ملاحظات التحديث» في الإعدادات) ----------------
@@ -43,6 +43,13 @@ PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل ع
 # النوع من رقم الإصدار: آخر رقم 0 ← «تحديث كبير»، وغيره ← «إصلاح سريع» (يُغيَّر بـ "kind" عند الحاجة).
 
 PATCH_NOTES = [
+    {"v": "5.178.0", "date": "2026-12-30", "items": [
+        "قاموس لكل لعبة يعرف نوع كل مصطلح: الشخصيات والأماكن تُكتب بلفظها (Cyan «سيان» لا «سماوي»)، والتعاويذ والأغراض بمعناها إن كان واضحاً",
+        "يبحث البرنامج وحده عن ويكي اللعبة ليعرف الأنواع والأسماء المنشورة بالعربية، ولا يرسل إلا اسم اللعبة ومصطلحاتها. إن لم يجد شيئاً أو انقطع الإنترنت يُبنى القاموس من نصوص اللعبة",
+        "يعمل في الخلفية بعد التعريب، ويصحح الجمل التي فيها المصطلح وحدها، وتبقى ترجمتها السابقة حتى تصل الصحيحة. ألعابك المعرّبة من قبل يبدأ قاموسها حين تفتح صفحتها",
+        "«قاموس اللعبة» في إعدادات اللعبة: عدّل المصطلحات، أو اختر كتابتها كلها بلفظها أو بمعناها. ما كتبته بيدك لا يتغير",
+        "أُصلح: تعديل اسم في لعبة فيها أكثر من 60 اسماً كان يحذف بقية الأسماء",
+        "أُصلح: حفظ المحرر لم يعد يعيد الجمل التي حُسّنت أو صُحّحت وهو مفتوح"]},
     {"v": "5.177.0", "date": "2026-12-30", "items": [
         "جديد: حسّن ترجمة لعبتك عبر محادثة مجانية مثل DeepSeek أو Copilot، بلا مفتاح. البرنامج ينسخ لك دفعة جمل، فتلصقها في المحادثة وتنسخ ردها، فيصل اللعبة وتُنسخ الدفعة التالية",
         "زر «عبر محادثة» في صفحة اللعبة بجانب «حسّن الترجمة»، وفي قائمتها ⋮. يبدأ بالجمل التي رُفضت من قبل، ويحفظ كل دفعة فتكمل لاحقاً من المكان نفسه",
@@ -23458,9 +23465,11 @@ def names_in_texts(texts, min_count=3, limit=40):
     بدل أن يترجمه المترجم كلمةً (Hope ← أمل) أو يكتبه بثلاث طرق."""
     import collections
     mid, lower, speakers = collections.Counter(), set(), collections.Counter()
+    texts = [t for t in texts if t and len(t) <= 2000]
+    langs = [text_lang(t) for t in texts]
+    if "en" in langs:  # لعبة بلغات كثيرة في ملفاتها (FINAL FANTASY VI): الألمانية تكتب كل اسم بحرف كبير (Zeit، Welt)
+        texts = [t for t, g in zip(texts, langs) if g in (None, "en")]
     for t in texts:
-        if not t or len(t) > 2000:
-            continue
         m = _SPEAKER.match(t)
         if m:
             speakers[m.group(1)] += 1
@@ -23775,12 +23784,7 @@ def names_apply(root, old=None):
     pairs = [(a, b) for a, b in ((x[0], x[1]) for x in names_load(root)) if a and b]
     old = names_applied(root) if old is None else old
     old = old or {}
-    rules = []
-    for en, ar in sorted(pairs, key=lambda x: -len(x[0])):
-        rx_en = re.compile(r"(?<![\w])" + re.escape(en) + r"(?![\w])")
-        o = old.get(en)
-        rx_old = re.compile(r"(?<![\w])" + re.escape(o) + r"(?![\w])") if o and o != ar else None
-        rules.append((rx_en, rx_old, ar))
+    rules = glossary_rules(pairs, {en: [o] for en, o in old.items()})
     changed = 0
     for fp in _memory_files(root):
         try:
@@ -23794,24 +23798,21 @@ def names_apply(root, old=None):
         for src, tr in list(mem.items()):
             if not isinstance(tr, str) or not tr or src in mine:
                 continue
-            new = tr
-            for rx_en, rx_old, ar in rules:
-                if not rx_en.search(src):
-                    continue
-                if rx_old is not None:
-                    new = rx_old.sub(ar, new)
-                if has_arabic(new):
-                    new = rx_en.sub(ar, new)
+            new = glossary_fix(src, tr, rules)[0]
             if new != tr:
                 mem[src] = new
                 n += 1
         if n:
             _write_text(fp, json.dumps(d, ensure_ascii=False, indent=1))
             changed += n
+    names_applied_save(root, pairs)
+    return changed
+
+
+def names_applied_save(root, pairs):
     p = _names_applied_path(root)
     os.makedirs(os.path.dirname(p), exist_ok=True)
-    json.dump(dict(pairs), open(p, "w", encoding="utf-8"), ensure_ascii=False)
-    return changed
+    _write_text(p, json.dumps({x[0]: x[1] for x in pairs}, ensure_ascii=False))
 
 
 def names_glossary(root):
@@ -39957,6 +39958,488 @@ class ChatRefine:
             if self.done and not self.todo and not (lib_get(self.root) or {}).get("refined_with"):
                 lib_set(self.root, refined_with="chat")
             return True
+# ---------------- قاموس اللعبة: نوع كل مصطلح، والبحث في الويكي، وتصحيح الجمل المتأثرة وحدها في الخلفية ----------------
+# المصطلحات نفسها في ملف الأسماء (names_load) كما كانت. هنا نوعها ومصدرها وما كتبه البرنامج لها: ما اختلف عنه كتبه
+# اللاعب بيده (أو جاء مع تعريب مشترك)، فلا يُستبدل أبداً.
+TERM_KINDS = {"person": "شخصية", "place": "مكان", "spell": "مهارة أو تعويذة", "item": "غرض", "monster": "وحش"}
+GLOSSARY_WAIT = 120  # ثوانٍ: لا ينتظر التحسين بالذكاء الاصطناعي القاموس أكثر منها
+TERM_RULES = (("kind", "حسب النوع"), ("sound", "الكل بلفظه"), ("meaning", "الكل بمعناه"))
+_KIND_WORDS = (  # آخر كلمة في تصنيف الويكي («Dragon Quest VII locations»). عند التعادل يُقدَّم الأول
+    ("person", "character protagonist antagonist npc people human party member villager hero heroine companion"),
+    ("place", "location town city village dungeon place region country kingdom area planet island castle continent world"),
+    ("spell", "spell ability magic skill technique attack"),
+    ("item", "item weapon armor armour equipment accessory shield material consumable sword helmet ring relic food"),
+    ("monster", "monster enemy creature boss bestiary summon esper demon species"))
+_KIND_OF = {w: k for k, ws in _KIND_WORDS for w in ws.split()}
+# ويكيات عامة لكل الألعاب: تصنيفاتها عن الشركات والأجهزة لا عن عالم اللعبة
+_WIKI_GENERAL = {"gamicus", "nintendo", "nes", "snes", "video-game-databank", "videogames", "playstation", "xbox", "sega",
+                 "steam", "games", "gaming", "speedrun", "strategywiki", "codex-gamicus", "mobygames", "microsoft"}
+# لفظ صريح في المصطلح ← ما يجب أن يبقى منه في العربية (جذور). بلا أي منها فالترجمة أخف من الأصل
+_STRONG = ((r"bitch\w*", "عاهر كلبة قحب ساقط"), (r"whor\w+|slut\w*|hookers?", "عاهر قحب ساقط شرموط مومس فاجر"),
+           (r"bastards?", "وغد لقيط أوغاد حقير نغل"), (r"\w*fuck\w*", "نيك لعين سحق تب مضاجع اللعنة قذر"),
+           (r"\w*shit\w*", "خراء قذار هراء تب براز"), (r"cunts?", "عاهر كس قحب وغد"), (r"assholes?", "وغد حقير مؤخر شرج"),
+           (r"cocks?|dicks?", "قضيب زب أير ديك"), (r"rap(?:e|ed|ist|ists)", "غتصب غتصاب"),
+           (r"kill\w*|murder\w*|slaughter\w*", "قتل قاتل ذبح مذبح مجزر سفاح جزار"))
+
+
+def glossary_meta_path(root):
+    return names_path(root)[:-5] + "_kinds.json"
+
+
+def glossary_meta(root):
+    try:
+        d = json.load(open(glossary_meta_path(root), encoding="utf-8"))
+        return d if isinstance(d, dict) and isinstance(d.get("terms"), dict) else {"terms": {}}
+    except Exception:  # noqa
+        return {"terms": {}}
+
+
+def glossary_meta_save(root, meta):
+    p = glossary_meta_path(root)
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    _write_text(p, json.dumps(meta, ensure_ascii=False, indent=1))
+
+
+def term_softened(en, ar):
+    """مصطلح لفظه صريح في الأصل وترجمته أخف منه: لا يُفرض، لأن القاموس يصل كل جملة."""
+    return any(re.search(r"(?<!\w)(?:%s)(?!\w)" % rx, en or "", re.I) and not any(r in (ar or "") for r in roots.split())
+               for rx, roots in _STRONG)
+
+
+# ---------------- المصطلحات من ملفات اللعبة ----------------
+_DATA_KINDS = {"actors": "person", "skills": "spell", "items": "item", "weapons": "item", "armors": "item",
+               "enemies": "monster"}
+
+
+def glossary_candidates(info, proj):
+    """{المصطلح: نوعه إن عُرف من ملف اللعبة نفسه، أو None}: الأسماء، ونصوص قائمة بذاتها شكلها اسم."""
+    out, texts = {}, [t for t in proj.sources() if t]
+    for f in proj.files:
+        path = f.get("path") or ""
+        base = os.path.splitext(os.path.basename(path))[0].lower()
+        for eid, t in f.get("entries") or []:
+            kind = _DATA_KINDS.get(base) if re.fullmatch(r'\[\d+, "name"\]', str(eid)) else \
+                "place" if str(eid) == '["displayName"]' else None
+            if kind and _term_shape(t):
+                out.setdefault(t.strip(), kind)
+    for n in find_names(info, proj) + game_terms(texts):
+        out.setdefault(n, None)
+    for t in texts:  # كلمة وحدها في قائمة (Cyan، Ultima): الويكي يقول أهي اسم
+        if _term_shape(t):
+            out.setdefault(t.strip(), None)
+    return out
+
+
+def _term_shape(t):
+    t = (t or "").strip()
+    return (3 <= len(t) <= 40 and bool(re.fullmatch(r"[A-Z][A-Za-z'’\-]+(?: (?:of|the|[A-Z][A-Za-z'’\-]*)){0,3}", t))
+            and not (t.isupper() and " " not in t) and known_ui(t) is None and not is_kin(t) and t.lower() not in NAME_STOP
+            and t.lower() not in _NOT_NAMES)
+
+
+def _term_uses(terms, texts):
+    """{المصطلح: (مرات وروده وسط الجمل بحرف كبير، هل يرد بحروف صغيرة ككلمة عادية)}."""
+    if not terms:
+        return {}
+    mid, low = {}, set()
+    want = {t.lower(): t for t in terms}
+    rx = re.compile(r"(?<!\w)(" + "|".join(re.escape(t) for t in sorted(terms, key=len, reverse=True)) + r")(?!\w)", re.I)
+    for t in texts:
+        if len(t) > 4000:
+            continue
+        for m in rx.finditer(t):
+            en = want[m.group(1).lower()]
+            if m.group(1) == en.lower():
+                low.add(en)
+            elif m.group(1) == en:
+                before = t[:m.start()].rstrip()
+                if before and before[-1] not in ".!?:;\"“«(—-…":
+                    mid[en] = mid.get(en, 0) + 1
+    return {t: (mid.get(t, 0), t in low) for t in terms}
+
+
+# ---------------- البحث: Wikidata ثم ويكي اللعبة ----------------
+def _wiki_get(host, params):
+    """طلب واحد من واجهة MediaWiki. لا يُرسل إلا اسم اللعبة ومصطلحاتها."""
+    path = "/api.php" if host.endswith(".fandom.com") else "/w/api.php"
+    return json.loads(_http_raw("https://" + host + path + "?" + urllib.parse.urlencode(dict(params, format="json")),
+                                timeout=15, once=True).decode("utf-8", "replace"))
+
+
+def _slug(s):
+    return re.sub(r"[^a-z0-9]", "", (s or "").lower())
+
+
+def _claims(ent, prop):
+    out = []
+    for c in (ent.get("claims") or {}).get(prop) or []:
+        v = ((c.get("mainsnak") or {}).get("datavalue") or {}).get("value")
+        out.append(v.get("id") if isinstance(v, dict) else v)
+    return [x for x in out if isinstance(x, str)]
+
+
+def _label(ent, lang):
+    ls = ent.get("labels") or {}
+    return ((ls.get(lang) or (ls.get("mul") if lang == "en" else None) or {}).get("value") or "").strip()
+
+
+def _wikidata_entities(ids, props):
+    got = {}
+    for i in range(0, len(ids), 50):
+        time.sleep(1)
+        got.update(_wiki_get("www.wikidata.org", {"action": "wbgetentities", "ids": "|".join(ids[i:i + 50]), "props": props,
+                                                  "languages": "en|mul|ar"}).get("entities") or {})
+    return got
+
+
+def wiki_game(name, appid=""):
+    """اللعبة في Wikidata برقم Steam، وإلا بالاسم مع التأكد أنها لعبة فيديو: {"wikis": أسماء ويكياتها، "ar": أسماء
+    شخصياتها المنشورة بالعربية}. لعبة لا صفحة لها: قائمتان فارغتان."""
+    ids = []
+    if appid and str(appid).isdigit():
+        d = _wiki_get("www.wikidata.org", {"action": "query", "list": "search", "srlimit": 3,
+                                           "srsearch": "haswbstatement:P1733=%s" % appid})
+        ids = [x.get("title") for x in (d.get("query") or {}).get("search") or []]
+        time.sleep(1)
+    by_name = not ids
+    if by_name and name:
+        d = _wiki_get("www.wikidata.org", {"action": "wbsearchentities", "search": name, "language": "en", "limit": 5})
+        ids = [x.get("id") for x in d.get("search") or [] if _slug(x.get("label")) == _slug(name)]
+    out = {"wikis": [], "ar": {}}
+    for ent in _wikidata_entities([x for x in ids if x][:5], "labels|claims").values() if ids else ():
+        if by_name and not {"Q7889", "Q7058673", "Q21125433"} & set(_claims(ent, "P31")):  # لعبة فيديو، أو سلسلة، أو مشروع
+            continue
+        out["wikis"] = [w.split(":", 1)[0] for w in _claims(ent, "P6262") if ":" in w]
+        for c in _wikidata_entities(_claims(ent, "P674")[:50], "labels").values():
+            en, ar = _label(c, "en"), _label(c, "ar")
+            if en and has_arabic(ar):
+                out["ar"][en] = re.sub(r"\s*\(.*?\)\s*$", "", ar)
+                if len(en.split()) == len(out["ar"][en].split()):  # Celes Chere ← سيليس شير: وCeles وحدها «سيليس»
+                    for a, b in zip(en.split(), out["ar"][en].split()):
+                        out["ar"].setdefault(a, b)
+        break
+    return out
+
+
+def wiki_slugs(name, known=()):
+    """ويكيات محتملة بالترتيب: ما ذكره Wikidata (الأقرب لاسم اللعبة أولاً)، ثم اسم اللعبة أو سلسلتها بلا رقمها."""
+    n = _slug(name)
+    out = sorted((w for w in known if w not in _WIKI_GENERAL), key=lambda w: _slug(w) not in n)
+    base = re.split(r"\s*[:\-–—]\s+|:", name or "")[0]
+    series = re.split(r"\s+(?:[IVX]+|\d+)\b", base)[0]
+    for s in (_slug(base), _slug(series)):
+        if len(s) >= 4 and s not in _WIKI_GENERAL:
+            out.append(s)
+    return list(dict.fromkeys(out))[:3]
+
+
+def wiki_kind(cats, game=""):
+    """نوع الصفحة من تصنيفاتها. تصنيفات اللعبة نفسها أولى من تصنيفات بقية السلسلة."""
+    votes = {}
+    g = [w for w in re.findall(r"[a-z0-9]+", (game or "").lower())][:3]
+    for c in cats:
+        ws = re.findall(r"[a-z0-9]+", re.sub(r"^category:", "", c.lower()))
+        if not ws:
+            continue
+        last = re.sub(r"ies$", "y", ws[-1])
+        k = _KIND_OF.get(last) or _KIND_OF.get(re.sub(r"s$", "", last))
+        if k:
+            votes[k] = votes.get(k, 0) + (3 if g and ws[:len(g)] == g else 1)
+    order = [k for k, _ in _KIND_WORDS]
+    return min(votes, key=lambda k: (-votes[k], order.index(k))) if votes else None
+
+
+def wiki_kinds(slug, terms, game="", stop=None):
+    """{المصطلح: نوعه} من ويكي اللعبة. ويكي لا يعرف إلا قليلاً جداً منها ليس ويكيها: {}."""
+    out, all_ = {}, len(terms)
+    # الويكي يكتب «Medicinal herb» واللعبة «Medicinal Herb»: عنوان الصفحة حساس لحالة الحروف
+    same = {t[0] + t[1:].lower(): t for t in terms if " " in t and t[1:] != t[1:].lower()}
+    terms = list(dict.fromkeys(list(terms) + [t for t in same if t not in terms]))
+    for i in range(0, len(terms), 50):
+        if stop is not None and stop.is_set():
+            return {}
+        if i:
+            time.sleep(1)
+        part, cats, back = terms[i:i + 50], {}, {}
+        q = {"action": "query", "titles": "|".join(part), "prop": "categories", "cllimit": "max", "redirects": 1}
+        for _ in range(6):  # تصنيفات كثيرة تأتي على دفعات
+            d = _wiki_get(slug + ".fandom.com", q)
+            r = d.get("query") or {}
+            for x in (r.get("normalized") or []) + (r.get("redirects") or []):
+                back[x.get("to")] = back.get(x.get("from"), x.get("from"))
+            for pg in (r.get("pages") or {}).values():
+                cats.setdefault(pg.get("title"), []).extend(c.get("title") or "" for c in pg.get("categories") or [])
+            if not d.get("continue"):
+                break
+            q.update(d["continue"])
+        for title, cs in cats.items():
+            en, k = back.get(title, title), wiki_kind(cs, game)
+            if k and en in part:
+                out.setdefault(same.get(en, en), k)
+    return out if len(out) >= min(3, all_) and len(out) * 50 >= all_ else {}
+
+
+def glossary_search(root, terms, stop=None):
+    """({المصطلح: نوعه}، {الاسم: المنشور بالعربية}، الويكي أو ""، هل اكتمل البحث). خطأ الشبكة لا يُرمى."""
+    e = lib_get(root) or {}
+    name = clean_game_name(e.get("name") or game_name(root))
+    try:
+        appid = e.get("appid") or steam_appid_for(root) or ""
+    except Exception:  # noqa
+        appid = ""
+    found, ok = {"wikis": [], "ar": {}}, True
+    try:
+        found = wiki_game(name, appid)
+    except Exception as ex:  # noqa
+        _diag("glossary wikidata: %r" % ex)
+        ok = False
+    for slug in wiki_slugs(name, found["wikis"]):
+        if stop is not None and stop.is_set():
+            return {}, {}, "", False
+        try:
+            kinds = wiki_kinds(slug, terms, name, stop)
+        except Exception as ex:  # noqa
+            _diag("glossary wiki %s: %r" % (slug, ex))  # ويكي غير موجود يعيد صفحة لا JSON
+            ok = ok and (isinstance(ex, ValueError) or getattr(ex, "code", 0) in (404, 410))
+            continue
+        if kinds:
+            return kinds, found["ar"], slug, True
+    return {}, found["ar"], "", ok
+
+
+# ---------------- اختيار العربية ----------------
+def glossary_ar(en, kind, rule, sound, meaning, label=""):
+    """عربية المصطلح حسب نوعه وقاعدة اللعبة. sound لفظه، meaning ترجمته، label اسمه المنشور بالعربية."""
+    clear = has_arabic(meaning) and not re.search("[A-Za-z]", meaning)
+    by_sound = {"sound": True, "meaning": False}.get(rule, kind == "person" or (kind == "place" and " " not in en))
+    if label and by_sound:
+        return label
+    if by_sound:
+        return sound or (meaning if clear else "")
+    return meaning if clear else sound or ""
+
+
+def glossary_build(info, proj, cfg, cb, stop=None):
+    """يحدّث قاموس اللعبة: الأنواع من ملفاتها ومن الويكي، والعربية حسب النوع. يعيد (المعلومات، هل اكتمل البحث)."""
+    root = info["root"]
+    meta, pairs = glossary_meta(root), [x[:2] for x in names_load(root)]
+    terms, ar_of, now = meta["terms"], dict(pairs), time.time()
+    cand = glossary_candidates(info, proj)
+    uses = _term_uses([t for t in cand if t not in ar_of], [t for t in proj.sources() if t])
+    ask = [t for t in list(dict.fromkeys(list(ar_of) + list(cand)))[:400] if t not in set(meta.get("asked") or ())]
+    kinds, labels, searched = {}, meta.get("labels") or {}, False
+    if ask:
+        cb.status("يبحث عن اللعبة ومصطلحاتها…")
+        kinds, got, wiki, searched = glossary_search(root, ask, stop)
+        labels.update(got)
+        if searched:
+            meta.update(asked=sorted(set(meta.get("asked") or ()) | set(ask)), wiki=wiki or meta.get("wiki") or "",
+                        labels=labels, searched=now)
+    if stop is not None and stop.is_set():
+        return meta, False
+    rule = (lib_get(root) or {}).get("names_rule") or "kind"
+    todo = {}
+    for en in list(dict.fromkeys(list(ar_of) + list(cand))):
+        t = terms.get(en) or {}
+        kind = cand.get(en) or kinds.get(en) or t.get("kind") or ("person" if en in labels else None)
+        if not kind or is_kin(en):
+            continue
+        src = "اللعبة" if cand.get(en) else "الويكي" if en in kinds or en in labels else t.get("src") or ""
+        if en in ar_of:
+            if ar_of[en] != t.get("ar"):  # كتبها اللاعب، أو من قبل القاموس: يُعرف نوعها ولا تتغير
+                terms[en] = dict(t, kind=kind, src=src)
+                continue
+        else:
+            mid, low = uses.get(en, (0, False))
+            name_like = kind in ("person", "place")
+            if low and mid < 3:
+                continue  # كلمة عادية في هذه اللعبة (Fire، Shield)
+            if not mid and not name_like:
+                continue  # لا ترد في جملة: ترجمتها وحدها تكفي
+        if t.get("how") != [kind, rule]:
+            todo[en] = (kind, src)
+    if todo:
+        cb.status("يثبّت مصطلحات اللعبة (%d)…" % len(todo))
+        names = list(todo)[:300]
+        try:
+            sound = transliterate_names(names, cfg)
+        except Exception:  # noqa
+            sound = {}
+        try:
+            mean, _errs = make_live_translator(cfg).translate(names)
+        except Exception:  # noqa
+            mean = {}
+        held = meta.setdefault("held", {})
+        for en in names:
+            kind, src = todo[en]
+            m = (mean.get(en) or "").strip()
+            ar = glossary_ar(en, kind, rule, (sound.get(en) or "").strip(), m, labels.get(en, ""))
+            if not ar or len(ar) > 60 or "\n" in ar or TOKEN_RE.search(ar):
+                continue
+            t = terms.get(en) or {}
+            if term_softened(en, ar):
+                held[en] = ar  # يُعرض على اللاعب ولا يُفرض
+                continue
+            old = [x for x in dict.fromkeys((t.get("old") or []) + [ar_of.get(en), sound.get(en), m]) if x and x != ar]
+            terms[en] = {"kind": kind, "src": src, "ar": ar, "how": [kind, rule], "old": old}
+            ar_of[en] = ar
+        names_save(root, [[a, b] for a, b in ar_of.items()])
+    glossary_meta_save(root, meta)
+    return meta, searched
+
+
+# ---------------- التصحيح: المصطلح وحده داخل الجملة ----------------
+_AR_PRE = r"(?<!\w)([وف]?[بلك]?)"
+
+
+def _ar_form_rx(ar):
+    """الكلمة العربية في جملة، بحروف الجر والعطف الملتصقة بها («وبالظل»، «للظل»)."""
+    rx = _AR_PRE + re.escape(ar) + r"(?!\w)"
+    if ar.startswith("ال") and len(ar) >= 4:
+        rx = "(?:%s|(?<!\\w)([وف]?ل)ل%s(?!\\w))" % (rx, re.escape(ar[2:]))
+    return re.compile(rx)
+
+
+def _ar_bones(w):
+    return re.sub("[اأإآويىءئؤةه\u064b-\u0652]", "", w)
+
+
+def glossary_rules(pairs, olds=None):
+    """قواعد التصحيح من [(المصطلح، عربيته)]، الأطول أولاً. olds: كتابات عربية سابقة لكل مصطلح."""
+    out = []
+    for en, ar in sorted(((x[0], x[1]) for x in pairs if x[0] and x[1] and not is_kin(x[0])), key=lambda x: -len(x[0])):
+        old = [o for o in dict.fromkeys((olds or {}).get(en) or ()) if o and o != ar and len(o) >= 3 and has_arabic(o)]
+        out.append((en, ar, re.compile(r"(?<!\w)" + re.escape(en) + r"(?!\w)"), _ar_form_rx(ar),
+                    [_ar_form_rx(o) for o in sorted(old, key=len, reverse=True)]))
+    return out
+
+
+def glossary_fix(src, tr, rules):
+    """يعيد (الترجمة، هل بقي مصطلح لم يُعرف مكانه فيها). ما كُتب صحيحاً يبقى كما هو، والشكل المعروف يُستبدل وحده."""
+    rest, new, missing, right = src, tr, False, []
+    hits = []
+    for r in rules:
+        if r[0] in rest and r[2].search(rest):
+            rest = r[2].sub("\0", rest)
+            hits.append(r)
+    for en, ar, _rx, _arx, _olds in hits:
+        if src.strip() == en:
+            return src.replace(en, ar), False
+        right.append(ar)
+    for en, ar, rx, arx, olds in hits:
+        if has_arabic(new):
+            new = rx.sub(lambda m, ar=ar: ar, new)
+        if arx.search(new):
+            continue
+        plain = re.search(r"(?<!\w)" + re.escape(en.lower()) + r"(?!\w)", rest)  # الكلمة العادية في الجملة نفسها
+        for o in () if plain else olds:
+            got = o.sub(lambda m, ar=ar: next((g for g in m.groups() if g), "") + ar, new)
+            if got != new:
+                new = got
+                break
+        else:
+            bones, other = _ar_bones(ar), {w for a in right if a != ar for w in a.split()}
+            near = [w for w in dict.fromkeys(re.findall(r"\w+", new)) if len(w) >= 3 and w not in other and w[0] == ar[0]
+                    and _ar_bones(w) == bones] if " " not in ar and len(bones) >= 2 and not plain else []
+            if len(near) == 1:  # شكل آخر للاسم نفسه (ريز، راز)
+                new = re.sub(r"(?<!\w)" + re.escape(near[0]) + r"(?!\w)", lambda m, ar=ar: ar, new)
+            else:
+                missing = True
+    return new, missing
+
+
+def memory_refresh(root, mem, mem0):
+    """قبل حفظ المحرر: الجمل التي لم يغيّرها اللاعب تأخذ ترجمتها الحالية في اللعبة. القاموس والتحسين يعملان في
+    الخلفية والمحرر مفتوح، وكان حفظه يعيدها كما فتحها. mem0: الترجمات كما فُتحت."""
+    try:
+        now = load_project(root, Callbacks(log=lambda m: None, status=lambda m: None))[1].memory
+    except Exception:  # noqa
+        return
+    for s, t in now.items():
+        if t and s in mem and mem[s] == mem0.get(s) != t:
+            mem[s] = mem0[s] = t
+
+
+def _glossary_write(root, cfg, changes, quiet):
+    """يحفظ {الجملة: (القديمة، الجديدة)} فوق ما في اللعبة الآن: ما تغيّر أثناء العمل (المحرر، التحسين) يبقى كما صار."""
+    if not changes or _refine_blocked(root):
+        return 0
+    info, proj = load_project(root, quiet)
+    mine = manual_load(root)
+    new = {s: b for s, (a, b) in changes.items() if s not in mine and proj.memory.get(s) == a and a != b}
+    if new:
+        proj.memory.update(new)
+        proj.memory.update({s: t for s, t in mine.items() if s in proj.memory})
+        save_project(info, proj, cfg, quiet)
+    return len(new)
+
+
+def glossary_run(root, cfg, cb, stop):
+    """في الخلفية بعد الترجمة الأولى: يبني القاموس ثم يصحح الجمل المتأثرة وحدها. تبقى ترجمتها القديمة حتى تصل
+    الصحيحة. يعيد {"fixed"، "searched"، "wiki"}، أو None للعبة أُزيل تعريبها."""
+    if _refine_blocked(root):
+        return None
+    quiet = Callbacks(log=lambda m: None, status=lambda m: None)
+    info, proj = load_project(root, quiet)
+    meta, searched = glossary_meta(root), False
+    if cfg.get("auto_names", True):
+        meta, searched = glossary_build(info, proj, cfg, cb, stop)
+    out = {"fixed": 0, "searched": searched, "wiki": meta.get("wiki") or ""}
+    pairs = names_load(root)
+    if stop.is_set() or not pairs:
+        return out
+    applied, mine = names_applied(root) or {}, manual_load(root)
+    olds = {en: list((meta["terms"].get(en) or {}).get("old") or []) + [applied.get(en), proj.memory.get(en)]
+            for en, *_ in pairs}
+    rules = glossary_rules(pairs, olds)
+    e, drafts = lib_get(root) or {}, drafts_load(root)
+    ai = e.get("refined_with") or e.get("refine_some")  # جمل حسّنها النموذج: يُصحَّح المصطلح فيها ولا تعود إلى Google
+    seen, tried = _chat_seen_load(root), dict(meta.get("tried") or {})
+    now, later = {}, {}
+    for s in dict.fromkeys(proj.sources()):
+        t = proj.memory.get(s)
+        if not t or s in mine:
+            continue
+        new, missing = glossary_fix(s, t, rules)
+        if new != t:
+            now[s] = (t, new)
+        if missing and not (ai and s not in drafts) and s not in seen:
+            sig = "|".join(r[1] for r in rules if r[0] in s)
+            if tried.get(s) != sig:
+                later[s] = (new, sig)
+    if stop.is_set():
+        return out
+    out["fixed"] += _glossary_write(root, cfg, now, quiet)
+    names_applied_save(root, pairs)
+    if later:
+        tr = make_live_translator(cfg, root)
+        todo = sorted(later, key=len)  # القوائم والأسماء قبل الحوار
+        cb.progress(0, len(todo))
+        ready = {}
+        for i in range(0, len(todo), 60):
+            part = todo[i:i + 60]
+            got, _errs = tr.translate(part, None, stop)
+            if stop.is_set():
+                break
+            for s in part:
+                if s not in got:
+                    continue  # تعذر الطلب: تُجرَّب المرة القادمة
+                new, missing = glossary_fix(s, got[s], rules)
+                if has_arabic(new) and not missing:
+                    ready[s] = (later[s][0], new)
+                else:
+                    tried[s] = later[s][1]
+            cb.progress(min(i + 60, len(todo)), len(todo))
+            if len(ready) >= 300:
+                out["fixed"] += _glossary_write(root, cfg, ready, quiet)
+                ready = {}
+        out["fixed"] += _glossary_write(root, cfg, ready, quiet)
+        meta = glossary_meta(root)
+        meta["tried"] = tried
+        glossary_meta_save(root, meta)
+    if not stop.is_set():
+        lib_set(root, glossary_at=time.time() if searched or not cfg.get("auto_names", True) or meta.get("asked") else None)
+    return out
 # =====================================================================
 # ترجمة الشاشة (OCR) — لأي لعبة لا يدعم البرنامج محركها
 #   نصوّر نافذة اللعبة ← نقرأ النص (Vision المدمج في الماك / Tesseract على لينكس وستيم دك)
@@ -49768,6 +50251,12 @@ def qt_gui():
             self.refine_hold = bool(cfg.get("refine_hold"))  # إيقاف التحسين في الخلفية كلياً
             self.refine_paused = set()
             self.chat_root = None
+            self.glossary_root, self.glossary_text, self.glossary_line = None, "", None
+            self.glossary_queue, self.glossary_since, self.glossary_tried = [], {}, set()
+            self.glossary_stop = threading.Event()
+            self.glossary_timer = QtCore.QTimer(self)
+            self.glossary_timer.setSingleShot(True)
+            self.glossary_timer.timeout.connect(self._next_glossary)
             self.refine_down = {}  # خدمة تعذرت ← (السبب، متى تُجرَّب من جديد، مفتاحها)
             self.refine_wait = {}  # لعبة توقف تحسينها (رصيد، اتصال) ← متى يُجرَّب من جديد
             self.refine_info = None
@@ -52047,40 +52536,6 @@ def qt_gui():
                     self.set_row("عدد الأحرف في السطر", "إذا خرج النص العربي عن نافذة الحوار حدّده (جرّب 50 إلى 60). يُطبَّق على "
                                  "الترجمات المحفوظة وعلى الجديدة أثناء اللعب.", self.set_ctl(usp, button("تطبيق", "pillBtn", _uw)))]))
 
-        def game_sec_names(self, p, e, sec):
-            """أسماء الشخصيات بالعربية."""
-            pairs = names_load(p)
-            if names_applied(p) is None and getattr(self, "_names_orig_for", None) != p:
-                self._names_orig = {x[0]: x[1] for x in pairs}  # الكتابة الحالية = المطبّقة في الترجمات
-                self._names_orig_for = p
-            nbtns = [button("اكتشاف الأسماء الآن", "pillBtn", lambda: self.detect_names_ui(p))]
-            if pairs and (e.get("done") or 0) > 0:
-                nbtns.append(button("✔ تطبيق الأسماء على اللعبة", "pillBtn", lambda: self.apply_names_ui(p)))
-            nrows = [self.set_row("الأسماء بالعربية", "تُكتب مرة واحدة وتثبت في كل الترجمة. عدّل أي اسم ثم اضغط «تطبيق الأسماء على "
-                                  "اللعبة»: يتغيّر في كل النصوص المعرّبة فوراً بدون ترجمة من جديد." if pairs else
-                                  "لا توجد أسماء بعد. تُكتشف تلقائياً عند التعريب، أو اضغط «اكتشاف الأسماء الآن».",
-                                  self.set_ctl(*nbtns))]
-            self._name_edits = []
-            for en, ar in pairs[:60]:
-                ed = QtWidgets.QLineEdit(ar)
-                ed.setFixedWidth(220)
-                ed.editingFinished.connect(lambda p=p: self.save_names_ui(p))
-                rm = button("✕", "flat", lambda en=en, p=p: (names_save(p, [x for x in names_load(p) if x[0] != en]),
-                                                             self.open_game(p)), "حذف الاسم")
-                nrows.append(self.set_row(en, "", self.set_ctl(ed, rm)))
-                self._name_edits.append((en, ed))
-            n_en = QtWidgets.QLineEdit()
-            n_en.setPlaceholderText("كما في اللعبة (مثل Akane)")
-            n_en.setFixedWidth(180)
-            n_ar = QtWidgets.QLineEdit()
-            n_ar.setPlaceholderText("بالعربي (مثل أكاني)")
-            n_ar.setFixedWidth(160)
-            nrows.append(self.set_row("إضافة اسم", "", self.set_ctl(n_en, n_ar, button(
-                "إضافة", "pillBtn", lambda: n_en.text().strip() and n_ar.text().strip() and (
-                    names_save(p, [x for x in names_load(p) if x[0] != n_en.text().strip()] +
-                               [[n_en.text().strip(), n_ar.text().strip()]]), self.open_game(p))))))
-            sec["ar"].append(self.set_group("أسماء الشخصيات", nrows))
-
         def game_sec_runner(self, p, e, sec, how):
             """المشغّل، وخصائص الرسوميات والأداء لألعاب ويندوز."""
             native_ok = bool(rpgm_app_dir(p) or renpy_native_plan(p) or nw_native_plan(p, unpack=False)
@@ -53216,9 +53671,9 @@ def qt_gui():
         def _next_refine(self):
             if self.refine_root or self.busy or not self.refine_queue or self.refine_hold:
                 return
-            root = next((r for r in self.refine_queue if r not in self.refine_paused), None)
+            root = next((r for r in self.refine_queue if r not in self.refine_paused and not self.glossary_holds(r)), None)
             if not root:
-                return
+                return  # بعد القاموس تُستأنف القائمة (_next_glossary)
             self.refine_queue.remove(root)
             self.refine_root = root
             self.refine_stop = threading.Event()
@@ -53267,6 +53722,7 @@ def qt_gui():
                         self.refine_share_ask(root, name)
                     if not stop.is_set():
                         QtCore.QTimer.singleShot(2000, self._next_refine)
+                    QtCore.QTimer.singleShot(2500, self._next_glossary)
                 self.bridge.ui.emit(done)
             threading.Thread(target=job, daemon=True).start()
 
@@ -58980,7 +59436,8 @@ def qt_gui():
         # ---------- أسماء الشخصيات ----------
         def save_names_ui(self, p):
             try:
-                names_save(p, [[en, ed.text().strip()] for en, ed in self._name_edits])
+                now = {en: ed.text().strip() for en, ed in self._name_edits}  # المعروض أول 60: الباقي يبقى كما هو
+                names_save(p, [[x[0], now.get(x[0], x[1])] for x in names_load(p)])
                 self.statusBar().showMessage("✔ حُفظت الأسماء", 3000)
             except RuntimeError:
                 pass
@@ -59008,12 +59465,13 @@ def qt_gui():
                         QtWidgets.QMessageBox.warning(self, "تطبيق الأسماء", friendly_error(ex))
                         return
                     self.statusBar().showMessage("✔ تغيّرت الأسماء في %d نص — جاري تطبيقها على اللعبة…" % n, 8000)
+                    self.glossary_tried.discard(p)
                     self.start_job(p)  # يعيد كتابة ملفات اللعبة من الترجمات المحفوظة (بدون ترجمة جديدة)
                 self.bridge.ui.emit(done)
             threading.Thread(target=job, daemon=True).start()
 
         def detect_names_ui(self, p):
-            self.statusBar().showMessage("جاري اكتشاف أسماء الشخصيات...", 10000)
+            self.statusBar().showMessage("جاري اكتشاف مصطلحات اللعبة...", 10000)
 
             def job():
                 try:
@@ -59030,11 +59488,11 @@ def qt_gui():
                                     pass
                     before = len(names_load(p))
                     pairs = ensure_names(info, proj, dict(cfg, auto_names=True))
-                    msg = "✔ وُجد %d اسم جديد" % (len(pairs) - before) if len(pairs) > before else "لم أجد أسماء جديدة"
+                    msg = "✔ وُجد %d مصطلح جديد" % (len(pairs) - before) if len(pairs) > before else "لم أجد مصطلحات جديدة"
                 except Exception as ex:  # noqa
                     msg = "تعذر اكتشاف الأسماء: %s" % friendly_error(ex)
                 self.bridge.ui.emit(lambda: (self.statusBar().showMessage(msg, 6000),
-                                             self.game_path == p and self.open_game(p)))
+                                             self.glossary_queue_add(p), self.game_path == p and self.open_game(p)))
             threading.Thread(target=job, daemon=True).start()
 
         # ---------- إدارة صور معرض اللعبة ----------
@@ -64670,6 +65128,7 @@ def qt_gui():
                 if self.need_key():
                     return
             self.pause_refine()
+            self.pause_glossary()
             self.stop.clear()
             self.job_root, self.job_stage, self.job_prog, self.job_status = folder, 0, (0, 0), ""
             self.job_reset(folder)
@@ -64922,6 +65381,8 @@ def qt_gui():
             if _upd_old:  # تحديث لعبة: بعد تعريب النسخة الجديدة نسأل عن القديمة
                 lib_set(r["info"]["root"], upd_ask_old=None)
                 QtCore.QTimer.singleShot(900, lambda rt=r["info"]["root"], o=_upd_old: self.game_update_ask_old(rt, o, r))
+            if r.get("ok") and not self.stop.is_set():
+                self.glossary_queue_add(r["info"]["root"])
             QtCore.QTimer.singleShot(300, self._gp_reload_after_job)
             QtCore.QTimer.singleShot(1500, lambda rt=r["info"]["root"]: self.patch_copy_offer(rt))
             if r.get("ok") and game_mode_session():  # ستيم دك: لعبة من خارج Steam تُضاف لمكتبته مرة واحدة
@@ -65056,12 +65517,12 @@ def qt_gui():
                 QtCore.QTimer.singleShot(0, self._next_refine)
 
             def begin(left):
-                if self.refine_root == p:  # يُنهي الطلب الذي بيده ويحفظ
+                if p in (self.refine_root, self.glossary_root):  # يُنهي الطلب الذي بيده ويحفظ
                     if left <= 0:
                         resume()
                         self.statusBar().showMessage("تحسين اللعبة في الخلفية لم يتوقف بعد. جرّب بعد قليل.", 8000)
                         return
-                    self.pause_refine()
+                    (self.pause_refine if self.refine_root == p else self.pause_glossary)()
                     self.statusBar().showMessage("إيقاف تحسين اللعبة في الخلفية أولاً…", 2000)
                     QtCore.QTimer.singleShot(500, lambda: begin(left - 1))
                     return
@@ -65214,6 +65675,161 @@ def qt_gui():
                 self.ops_refresh()
                 self.refresh_library()
                 self.quality_start(p, lib_get(p) or {})
+        # ================= قاموس اللعبة في الخلفية (المنطق في translation/game_glossary.py) =================
+        def glossary_queue_add(self, p):
+            """بعد التعريب، أو عند فتح لعبة عُرّبت قبل القاموس، أو بعد تعديل مصطلح: بلا سؤال ولا إشعار."""
+            if p and p != self.glossary_root and p not in self.glossary_queue:
+                self.glossary_queue.append(p)
+                self.glossary_since[p] = time.time()
+            QtCore.QTimer.singleShot(0, self._next_glossary)
+
+
+        def glossary_page_opened(self, p, e):
+            if (e.get("done") or 0) > 0 and not e.get("restored") and not e.get("original") and cfg.get("auto_names", True) \
+                    and not e.get("glossary_at") and p not in self.glossary_tried:
+                self.glossary_queue_add(p)
+
+
+        def glossary_holds(self, p):
+            """القاموس يعمل على هذه اللعبة الآن (لا يكتب معه أحد)، أو دوره قريب."""
+            return p == self.glossary_root or (p in self.glossary_queue
+                                               and time.time() - self.glossary_since.get(p, 0) < GLOSSARY_WAIT)
+
+
+        def pause_glossary(self):
+            if self.glossary_root:
+                if self.glossary_root not in self.glossary_queue:
+                    self.glossary_queue.insert(0, self.glossary_root)
+                self.glossary_stop.set()
+
+
+        def _next_glossary(self):
+            if self.glossary_root or not self.glossary_queue:
+                return
+            root = None if self.busy else next((p for p in self.glossary_queue if p not in self.running and p != self.refine_root
+                         and p != self.chat_root), None)
+            if root is None:  # تعريب يعمل، أو اللعبة مفتوحة، أو يُحسّنها الذكاء الاصطناعي: بعدها
+                if not self.glossary_timer.isActive():
+                    self.glossary_timer.start(20000)
+                    self._next_refine()
+                return
+            self.glossary_queue.remove(root)
+            self.glossary_tried.add(root)
+            self.glossary_root, self.glossary_stop = root, threading.Event()
+            stop, snap = self.glossary_stop, dict(cfg)
+            since = self.glossary_since.setdefault(root, time.time())
+            e = lib_get(root) or {}
+            if drafts_load(root) and e.get("refine_on", True) is not False and (fast_first_enabled(snap) or e.get("refine_provider")):
+                QtCore.QTimer.singleShot(int(max(1, GLOSSARY_WAIT - (time.time() - since)) * 1000), stop.set)
+
+            def say(text):
+                def show():
+                    self.glossary_text = text
+                    try:
+                        if self.game_path == root and getattr(self, "glossary_line", None) is not None:
+                            self.glossary_line.setText(text)
+                            self.glossary_line.setVisible(bool(text))
+                    except RuntimeError:  # أُغلقت الصفحة
+                        pass
+                self.bridge.ui.emit(show)
+
+            def prog(d, n):
+                say("يصحح الجمل المتأثرة: {:,} من {:,}".format(d, n))
+            cb = Callbacks(log=lambda m: None, status=say, progress=prog, stop=stop)
+
+            def job():
+                r = None
+                try:
+                    r = glossary_run(root, snap, cb, stop)
+                except Exception as ex:  # noqa
+                    _diag("glossary: %r" % ex)
+
+                def done():
+                    self.glossary_root, self.glossary_text = None, ""
+                    if r and r["fixed"]:
+                        self.ops_done.insert(0, (root, "القاموس", "✔ صُحّحت المصطلحات في " + ar_texts(r["fixed"]), time.time()))
+                        self.ops_refresh()
+                    say(self.glossary_state(root))
+                    QtCore.QTimer.singleShot(500, self._next_glossary)
+                    QtCore.QTimer.singleShot(800, self.resume_refines)
+                self.bridge.ui.emit(done)
+            threading.Thread(target=job, daemon=True).start()
+
+
+        def glossary_state(self, p):
+            """سطر الحال فوق المصطلحات في صفحة اللعبة."""
+            if p == self.glossary_root:
+                return self.glossary_text
+            if p in self.glossary_queue:
+                return "يُراجع القاموس بعد قليل."
+            m = glossary_meta(p)
+            if m.get("wiki"):
+                return "أنواع المصطلحات من ويكي اللعبة: %s.fandom.com" % m["wiki"]
+            return "لم أجد ويكي لهذه اللعبة، فبُني القاموس من نصوصها." if m.get("asked") else ""
+
+
+        def game_sec_names(self, p, e, sec):
+            """قاموس اللعبة: كل مصطلح ونوعه وعربيته."""
+            pairs = names_load(p)
+            if names_applied(p) is None and getattr(self, "_names_orig_for", None) != p:
+                self._names_orig = {x[0]: x[1] for x in pairs}  # الكتابة الحالية = المطبّقة في الترجمات
+                self._names_orig_for = p
+            meta = glossary_meta(p)
+            self.glossary_page_opened(p, e)
+            nbtns = [button("اكتشاف المصطلحات الآن", "pillBtn", lambda: self.detect_names_ui(p))]
+            if pairs and (e.get("done") or 0) > 0:
+                nbtns.append(button("✔ تطبيق على اللعبة", "pillBtn", lambda: self.apply_names_ui(p)))
+            nrows = [self.set_row("أسماء اللعبة ومصطلحاتها", "تُكتب بطريقة واحدة في كل الترجمة. عدّل أي مصطلح ثم اضغط «تطبيق على "
+                                  "اللعبة»: تُصحَّح جمله وحدها، وما كتبته بيدك لا يتغير." if pairs else
+                                  "لا توجد مصطلحات بعد. تُكتشف تلقائياً عند التعريب.", self.set_ctl(*nbtns))]
+            self.glossary_line = label(self.glossary_state(p), "setDesc", True)
+            if not self.glossary_line.text():  # setVisible(True) قبل وضعه في الصفحة يفتحه نافذة وحده
+                self.glossary_line.hide()
+            nrows.append(self.glossary_line)
+            rule = QtWidgets.QComboBox()
+            rule.setObjectName("namesRule")
+            for k, nm in TERM_RULES:
+                rule.addItem(nm, k)
+            rule.setCurrentIndex(max(0, rule.findData(e.get("names_rule") or "kind")))
+            rule.activated.connect(lambda *_: self.names_rule_set(p, rule.currentData()))
+            nrows.append(self.set_row("كتابة المصطلحات", "حسب النوع: الشخصيات والأماكن بلفظها، والتعاويذ والأغراض بمعناها إن كان "
+                                      "واضحاً.", rule))
+            for en, ar in list((meta.get("held") or {}).items())[:20]:
+                if en not in {x[0] for x in pairs}:
+                    nrows.append(self.set_row(en, "ترجمته «%s» أخف من الأصل، فلم تُفرض. أضفه بالعربية التي تريدها." % ar,
+                                              self.set_ctl()))
+            self._name_edits = []
+            for en, ar in [x[:2] for x in pairs][:60]:
+                ed = QtWidgets.QLineEdit(ar)
+                ed.setFixedWidth(220)
+                ed.editingFinished.connect(lambda p=p: self.save_names_ui(p))
+                rm = button("✕", "flat", lambda en=en, p=p: (names_save(p, [x[:2] for x in names_load(p) if x[0] != en]),
+                                                             self.open_game(p)), "حذف المصطلح")
+                t = meta["terms"].get(en) or {}
+                nrows.append(self.set_row(en, TERM_KINDS.get(t.get("kind"), ""), self.set_ctl(ed, rm)))
+                self._name_edits.append((en, ed))
+            if len(pairs) > 60:
+                nrows.append(label("و%s أخرى تُطبَّق ولا تظهر هنا." % ar_n(len(pairs) - 60, "مصطلح واحد", "مصطلحان", "مصطلحات",
+                                                                           "مصطلحاً", "مصطلح"), "setDesc", True))
+            n_en = QtWidgets.QLineEdit()
+            n_en.setPlaceholderText("كما في اللعبة (مثل Akane)")
+            n_en.setFixedWidth(180)
+            n_ar = QtWidgets.QLineEdit()
+            n_ar.setPlaceholderText("بالعربي (مثل أكاني)")
+            n_ar.setFixedWidth(160)
+
+            def add():
+                en, ar = n_en.text().strip(), n_ar.text().strip()
+                if en and ar:
+                    names_save(p, [[en, ar]] + [x[:2] for x in names_load(p) if x[0] != en])
+                    self.open_game(p)
+            nrows.append(self.set_row("إضافة مصطلح", "", self.set_ctl(n_en, n_ar, button("إضافة", "pillBtn", add))))
+            sec["ar"].append(self.set_group("قاموس اللعبة", nrows))
+
+
+        def names_rule_set(self, p, rule):
+            lib_set(p, names_rule=rule)
+            self.glossary_queue_add(p)
         # ================= المكتبة: إجراءات =================
         def open_folder(self, p):
             QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(p))
@@ -65528,6 +66144,8 @@ def qt_gui():
                     n = self.proj.export(out, mode, cfg_wrap(cfg), bool(cfg.get("strip")), log=self.on_log)
                     QtWidgets.QMessageBox.information(self, "تم", "صُدِّر %d ملف إلى:\n%s" % (n, out))
                 else:
+                    if getattr(self, "_mem0", None) is not None:
+                        memory_refresh(self.info["root"], self.proj.memory, self._mem0)
                     save_project(self.info, self.proj, cfg, self.callbacks())
                     m0, mem = getattr(self, "_mem0", None), self.proj.memory
                     if m0 is not None:
@@ -69598,7 +70216,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 40), ('core/startup_guard.py', 705), ('core/telemetry.py', 988), ('core/safe_archive.py', 1261), ('core/arabic_text.py', 1408), ('engines/formats_basic.py', 1889), ('engines/renpy_qsp_formats.py', 2517), ('engines/rgss_formats.py', 3257), ('engines/twine_tyrano_godot_formats.py', 4472), ('engines/more_engines.py', 4861), ('engines/web_story.py', 5666), ('engines/gamemaker.py', 5891), ('engines/system4.py', 6471), ('engines/electron_js.py', 6910), ('engines/pgmmv.py', 7396), ('translation/translator.py', 7736), ('engines/presets_detect.py', 8946), ('engines/html_unreal_wolf.py', 9471), ('engines/wolf_archive3.py', 11230), ('engines/godot_kirikiri.py', 11370), ('engines/artemis.py', 12228), ('engines/libgdx_java.py', 12554), ('platform/install_patches.py', 13241), ('engines/unity_infile.py', 14486), ('engines/fonts_live_hooks.py', 16477), ('engines/ue4ss_vtable_427.py', 19105), ('engines/ue4ss_compat.py', 19747), ('engines/ue_live_fonts.py', 19995), ('engines/ue_live_edit.py', 20253), ('engines/renpy_runtime.py', 20512), ('engines/renpy_web.py', 21756), ('translation/original_mode.py', 21860), ('translation/names_live_server.py', 22039), ('translation/controller.py', 22806), ('library/library.py', 23989), ('library/covers_sgdb.py', 25019), ('library/youtube.py', 26174), ('library/versions_discovery.py', 26316), ('library/store_secret.py', 26916), ('library/stores.py', 26997), ('library/steam_agent.py', 28347), ('library/storage.py', 28577), ('library/downloads.py', 28769), ('library/steam_app.py', 29427), ('library/steamcmd.py', 29468), ('library/dl_engine.py', 29788), ('library/game_versions.py', 30223), ('library/shops.py', 30401), ('library/shop_front.py', 30982), ('runners/wine_nwjs.py', 31098), ('runners/rpgm_plugin_names.py', 32104), ('runners/wine_packages.py', 32211), ('runners/graphics.py', 32699), ('runners/wine_base.py', 32868), ('runners/steam_windows.py', 32986), ('runners/steam_library.py', 33736), ('runners/steam_verify.py', 33851), ('runners/steam_session.py', 33927), ('runners/steam_quiet.py', 34209), ('runners/steam_exit.py', 34254), ('runners/steam_offline.py', 34336), ('runners/steam_cloud.py', 34412), ('runners/steam_settings.py', 34506), ('library/steam_profile.py', 34734), ('library/store_card.py', 34915), ('library/steam_local.py', 34990), ('library/install_options.py', 35146), ('library/steam_uninstall.py', 35366), ('runners/qsp_mkxp.py', 35458), ('runners/godot_runner.py', 36805), ('runners/love_nw_runner.py', 36947), ('runners/electron_runner.py', 37128), ('support/reports.py', 37294), ('support/fd_watch.py', 38109), ('launch/plan.py', 38197), ('launch/needs.py', 38421), ('launch/session.py', 38479), ('launch/profile.py', 38553), ('launch/fallback.py', 38666), ('engines/renpy_sdk_xunity.py', 38704), ('translation/arabize_game.py', 39156), ('translation/chat_refine.py', 39803), ('screen/screen_core.py', 39960), ('screen/screen_translate.py', 42209), ('ui/cli.py', 42356), ('ui/tk_gui.py', 42426), ('ui/design_tokens.py', 42991), ('ui/nav_map.py', 43040), ('ui/qt_config.py', 43070), ('ui/qt_start.py', 43618), ('ui/widgets_basic.py', 43804), ('ui/widgets_pages.py', 45906), ('ui/widgets_shop.py', 47862), ('ui/widgets_dl.py', 48271), ('ui/widgets_platform.py', 48363), ('bigscreen/big_shelf.py', 48521), ('ui/screen_overlay.py', 48839), ('ui/web_portal.py', 49685), ('ui/main_window.py', 49736), ('bigscreen/main_bigscreen.py', 50097), ('ui/main_library.py', 50241), ('ui/main_lib_owned.py', 51057), ('ui/main_game_page.py', 51216), ('ui/main_game_sections.py', 51897), ('ui/main_game_layouts.py', 52196), ('ui/main_game_settings.py', 52411), ('ui/main_game_quality.py', 52522), ('ui/main_operations.py', 52689), ('ui/main_downloads.py', 54107), ('ui/main_dl_library.py', 54825), ('ui/main_dl_app.py', 55008), ('ui/main_game_update.py', 55095), ('ui/main_play.py', 55348), ('ui/main_steam.py', 56324), ('ui/main_platform.py', 56474), ('ui/main_steam_settings.py', 56823), ('ui/main_steam_card.py', 57009), ('ui/main_store_card.py', 57239), ('ui/main_store_settings.py', 57376), ('ui/main_steam_chat.py', 57463), ('ui/main_steam_exit.py', 57548), ('ui/main_steam_game.py', 57585), ('ui/launch_panel.py', 57905), ('ui/main_screen.py', 57994), ('update/main_update.py', 58675), ('ui/main_accounts_media.py', 58803), ('ui/main_stores.py', 59588), ('ui/main_shops.py', 60542), ('ui/main_shop_front.py', 61074), ('ui/main_shop_game.py', 61208), ('ui/install_dialog.py', 61389), ('ui/main_web.py', 61662), ('ui/main_store_login.py', 61905), ('ui/main_pages.py', 62144), ('ui/main_dialogs.py', 63275), ('ui/main_settings_extra.py', 63321), ('ui/main_nav.py', 63940), ('ui/main_jobs.py', 64225), ('ui/main_chat_refine.py', 65044), ('ui/main_editor.py', 65217), ('ui/main_shared.py', 65606), ('bigscreen/gamepad.py', 65921), ('ui/qt_run.py', 67150), ('update/runtime_update.py', 67325), ('update/web_login_head.py', 67635), ('update/web_helper.py', 67747), ('update/steam_chat.py', 68306), ('update/sync.py', 68494), ('library/shared_library.py', 68724), ('update/icons.py', 69140), ('update/launch.py', 69602)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 40), ('core/startup_guard.py', 712), ('core/telemetry.py', 995), ('core/safe_archive.py', 1268), ('core/arabic_text.py', 1415), ('engines/formats_basic.py', 1896), ('engines/renpy_qsp_formats.py', 2524), ('engines/rgss_formats.py', 3264), ('engines/twine_tyrano_godot_formats.py', 4479), ('engines/more_engines.py', 4868), ('engines/web_story.py', 5673), ('engines/gamemaker.py', 5898), ('engines/system4.py', 6478), ('engines/electron_js.py', 6917), ('engines/pgmmv.py', 7403), ('translation/translator.py', 7743), ('engines/presets_detect.py', 8953), ('engines/html_unreal_wolf.py', 9478), ('engines/wolf_archive3.py', 11237), ('engines/godot_kirikiri.py', 11377), ('engines/artemis.py', 12235), ('engines/libgdx_java.py', 12561), ('platform/install_patches.py', 13248), ('engines/unity_infile.py', 14493), ('engines/fonts_live_hooks.py', 16484), ('engines/ue4ss_vtable_427.py', 19112), ('engines/ue4ss_compat.py', 19754), ('engines/ue_live_fonts.py', 20002), ('engines/ue_live_edit.py', 20260), ('engines/renpy_runtime.py', 20519), ('engines/renpy_web.py', 21763), ('translation/original_mode.py', 21867), ('translation/names_live_server.py', 22046), ('translation/controller.py', 22813), ('library/library.py', 23990), ('library/covers_sgdb.py', 25020), ('library/youtube.py', 26175), ('library/versions_discovery.py', 26317), ('library/store_secret.py', 26917), ('library/stores.py', 26998), ('library/steam_agent.py', 28348), ('library/storage.py', 28578), ('library/downloads.py', 28770), ('library/steam_app.py', 29428), ('library/steamcmd.py', 29469), ('library/dl_engine.py', 29789), ('library/game_versions.py', 30224), ('library/shops.py', 30402), ('library/shop_front.py', 30983), ('runners/wine_nwjs.py', 31099), ('runners/rpgm_plugin_names.py', 32105), ('runners/wine_packages.py', 32212), ('runners/graphics.py', 32700), ('runners/wine_base.py', 32869), ('runners/steam_windows.py', 32987), ('runners/steam_library.py', 33737), ('runners/steam_verify.py', 33852), ('runners/steam_session.py', 33928), ('runners/steam_quiet.py', 34210), ('runners/steam_exit.py', 34255), ('runners/steam_offline.py', 34337), ('runners/steam_cloud.py', 34413), ('runners/steam_settings.py', 34507), ('library/steam_profile.py', 34735), ('library/store_card.py', 34916), ('library/steam_local.py', 34991), ('library/install_options.py', 35147), ('library/steam_uninstall.py', 35367), ('runners/qsp_mkxp.py', 35459), ('runners/godot_runner.py', 36806), ('runners/love_nw_runner.py', 36948), ('runners/electron_runner.py', 37129), ('support/reports.py', 37295), ('support/fd_watch.py', 38110), ('launch/plan.py', 38198), ('launch/needs.py', 38422), ('launch/session.py', 38480), ('launch/profile.py', 38554), ('launch/fallback.py', 38667), ('engines/renpy_sdk_xunity.py', 38705), ('translation/arabize_game.py', 39157), ('translation/chat_refine.py', 39804), ('translation/game_glossary.py', 39961), ('screen/screen_core.py', 40443), ('screen/screen_translate.py', 42692), ('ui/cli.py', 42839), ('ui/tk_gui.py', 42909), ('ui/design_tokens.py', 43474), ('ui/nav_map.py', 43523), ('ui/qt_config.py', 43553), ('ui/qt_start.py', 44101), ('ui/widgets_basic.py', 44287), ('ui/widgets_pages.py', 46389), ('ui/widgets_shop.py', 48345), ('ui/widgets_dl.py', 48754), ('ui/widgets_platform.py', 48846), ('bigscreen/big_shelf.py', 49004), ('ui/screen_overlay.py', 49322), ('ui/web_portal.py', 50168), ('ui/main_window.py', 50219), ('bigscreen/main_bigscreen.py', 50586), ('ui/main_library.py', 50730), ('ui/main_lib_owned.py', 51546), ('ui/main_game_page.py', 51705), ('ui/main_game_sections.py', 52386), ('ui/main_game_layouts.py', 52651), ('ui/main_game_settings.py', 52866), ('ui/main_game_quality.py', 52977), ('ui/main_operations.py', 53144), ('ui/main_downloads.py', 54563), ('ui/main_dl_library.py', 55281), ('ui/main_dl_app.py', 55464), ('ui/main_game_update.py', 55551), ('ui/main_play.py', 55804), ('ui/main_steam.py', 56780), ('ui/main_platform.py', 56930), ('ui/main_steam_settings.py', 57279), ('ui/main_steam_card.py', 57465), ('ui/main_store_card.py', 57695), ('ui/main_store_settings.py', 57832), ('ui/main_steam_chat.py', 57919), ('ui/main_steam_exit.py', 58004), ('ui/main_steam_game.py', 58041), ('ui/launch_panel.py', 58361), ('ui/main_screen.py', 58450), ('update/main_update.py', 59131), ('ui/main_accounts_media.py', 59259), ('ui/main_stores.py', 60046), ('ui/main_shops.py', 61000), ('ui/main_shop_front.py', 61532), ('ui/main_shop_game.py', 61666), ('ui/install_dialog.py', 61847), ('ui/main_web.py', 62120), ('ui/main_store_login.py', 62363), ('ui/main_pages.py', 62602), ('ui/main_dialogs.py', 63733), ('ui/main_settings_extra.py', 63779), ('ui/main_nav.py', 64398), ('ui/main_jobs.py', 64683), ('ui/main_chat_refine.py', 65505), ('ui/main_glossary.py', 65678), ('ui/main_editor.py', 65833), ('ui/main_shared.py', 66224), ('bigscreen/gamepad.py', 66539), ('ui/qt_run.py', 67768), ('update/runtime_update.py', 67943), ('update/web_login_head.py', 68253), ('update/web_helper.py', 68365), ('update/steam_chat.py', 68924), ('update/sync.py', 69112), ('library/shared_library.py', 69342), ('update/icons.py', 69758), ('update/launch.py', 70220)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)
