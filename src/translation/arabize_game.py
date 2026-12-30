@@ -110,7 +110,8 @@ def arabize_game(folder, cfg, cb):
             cb.status("إصلاح تعريب سابق: استرجاع ملفات اللعبة الأصلية...")
             cb.log("استُرجع %d ملف أصلي من تعريب سابق" % restore_original(info["root"]))
         cb.status("جاري استخراج نصوص اللعبة (بدون تعديل أي ملف)...")
-        texts = renpy_extract(info["game_dir"], cb.log)
+        info["speakers"] = []
+        texts = renpy_extract(info["game_dir"], cb.log, info["speakers"])
         cb.log("Ren'Py — %d نص للحوار والواجهة" % len(texts))
         proj = Project()
         proj.files = [{"path": info["game_dir"], "root": info["root"], "handler": None,

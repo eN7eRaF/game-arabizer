@@ -604,7 +604,9 @@ prince princess guard soldier man woman girl boy kid child teacher student docto
 voice unknown stranger everyone all both player hero heroine villain monster demon angel god goddess will may rose
 hope grace faith joy mark bill sky summer april june august art fox wolf cat dog bear lion tiger crow raven dawn
 night day morning evening rain snow storm star moon sun river wood stone ash ivy holly lily daisy violet ruby
-amber jade pearl crystal honey candy sugar sweet cookie""".split())
+amber jade pearl crystal honey candy sugar sweet cookie policewoman policeman police cop officer detective waiter
+waitress bartender secretary neighbor neighbour landlady landlord manager driver clerk cashier receptionist principal
+crowd customer client friend coach photographer""".split())
 
 
 def names_path(root):
@@ -694,6 +696,53 @@ def game_terms(texts, limit=300):
     return [k for k, c in sorted(cand.items(), key=lambda kv: (-kv[1], kv[0])) if c][:limit]
 
 
+# من NAME_STOP: كلمات هي أيضاً أسماء أشخاص. متحدث اسمه Mark اسمه «مارك» لا «علامة»، لكنها لا تُثبَّت داخل الجمل
+# («Will you…»، «Mark my words»)
+_WORD_NAMES = set("""will may rose hope grace faith joy mark bill summer april june august art raven dawn ash ivy holly
+lily daisy violet ruby amber jade pearl crystal honey candy""".split())
+
+
+def renpy_speakers(info):
+    """أسماء المتحدثين (RenpySpeakers) من ملفات لعبة Ren'Py: ‎.rpy و‎.rpyc وأرشيفات ‎.rpa."""
+    if info.get("speakers") is None:
+        got = []
+        renpy_extract(info.get("game_dir") or "", names=got)
+        info["speakers"] = got
+    return info["speakers"]
+
+
+def _speakers_path(root):
+    return names_path(root)[:-5] + "_speakers.json"
+
+
+def speakers_apply(info, proj, cfg, pairs):
+    """اسم المتحدث وحده فوق الحوار يُكتب كاسمه، ولو تُرجم بمعناه من قبل (Lust in suburbs: Mark ← «علامة»).
+    ما صحّحه اللاعب بيده يبقى."""
+    if info.get("engine") != "renpy" or not proj:
+        return
+    root, fixed = info["root"], dict(pairs)
+    speakers = renpy_speakers(info)
+    words = [n for n in speakers if n.lower() in _WORD_NAMES and n[:1].isupper() and n not in fixed]
+    if words:
+        try:
+            saved = dict(json.load(open(_speakers_path(root), encoding="utf-8")))
+        except Exception:  # noqa
+            saved = {}
+        new = [n for n in words if n not in saved]
+        if new:
+            try:
+                saved.update(transliterate_names(new, cfg))
+            except Exception:  # noqa
+                pass
+            os.makedirs(os.path.dirname(_speakers_path(root)), exist_ok=True)
+            _write_text(_speakers_path(root), json.dumps(saved, ensure_ascii=False, indent=1))
+        fixed.update({n: saved[n] for n in words if saved.get(n)})
+    mine = manual_load(root)
+    for n in speakers:  # ولو لم يكن من النصوص المستخرجة: قد يُترجم أثناء اللعب
+        if fixed.get(n) and n not in mine:
+            proj.memory[n] = fixed[n]
+
+
 def find_names(info, proj=None):
     """أسماء الشخصيات حسب المحرك (الممثلون، أسماء المتحدثين، Character في Ren'Py...)."""
     eng, out = info.get("engine"), []
@@ -716,12 +765,7 @@ def find_names(info, proj=None):
                                 a.ivars["@name"].text().strip().lower() not in assets:
                             out.append(a.ivars["@name"].text())
         elif eng == "renpy":
-            rx = re.compile(r"""Character\(\s*(?:_\(\s*)?u?["']([^"'\[\]{}\n]{1,30})["']""")
-            for fp in _walk_files(info.get("game_dir") or "", {".rpy"}):
-                try:
-                    out += rx.findall(open(fp, encoding="utf-8", errors="replace").read())
-                except OSError:
-                    pass
+            out += renpy_speakers(info)
         elif eng == "tyrano":
             for fp in info.get("files") or []:
                 if fp.endswith(".ks") and os.path.isfile(fp):
@@ -839,6 +883,7 @@ def _ensure_names(info, proj, cfg, cb=None):
         names_save(info["root"], pairs)
         if cb and tr:
             cb.log("أسماء الشخصيات: " + "، ".join("%s ← %s" % (n, tr[n]) for n in new if tr.get(n))[:400])
+    speakers_apply(info, proj, cfg, pairs)
     return _ensure_terms(info, proj, cfg, pairs, cb)
 
 

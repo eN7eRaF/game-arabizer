@@ -14094,6 +14094,180 @@ class DownloadsInLibrary(unittest.TestCase):
         self.assertEqual(APP.dl_art_key({"key": "steam:9", "store": "steam", "id": 9})["key"], "steam:9")
 
 
+class LustInSuburbsDialogue(unittest.TestCase):
+    """تقرير Lust in suburbs (Ren'Py): أول حرف من كل جملة مقطوع لأن شاشة الحوار تضع النص داخل viewport بشريط تمرير،
+    وعرض النص فيها أضيق من gui.dialogue_width الذي كنا نفرضه؛ واسم المتحدث Mark ظهر «علامة»."""
+
+    class _Node(object):
+        def __init__(self, name="", keyword=(), children=(), entries=None):
+            self.name, self.keyword, self.children = name, list(keyword), list(children)
+            if entries is not None:
+                self.entries = entries
+
+    def _run(self, make):
+        import textwrap
+        src = APP.RENPY_SCRIPT
+        block = textwrap.dedent(src[src.index("init 1000 python:") + len("init 1000 python:\n"):].split("\n\'\'\'")[0])
+        ns = types.SimpleNamespace
+        st = ns(**{n: ns() for n in ("say_dialogue", "namebox", "nvl_dialogue", "history_text", "default")})
+        st.say_dialogue.size = 60
+        diag = []
+        screen = ns(ast=make(self._Node))
+        g = {"config": ns(screen_width=3840, say_arguments_callback=None, character_id_prefixes=[]), "style": st,
+             "gui": ns(dialogue_xpos=804, dialogue_width=2232, name_xpos=720, text_size=60, scrollbar_size=36),
+             "renpy": ns(display=ns(screen=ns(get_screen_variant=lambda n, *a: screen if n == "say" else None))),
+             "_ar_wrap_n": [0], "_ar_wrap_w": [0], "_ar_measure": lambda t: 10, "_ar_diag": diag.append,
+             "mark": ns(what_args={}, mode="adv")}
+        exec(block, g)
+        self.assertFalse([d for d in diag if "error" in d], diag)
+        _, kw = g["config"].say_arguments_callback(None, "hi")
+        return g, kw
+
+    def _what(self, N, **kw):
+        return N("text", [("id", '"what"')] + list(kw.items()))
+
+    def _assert_width(self, g, kw, w):
+        self.assertEqual((kw["what_xminimum"], kw["what_min_width"], kw["what_xmaximum"]), (w, w, w))
+        self.assertEqual((g["style"].say_dialogue.min_width, g["style"].say_dialogue.xminimum), (w, w))
+        self.assertEqual(g["mark"].what_args["xmaximum"], w)
+        self.assertEqual(g["_ar_wrap_w"][0], w)
+
+    def test_text_in_viewport_keeps_its_own_width(self):
+        g, kw = self._run(lambda N: N("say", children=[N("window", [("id", '"window"')], [
+            N("if", entries=[("who", N("", children=[N("text", [("id", '"who"')])]))]),
+            N("viewport", [("xsize", "gui.dialogue_width"), ("scrollbars", '"vertical"')],
+              [self._what(N, xpos="0", xsize="gui.dialogue_width - gui.scrollbar_size")])])]))
+        self._assert_width(g, kw, 2196)
+        self.assertNotIn("what_xpos", kw)  # مكان النص يحدده الـ viewport
+        self.assertNotIn("what_xanchor", kw)
+
+    def test_viewport_width_less_its_scrollbar(self):
+        """بلا عرض للنص نفسه: عرض الـ viewport ناقص شريط التمرير، ولو كان داخل شرط."""
+        g, kw = self._run(lambda N: N("say", children=[N("if", entries=[("x", N("", children=[
+            N("viewport", [("xsize", "2000"), ("scrollbars", '"vertical"')], [self._what(N)])]))])]))
+        self._assert_width(g, kw, 1964)
+
+    def test_usual_say_screen_unchanged(self):
+        for make in (lambda N: N("say", children=[N("window", (), [self._what(N)])]), lambda N: None):
+            g, kw = self._run(make)
+            self._assert_width(g, kw, 2232)
+            self.assertEqual((kw["what_xpos"], kw["what_xanchor"]), (804, 0.0))
+
+    def test_unreadable_width_falls_back(self):
+        g, kw = self._run(lambda N: N("say", children=[N("viewport", [("xsize", "local_w")],
+                                                         [self._what(N, xsize="local_w - 5")])]))
+        self._assert_width(g, kw, 2196)  # أضيق من العرض الكامل بشريط تمرير: لا يُقطع حرف
+
+    def _game(self, defs):
+        """لعبة فيها .rpyc فقط، كما في اللعبة نفسها."""
+        import pickle
+        import zlib
+        root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, root, True)
+        gd = os.path.join(root, "game")
+        os.makedirs(gd)
+        mod = types.ModuleType("renpy.ast")
+        # كما يحفظه Ren'Py 8: حالة PyCode صف، والكود فيه نص عادي
+        cls = type("PyCode", (object,), {"__module__": "renpy.ast",
+                                         "__getstate__": lambda o: (1, o.source, ("script.rpy", 1), "exec", 3)})
+        mod.PyCode = cls
+        objs = []
+        for d in defs:
+            o = cls()
+            o.source = d
+            objs.append(o)
+        with mock.patch.dict(sys.modules, {"renpy": types.ModuleType("renpy"), "renpy.ast": mod}):
+            raw = zlib.compress(pickle.dumps(({}, objs), 2))
+        with open(os.path.join(gd, "script.rpyc"), "wb") as f:
+            f.write(raw)
+        return root, gd
+
+    def _names(self, defs, texts, mem, tr, mine=None):
+        root, gd = self._game(defs)
+        proj = APP.Project()
+        proj.files = [{"path": gd, "root": root, "handler": None, "entries": [(str(i), t) for i, t in enumerate(texts)]}]
+        proj.memory = dict(mem)
+        asked = []
+
+        def translit(names, cfg):
+            asked.append(list(names))
+            return {n: tr[n] for n in names if n in tr}
+        info = {"root": root, "engine": "renpy", "game_dir": gd}
+        with mock.patch.object(APP, "transliterate_names", translit), \
+                mock.patch.object(APP, "manual_load", lambda r: dict(mine or {})):
+            pairs = APP.ensure_names(info, proj, {"auto_names": True})
+            again = APP.Project()
+            again.files, again.memory = proj.files, dict(mem)
+            APP.ensure_names(info, again, {"auto_names": True})
+        self.assertEqual(again.memory, proj.memory)  # محفوظ: التعريب التالي مثله
+        return dict(pairs), proj.memory, asked
+
+    def test_speaker_mark_is_a_name(self):
+        pairs, mem, asked = self._names(
+            ['Character("Mark", color="#fff")', 'Character("Chloe")', 'Character("Mom")', 'Character("[name]")'],
+            ["Mark", "Chloe", "Mom", "Mark my words."],
+            {"Mark": "علامة", "Chloe": "كلوي!", "Mom": "أمي", "Mark my words.": "تذكر كلامي."},
+            {"Mark": "مارك", "Chloe": "كلوي", "Mom": "موم"})
+        self.assertEqual(mem["Mark"], "مارك")
+        self.assertEqual(mem["Chloe"], "كلوي")
+        self.assertEqual(mem["Mom"], "أمي")  # صفة لا اسم: بمعناها
+        self.assertEqual(mem["Mark my words."], "تذكر كلامي.")
+        self.assertNotIn("Mark", pairs)  # كلمة عادية أيضاً: لا تُثبَّت داخل الجمل
+        self.assertEqual(pairs.get("Chloe"), "كلوي")
+        self.assertEqual(asked, [["Chloe"], ["Mark"]])  # لا طلب جديد في التعريب التالي
+
+    GAME = ["""
+def safe_character_creation(name, color):
+    try:
+        return Character(name if name and name.strip() else "Unknown", color=color)
+    except:
+        return Character("Unknown", color=color)
+""", """
+gg = safe_character_creation(player_name if 'player_name' in store.__dict__ else "Mark", "#581717")
+police = safe_character_creation(police_name if 'police_name' in store.__dict__ else "Policewoman", "#7aa7ff")
+lera = safe_character_creation("Lera", "#f0a0d0")
+friend = safe_character_creation(friend_name, "#486e3d")
+""", 'friend_name = "Max"', 'player_name = _return.strip() or "Mark"', 'room_name = "Gallery"', 'name = "Kitchen"',
+            'pose = show_character("Happy")', 'hero = Character("[hero_name]")', 'hero_name = "Bill"']
+
+    def _speakers(self, **files):
+        root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, root, True)
+        for n, t in files.items():
+            with open(os.path.join(root, n + ".rpy"), "w", encoding="utf-8") as f:
+                f.write(t)
+        return set(APP.renpy_speakers({"engine": "renpy", "game_dir": root}))
+
+    def test_names_through_the_game_own_function(self):
+        """اللعبة نفسها: شخصياتها من دالة تلف Character، واسم كل واحدة في متغير."""
+        got = set(APP.renpy_speakers({"engine": "renpy", "game_dir": self._game(self.GAME)[1]}))
+        self.assertLessEqual({"Mark", "Lera", "Max", "Bill"}, got)
+        self.assertFalse({"Gallery", "Kitchen", "Happy"} & got, got)
+        names = APP.find_names({"engine": "renpy", "game_dir": "", "speakers": list(got)})
+        self.assertNotIn("Policewoman", names)  # وظيفة: بمعناها
+        self.assertIn("Lera", names)
+
+    def test_names_from_plain_scripts(self):
+        got = self._speakers(a='default mc_name = "Mark"\ndefine m = Character("[mc_name]", color="#fff")\n'
+                               'define c = Character(_("Chloe"), what_prefix=\'"\')\n    show_name = "Gallery"\n',
+                             b="define j = Character('Jack')\n$ x = _('Kitchen')\n")
+        self.assertEqual(got & {"Mark", "Chloe", "Jack", "Gallery", "Kitchen"}, {"Mark", "Chloe", "Jack"})
+
+    def test_speaker_translated_only_while_playing(self):
+        """اسم لا يظهر في النصوص المستخرجة (قيمة متغير): تُصحَّح ترجمته المحفوظة أيضاً، ويُكتب قبل أن يُترجم بمعناه."""
+        tr = {"Mark": "مارك", "Lera": "ليرا", "Max": "ماكس", "Bill": "بيل"}
+        _, mem, _ = self._names(self.GAME, ["Hello."], {"Mark": "علامة"}, tr)
+        self.assertEqual({k: mem.get(k) for k in tr}, tr)
+
+    def test_word_that_is_not_a_speaker_keeps_its_meaning(self):
+        _, mem, _ = self._names(['Character("Chloe")'], ["Mark"], {"Mark": "علامة"}, {"Mark": "مارك", "Chloe": "كلوي"})
+        self.assertEqual(mem["Mark"], "علامة")
+
+    def test_player_correction_wins(self):
+        _, mem, _ = self._names(['Character("Mark")'], ["Mark"], {"Mark": "ماركو"}, {"Mark": "مارك"}, {"Mark": "ماركو"})
+        self.assertEqual(mem["Mark"], "ماركو")
+
+
 class NatsumiOneLineTexts(unittest.TestCase):
     """تقرير Natsumi and the Absurd Academy (RPG Maker MV): خيار طويل قُسم سطرين فوق الذي بعده، وشرط الخيار if(…)
     تُرجم فظهر نصاً وظهرت خيارات مخفية، واسم المكان فوق الباب وسطر المال بقيا بالإنجليزي لأنهما داخل أوامر إضافات."""
