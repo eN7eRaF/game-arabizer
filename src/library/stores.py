@@ -3,7 +3,7 @@
 # ألعابي في المنصات: ربط حسابات Steam وEpic وGOG وitch.io، عرض كل ألعابك، وتثبيتها بضغطة
 # =====================================================================
 # الدخول دائماً من صفحة المنصة الرسمية في متصفحك؛ البرنامج لا يرى كلمة المرور ولا يحفظها.
-# نحفظ رمز الدخول فقط في ~/.game_arabizer/stores.json (صلاحية القراءة لك وحدك).
+# رمز الدخول (refresh) في سلسلة المفاتيح أو ملف خاص (store_secret.py)، ورمز الوصول في الذاكرة فقط. وفي stores.json اسم الحساب ورقمه.
 STORES_FILE = os.path.join(CACHE_DIR, "stores.json")
 STORE_ORDER = ("steam", "epic", "gog", "itch")
 ACCT_KINDS = STORE_ORDER + ("f95",)
@@ -55,7 +55,14 @@ STEAM_KEY_URL = "https://steamcommunity.com/dev/apikey"
 
 
 class StoreError(RuntimeError):
-    pass
+    """http: رمز رد المنصة (0 = لم يصل رد). code: اسم الخطأ عندها. url: صفحة تطلب من اللاعب إكمالها."""
+
+    def __init__(self, msg="", http=0, code="", url=""):
+        super().__init__(msg)
+        self.http, self.code, self.url = http, code, url
+
+
+_STORES_LOCK = threading.RLock()  # قراءة stores.json ثم كتابته خطوة واحدة: خيطان معاً كانا يمحوان تعديل أحدهما
 
 
 # ---------- التخزين ----------
@@ -94,12 +101,24 @@ def store_account(kind):
 
 
 def _store_set(kind, acc):
-    d = stores_load()
-    if acc is None:
-        d.pop(kind, None)
-    else:
-        d[kind] = acc
-    stores_save(d)
+    with _STORES_LOCK:
+        d = stores_load()
+        if acc is None:
+            d.pop(kind, None)
+        else:
+            d[kind] = acc
+        stores_save(d)
+
+
+def store_install_set(keys, dest):
+    """يسجّل مجلد لعبة ثبّتها البرنامج. أول مفتاح يُستبدل، والبقية تُكتب إن لم تكن مسجّلة."""
+    with _STORES_LOCK:
+        d = stores_load()
+        inst = d.setdefault("installs", {})
+        inst[keys[0]] = dest
+        for k in keys[1:]:
+            inst.setdefault(k, dest)
+        stores_save(d)
 
 
 def store_logout_list_only(kind):
@@ -119,6 +138,12 @@ def store_logout(kind):
         save_cfg(c)
     elif kind == "f95":
         f95_logout()
+    elif kind in STORE_TOKENS:
+        with _STORES_LOCK:
+            _store_gen[kind] = _store_gen.get(kind, 0) + 1  # تجديد جارٍ الآن لا يعيد الحساب بعد الخروج
+            _store_access.pop(kind, None)
+            _store_set(kind, None)
+        secret_delete(kind)
     else:
         _store_set(kind, None)
     if kind == "steam":  # خروج واحد: قائمة الألعاب ودخول SteamCMD (تحميل ألعاب ويندوز على الماك) معاً
@@ -153,14 +178,7 @@ def _sreq(url, form=None, headers=None, auth=None, ua=None, timeout=40, text=Fal
         with urllib.request.urlopen(urllib.request.Request(url, data=data, headers=hd), timeout=timeout) as r:
             raw = r.read()
     except urllib.error.HTTPError as e:
-        body = e.read().decode("utf-8", "replace")
-        msg = ""
-        try:
-            j = json.loads(body)
-            msg = j.get("errorMessage") or j.get("error_description") or j.get("message") or j.get("error") or ""
-        except ValueError:
-            pass
-        raise StoreError("HTTP %d %s" % (e.code, msg or e.reason))
+        raise _sreq_error(e.code, e.read(), e.reason)
     except urllib.error.URLError as e:
         if not re.search(r"SSL|CERTIFICATE|certificate", str(e)):
             raise StoreError(friendly_error(e))
@@ -169,9 +187,23 @@ def _sreq(url, form=None, headers=None, auth=None, ua=None, timeout=40, text=Fal
             args += ["-H", "%s: %s" % (k, v)]
         if data is not None:
             args += ["--data-binary", data.decode()]
-        raw = _curl(args + [url], timeout)
+        # ‎--no-fail‎ مع رمز الرد في آخر سطر: سبب الرفض يصل كما في الطلب العادي (‎--fail‎ يخفيه)
+        raw, _, code = _curl(args + ["--no-fail", "-w", "\n%{http_code}", url], timeout).rpartition(b"\n")
+        if int(code or 0) >= 400:
+            raise _sreq_error(int(code), raw, "")
     s = raw.decode("utf-8", "replace")
     return s if text else json.loads(s)
+
+
+def _sreq_error(http, body, reason):
+    msg = code = url = ""
+    try:
+        j = json.loads(body.decode("utf-8", "replace"))
+        msg = j.get("errorMessage") or j.get("error_description") or j.get("message") or j.get("error") or ""
+        code, url = str(j.get("errorCode") or j.get("error") or ""), str(j.get("continuationUrl") or "")
+    except (ValueError, AttributeError):
+        pass
+    return StoreError("HTTP %d %s" % (http, msg or reason), http=http, code=code, url=url)
 
 
 def store_code_from(text, kind):
@@ -407,40 +439,125 @@ def _steam_owned(acc):
     return out
 
 
+# ---------- رموز GOG وEpic ----------
+_store_access = {}  # {المنصة: (رمز الوصول، وقت انتهائه)} في الذاكرة فقط
+_store_gen = {}  # يزيد مع كل دخول وخروج: رد تجديد بدأ قبله يُهمل
+_STORE_LOCK = {"epic": threading.Lock(), "gog": threading.Lock()}  # تجديد واحد في الوقت نفسه: الرمز القديم يبطل بعده
+
+
+def _epic_oauth(form):
+    return _sreq(EPIC_OAUTH, form=dict(form, token_type="eg1"), auth=EPIC_CLIENT, ua=EPIC_UA)
+
+
+def _gog_oauth(form):
+    return _sreq("https://auth.gog.com/token?" + urllib.parse.urlencode(
+        dict(form, client_id=GOG_CLIENT[0], client_secret=GOG_CLIENT[1])))
+
+
+STORE_TOKENS = {"epic": _epic_oauth, "gog": _gog_oauth}
+
+
+def _store_keep(kind, r, old=None, gen=None):
+    """يحفظ رد الدخول أو التجديد، ويعيد بيانات الحساب بلا رموز. old: الحساب قبل التجديد (None = دخول جديد)."""
+    exp = time.time() + int(r.get("expires_in") or 3600) - 120
+    with _STORES_LOCK:
+        if old is None:
+            _store_gen[kind] = _store_gen.get(kind, 0) + 1
+        elif gen != _store_gen.get(kind, 0):
+            raise StoreError("حساب %s غير مرتبط" % STORE_NAMES[kind])  # خرج أثناء التجديد
+        acc = dict(old or {})
+        ref = r.get("refresh_token") or acc.get("refresh")
+        acc.update(name=r.get("displayName") or acc.get("name") or "",
+                   id=r.get("account_id") or r.get("user_id") or acc.get("id"))
+        _store_access[kind] = (r["access_token"], exp)
+        if ref and "refresh" not in acc:
+            try:
+                secret_save(kind, ref)
+                ref = None
+            except OSError as ex:
+                _diag("%s secret save: %r" % (kind, ex))
+        if ref:  # دخول من إصدار سابق لم يُنقل بعد (store_secrets_move): يبقى حيث كان
+            acc.update(refresh=ref, access=r["access_token"], expires=exp)
+        _store_set(kind, acc)
+    return {k: v for k, v in acc.items() if k not in ("access", "refresh", "expires")}
+
+
+def _store_login(kind, code, **extra):
+    with _STORE_LOCK[kind]:
+        return _store_keep(kind, STORE_TOKENS[kind](dict(extra, grant_type="authorization_code", code=code)))
+
+
+def _store_token(kind):
+    """رمز وصول صالح. لا يقول «انتهت الجلسة» إلا إن رفضت المنصة الرمز نفسه (400 أو 401)؛ ما عداه عطل مؤقت."""
+    nm = STORE_NAMES[kind]
+    with _STORE_LOCK[kind]:
+        with _STORES_LOCK:
+            gen, a = _store_gen.get(kind, 0), store_account(kind)
+        if not a:
+            raise StoreError("حساب %s غير مرتبط" % nm)
+        tok, exp = _store_access.get(kind) or (a.get("access"), float(a.get("expires") or 0))
+        if tok and time.time() < exp:
+            return tok
+        ref = a.get("refresh") or secret_load(kind)
+        ended = "انتهت جلسة %s. ادخل من جديد." % nm
+        if not ref:
+            raise StoreError(ended)
+        try:
+            r = STORE_TOKENS[kind]({"grant_type": "refresh_token", "refresh_token": ref})
+        except StoreError as e:
+            _diag("%s token: %s %s" % (kind, e, e.code))
+            if e.http in (400, 401):
+                raise StoreError(ended)
+            raise StoreError("تعذر الوصول إلى %s الآن." % nm)
+        _store_keep(kind, r, a, gen)
+        return _store_access[kind][0]
+
+
+def store_secrets_move():
+    """ينقل رموز من دخل بإصدار سابق من stores.json إلى سلسلة المفاتيح، بلا خروج: النسخة القديمة لا تُحذف إلا بعد
+    قراءة الجديدة كما هي. يعمل بعد أن يثبت أن الإصدار سليم، فالإصدار السابق (إن رجع إليه الحارس) يجد دخوله."""
+    for kind in STORE_TOKENS:
+        if not (store_account(kind) or {}).get("refresh"):
+            continue
+        with _STORE_LOCK[kind], _STORES_LOCK:
+            a = store_account(kind) or {}
+            ref = a.get("refresh")
+            if not ref:
+                continue
+            try:
+                secret_save(kind, ref)
+                if secret_load(kind) != ref:
+                    raise OSError("القراءة لا تطابق")
+            except (OSError, StoreError) as ex:
+                _diag("%s secret move: %r" % (kind, ex))
+                continue
+            if a.get("access"):
+                _store_access.setdefault(kind, (a["access"], float(a.get("expires") or 0)))
+            _store_set(kind, {k: v for k, v in a.items() if k not in ("access", "refresh", "expires")})
+
+
 # ---------- Epic ----------
-def _epic_keep(r, old=None):
-    acc = dict(old or {})
-    acc.update({"access": r["access_token"], "refresh": r.get("refresh_token") or acc.get("refresh"),
-                "expires": time.time() + int(r.get("expires_in") or 7200) - 120,
-                "name": r.get("displayName") or acc.get("name") or "", "id": r.get("account_id") or acc.get("id")})
-    _store_set("epic", acc)
-    return acc
+def epic_step_url(ex):
+    """الصفحة التي يطلب Epic إكمالها قبل الدخول (شروط جديدة، تأكيد البريد)، أو None إن كان الخطأ غير ذلك."""
+    if not str(getattr(ex, "code", "")).endswith("corrective_action_required"):
+        return None
+    u = urllib.parse.urlparse(ex.url)
+    ours = u.scheme == "https" and re.search(r"(^|\.)epicgames\.com$", u.hostname or "")
+    return ex.url if ours else "https://www.epicgames.com/account/personal"
 
 
 def epic_login(pasted):
     code = store_code_from(pasted, "epic")
     if not code:
         raise StoreError("الصق كل ما ظهر في الصفحة بعد تسجيل الدخول (فيه authorizationCode).")
-    r = _sreq(EPIC_OAUTH, form={"grant_type": "authorization_code", "code": code, "token_type": "eg1"},
-              auth=EPIC_CLIENT, ua=EPIC_UA)
-    return _epic_keep(r)
+    return _store_login("epic", code)
 
 
 def _epic_token():
-    a = store_account("epic")
-    if not a:
-        raise StoreError("حساب Epic غير مرتبط")
-    if time.time() < float(a.get("expires") or 0):
-        return a["access"]
-    try:
-        r = _sreq(EPIC_OAUTH, form={"grant_type": "refresh_token", "refresh_token": a.get("refresh") or "",
-                                    "token_type": "eg1"}, auth=EPIC_CLIENT, ua=EPIC_UA)
-    except StoreError:
-        raise StoreError("انتهت جلسة Epic. اربط الحساب من جديد.")
-    return _epic_keep(r, a)["access"]
+    return _store_token("epic")
 
 
-def _epic_owned(acc):
+def _epic_owned(acc, progress=None):
     tok = _epic_token()
     hd = {"Authorization": "bearer " + tok}
     recs, cursor = [], None
@@ -472,53 +589,39 @@ def _epic_owned(acc):
                 "works": [w for w in ("windows", "mac", "linux") if w in plats or (w == "windows" and "win32" in plats)],
                 "url": "https://store.epicgames.com/browse?q=" + urllib.parse.quote(it.get("title") or r["appName"])}
     from concurrent.futures import ThreadPoolExecutor
+    out = []
     with ThreadPoolExecutor(8) as ex:
-        out = [g for g in ex.map(one, recs) if g]
+        for i, g in enumerate(ex.map(one, recs), 1):
+            if g:
+                out.append(g)
+            if progress and (i % 10 == 0 or i == len(recs)):
+                progress(i, len(recs))
     return out
 
 
 # ---------- GOG ----------
-def _gog_keep(r, old=None):
-    acc = dict(old or {})
-    acc.update({"access": r["access_token"], "refresh": r.get("refresh_token") or acc.get("refresh"),
-                "expires": time.time() + int(r.get("expires_in") or 3600) - 120, "id": r.get("user_id") or acc.get("id")})
-    _store_set("gog", acc)
-    return acc
-
-
 def gog_login(pasted):
     code = store_code_from(pasted, "gog")
     if not code:
         raise StoreError("الصق رابط الصفحة التي وصلت إليها بعد تسجيل الدخول (فيه code=).")
-    r = _sreq("https://auth.gog.com/token?" + urllib.parse.urlencode(
-        {"client_id": GOG_CLIENT[0], "client_secret": GOG_CLIENT[1], "grant_type": "authorization_code",
-         "code": code, "redirect_uri": GOG_REDIRECT}))
-    acc = _gog_keep(r)
+    acc = _store_login("gog", code, redirect_uri=GOG_REDIRECT)
     try:
-        u = _sreq("https://embed.gog.com/userData.json", headers={"Authorization": "Bearer " + acc["access"]})
+        u = _sreq("https://embed.gog.com/userData.json", headers={"Authorization": "Bearer " + _gog_token()})
         acc["name"] = u.get("username") or ""
-        _store_set("gog", acc)
+        with _STORES_LOCK:
+            cur = store_account("gog")
+            if cur:
+                _store_set("gog", dict(cur, name=acc["name"]))
     except Exception:  # noqa
         pass
     return acc
 
 
 def _gog_token():
-    a = store_account("gog")
-    if not a:
-        raise StoreError("حساب GOG غير مرتبط")
-    if time.time() < float(a.get("expires") or 0):
-        return a["access"]
-    try:
-        r = _sreq("https://auth.gog.com/token?" + urllib.parse.urlencode(
-            {"client_id": GOG_CLIENT[0], "client_secret": GOG_CLIENT[1], "grant_type": "refresh_token",
-             "refresh_token": a.get("refresh") or ""}))
-    except StoreError:
-        raise StoreError("انتهت جلسة GOG. اربط الحساب من جديد.")
-    return _gog_keep(r, a)["access"]
+    return _store_token("gog")
 
 
-def _gog_owned(acc):
+def _gog_owned(acc, progress=None):
     hd = {"Authorization": "Bearer " + _gog_token()}
     out, page, pages = [], 1, 1
     while page <= pages and page <= 100:
@@ -530,6 +633,8 @@ def _gog_owned(acc):
                         "image": ("https:" + img + "_392.jpg") if img.startswith("//") else img,
                         "url": "https://www.gog.com" + (p.get("url") or ""),
                         "works": [k.lower() for k, v in (p.get("worksOn") or {}).items() if v]})
+        if progress:
+            progress(len(out), int(d.get("totalProducts") or len(out)))
         page += 1
     return out
 
@@ -650,8 +755,8 @@ def itch_pick_upload(uploads, plat=None):
 
 
 # ---------- مكتبة كل المنصات ----------
-def store_owned(kind, refresh=False):
-    """ألعابك في منصة (تُحفظ 12 ساعة): [{key, store, id, title, image, url, ...}]."""
+def store_owned(kind, refresh=False, progress=None):
+    """ألعابك في منصة (تُحفظ 12 ساعة): [{key, store, id, title, image, url, ...}]. progress(وصل، الكل) لـ GOG وEpic."""
     acc = store_account(kind)
     if not acc:
         return []
@@ -663,7 +768,8 @@ def store_owned(kind, refresh=False):
                     return json.load(f)
         except (OSError, ValueError):
             pass
-    games = {"steam": _steam_owned, "epic": _epic_owned, "gog": _gog_owned, "itch": _itch_owned}[kind](acc)
+    games = {"steam": _steam_owned, "epic": _epic_owned, "gog": _gog_owned, "itch": _itch_owned}[kind](
+        acc, *((progress,) if progress and kind in STORE_TOKENS else ()))
     games.sort(key=lambda g: g["title"].lower())
     try:
         os.makedirs(CACHE_DIR, exist_ok=True)
@@ -1245,8 +1351,9 @@ def uninstall_game(entry, keep_files=False):
     lib_remove(p)
     if entry.get("steamcmd") and appid:  # وإلا بقي سجلها في ستيم «مثبتة»: لا تنزل ثانية، أو ينزّلها ستيم من نفسه
         steamwin_library_change(appid, "forget")
-    d = stores_load()
-    if any(os.path.abspath(v) == target for v in (d.get("installs") or {}).values()):
-        d["installs"] = {k: v for k, v in d["installs"].items() if os.path.abspath(v) != target}
-        stores_save(d)
+    with _STORES_LOCK:
+        d = stores_load()
+        if any(os.path.abspath(v) == target for v in (d.get("installs") or {}).values()):
+            d["installs"] = {k: v for k, v in d["installs"].items() if os.path.abspath(v) != target}
+            stores_save(d)
     return "trashed", target

@@ -59,7 +59,15 @@ sys.exit(app.exec())
 
     class _H(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
-            if self.path.startswith("/game.zip"):
+            if "/id/api/redirect" in self.path:  # صفحة Epic الأخيرة: JSON فيه رمز الدخول
+                body = json.dumps({"authorizationCode": "0123456789abcdef" * 2}).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+            elif self.path.startswith("/login"):
+                body = b"<h1>login</h1><script>setTimeout(function(){location='/id/api/redirect?x=1'},4000)</script>"
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html")
+            elif self.path.startswith("/game.zip"):
                 body = b"PK\x05\x06" + b"\0" * 18
                 self.send_response(200)
                 self.send_header("Content-Type", "application/zip")
@@ -166,6 +174,34 @@ sys.exit(app.exec())
     if not ok:
         print(err[-6000:])
         bad += 1
+    # نافذة الدخول برأسها الجديد: تفتح الصفحة، ثم تلتقط الرمز وتُغلق وحدها. وبلا اتصال تخبر البرنامج بدل صفحة خطأ
+    env = dict(m.web_helper_env(False), HOME=home, USERPROFILE=home, ARABIZER_NO_REDIRECT="1", PYTHONFAULTHANDLER="1")
+    svg = '<svg xmlns="http://www.w3.org/2000/svg" width="{s}" height="{s}" viewBox="0 0 24 24"><path fill="{c}" d="M4 4h16v16H4z"/></svg>'
+    args = {"mode": "login", "kind": "epic", "url": "http://127.0.0.1:%d/login" % srv.server_address[1], "title": "Epic",
+            "size": [620, 780], "head": {"name": "Epic Games", "why": "انتهت جلسة Epic Games.", "theme": "dark", "accent": "gold",
+                                         "logo": svg, "icons": {"lock": svg, "refresh": svg, "back": svg}}}
+    for what, url, good in (
+            ("code", args["url"], lambda r: r.get("kind") == "epic" and "authorizationCode" in r.get("text", "")),
+            ("offline", "http://127.0.0.1:9/login", lambda r: r == {"net": True})):
+        args.update(url=url, net_end=True)
+        with open(os.path.join(home, "login.out"), "w+", encoding="utf-8") as fo, \
+                open(os.path.join(home, "login.err"), "w+", encoding="utf-8") as fe:
+            p = subprocess.Popen([sys.executable, SCRIPT, "--web", json.dumps(args)], stdin=subprocess.PIPE,  # مغلقاً = البرنامج أُغلق
+                                 stdout=fo, stderr=fe, env=env)
+            try:
+                p.wait(90)
+            except subprocess.TimeoutExpired:
+                p.kill()
+            fo.seek(0)
+            fe.seek(0)
+            ev = [json.loads(ln) for ln in fo if ln.startswith("{")]
+            err = fe.read()[-4000:]
+        res = [e["result"] for e in ev if "result" in e]
+        ok = p.returncode == 0 and len(res) == 1 and good(res[0])
+        print("%s login window: %s" % ("✔" if ok else "✘", what))
+        if not ok:
+            print(p.returncode, ev, err)
+            bad += 1
     return 1 if bad else 0
 
 

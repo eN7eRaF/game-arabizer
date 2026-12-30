@@ -570,6 +570,8 @@ def store_link_dialog(self, kind, manual=False):
         return self.f95_login_dialog()
     if not manual and kind == "steam" and sys.platform == "darwin":  # دخول واحد لقائمة الألعاب وSteamCMD
         return self.steam_unified_login()
+    if not manual and kind in STORE_TOKENS:
+        return self.store_login(kind)
     if not manual and kind in WEB_LOGIN:
         r = self.web_login(kind)
         if r is not None:

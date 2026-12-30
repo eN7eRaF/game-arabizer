@@ -38,6 +38,7 @@ library/library.py
 library/covers_sgdb.py
 library/youtube.py
 library/versions_discovery.py
+library/store_secret.py
 library/stores.py
 library/steam_agent.py
 library/storage.py
@@ -126,6 +127,7 @@ ui/main_shop_front.py
 ui/main_shop_game.py
 ui/install_dialog.py
 ui/main_web.py
+ui/main_store_login.py
 ui/main_pages.py
 ui/main_dialogs.py
 ui/main_settings_extra.py
@@ -136,6 +138,7 @@ ui/main_shared.py
 bigscreen/gamepad.py
 ui/qt_run.py
 update/runtime_update.py
+update/web_login_head.py
 update/web_helper.py
 update/steam_chat.py
 update/sync.py

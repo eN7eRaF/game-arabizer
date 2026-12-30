@@ -360,6 +360,10 @@ def qss(theme, accent=None):
     QLabel[tone="accent"] { color: %(accent)s; }
     QLabel[tone="muted"] { color: %(muted)s; }
     QLabel#emptyIcon { font-size: 56px; }
+    QFrame#loginState { background: %(panel2)s; border: none; border-radius: 12px; }
+    QLabel#loginIcon { background: %(panel3)s; border-radius: 20px; }
+    QProgressBar#loginBar { background: %(panel3)s; height: 4px; min-height: 4px; max-height: 4px; border-radius: 0; }
+    QProgressBar#loginBar::chunk { border-radius: 0; }
     QLabel#wizDot { border-radius: 4px; background: %(wait)s; }
     QLabel#wizDot[on="true"] { background: %(accent)s; }
     QLabel#steamLogo { background: #171A21; color: #C7D5E0; border-radius: 12px; padding: 10px 16px; font-weight: 600; }

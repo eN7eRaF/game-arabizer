@@ -75,16 +75,16 @@ def web_send(self, pr, **cmd):
 
 
 def web_login(self, kind):
-    """صفحة الدخول الرسمية في نافذة مستقلة؛ بعد الدخول (والتحقق) يُربط الحساب تلقائياً. يعيد True إن رُبط."""
+    """Steam وitch.io وF95zone (وGOG وEpic في store_login): صفحة الدخول الرسمية في نافذة مستقلة؛
+    بعد الدخول (والتحقق) يُربط الحساب تلقائياً. يعيد True إن رُبط."""
     if not self.web_ready():
         return None
-    url, title = WEB_LOGIN[kind]
     dlg = QtWidgets.QProgressDialog("🔒 سجّل دخولك في نافذة %s التي فُتحت (صفحة المنصة الرسمية — البرنامج لا يرى كلمة المرور).\n"
                                     "تُغلق وحدها بعد الدخول." % STORE_NAMES.get(kind, kind), "إلغاء", 0, 0, self)
     dlg.setWindowTitle("ربط %s" % STORE_NAMES.get(kind, kind))
     dlg.setMinimumWidth(480)
     dlg.setWindowModality(Qt.WindowModality.WindowModal)
-    state = {"res": None, "done": None, "err": None, "manual": False, "pr": None, "safe": False}
+    state = {"res": None, "done": None, "err": None}
     loop = QtCore.QEventLoop()
 
     def link(res):
@@ -99,12 +99,6 @@ def web_login(self, kind):
                     c["f95_cookie"] = res["cookie"]
                     save_cfg(c)
                     state["done"] = "✔ تم الدخول إلى F95zone"
-                elif k == "gog":
-                    gog_login(res["url"])
-                    state["done"] = "✔ رُبط GOG — %d لعبة" % len(store_owned("gog", refresh=True))
-                elif k == "epic":
-                    epic_login(res["text"])
-                    state["done"] = "✔ رُبط Epic — %d لعبة" % len(store_owned("epic", refresh=True))
                 elif k == "itch":
                     nm = itch_whoami(res["key"])
                     if not nm:
@@ -119,41 +113,21 @@ def web_login(self, kind):
         dlg.setLabelText("⏳ تم الدخول — جاري ربط الحساب وجلب ألعابك...")
         threading.Thread(target=job, daemon=True).start()
 
-    def on_event(ev):
-        if ev.get("result") is not None:
-            r = ev["result"]
-            if r.get("cancel"):
-                loop.quit()
-            else:
-                state["res"] = r
-                link(r)
+    def got(res):
+        state["res"] = res
+        link(res)
 
-    def on_exit(crashed, n):
-        if state["res"]:
-            return
-        if crashed and not state["safe"]:  # انهارت النافذة: مرة أخرى بوضع العملية الواحدة
-            state["safe"] = True
-            state["pr"] = self.web_spawn(args, on_event, on_exit, safe=True)
-            return
+    def ended(crashed):
         if crashed:
             state["err"] = "تعذر فتح نافذة المتصفح المدمج (التفاصيل في logs/web_helper.log) — أرسل «تقرير مشكلة»."
         loop.quit()
-    args = {"mode": "login", "kind": kind, "url": url, "title": title, "size": [980, 760],
-            "note": "🔒 الصفحة الرسمية — البرنامج لا يرى كلمة المرور"}
-    state["pr"] = self.web_spawn(args, on_event, on_exit)
+    page = self.web_login_page(kind, got, ended)
     dlg.canceled.connect(loop.quit)  # الدخول من المتصفح فقط: «إلغاء» يغلق نافذة الدخول
     dlg.show()
     loop.exec()
     dlg.close()
     if state["res"] is None:
-        self.web_send(state["pr"], cmd="quit")
-        try:
-            if state["pr"] is not None and state["pr"].state() == QtCore.QProcess.ProcessState.Running:
-                state["pr"].kill()
-        except RuntimeError:
-            pass
-    if state["manual"]:
-        return self.f95_login_dialog(manual=True) if kind == "f95" else self.store_link_dialog(kind, manual=True)
+        self.web_page_close(page)
     if state["err"]:
         QtWidgets.QMessageBox.warning(self, "ربط %s" % STORE_NAMES.get(kind, kind), state["err"])
         return False
