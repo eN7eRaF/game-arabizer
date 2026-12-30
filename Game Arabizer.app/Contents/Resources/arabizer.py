@@ -34,7 +34,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.174.0"
+VERSION = "5.174.1"
 
 PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل عند الفتح، ويُغلق البرنامج بعد انتهائها (اختصار Steam)
 # ---------------- ملاحظات التحديث (قسم «ملاحظات التحديث» في الإعدادات) ----------------
@@ -43,6 +43,11 @@ PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل ع
 # النوع من رقم الإصدار: آخر رقم 0 ← «تحديث كبير»، وغيره ← «إصلاح سريع» (يُغيَّر بـ "kind" عند الحاجة).
 
 PATCH_NOTES = [
+    {"v": "5.174.1", "date": "2026-12-30", "items": [
+        "ترجمة الشاشة: جملة تشبه جملة سابقة لا تأخذ ترجمتها بعد الآن. كانت «اجمع 8» تظهر «اجمع 3»، و«لن أساعدك» تظهر «سأساعدك»",
+        "الترجمات التي حُفظت خطأً بهذا السبب تُترجم من جديد وحدها حين تظهر، وبقية ترجماتك المحفوظة كما هي",
+        "ترجمة الشاشة: إن تأخرت خدمة الترجمة 4 ثوانٍ يكمل البرنامج وحده بخدمة أخرى، وجملة عالقة لا توقف بقية الشاشة. "
+        "كان الانتظار يصل أحياناً إلى دقيقة أو أكثر"]},
     {"v": "5.174.0", "date": "2026-12-30", "items": [
         "بطاقة GOG بجانب ألعابك في المكتبة: اسمك وصورتك في GOG، وحالة الاتصال، وكم لعبة عندك وكم منها مثبت وكم معرّب",
         "إن انتهت جلسة GOG أو انقطع الاتصال تقول لك البطاقة ذلك، والدخول من جديد بزر واحد فيها",
@@ -7609,7 +7614,12 @@ def _curl(args, timeout):
     return r.stdout
 
 
-def _http_raw(url, body=None, headers=None, timeout=120):
+def _timed_out(e):
+    return isinstance(e, TimeoutError) or isinstance(getattr(e, "reason", None), TimeoutError)
+
+
+def _http_raw(url, body=None, headers=None, timeout=120, once=False):
+    """once: انتهت المهلة ← خطأ فوراً، بلا إعادة الطلب بمهلة ثانية عبر curl."""
     data = json.dumps(body).encode("utf-8") if body is not None else None
     hdrs = dict(headers or {})
     hdrs["User-Agent"] = "GameArabizer/" + VERSION
@@ -7622,6 +7632,8 @@ def _http_raw(url, body=None, headers=None, timeout=120):
     except urllib.error.HTTPError:
         raise
     except Exception as e:  # SSL / شهادات / بروكسي -> نجرب curl الخاص بالنظام
+        if once and _timed_out(e):
+            raise
         args = []
         for k, v in hdrs.items():
             args += ["-H", "%s: %s" % (k, v)]
@@ -7636,8 +7648,8 @@ def _http_raw(url, body=None, headers=None, timeout=120):
             raise e
 
 
-def _http(url, body=None, headers=None, timeout=120):
-    return json.loads(_http_raw(url, body, headers, timeout).decode("utf-8"))
+def _http(url, body=None, headers=None, timeout=120, once=False):
+    return json.loads(_http_raw(url, body, headers, timeout, once).decode("utf-8"))
 
 
 def download(url, dest, progress=None, timeout=60, curl_timeout=3600):
@@ -8289,6 +8301,7 @@ def unwrap_emph(src):
 
 class Translator:
     local_short = True  # كلمات القوائم القصيرة للنموذج المحلي إن وُجد (_local_short). أثناء اللعب: False
+    quick = None  # ترجمة الشاشة: مهلة الطلب بالثواني، ومحاولة واحدة (من يطلب يكمل بخدمة أخرى). None = المهلات العادية
     patient = False  # التحسين في الخلفية: ينتظر الضغط المؤقت، ويتوقف إن تعذرت الخدمة بدل أن يمر على كل النصوص
     halt = None  # سبب توقف خدمة الذكاء الاصطناعي (ai_error_kind)، أو None
     _bad_run = 0  # دفعات متتالية لم ينجح منها شيء
@@ -8388,7 +8401,7 @@ class Translator:
         url = ("https://translate.googleapis.com/translate_a/single?client=gtx&dt=t&tl=ar&sl=%s&q=%s"
                % (urllib.parse.quote(self.source_lang), urllib.parse.quote(s)))
         try:
-            r = _http(url, timeout=30)
+            r = _http(url, timeout=self.quick or 30, once=bool(self.quick))
         except urllib.error.HTTPError as e:
             if e.code == 429:
                 # Google يوقف الطلبات مؤقتاً: ننتظر فترة تتضاعف (دقيقة ← 10 دقائق) ونستخدم بديلاً حتى تنتهي
@@ -8460,7 +8473,7 @@ class Translator:
         done = [0]
 
         def single(src, masked, toks):
-            for attempt in range(3):
+            for attempt in range(1 if self.quick else 3):
                 try:
                     tr = self._google_one(masked, toks) if len(masked) <= 1800 else None
                     if tr is None:  # نص طويل أو ضاعت وسومه: نترجم أجزاءه النصية فقط ونبقي الوسوم مكانها
@@ -8472,7 +8485,8 @@ class Translator:
                     return src, None, str(e)
                 except Exception as e:  # noqa
                     err = str(e)
-                    time.sleep(1.5 * (attempt + 1))
+                    if not self.quick:
+                        time.sleep(1.5 * (attempt + 1))
             return src, None, err
 
         def run(batch):
@@ -8488,8 +8502,8 @@ class Translator:
                         for (src, _, toks), l in zip(batch, lines):
                             tr = restore_tokens(re.sub(r"\s*⟦\s*L\s*⟧\s*", "\n", l.strip()), toks)
                             outs.append((src, tr, None) if tr is not None else single(src, _m(batch, src), toks))
-                except Exception:  # noqa
-                    outs = None
+                except Exception as e:  # noqa
+                    outs = [(src, None, str(e)) for src, _, _ in batch] if self.quick else None
             if outs is None:
                 outs = [single(s, m, t) for s, m, t in batch]
             with lock:
@@ -8515,7 +8529,8 @@ class Translator:
     def _edge_token(self, force=False):
         tok, t = self._edge
         if force or not tok or time.time() - t > 480:
-            tok = _http_raw("https://edge.microsoft.com/translate/auth", timeout=20).decode("utf-8").strip()
+            tok = _http_raw("https://edge.microsoft.com/translate/auth", timeout=self.quick or 20,
+                            once=bool(self.quick)).decode("utf-8").strip()
             self._edge = (tok, time.time())
         return tok
 
@@ -8525,16 +8540,19 @@ class Translator:
         if self.kind == "ms_free":
             url = "https://api-edge.cognitive.microsofttranslator.com/translate?" + q
             try:
-                r = _http(url, body, {"Authorization": "Bearer " + self._edge_token()}, timeout=60)
+                r = _http(url, body, {"Authorization": "Bearer " + self._edge_token()},
+                          timeout=self.quick or 60, once=bool(self.quick))
             except urllib.error.HTTPError as e:
                 if e.code != 401:
                     raise
-                r = _http(url, body, {"Authorization": "Bearer " + self._edge_token(True)}, timeout=60)
+                r = _http(url, body, {"Authorization": "Bearer " + self._edge_token(True)},
+                          timeout=self.quick or 60, once=bool(self.quick))
         else:
             h = {"Ocp-Apim-Subscription-Key": self.api_key}
             if self.region:
                 h["Ocp-Apim-Subscription-Region"] = self.region
-            r = _http("https://api.cognitive.microsofttranslator.com/translate?" + q, body, h, timeout=60)
+            r = _http("https://api.cognitive.microsofttranslator.com/translate?" + q, body, h,
+                      timeout=self.quick or 60, once=bool(self.quick))
         return [x["translations"][0]["text"] for x in r]
 
     def _deepl_call(self, texts):
@@ -8542,7 +8560,8 @@ class Translator:
         body = {"text": texts, "target_lang": "AR"}
         if self.source_lang not in ("", "auto"):
             body["source_lang"] = self.source_lang.upper()
-        r = _http(base + "/v2/translate", body, {"Authorization": "DeepL-Auth-Key " + self.api_key.strip()}, timeout=60)
+        r = _http(base + "/v2/translate", body, {"Authorization": "DeepL-Auth-Key " + self.api_key.strip()},
+                  timeout=self.quick or 60, once=bool(self.quick))
         return [t["text"] for t in r["translations"]]
 
     def _mt_all(self, items, call, max_n, max_chars, progress, stop):
@@ -8562,13 +8581,14 @@ class Translator:
             if stop and stop.is_set():
                 return
             outs, err = None, None
-            for attempt in range(3):
+            for attempt in range(1 if self.quick else 3):
                 try:
                     outs = call([m for _, m, _ in batch])
                     break
                 except Exception as e:  # noqa
                     err = str(e)
-                    time.sleep(1.5 * (attempt + 1))
+                    if not self.quick:
+                        time.sleep(1.5 * (attempt + 1))
             with lock:
                 for k, (src, _, toks) in enumerate(batch):
                     if outs is None or k >= len(outs):
@@ -8686,7 +8706,7 @@ class Translator:
         if self.kind == "google":
             result, errors = self._google_all(items, progress, stop)
             limited = [src for src, e in errors if e and "google_429" in e]
-            if limited and not (stop and stop.is_set()):
+            if limited and not self.quick and not (stop and stop.is_set()):
                 # البديل التلقائي: Microsoft المجاني يكمل ما رفضه Google مؤقتاً
                 try:
                     alt = Translator("ms_free", source_lang=self.source_lang,
@@ -22217,19 +22237,24 @@ class LiveServer:
                         err = "الخدمة المختارة فشلت (%s) — أكملت بـ Google" % str(err)[:120]
                 except Exception:  # noqa
                     pass
+            self.remember(res)
             with self.lock:
-                for t, v in res.items():
-                    if v:
-                        self.memory[t] = self.new[t] = v
-                        self.count += 1
                 evs = [self.inflight.pop(t, None) for t in texts]
-            if self.count and self.count % 10 < len(res):
-                self.save()
             if err:
                 self.on_event("err", err)
             for ev in evs:
                 if ev:
                     ev.set()
+
+    def remember(self, res):
+        """يحفظ ترجمات وصلت (هنا أو من ترجمة الشاشة) في الذاكرة المشتركة."""
+        with self.lock:
+            for t, v in res.items():
+                if v:
+                    self.memory[t] = self.new[t] = v
+                    self.count += 1
+        if self.count and self.count % 10 < len(res):
+            self.save()
 
     def reload(self):
         """لعبة عُرّبت أو حُسّنت والبرنامج مفتوح: ترجماتها الجديدة من الملف تصل للعبة فوراً.
@@ -40973,8 +40998,25 @@ def region_rects(regions, w, h):
     return out or [(0, 0, w, h)]
 
 
+def screen_fold(k):
+    """المفتاح بلا ما يخلط القارئ بينه من حروف (I وl و1، وO و0، وq وg، وrn وm) وبلا مسافات. نصان بالمفتاح نفسه هما
+    الجملة نفسها. كل فرق آخر (رقم، كلمة، نفي، جملة ناقصة) جملة أخرى لها ترجمتها."""
+    out = []
+    for w in k.split():
+        if w.isdigit() and len(w) > 1:
+            out.append("#%s#" % w)  # الأعداد لا تُقرَّب: 10 ليست 16
+            continue
+        w = w.replace("ail", "a!l")  # fail وfall كلمتان، لا خطأ قراءة
+        out.append(w.translate(_OCR_ALIKE).replace("rn", "m"))
+    return "".join(out)
+
+
+_OCR_ALIKE = str.maketrans("i1|0q5", "lllogs")
+
+
 class ScreenMemory:
-    """النص المقروء ← ترجمته، محفوظ على الجهاز. يطابق القراءات المتقاربة (OCR يخطئ حرفاً أحياناً)."""
+    """النص المقروء ← ترجمته، محفوظ على الجهاز. القراءة التي أخطأت في حرف متشابه تأخذ ترجمة الجملة نفسها."""
+    REV = "\x00rev"  # في الملف: روجع ما حفظته المطابقة القديمة، ومعه ما ينتظر ترجمة جديدة
 
     def __init__(self, key, path=None):
         self.path = path or os.path.join(SCREEN_DIR, "memory", key + ".json")
@@ -40988,9 +41030,28 @@ class ScreenMemory:
                 self.mem = {k: v for k, v in d.items() if isinstance(v, str) and v}
         except Exception:  # noqa
             pass
-        self._buckets = {}
+        rev = self.mem.pop(self.REV, None)
+        # ترجمات أُعطيت لجملة أخرى: تُطلب من جديد، وتبقى في الملف حتى تصل ترجمتها
+        self.redo = set(rev.split("\n")[1:]) & set(self.mem) if rev else self._borrowed()
+        self.folds = {}
         for k in self.mem:
-            self._buckets.setdefault(len(k) // 6, []).append(k)
+            if len(k) >= 12 and k not in self.redo:
+                self.folds.setdefault(screen_fold(k), k)
+
+    def _borrowed(self):
+        """حتى 5.174.0 كانت الجملة تأخذ ترجمة محفوظة تشبهها بنسبة 90% وتُحفظ لها: ترجمة واحدة لجملتين متشابهتين، الثانية
+        في الترتيب هي التي أخذتها."""
+        import difflib
+        same, out = {}, set()
+        for k, v in self.mem.items():
+            if len(k) >= 12:
+                same.setdefault(v, []).append(k)
+        for ks in same.values():
+            for n, k in enumerate(ks[1:], 1):
+                if any(screen_fold(k) != screen_fold(o) and difflib.SequenceMatcher(None, k, o).ratio() >= 0.9
+                       for o in ks[:n]):
+                    out.add(k)
+        return out
 
     def __len__(self):
         return len(self.mem)
@@ -41000,28 +41061,20 @@ class ScreenMemory:
         if not k:
             return None
         with self.lock:
-            v = self.mem.get(k)
+            v = self.mem.get(k) if k not in self.redo else None
             if v or len(k) < 12:
                 return v
-            import difflib
-            best, br = None, 0.0
-            b = len(k) // 6
-            for kk in self._buckets.get(b - 1, []) + self._buckets.get(b, []) + self._buckets.get(b + 1, []):
-                sm = difflib.SequenceMatcher(None, k, kk)
-                if sm.real_quick_ratio() < 0.9 or sm.quick_ratio() < 0.9:
-                    continue
-                r = sm.ratio()
-                if r > br:
-                    best, br = kk, r
-            if best and br >= 0.9:
-                v = self.mem[best]
-                self._put(k, v)  # القراءة المختلفة قليلاً تُحفظ أيضاً: المرة القادمة مطابقة مباشرة
+            o = self.folds.get(screen_fold(k))
+            if o:
+                v = self.mem[o]
+                self._put(k, v)  # المرة القادمة مطابقة مباشرة
                 return v
         return None
 
     def _put(self, k, v):
-        if k not in self.mem:
-            self._buckets.setdefault(len(k) // 6, []).append(k)
+        self.redo.discard(k)
+        if len(k) >= 12:
+            self.folds.setdefault(screen_fold(k), k)
         self.mem[k] = v
         self.dirty += 1
 
@@ -41037,7 +41090,7 @@ class ScreenMemory:
         with self.lock:
             if not self.dirty:
                 return
-            data = json.dumps(self.mem, ensure_ascii=False)
+            data = json.dumps(dict(self.mem, **{self.REV: "\n".join(["1"] + sorted(self.redo))}), ensure_ascii=False)
             self.dirty = 0
         try:
             os.makedirs(os.path.dirname(self.path), exist_ok=True)
@@ -41058,7 +41111,7 @@ def screen_memory_stats():
                 files += 1
                 try:
                     with open(os.path.join(d, f), encoding="utf-8") as fh:
-                        n += len(json.load(fh))
+                        n += sum(1 for x in json.load(fh) if x != ScreenMemory.REV)
                 except Exception:  # noqa
                     pass
     except OSError:
@@ -41607,6 +41660,153 @@ def screen_log(msg):
             f.write(time.strftime("%H:%M:%S ") + msg + "\n")
     except Exception:  # noqa
         pass
+# ترجمة نصوص الشاشة: الترجمة هنا سباق مع اللاعب، فلا تنتظر جملة خدمة لا ترد. مشتركة بين كل الأنظمة.
+#   نصوص اللقطة الواحدة في طلب واحد، وكل لقطة في طلبها: طلب معلّق لا يوقف ما بعده.
+#   لم يصل الرد خلال مهلة قصيرة ← تُطلب من خدمة أخرى، ويفوز أول رد. والخدمة التي علِقت تُؤخَّر دقيقة.
+
+
+class ScreenTranslator:
+    REST = 60  # ثوانٍ تُجرَّب فيها الخدمة التي لم ترد بعد غيرها لا قبله
+
+    def __init__(self, live, patience=4.0):
+        self.live = live
+        self.patience = patience
+        self.q = queue.Queue()
+        self.bad = {}  # الخدمة ← حتى متى تُؤخَّر
+        self.edge = (None, 0)  # رمز مايكروسوفت المجانية: يُطلب مرة لا مع كل لقطة
+        self.open = True
+        threading.Thread(target=self._collect, daemon=True).start()
+
+    def close(self):
+        self.open = False
+        self.q.put(None)
+
+    def submit(self, text, done, wanted=None):
+        """done(الترجمة، الخطأ) من خيط خلفي. wanted: هل ما زال النص على الشاشة؟ (لا ← done(None, "") بلا طلب)."""
+        self.q.put((text, done, wanted))
+
+    def _collect(self):
+        while self.open:
+            it = self.q.get()
+            batch, size, t_end = [], 0, time.time() + 0.15
+            while it:
+                batch.append(it)
+                size += len(it[0])
+                if len(batch) >= 25 or size > 1500:
+                    break
+                try:
+                    it = self.q.get(timeout=max(0.0, min(0.03, t_end - time.time())))
+                except queue.Empty:
+                    break
+            if batch:
+                threading.Thread(target=self._batch, args=(batch,), daemon=True).start()
+
+    def _batch(self, batch):
+        want = {}
+        try:
+            self.live.reload()
+        except Exception:  # noqa — الذاكرة المشتركة تحسين: الترجمة تكمل بدونها
+            pass
+        for text, done, wanted in batch:
+            if wanted and not wanted():
+                self._tell(done, None, "")
+                continue
+            try:
+                if looks_like_name(text):
+                    learn_name(text.strip())  # الاسم وحده على الشاشة (اسم المتكلم) يثبت كتابته داخل الجمل
+                tr = self.live.peek(text, "none")
+            except Exception:  # noqa
+                tr = None
+            if tr:
+                self._tell(done, tr, None)
+            else:
+                want.setdefault(text, []).append(done)
+        if not want:
+            return
+        try:
+            left, why = self._race(want)
+        except Exception as e:  # noqa
+            left, why = want, str(e)
+        for text, dones in left.items():
+            screen_log("لم تُترجم (%s): %s" % (why, text[:60]))
+            for done in dones:
+                self._tell(done, None, why)
+
+    @staticmethod
+    def _tell(done, tr, err):
+        try:
+            done(tr, err)
+        except Exception as e:  # noqa — النافذة أُغلقت أثناء الترجمة
+            screen_log("تعذر تسليم الترجمة: %s" % e)
+
+    def services(self, first):
+        """الخدمات بترتيب تجربتها. النموذج الذي على الجهاز وحده: من اختاره لا تُرسل نصوصه إلى الإنترنت."""
+        out = [first]
+        if first.provider not in SLOW_PROVIDERS:
+            for p in ("google", "ms_free"):
+                if p != first.provider:
+                    alt = Translator(p, source_lang=first.source_lang, glossary=list(first.glossary), expand=first.expand)
+                    alt.exact = first.exact
+                    out.append(alt)
+        now = time.time()
+        return sorted(out, key=lambda t: self.bad.get(t.provider, 0) > now)
+
+    def _wait(self, tr):
+        """كم ننتظر الخدمة قبل طلب غيرها."""
+        if tr.provider in SLOW_PROVIDERS:
+            return self.patience * 15
+        return self.patience * (3 if is_ai_provider(tr.provider) else 1)
+
+    def _race(self, want):
+        """يترجم نصوص want ويسلّم كل نص حين يصل. يعيد ما لم يصل وسبب ذلك."""
+        cond = threading.Condition()
+        why = {}  # الخدمة ← سبب الفشل ("" = انتهت بلا خطأ)
+
+        def call(tr, texts):
+            err = ""
+            tr._edge = self.edge
+            try:
+                res, errs = tr.translate(texts)
+                if errs and not res:
+                    err = str(errs[0][1])
+            except Exception as e:  # noqa
+                res, err = {}, str(e) or type(e).__name__
+            res = {k: v for k, v in res.items() if v}
+            self.edge = max(self.edge, tr._edge, key=lambda e: e[1])
+            if res:
+                self.bad.pop(tr.provider, None)
+                self.live.remember(res)
+            elif err and err != TOKEN_LOST:
+                self.bad[tr.provider] = time.time() + self.REST
+            with cond:
+                got = [(t, want.pop(t)) for t in texts if t in res and t in want]
+                why[tr.provider] = err
+                cond.notify_all()
+            for t, dones in got:
+                for done in dones:
+                    self._tell(done, self.live._finish(t, res[t], "none", None), None)
+
+        order = self.services(self.live.get_translator())
+        for n, tr in enumerate(order):
+            wait = self._wait(tr)
+            tr.local_short = False  # النموذج المحلي يأخذ ذاكرة اللعبة
+            tr.quick = wait + 2  # رد متأخر قليلاً ما زال ينفع إن تأخرت الثانية أيضاً
+            with cond:
+                texts = list(want)
+            threading.Thread(target=call, args=(tr, texts), daemon=True).start()
+            with cond:
+                cond.wait_for(lambda: not want or tr.provider in why, wait)
+                if not want:
+                    return {}, ""
+                if tr.provider not in why:
+                    self.bad[tr.provider] = time.time() + self.REST
+                    screen_log("%s لم ترد خلال %.0fث%s" % (tr.provider, wait, " — نكمل بخدمة أخرى"
+                                                           if n + 1 < len(order) else ""))
+        with cond:  # المهلة الأخيرة لما تأخر
+            cond.wait_for(lambda: not want or len(why) == len(order), 2)
+            left = dict(want)
+            want.clear()  # رد يصل بعد هذا يُحفظ للمرة القادمة ولا يُسلَّم مرتين
+            return left, " | ".join("%s: %s" % (t.provider, why.get(t.provider, "timed out") or "بلا ترجمة") for t in order)
 # =====================================================================
 # 8) سطر الأوامر
 # =====================================================================
@@ -48392,7 +48592,7 @@ def qt_gui():
         """جلسة ترجمة شاشة لنافذة واحدة: تتبع مكانها، تصوّرها دورياً، تقرأ النص في الخلفية،
     تترجم ما لم يُترجم من قبل (مع الذاكرة) وتعرضه في الطبقة."""
 
-        def __init__(self, main, win, root=None, backend=None, grab=None, tr_fn=None, on_end=None, grab_bg=False):
+        def __init__(self, main, win, root=None, backend=None, grab=None, on_end=None, grab_bg=False):
             """grab_bg: دالة التصوير بطيئة (gamescope: أداة خارجية لكل لقطة) فتعمل في خيط خلفي لا يجمّد الواجهة."""
             super().__init__(main)
             self.grab_bg = grab_bg
@@ -48403,7 +48603,7 @@ def qt_gui():
             self.src_lang = (cfg.get("source_lang") or "auto").strip() or "auto"
             self.memory = ScreenMemory(screen_mem_key(root, win))
             self.regions = screen_regions_get(screen_mem_key(root, win))  # مناطق القراءة (فارغة = النافذة كلها)
-            self.tr_fn = tr_fn or (lambda t: main.live.translate(t, "none", 90))
+            self.tr = ScreenTranslator(main.live)
             self.grab = grab
             self.on_end = on_end
             self.mac = sys.platform == "darwin" and grab is None and int(win.get("id") or 0) > 0
@@ -48428,9 +48628,6 @@ def qt_gui():
             self.n_tr = 0
             self.last_err = ""
             self.tmp = mac_shot_tmp()
-            import concurrent.futures
-            # كل نصوص اللقطة تدخل دفعة الترجمة نفسها (لا تنتظر في طابور: كان النص الأخير يتأخر 15 ثانية)
-            self.pool = concurrent.futures.ThreadPoolExecutor(max_workers=12)
             self.timer = QtCore.QTimer(self)
             self.timer.setInterval(max(400, int(cfg.get("screen_interval") or 1200)))
             self.timer.timeout.connect(self.tick)
@@ -48474,10 +48671,7 @@ def qt_gui():
             self.alive = False
             self.timer.stop()
             self.follow.stop()
-            try:
-                self.pool.shutdown(wait=False)
-            except Exception:  # noqa
-                pass
+            self.tr.close()
             self.memory.save()
             try:
                 self.overlay.remote_stop()
@@ -48767,13 +48961,11 @@ def qt_gui():
             cap = getattr(self, "t_last_cap", None)
             screen_log("قراءة %.2fث%s: %d نص" % (getattr(self, "t_last_ocr", 0), (" (نوافذ %.2fث، تصوير %.2fث)" % cap)
                                                   if cap else "", len(paras)))
-            keys = set()
+            self.prev_keys = {screen_norm(p["src"]) for p in paras}  # قبل الطلب: ما غاب عن الشاشة لا يُرسل
             for p in paras:
                 k = screen_norm(p["src"])
-                keys.add(k)
                 if self.memory.get(p["src"]) is None and k not in self.inflight and not self._skipped(k):
                     self.request(p["src"])  # فوراً من أول قراءة
-            self.prev_keys = keys
             self.paras = paras
             self.render()
 
@@ -48787,18 +48979,11 @@ def qt_gui():
 
             t0 = time.time()
 
-            def job():
-                tr, err = None, None
-                try:
-                    tr = self.tr_fn(src)
+            def done(tr, err):
+                if tr:
                     screen_log("ترجمة %.2fث: %s" % (time.time() - t0, src[:60]))
-                except Exception as e:  # noqa
-                    err = friendly_error(e)
                 self.main.bridge.ui.emit(lambda: self._translated(src, k, tr, err))
-            try:
-                self.pool.submit(job)
-            except RuntimeError:  # الجلسة أُغلقت
-                self.inflight.discard(k)
+            self.tr.submit(src, done, lambda: self.alive and k in self.prev_keys)
 
         def _translated(self, src, k, tr, err):
             self.inflight.discard(k)
@@ -48809,10 +48994,12 @@ def qt_gui():
                 self.n_tr += 1
                 self.render()
                 return
+            if err == "":  # غاب عن الشاشة قبل أن يُرسل: يُطلب إن عاد
+                return
             # لم تُترجم (خطأ شبكة، أو بقي النص كما هو مثل اسم): لا نعيد طلبها مع كل لقطة
-            self.skip[k] = time.time() + (60 if err else 3600)
+            self.skip[k] = time.time() + (20 if err else 3600)
             if err:
-                self.last_err = err
+                self.last_err = err = friendly_error(err)
                 self.overlay.flash("⚠ " + err[:120], 5000)
 
         def render(self):
@@ -68891,7 +69078,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 40), ('core/startup_guard.py', 668), ('core/telemetry.py', 951), ('core/safe_archive.py', 1224), ('core/arabic_text.py', 1371), ('engines/formats_basic.py', 1852), ('engines/renpy_qsp_formats.py', 2376), ('engines/rgss_formats.py', 3116), ('engines/twine_tyrano_godot_formats.py', 4331), ('engines/more_engines.py', 4720), ('engines/web_story.py', 5525), ('engines/gamemaker.py', 5750), ('engines/system4.py', 6330), ('engines/electron_js.py', 6769), ('engines/pgmmv.py', 7255), ('translation/translator.py', 7595), ('engines/presets_detect.py', 8782), ('engines/html_unreal_wolf.py', 9306), ('engines/wolf_archive3.py', 11065), ('engines/godot_kirikiri.py', 11205), ('engines/artemis.py', 12063), ('engines/libgdx_java.py', 12389), ('platform/install_patches.py', 13076), ('engines/unity_infile.py', 14321), ('engines/fonts_live_hooks.py', 16312), ('engines/ue4ss_vtable_427.py', 18917), ('engines/ue4ss_compat.py', 19559), ('engines/ue_live_fonts.py', 19807), ('engines/ue_live_edit.py', 20065), ('engines/renpy_runtime.py', 20324), ('engines/renpy_web.py', 21410), ('translation/original_mode.py', 21514), ('translation/names_live_server.py', 21693), ('translation/controller.py', 22455), ('library/library.py', 23593), ('library/covers_sgdb.py', 24616), ('library/youtube.py', 25771), ('library/versions_discovery.py', 25913), ('library/store_secret.py', 26513), ('library/stores.py', 26594), ('library/steam_agent.py', 27954), ('library/storage.py', 28184), ('library/downloads.py', 28376), ('library/steam_app.py', 29034), ('library/steamcmd.py', 29075), ('library/dl_engine.py', 29395), ('library/game_versions.py', 29830), ('library/shops.py', 30008), ('library/shop_front.py', 30587), ('runners/wine_nwjs.py', 30691), ('runners/rpgm_plugin_names.py', 31697), ('runners/wine_packages.py', 31804), ('runners/graphics.py', 32292), ('runners/wine_base.py', 32461), ('runners/steam_windows.py', 32579), ('runners/steam_library.py', 33329), ('runners/steam_verify.py', 33444), ('runners/steam_session.py', 33520), ('runners/steam_quiet.py', 33802), ('runners/steam_exit.py', 33847), ('runners/steam_offline.py', 33929), ('runners/steam_cloud.py', 34005), ('runners/steam_settings.py', 34099), ('library/steam_profile.py', 34327), ('library/store_card.py', 34508), ('library/steam_local.py', 34583), ('library/install_options.py', 34739), ('library/steam_uninstall.py', 34959), ('runners/qsp_mkxp.py', 35051), ('runners/godot_runner.py', 36398), ('runners/love_nw_runner.py', 36540), ('runners/electron_runner.py', 36721), ('support/reports.py', 36887), ('support/fd_watch.py', 37702), ('launch/plan.py', 37790), ('launch/needs.py', 38014), ('launch/session.py', 38072), ('launch/profile.py', 38146), ('launch/fallback.py', 38259), ('engines/renpy_sdk_xunity.py', 38297), ('translation/arabize_game.py', 38749), ('screen/screen_core.py', 39389), ('ui/cli.py', 41610), ('ui/tk_gui.py', 41680), ('ui/design_tokens.py', 42245), ('ui/nav_map.py', 42294), ('ui/qt_config.py', 42325), ('ui/qt_start.py', 42879), ('ui/widgets_basic.py', 43066), ('ui/widgets_pages.py', 45168), ('ui/widgets_shop.py', 47123), ('ui/widgets_dl.py', 47530), ('ui/widgets_platform.py', 47622), ('bigscreen/big_shelf.py', 47780), ('ui/screen_overlay.py', 48098), ('ui/web_portal.py', 48957), ('ui/main_window.py', 49008), ('bigscreen/main_bigscreen.py', 49368), ('ui/main_library.py', 49510), ('ui/main_lib_owned.py', 50340), ('ui/main_game_page.py', 50384), ('ui/main_game_sections.py', 51065), ('ui/main_game_layouts.py', 51364), ('ui/main_game_settings.py', 51579), ('ui/main_game_quality.py', 51690), ('ui/main_operations.py', 51857), ('ui/main_downloads.py', 53267), ('ui/main_dl_library.py', 53985), ('ui/main_dl_app.py', 54168), ('ui/main_game_update.py', 54255), ('ui/main_play.py', 54508), ('ui/main_steam.py', 55484), ('ui/main_platform.py', 55634), ('ui/main_steam_settings.py', 55983), ('ui/main_steam_card.py', 56169), ('ui/main_store_card.py', 56399), ('ui/main_store_settings.py', 56537), ('ui/main_steam_chat.py', 56624), ('ui/main_steam_exit.py', 56709), ('ui/main_steam_game.py', 56746), ('ui/launch_panel.py', 57066), ('ui/main_screen.py', 57155), ('update/main_update.py', 57836), ('ui/main_accounts_media.py', 57964), ('ui/main_stores.py', 58751), ('ui/main_shops.py', 59995), ('ui/main_shop_front.py', 60533), ('ui/main_shop_game.py', 60666), ('ui/install_dialog.py', 60847), ('ui/main_web.py', 61120), ('ui/main_store_login.py', 61363), ('ui/main_pages.py', 61602), ('ui/main_dialogs.py', 62733), ('ui/main_settings_extra.py', 62779), ('ui/main_nav.py', 63402), ('ui/main_jobs.py', 63691), ('ui/main_editor.py', 64505), ('ui/main_shared.py', 64894), ('bigscreen/gamepad.py', 65209), ('ui/qt_run.py', 66439), ('update/runtime_update.py', 66621), ('update/web_login_head.py', 66928), ('update/web_helper.py', 67040), ('update/steam_chat.py', 67599), ('update/sync.py', 67787), ('library/shared_library.py', 68017), ('update/icons.py', 68433), ('update/launch.py', 68895)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 40), ('core/startup_guard.py', 673), ('core/telemetry.py', 956), ('core/safe_archive.py', 1229), ('core/arabic_text.py', 1376), ('engines/formats_basic.py', 1857), ('engines/renpy_qsp_formats.py', 2381), ('engines/rgss_formats.py', 3121), ('engines/twine_tyrano_godot_formats.py', 4336), ('engines/more_engines.py', 4725), ('engines/web_story.py', 5530), ('engines/gamemaker.py', 5755), ('engines/system4.py', 6335), ('engines/electron_js.py', 6774), ('engines/pgmmv.py', 7260), ('translation/translator.py', 7600), ('engines/presets_detect.py', 8802), ('engines/html_unreal_wolf.py', 9326), ('engines/wolf_archive3.py', 11085), ('engines/godot_kirikiri.py', 11225), ('engines/artemis.py', 12083), ('engines/libgdx_java.py', 12409), ('platform/install_patches.py', 13096), ('engines/unity_infile.py', 14341), ('engines/fonts_live_hooks.py', 16332), ('engines/ue4ss_vtable_427.py', 18937), ('engines/ue4ss_compat.py', 19579), ('engines/ue_live_fonts.py', 19827), ('engines/ue_live_edit.py', 20085), ('engines/renpy_runtime.py', 20344), ('engines/renpy_web.py', 21430), ('translation/original_mode.py', 21534), ('translation/names_live_server.py', 21713), ('translation/controller.py', 22480), ('library/library.py', 23618), ('library/covers_sgdb.py', 24641), ('library/youtube.py', 25796), ('library/versions_discovery.py', 25938), ('library/store_secret.py', 26538), ('library/stores.py', 26619), ('library/steam_agent.py', 27979), ('library/storage.py', 28209), ('library/downloads.py', 28401), ('library/steam_app.py', 29059), ('library/steamcmd.py', 29100), ('library/dl_engine.py', 29420), ('library/game_versions.py', 29855), ('library/shops.py', 30033), ('library/shop_front.py', 30612), ('runners/wine_nwjs.py', 30716), ('runners/rpgm_plugin_names.py', 31722), ('runners/wine_packages.py', 31829), ('runners/graphics.py', 32317), ('runners/wine_base.py', 32486), ('runners/steam_windows.py', 32604), ('runners/steam_library.py', 33354), ('runners/steam_verify.py', 33469), ('runners/steam_session.py', 33545), ('runners/steam_quiet.py', 33827), ('runners/steam_exit.py', 33872), ('runners/steam_offline.py', 33954), ('runners/steam_cloud.py', 34030), ('runners/steam_settings.py', 34124), ('library/steam_profile.py', 34352), ('library/store_card.py', 34533), ('library/steam_local.py', 34608), ('library/install_options.py', 34764), ('library/steam_uninstall.py', 34984), ('runners/qsp_mkxp.py', 35076), ('runners/godot_runner.py', 36423), ('runners/love_nw_runner.py', 36565), ('runners/electron_runner.py', 36746), ('support/reports.py', 36912), ('support/fd_watch.py', 37727), ('launch/plan.py', 37815), ('launch/needs.py', 38039), ('launch/session.py', 38097), ('launch/profile.py', 38171), ('launch/fallback.py', 38284), ('engines/renpy_sdk_xunity.py', 38322), ('translation/arabize_game.py', 38774), ('screen/screen_core.py', 39414), ('screen/screen_translate.py', 41663), ('ui/cli.py', 41810), ('ui/tk_gui.py', 41880), ('ui/design_tokens.py', 42445), ('ui/nav_map.py', 42494), ('ui/qt_config.py', 42525), ('ui/qt_start.py', 43079), ('ui/widgets_basic.py', 43266), ('ui/widgets_pages.py', 45368), ('ui/widgets_shop.py', 47323), ('ui/widgets_dl.py', 47730), ('ui/widgets_platform.py', 47822), ('bigscreen/big_shelf.py', 47980), ('ui/screen_overlay.py', 48298), ('ui/web_portal.py', 49144), ('ui/main_window.py', 49195), ('bigscreen/main_bigscreen.py', 49555), ('ui/main_library.py', 49697), ('ui/main_lib_owned.py', 50527), ('ui/main_game_page.py', 50571), ('ui/main_game_sections.py', 51252), ('ui/main_game_layouts.py', 51551), ('ui/main_game_settings.py', 51766), ('ui/main_game_quality.py', 51877), ('ui/main_operations.py', 52044), ('ui/main_downloads.py', 53454), ('ui/main_dl_library.py', 54172), ('ui/main_dl_app.py', 54355), ('ui/main_game_update.py', 54442), ('ui/main_play.py', 54695), ('ui/main_steam.py', 55671), ('ui/main_platform.py', 55821), ('ui/main_steam_settings.py', 56170), ('ui/main_steam_card.py', 56356), ('ui/main_store_card.py', 56586), ('ui/main_store_settings.py', 56724), ('ui/main_steam_chat.py', 56811), ('ui/main_steam_exit.py', 56896), ('ui/main_steam_game.py', 56933), ('ui/launch_panel.py', 57253), ('ui/main_screen.py', 57342), ('update/main_update.py', 58023), ('ui/main_accounts_media.py', 58151), ('ui/main_stores.py', 58938), ('ui/main_shops.py', 60182), ('ui/main_shop_front.py', 60720), ('ui/main_shop_game.py', 60853), ('ui/install_dialog.py', 61034), ('ui/main_web.py', 61307), ('ui/main_store_login.py', 61550), ('ui/main_pages.py', 61789), ('ui/main_dialogs.py', 62920), ('ui/main_settings_extra.py', 62966), ('ui/main_nav.py', 63589), ('ui/main_jobs.py', 63878), ('ui/main_editor.py', 64692), ('ui/main_shared.py', 65081), ('bigscreen/gamepad.py', 65396), ('ui/qt_run.py', 66626), ('update/runtime_update.py', 66808), ('update/web_login_head.py', 67115), ('update/web_helper.py', 67227), ('update/steam_chat.py', 67786), ('update/sync.py', 67974), ('library/shared_library.py', 68204), ('update/icons.py', 68620), ('update/launch.py', 69082)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)
