@@ -501,7 +501,7 @@ def lib_reset_view(self):
 
 
 SETTINGS_KEEP = ("glossary", "notes", "notes_seen", "onboarded", "ui_seen", "search_hist", "f95_user", "shared_gh_login",
-                 "gh_report_repo", "keys", "models", "bases", "win_runner", "win_runner_app", "win_proton")
+                 "gh_report_repo", "keys", "models", "bases", "ai_order", "ai_skip", "win_runner", "win_runner_app", "win_proton")
 
 
 def settings_reset_ui(self):
@@ -526,6 +526,65 @@ def settings_reset_ui(self):
     if m.clickedButton() is now and later is not None:
         if os.path.isfile(os.path.join(CACHE_DIR, "app", "arabizer.py")) or sys.platform == "darwin":
             self.restart_new_version()
+
+
+def ai_order_dialog(self):
+    """ترتيب خدمات اللاعب للذكاء الاصطناعي: بأيها يكمل التحسين حين تتعذر الأولى، وأيها لا تُستخدم وحدها."""
+    provs = sorted(ai_providers_ready(cfg), key=lambda x: _ai_rank(cfg, x))
+    if len(provs) < 2:
+        QtWidgets.QMessageBox.information(
+            self, "ترتيب خدمات الذكاء الاصطناعي",
+            "الانتقال يحتاج خدمتين على الأقل. أضف مفتاح خدمة ثانية من «خدمة الترجمة» في الإعدادات، ثم أعد خدمتك الأساسية.")
+        return
+    d, v = self.ds_dialog("ترتيب خدمات الذكاء الاصطناعي", 520,
+                          "يبدأ التحسين بالخدمة التي تختارها للعبة. إن نفد رصيدها أو تعطلت، يكمل بأول خدمة مفعّلة هنا. "
+                          "الخدمة المطفأة لا تُستخدم إلا إن اخترتها بنفسك.")
+    skip = set(cfg.get("ai_skip") or ())
+    card = self.set_card([])
+    v.addWidget(card)
+
+    def cost(p):
+        return "فيها حصة مجانية" if p in AI_FREE else "على جهازك" if p in SLOW_PROVIDERS else "مدفوعة حسب الاستخدام"
+
+    def move(p, step):
+        i = provs.index(p)
+        provs.insert(i + step, provs.pop(i))
+        draw()
+
+    def arrow(p, i, step):
+        up = step < 0
+        b = self.ops_icon("arrow_up" if up else "arrow_down",
+                          ("تقديم " if up else "تأخير ") + provider_spec(p)["name"], lambda: move(p, step))
+        b.setProperty("aiMove", "%s:%d" % (p, step))
+        if not 0 <= i + step < len(provs):  # أول الصف وآخره: مكان السهم فارغ فتبقى الأعمدة متحاذية
+            b.setEnabled(False)
+            b.setIcon(QtGui.QIcon())
+        return b
+
+    def draw():
+        lay = card.layout()
+        while lay.count():
+            w = lay.takeAt(0).widget()
+            w.hide()
+            w.deleteLater()
+        for i, p in enumerate(provs):
+            sw = Switch()
+            sw.setObjectName("aiUse_" + p)
+            sw.setAccessibleName("استخدام " + provider_spec(p)["name"])
+            switch_only(sw)
+            sw.setChecked(p not in skip)
+            sw.toggled.connect(lambda on, p=p: (skip.discard if on else skip.add)(p))
+            lay.addWidget(self.set_row("%d. %s" % (i + 1, provider_spec(p)["name"]), cost(p),
+                                       self.set_ctl(arrow(p, i, -1), arrow(p, i, 1), sw)))
+    draw()
+
+    def save():
+        cfg["ai_order"] = provs + [p for p in cfg.get("ai_order") or () if p not in provs]
+        cfg["ai_skip"] = sorted(skip)
+        save_cfg(cfg)
+        d.accept()
+    self.ds_dialog_buttons(d, v, "حفظ", save)
+    d.exec()
 
 
 def cache_clear_ui(self):

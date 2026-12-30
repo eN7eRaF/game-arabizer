@@ -506,6 +506,14 @@ def refine_halted(self, root, name):
         self.quality_start(root, e)
     return True
 
+def refine_switched(self, root, name, p, why):
+    """انتقل التحسين إلى خدمة أخرى من خدمات اللاعب: إشعار مرة واحدة لكل لعبة وخدمة (قد تكون مدفوعة)."""
+    if (root, p) in self.refine_told:
+        return
+    self.refine_told.add((root, p))
+    self.toast("يكمل التحسين بـ" + provider_spec(p)["name"], "%s، فانتقل تحسين «%s» إلى خدمتك التالية." % (why, name), "info",
+               [("ترتيب الخدمات", self.ai_order_dialog)], 12000)
+
 def pause_refine(self):
     if self.refine_root:
         if self.refine_root not in self.refine_queue:
@@ -526,12 +534,18 @@ def _next_refine(self):
     total = [len(drafts_load(root))]
 
     ep = (lib_get(root) or {}).get("refine_provider")
-    how = ("بـ" + provider_spec(ep)["name"]) if ep else "بنموذجك المحلي"
+    how = [("بـ" + provider_spec(ep)["name"]) if ep else "بنموذجك المحلي"]  # الخدمة التي تعمل الآن
+    mixed = []
 
     def prog(d, n):
-        self.refine_info = (root, name, how, d, n)
+        self.refine_info = (root, name, how[0], d, n)
         self.bridge.ui.emit(self.rail_job.sync)
-    cb = Callbacks(log=lambda m: None, status=lambda m: None, progress=prog, stop=stop)
+
+    def service(p, why):
+        how[0] = "بـ" + provider_spec(p)["name"]
+        mixed.append(p)
+        self.bridge.ui.emit(lambda: self.refine_switched(root, name, p, why))
+    cb = Callbacks(log=lambda m: None, status=lambda m: None, progress=prog, stop=stop, service=service)
     prog(0, total[0])
 
     def job():
@@ -544,6 +558,7 @@ def _next_refine(self):
         def done():
             self.refine_root = None
             self.refine_info = None
+            how_ = "بخدماتك للذكاء الاصطناعي" if mixed else how[0]
             self.rail_job.sync()
             self.ops_refresh()
             if err:
@@ -551,8 +566,8 @@ def _next_refine(self):
             elif not stop.is_set() and self.refine_halted(root, name):
                 pass
             elif n and not stop.is_set():
-                self.ops_done.insert(0, (root, "تحسين", "✔ حُسّن %d نص %s" % (n, how), time.time()))
-                self.statusBar().showMessage("✔ حُسّنت ترجمة %s %s (%d نص). أعد تشغيل اللعبة لترى التحسين." % (name, how, n), 15000)
+                self.ops_done.insert(0, (root, "تحسين", "✔ حُسّن %d نص %s" % (n, how_), time.time()))
+                self.statusBar().showMessage("✔ حُسّنت ترجمة %s %s (%d نص). أعد تشغيل اللعبة لترى التحسين." % (name, how_, n), 15000)
                 self.refresh_library()
                 self.refine_share_ask(root, name)
             if not stop.is_set():

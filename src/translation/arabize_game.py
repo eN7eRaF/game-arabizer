@@ -442,13 +442,47 @@ def ai_providers_ready(cfg):
             continue  # المحلية فقط إن كانت هي المختارة (أي أنها مثبتة ومجرّبة)
         out.append(p)
     cur = cfg.get("provider")
-    out.sort(key=lambda p: p != cur)
+    out.sort(key=lambda p: (p != cur, _ai_rank(cfg, p)))
     return out
+
+
+# ترتيب الانتقال حين لا يغيّره اللاعب: ما فيه حصة مجانية، ثم المدفوعة، ثم المحلية
+AI_FREE = ("gemini", "groq", "cerebras", "openrouter")
+AI_ORDER = AI_FREE + ("deepseek", "mistral", "openai", "xai", "anthropic", "ollama", "lmstudio")
+
+
+def _ai_rank(cfg, p):
+    mine = [x for x in cfg.get("ai_order") or () if x in AI_ORDER]
+    return (mine + [x for x in AI_ORDER if x not in mine]).index(p)
+
+
+def refine_services(cfg, first):
+    """خدمات التحسين بالترتيب: المختارة، ثم بقية خدمات اللاعب التي لم يستثنها (ai_order وai_skip في الإعدادات).
+    من اختار نموذجاً على جهازه لا تُرسل نصوصه إلى خدمة على الإنترنت."""
+    if first in SLOW_PROVIDERS:
+        return [first]
+    skip = set(cfg.get("ai_skip") or ()) | {first}
+    ready = ai_providers_ready(cfg)
+    ready.sort(key=lambda p: _ai_rank(cfg, p))  # بلا تقديم خدمة الإعدادات: قد تكون محلية
+    return [first] + [p for p in ready if p not in skip]
+
+
+def ai_reachable(p, cfg):
+    """هل يرد خادم الخدمة الآن؟ أي رد، ولو رفضاً، يعني أن الإنترنت يعمل."""
+    base = "https://api.anthropic.com/v1" if p == "anthropic" else cfg_for_provider(cfg, p)["base_url"].rstrip("/")
+    try:
+        _http_raw(base + "/models", timeout=8)
+        return True
+    except urllib.error.HTTPError:
+        return True
+    except Exception:  # noqa
+        return False
 
 
 def refine_game(root, cfg, cb, stop, chunk=40, save_every=100):
     """يحسّن الترجمات السريعة بالذكاء الاصطناعي على دفعات، ويحفظها في اللعبة كل فترة. يعيد عدد ما حُسّن.
-    تعذرت الخدمة (رصيد، مفتاح، اتصال) ← يتوقف، ويبقى الباقي في الانتظار، والسبب في refine_halt."""
+    تعذرت الخدمة (رصيد، مفتاح، عطل) ← يكمل بالتالية (refine_services). تعذرت كلها ← يبقى الباقي في الانتظار،
+    والسبب في refine_halt. جملة رفضها النموذج تُجرَّب في خدمتين غيره، إلا استثناء القاصرين."""
     drafts = drafts_load(root)
     if not drafts:
         return 0
@@ -461,14 +495,46 @@ def refine_game(root, cfg, cb, stop, chunk=40, save_every=100):
     drafts = (drafts & have) - set(mine)  # ما كتبه اللاعب بيده لا يُستبدل
     todo = [s for s in todo if s in drafts]
     ep = (lib_get(root) or {}).get("refine_provider")
-    if ep:
-        cfg = cfg_for_provider(cfg, ep)
-    prov = cfg.get("provider") or "ai"
+    cur = ep or cfg.get("provider") or "ai"
+    services = refine_services(cfg, cur)
     lib_set(root, refine_halt=None)
-    tr = make_translator(cfg, root)
-    tr.patient = True
-    done, improved = 0, 0
+    trs, fails = {}, {}  # مترجم كل خدمة / الخدمات التي تعذرت وسببها
+    done, by = 0, {}  # by: كم جملة حسّنتها كل خدمة
     fresh, refused = set(), set()  # وصلت ولم تُحفظ في اللعبة بعد / رفضها النموذج
+    halted = False
+
+    def ask(p, texts, patient):
+        """يعيد (الترجمات، الأخطاء، سبب توقف الخدمة أو None)."""
+        if p not in trs:
+            trs[p] = make_translator(cfg_for_provider(cfg, p) if ep or p != services[0] else cfg, root)
+        trs[p].patient = patient
+        res, errs = trs[p].translate(texts, stop=stop)
+        if res:
+            by[p] = by.get(p, 0) + len(res)
+        return res, errs, trs[p].halt
+
+    def following(kind):
+        """الخدمة التالية، أو None. انقطع الاتصال ← فقط إن كان خادمها يرد (وإلا فالإنترنت مقطوع: ننتظر)."""
+        return next((p for p in services if p not in fails and p != cur
+                     and (kind != "net" or ai_reachable(p, cfg))), None)
+
+    def elsewhere(lines):
+        """جمل رفضها النموذج: تُرسل وحدها إلى خدمتين غيره على الأكثر."""
+        got, tried = {}, 0
+        for p in services:
+            if p == cur or p in fails:
+                continue
+            if not lines or tried == 2 or stop.is_set():
+                break
+            res, errs, halt = ask(p, lines, False)
+            if halt:
+                fails[p] = halt
+            else:
+                tried += 1
+            got.update(res)
+            minor = {s for s, e in errs if e == AI_MINOR}
+            lines = [s for s in lines if s not in res and s not in minor]
+        return got
 
     def save():
         proj.memory.update({s: t for s, t in manual_load(root).items() if s in have})  # وما كتبه أثناء التحسين
@@ -478,27 +544,46 @@ def refine_game(root, cfg, cb, stop, chunk=40, save_every=100):
     for i in range(0, len(todo), chunk):
         if stop.is_set():
             break
-        batch = todo[i:i + chunk]
-        res, errs = tr.translate(batch, stop=stop)
-        if stop.is_set() and not res:
+        left, got, no = todo[i:i + chunk], {}, set()
+        done += len(left)
+        while left:
+            res, errs, halt = ask(cur, left, True)
+            got.update(res)
+            why = dict(errs)
+            no |= {s for s in left if why.get(s) == AI_MINOR}
+            if stop.is_set():
+                break
+            if not halt:
+                again = [s for s in left if why.get(s) == AI_REFUSED]
+                found = elsewhere(again)
+                got.update(found)
+                # ما رُفض أو ضاعت رموزه يبقى بالترجمة السريعة، وما تعذر لعطل في الخدمة يبقى في الانتظار
+                no |= set(again) - set(found)
+                drafts -= {s for s in left if why.get(s) == TOKEN_LOST}
+            left = [s for s in left if s in why and why[s] != TOKEN_LOST and s not in no and s not in got]
+            if not left:
+                break
+            nxt = following(halt or "other")
+            if nxt:
+                fails[cur] = halt or "other"
+                cb.service(nxt, refine_why(cur, fails[cur]))
+                cur = nxt
+                continue
+            if halt:
+                fails[cur], halted = halt, True
             break
         if stop.is_set() or _refine_blocked(root):
             break  # أُوقف أو أُزيل التعريب: لا نكتب شيئاً في ملفات اللعبة
-        proj.memory.update(res)
-        fresh |= set(res)
-        drafts -= set(res)
-        if not tr.halt:
-            no = {s for s, e in errs if e == AI_REFUSED}
-            refused |= no
-            # ما رفضه النموذج أو ضاعت رموزه يبقى بالترجمة السريعة، وما تعذر لعطل في الخدمة يبقى في الانتظار
-            drafts -= no | {s for s, e in errs if e == TOKEN_LOST}
-        done += len(batch)
-        improved += len(res)
+        proj.memory.update(got)
+        fresh |= set(got)
+        refused |= no
+        drafts -= set(got) | no
         cb.progress(done, len(todo))
         if len(fresh) >= save_every and not _refine_blocked(root):
             save()
-        if tr.halt:
+        if halted:
             break
+    improved = sum(by.values())
     if fresh and not stop.is_set() and not _refine_blocked(root):
         save()
     if _refine_blocked(root):
@@ -506,27 +591,46 @@ def refine_game(root, cfg, cb, stop, chunk=40, save_every=100):
     drafts |= fresh  # أُوقف قبل حفظها: تُعاد حين يكمل
     drafts_save(root, drafts)
     refused_mark(root, add=refused, drop=set(todo) - drafts - refused)
+    some = (lib_get(root) or {}).get("refine_some")  # كم حسّنت كل خدمة، من كل المرات (True: من إصدار سابق)
     if improved:
-        lib_set(root, refine_some=True)
-    kind = tr.halt or ("other" if drafts and not stop.is_set() else None)
-    lib_set(root, refine_halt={"kind": kind, "provider": prov} if kind else None)
+        old = some if isinstance(some, dict) else {}
+        some = {p: old.get(p, 0) + by.get(p, 0) for p in list(old) + [x for x in by if x not in old]}
+        lib_set(root, refine_some=some)
+    if drafts and not stop.is_set():
+        fails.setdefault(cur, "other")
+        lib_set(root, refine_halt=_halt_record(fails))
     if not drafts:
-        some = (lib_get(root) or {}).get("refine_some")
-        lib_set(root, refine_provider=None, refine_some=None, **({"refined_with": prov} if some else {}))
+        best = max(some, key=some.get) if isinstance(some, dict) and some else cur
+        lib_set(root, refine_provider=None, refine_some=None, **({"refined_with": best} if some else {}))
     return improved
+
+
+def _halt_record(fails):
+    """سبب التوقف: الأقرب للزوال أولاً (عطل مؤقت، ثم رصيد أو مفتاح، ثم رفض)، فعليه يُبنى وقت إعادة المحاولة."""
+    rank = {"balance": 1, "key": 1, "refused": 2}
+    p = min(fails, key=lambda x: rank.get(fails[x], 0))
+    rec = {"kind": fails[p], "provider": p}
+    if len(fails) > 1:
+        rec["all"] = [[x, k] for x, k in fails.items()]
+    return rec
 
 
 REFINE_HALT_WHY = {"balance": "نفد رصيد %s أو حصته", "key": "مفتاح %s لا يعمل", "rate": "ضغط على خدمة %s",
                    "net": "تعذر الاتصال بخدمة %s", "refused": "%s لا يقبل ترجمة نصوص هذه اللعبة"}
 
 
+def refine_why(p, kind):
+    """«نفد رصيد DeepSeek أو حصته»."""
+    name = provider_spec(p)["name"] if p in PROVIDER_SPECS else "الذكاء الاصطناعي"
+    return REFINE_HALT_WHY.get(kind, "عطل في خدمة %s") % name
+
+
 def refine_halt_text(e):
-    """«توقف التحسين: نفد رصيد DeepSeek أو حصته»، أو "" إن لم يتوقف."""
+    """«توقف التحسين: نفد رصيد DeepSeek أو حصته، ومفتاح OpenAI لا يعمل»، أو "" إن لم يتوقف."""
     h = (e or {}).get("refine_halt") or {}
     if not h:
         return ""
-    name = provider_spec(h["provider"])["name"] if h.get("provider") in PROVIDER_SPECS else "الذكاء الاصطناعي"
-    return "توقف التحسين: " + REFINE_HALT_WHY.get(h.get("kind"), "عطل في خدمة %s") % name
+    return "توقف التحسين: " + "، و".join(refine_why(p, k) for p, k in h.get("all") or [(h.get("provider"), h.get("kind"))])
 
 
 def _refine_blocked(root):

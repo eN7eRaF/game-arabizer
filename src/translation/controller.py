@@ -66,12 +66,13 @@ LIB_PATH = os.path.join(CACHE_DIR, "library.json")
 class Callbacks:
     """قنوات التواصل بين المحرك والواجهة (أي واجهة)."""
 
-    def __init__(self, log=print, status=print, progress=None, stage=None, stop=None):
+    def __init__(self, log=print, status=print, progress=None, stage=None, stop=None, service=None):
         self.log = log
         self.status = status
         self.progress = progress or (lambda d, n: None)
         self.stage = stage or (lambda i: None)
         self.stop = stop or threading.Event()
+        self.service = service or (lambda p, why: None)  # انتقل التحسين إلى خدمة p لأن why
 
 
 SLOW_PROVIDERS = ("ollama", "lmstudio", "custom")
