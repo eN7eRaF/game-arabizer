@@ -2,7 +2,7 @@
 # ================= بطاقة حساب ستيم في المكتبة (steam_profile.py) =================
 # شكلها من الأساس المشترك (main_platform.py)، وهنا ما يخص ستيم وحده
 def build_steam_card(self):
-    """بطاقة ستيم: حالة الظهور، الحساب ومستواه، الأصدقاء، وأرقامه. يُطوى عمودها من زر ستيم في رأس المكتبة."""
+    """بطاقة ستيم: حالة الظهور، الحساب ومستواه، الأصدقاء، وأرقامه. يُخفى عمودها من زر الحسابات في رأس المكتبة."""
     state = button("", "cardState", self.steam_persona_menu, "كيف يراك أصدقاؤك في ستيم")
     state.setIconSize(QtCore.QSize(10, 10))
     sid = button("", "cardSid", self.steam_copy_sid, "انسخ رقم الحساب")
@@ -25,10 +25,8 @@ def build_steam_card(self):
 
 def steam_card_sync(self):
     """يعرض آخر بيانات محفوظة، ويُظهر البطاقة وزرها فقط والحساب مرتبط والصفحة تتسع."""
-    linked = bool(store_account("steam")) and not BIGMODE["on"]
-    self.steam_chip.setVisible(linked)
-    self.platform_cards_show({"steam"} if linked and cfg.get("steam_card", True) is not False else set())
-    if not linked:
+    self.platform_cards_sync()
+    if "steam" not in self.platform_linked():
         return
     c, p = self.steam_card, steam_profile_cached()
     acc = store_account("steam") or {}
@@ -66,7 +64,6 @@ def steam_state_paint(self):
     c.state.setText(" " + name)
     c.state.setIcon(dot_icon(colors[dot]))
     c.pic.set_ring(dot if here else "muted")
-    self.steam_chip.setToolTip("حساب ستيم" + ("، " + (name if live else "غير متصل بالدردشة") if here else ""))
     c.note.setText("" if not here or not ses else
                    STEAM_STATES[ses] if ses == "offline_mode" else STEAM_STATES[ses] + "…" if ses in ("starting", "connecting") else
                    "تتصل بأصدقائك…" if self.steam_chat_running() and not getattr(self, "steam_chat_state", "") else
@@ -74,19 +71,6 @@ def steam_state_paint(self):
                    # دردشة ستيم تتجاهل NotifyOneOnOneChatRequested وأنت غير مرئي (قُرئ من كودها)
                    "«غير مرئي»: تصلك الرسائل، ولا تصلك المكالمات." if key == "invisible" else "")
     c.note.setVisible(bool(c.note.text()))
-
-
-def steam_card_toggle(self):
-    """زر ستيم في رأس المكتبة: يُظهر البطاقة أو يطويها. في نافذة ضيقة لا تتسع لها: قائمة الحالة مباشرة."""
-    if not self.platform_cards_fit():
-        self.steam_persona_menu(self.steam_chip)
-        return
-    cfg["steam_card"] = self.platform_col.isHidden()
-    c = load_cfg()
-    c["steam_card"] = cfg["steam_card"]
-    save_cfg(c)
-    self.steam_card_sync()
-    self.steam_card_tick()
 
 
 def steam_card_tick(self):

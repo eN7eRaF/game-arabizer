@@ -773,6 +773,9 @@ def build_settings_shell(self, c1, c4, c5):
             print("settings %s:" % key_, _ex)
     if steamwin_installed() or steam_agent_known():
         add(next(i for i, s_ in enumerate(sections) if s_[0] == "accounts") + 1, "steam", "ستيم", None, self.steam_section)
+    for k_ in self.STORE_CARDS:
+        add(next(i for i, s_ in enumerate(sections) if s_[0] == "updates"), k_, self.platform_ar(k_), None,
+            lambda k_=k_: self.store_section(k_))
     add(next(i for i, s_ in enumerate(sections) if s_[0] == "updates") + 1, "notes", "ملاحظات التحديث",
         None, lambda: [self.build_patch_notes_section(srow, rows_card)])
     if c4 is not None:
@@ -868,6 +871,8 @@ def build_settings_shell(self, c1, c4, c5):
                 self.storage_refresh()
             elif key == "steam":
                 self.steam_settings_load()
+            elif key in self.STORE_CARDS:
+                self.store_settings_load()
             elif key == "support":
                 self.report_form_games()
                 self.report_history()

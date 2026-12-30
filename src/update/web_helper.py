@@ -68,6 +68,7 @@ def web_helper_main(argv):
     app.setApplicationName("Game Arabizer Web")
     base = os.path.join(CACHE_DIR, "web")
     os.makedirs(base, exist_ok=True)
+    web_forget_sites(os.path.join(base, "storage", "Cookies"), args.get("fresh"))
     prof = C.QWebEngineProfile("arabizer", app)
     prof.setPersistentStoragePath(os.path.join(base, "storage"))
     prof.setCachePath(os.path.join(base, "cache"))

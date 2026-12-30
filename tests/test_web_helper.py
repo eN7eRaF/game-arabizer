@@ -57,6 +57,8 @@ sys.exit(app.exec())
     import http.server
     import threading as _th
 
+    visits = []  # هل تذكّر الموقع الدخول السابق عند كل فتح لصفحته
+
     class _H(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
             if "/id/api/redirect" in self.path:  # صفحة Epic الأخيرة: JSON فيه رمز الدخول
@@ -67,6 +69,8 @@ sys.exit(app.exec())
                 body = b"<h1>login</h1><script>setTimeout(function(){location='/id/api/redirect?x=1'},4000)</script>"
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html")
+                self.send_header("Set-Cookie", "remembered=1; Max-Age=99999; Path=/")
+                visits.append("remembered" in (self.headers.get("Cookie") or ""))
             elif self.path.startswith("/game.zip"):
                 body = b"PK\x05\x06" + b"\0" * 18
                 self.send_response(200)
@@ -180,10 +184,11 @@ sys.exit(app.exec())
     args = {"mode": "login", "kind": "epic", "url": "http://127.0.0.1:%d/login" % srv.server_address[1], "title": "Epic",
             "size": [620, 780], "head": {"name": "Epic Games", "why": "انتهت جلسة Epic Games.", "theme": "dark", "accent": "gold",
                                          "logo": svg, "icons": {"lock": svg, "refresh": svg, "back": svg}}}
+    code = lambda r: r.get("kind") == "epic" and "authorizationCode" in r.get("text", "")  # noqa: E731
     for what, url, good in (
-            ("code", args["url"], lambda r: r.get("kind") == "epic" and "authorizationCode" in r.get("text", "")),
+            ("code", args["url"], code), ("again", args["url"], code), ("swap", args["url"], code),
             ("offline", "http://127.0.0.1:9/login", lambda r: r == {"net": True})):
-        args.update(url=url, net_end=True)
+        args.update(url=url, net_end=True, fresh=["127.0.0.1"] if what == "swap" else None)
         with open(os.path.join(home, "login.out"), "w+", encoding="utf-8") as fo, \
                 open(os.path.join(home, "login.err"), "w+", encoding="utf-8") as fe:
             p = subprocess.Popen([sys.executable, SCRIPT, "--web", json.dumps(args)], stdin=subprocess.PIPE,  # مغلقاً = البرنامج أُغلق
@@ -202,7 +207,9 @@ sys.exit(app.exec())
         if not ok:
             print(p.returncode, ev, err)
             bad += 1
-    return 1 if bad else 0
+    ok = visits == [False, True, False]  # «بدّل الحساب» وحده ينسى الدخول السابق
+    print("%s swap forgets the remembered login: %s" % ("✔" if ok else "✘", visits))
+    return 1 if bad or not ok else 0
 
 
 if __name__ == "__main__":

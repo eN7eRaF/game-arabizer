@@ -463,6 +463,12 @@ def _store_keep(kind, r, old=None, gen=None):
     with _STORES_LOCK:
         if old is None:
             _store_gen[kind] = _store_gen.get(kind, 0) + 1
+            was, now = (store_account(kind) or {}).get("id"), r.get("account_id") or r.get("user_id")
+            if was and str(was) != str(now):  # حساب آخر: قائمة السابق لا تظهر له
+                try:
+                    os.remove(_owned_cache(kind))
+                except OSError:
+                    pass
         elif gen != _store_gen.get(kind, 0):
             raise StoreError("حساب %s غير مرتبط" % STORE_NAMES[kind])  # خرج أثناء التجديد
         acc = dict(old or {})
@@ -606,14 +612,10 @@ def gog_login(pasted):
         raise StoreError("الصق رابط الصفحة التي وصلت إليها بعد تسجيل الدخول (فيه code=).")
     acc = _store_login("gog", code, redirect_uri=GOG_REDIRECT)
     try:
-        u = _sreq("https://embed.gog.com/userData.json", headers={"Authorization": "Bearer " + _gog_token()})
-        acc["name"] = u.get("username") or ""
-        with _STORES_LOCK:
-            cur = store_account("gog")
-            if cur:
-                _store_set("gog", dict(cur, name=acc["name"]))
-    except Exception:  # noqa
-        pass
+        store_profile_fetch("gog")
+        acc["name"] = (store_account("gog") or acc).get("name") or ""
+    except Exception as ex:  # noqa — دخل فعلاً: الاسم والصورة تجلبهما البطاقة لاحقاً
+        _diag("gog profile after login: %r" % ex)
     return acc
 
 

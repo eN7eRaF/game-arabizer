@@ -8164,6 +8164,119 @@ class ExternalLinksAndParts(unittest.TestCase):
             APP._extract_rar_7z = orig
 
 
+class StoreCard(unittest.TestCase):
+    """بيانات بطاقة GOG: الصورة تُفتح، ولا يُحفظ من رد الحساب غير الاسم والصورة، وتبديل الحساب لا يخلط القائمتين."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        for n, v in (("CACHE_DIR", self.tmp), ("STORES_FILE", os.path.join(self.tmp, "stores.json")),
+                     ("COVER_DIR", os.path.join(self.tmp, "covers"))):
+            self._patch(n, v)
+        APP._store_access.clear()
+        self.addCleanup(APP._store_access.clear)
+        APP.secret_save("gog", "R0")
+        APP.stores_save({"gog": {"name": "moayad", "id": "7"}})
+
+    def _patch(self, n, v):
+        p_ = mock.patch.object(APP, n, v)
+        p_.start()
+        self.addCleanup(p_.stop)
+
+    def _list(self, games):
+        with open(APP._owned_cache("gog"), "w", encoding="utf-8") as f:
+            json.dump(games, f)
+
+    def _net(self, data, seen=None, uid="7"):
+        """GOG وهمي: userData وقائمة الألعاب والرموز."""
+        def req(url, form=None, headers=None, **k):
+            seen is not None and seen.append(url.split("?")[0])
+            if "auth.gog.com" in url:
+                return {"access_token": "A1", "refresh_token": "R1", "expires_in": 3600, "user_id": uid}
+            r = data[next(k_ for k_ in data if k_ in url)]
+            if isinstance(r, Exception):
+                raise r
+            return r
+        self._patch("_sreq", req)
+
+    def test_profile_keeps_only_name_and_picture(self):
+        self._net({"userData": {"username": "moayad2", "avatar": "//images.gog.com/abc", "email": "x@y.z", "walletBalance": 5}})
+        APP.store_profile_fetch("gog")
+        self.assertEqual(APP.store_account("gog"), {"name": "moayad2", "id": "7", "avatar": "https://images.gog.com/abc.jpg"})
+        for u, want in (("https://images.gog.com/a.png", "https://images.gog.com/a.png"), ("", ""), (None, ""), ("http://x/a", "")):
+            self.assertEqual(APP._gog_avatar(u), want)
+
+    def test_profile_of_previous_account_is_dropped(self):
+        def slow(url, **k):
+            APP._store_set("gog", {"name": "other", "id": "9"})
+            return {"username": "moayad", "avatar": ""}
+        self._patch("_gog_token", lambda: "A")
+        self._patch("_sreq", slow)
+        APP.store_profile_fetch("gog")
+        self.assertEqual(APP.store_account("gog"), {"name": "other", "id": "9"})
+
+    def test_login_with_other_account_drops_old_list(self):
+        self._list([{"key": "gog:1", "store": "gog", "id": "1", "title": "Old"}])
+        self._net({"userData": {"username": "same", "avatar": ""}})
+        APP.gog_login("https://embed.gog.com/on_login_success?code=" + "c" * 30)
+        self.assertEqual(len(APP.store_owned_cached("gog")), 1)  # الحساب نفسه: قائمته باقية
+        self._net({"userData": {"username": "new", "avatar": ""}}, uid="8")
+        acc = APP.gog_login("https://embed.gog.com/on_login_success?code=" + "c" * 30)
+        self.assertEqual((acc["name"], APP.store_account("gog")["id"], APP.store_owned_cached("gog")), ("new", "8", []))
+
+    def test_counts(self):
+        a, b = os.path.join(self.tmp, "a"), os.path.join(self.tmp, "b")
+        os.makedirs(a)
+        os.makedirs(b)
+        self._list([{"key": "gog:%d" % i, "store": "gog", "id": str(i), "title": "G%d" % i} for i in range(5)])
+        self._patch("store_installed_map", lambda: {"gog:0": a, "gog:1": b})
+        self._patch("lib_load", lambda: [{"path": a, "name": "G0", "done": 5}])
+        self.assertEqual(APP.store_counts(["gog"]), {"gog": {"games": 5, "here": 2, "ar": 1}})
+
+    def test_repair_keeps_old_list_when_offline(self):
+        old = [{"key": "gog:1", "store": "gog", "id": "1", "title": "Old", "image": "https://i/1.jpg"}]
+        self._list(old)
+        pic = APP.media_file("https://i/1.jpg")
+        os.makedirs(os.path.dirname(pic))
+        with open(pic, "wb") as f:
+            f.write(b"x" * 100)
+        self._net({"getFiltered": APP.StoreError("offline")})
+        with self.assertRaises(APP.StoreError):
+            APP.store_repair("gog")
+        self.assertEqual((APP.store_owned_cached("gog"), os.path.isfile(pic)), (old, True))
+        seen = []
+        APP._store_access["gog"] = ("OLD", time.time() + 999)
+        self._net({"getFiltered": {"totalPages": 1, "products": [{"id": 2, "title": "New"}]}, "userData": {"username": "m"}}, seen)
+        self.assertEqual(APP.store_repair("gog"), 100)
+        self.assertIn("https://auth.gog.com/token", seen)  # رمز جديد لا المحفوظ
+        self.assertEqual(([g["title"] for g in APP.store_owned_cached("gog")], os.path.isfile(pic)), (["New"], False))
+
+    def test_ago_in_minutes(self):
+        now = time.time()
+        self.assertEqual([APP.fmt_ago(now - 60 * m - 1) for m in (2, 5, 30)], ["منذ دقيقتين", "منذ 5 دقائق", "منذ 30 دقيقة"])
+
+    def test_language_is_kept_with_the_game(self):
+        """تغيير اللغة بعد التثبيت لا يظهر كأنه تحديث للعبة."""
+        cfg_ = {"gog_lang": "fr"}
+        self._patch("load_cfg", lambda: dict(cfg_))
+        self._patch("DL_STATE", os.path.join(self.tmp, "dl.json"))
+        inst = [{"os": o, "language": l_, "version": "1", "files": [{"id": o + l_, "size": 1, "downlink": "https://x/" + l_}]}
+                for o in ("windows", "mac", "linux") for l_ in ("en", "fr")]
+        self._net({"api.gog.com": {"downloads": {"installers": inst}}})
+        self._patch("_dl_no_redirect_location", lambda u, h: u + ".exe")
+        g = {"key": "gog:1", "store": "gog", "id": "1", "title": "Game"}
+        j = APP.dl_enqueue(g)
+        files, _p, ver = APP.dl_resolve(j)
+        self.assertEqual(files[0]["name"], "fr.exe")
+        cfg_["gog_lang"] = "de"  # غير متوفرة لهذه اللعبة
+        self.assertEqual(APP.dl_resolve(j)[2], ver)
+        self.assertEqual(APP.dl_resolve(APP.dl_enqueue(g))[0][0]["name"], "en.exe")
+        j.pop("lang")  # ثُبّتت بإصدار سابق
+        self.assertEqual(APP.dl_resolve(j)[0][0]["name"], "en.exe")
+        cfg_["gog_lang"] = "xx"
+        self.assertEqual(APP.gog_lang(), "en")
+
+
 class StoreSecrets(unittest.TestCase):
     """رمز الدخول إلى GOG وEpic في سلسلة المفاتيح كما في ستيم: ينتقل بلا خروج أحد، ولا يُحكم بانتهاء الجلسة إلا حين
     ترفضها المنصة نفسها (كان انقطاع الإنترنت يظهر «انتهت الجلسة»)."""

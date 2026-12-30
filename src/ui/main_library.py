@@ -30,6 +30,7 @@ def build_home(self):
             main_.lib_search.setFixedWidth(300 if w >= 900 else 220)
             main_.lib_kbd_sync()
             main_.steam_card_sync()
+            main_.store_cards_sync()
     page = HomePage()
     self.home_page = page
     outer = QtWidgets.QVBoxLayout(page)
@@ -79,10 +80,8 @@ def build_home(self):
     self.main_btn.clicked.connect(lambda *_: add_menu.popup(self.main_btn.mapToGlobal(
         QtCore.QPoint(0, self.main_btn.height() + 6))))
     hdr_box.addWidget(self.main_btn, 0, Qt.AlignmentFlag.AlignVCenter)
-    self.steam_chip = button("", "pillIcon", self.steam_card_toggle, "حساب ستيم")
-    self.steam_chip.setAccessibleName("حساب ستيم")
-    self.steam_chip.setIcon(brand_icon("steam", colors["text"], 18))
-    hdr_box.addWidget(self.steam_chip, 0, Qt.AlignmentFlag.AlignVCenter)
+    self.platform_chip = button("", "pillIcon", self.platform_cards_toggle, "حساباتك")
+    hdr_box.addWidget(self.platform_chip, 0, Qt.AlignmentFlag.AlignVCenter)
     left.addLayout(hdr_box)
     # الحالة والمصدر والترتيب: تُختار من صف التبويبات (build_lib_bar)
     f0 = cfg.get("lib_filter", "all")
@@ -141,7 +140,7 @@ def build_home(self):
     mid = QtWidgets.QHBoxLayout()
     mid.setSpacing(24)
     mid.addWidget(self.home_stack, 1)
-    mid.addWidget(self.build_platform_col([self.build_steam_card()]))
+    mid.addWidget(self.build_platform_col([self.build_steam_card()] + self.build_store_cards()))
     left.addLayout(mid, 1)
     holder = QtWidgets.QWidget()  # المكتبة المعتادة، وبدلها صف الأغلفة في الشاشة الكبيرة
     hv = QtWidgets.QVBoxLayout(holder)
@@ -173,6 +172,8 @@ def game_platform(e):
 
 def accounts_side_update(self, items=None):
     """يحدّث سطر الحسابات في صفحة المنصات من الحالة المحفوظة (بلا اتصال بالإنترنت)."""
+    self.store_cards_sync()
+    self.store_counts_soon()
     if not getattr(self, "acct_ui", None):
         return
     if items is None:

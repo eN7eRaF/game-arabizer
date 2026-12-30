@@ -706,9 +706,11 @@ def drive():
             app_mod.steamwin_eula_html = lambda u_: "<p>The following <b>Terms</b></p>"
             app_mod.steamwin_eula_accept = lambda a_, e_: _acc.append((a_, [x["id"] for x in e_]))
             _we = w.watch_external
-            w.watch_external = lambda p_, t_=0, m_=40: _calls.append(("watch", t_, m_))
+            # متابعة التشغيل السابق تعيد نفسها كل 3 ثوانٍ (t_ > 0)، وتصل هنا على جهاز بطيء: ليست من هذا التشغيل
+            w.watch_external = lambda p_, t_=0, m_=40: t_ or _calls.append(("watch", t_, m_))
             try:
                 del _calls[:]
+                w.watch_external(_ug, 2, 100)
                 w.steamwin_play(_ug)
                 yield 300
                 _dlg, _view, _okb = w._eula_dlg
@@ -1548,7 +1550,7 @@ def drive():
         _sz, _old = w.size(), {k_: getattr(app_mod, k_) for k_ in (
             "store_account", "steamwin_installed", "steamwin_session", "steam_persona_set", "steam_profile_fetch", "steam_persona")}
         _ses, _per, _picked = ["ready"], ["invisible"], []
-        assert w.platform_col.isHidden() and w.steam_chip.isHidden(), "بطاقة ستيم ظاهرة بلا حساب"
+        assert w.platform_col.isHidden() and w.platform_chip.isHidden(), "بطاقة ستيم ظاهرة بلا حساب"
         app_mod.store_account = lambda k_: {"id": "76561198138123739", "name": "abukarar"} if k_ == "steam" else _old["store_account"](k_)
         app_mod.steamwin_installed = lambda: True
         app_mod.steam_persona = lambda: _per[0]
@@ -1688,13 +1690,13 @@ def drive():
             w.steam_dlg.findChild(QtWidgets.QLineEdit).setText("am")
             assert _fr[0].isHidden() and not _fr[2].isHidden(), "بحث الأصدقاء لا يعمل"
             w.steam_dlg.close()
-            w.steam_chip.click()  # طيّ وإظهار، ويُحفظ
+            w.platform_chip.click()  # طيّ وإظهار، ويُحفظ
             assert w.platform_col.isHidden() and app_mod.load_cfg().get("steam_card") is False
-            w.steam_chip.click()
+            w.platform_chip.click()
             assert not w.platform_col.isHidden()
             w.resize(960, 640)
             yield 200
-            assert w.platform_col.isHidden() and w.steam_chip.isVisible(), "البطاقة تزاحم الألعاب في نافذة ضيقة"
+            assert w.platform_col.isHidden() and w.platform_chip.isVisible(), "البطاقة تزاحم الألعاب في نافذة ضيقة"
         finally:
             for k_, v_ in _old.items():
                 setattr(app_mod, k_, v_)
@@ -1750,6 +1752,159 @@ def drive():
             w.steam_card_sync()
         ok("✔ أساس بطاقات المنصات: كل منصة بما عندها فقط")
 
+        state["step"] = "gog card"  # بطاقة GOG بكل حالاتها، وقسمه في الإعدادات، والطي، وزر الحسابات. بلا إنترنت
+        _keep = {n_: getattr(app_mod, n_) for n_ in ("store_account", "store_owned", "store_profile_fetch", "store_counts",
+                                                     "store_list_time", "store_owned_cached", "store_repair", "store_logout",
+                                                     "fetch_media_file")}
+        _sz, _info, _acc = w.size(), dict(w.acct_info), {"gog": {"name": "moayad", "id": "7", "avatar": "https://images.test/me.jpg"}}
+        _err, _got, _toast0, _said, _opened = [None], [], w.toast, [], []
+        _q0 = QtWidgets.QMessageBox.question
+        _im = QtGui.QImage(184, 184, QtGui.QImage.Format.Format_RGB32)
+        _im.fill(QtGui.QColor("#5B4A86"))
+        os.makedirs(os.path.dirname(app_mod.media_file(_acc["gog"]["avatar"])), exist_ok=True)
+        assert _im.save(app_mod.media_file(_acc["gog"]["avatar"]), "JPG")
+
+        def _owned(kind, refresh=False, progress=None):
+            _got.append(kind)
+            if _err[0]:
+                raise app_mod.StoreError(_err[0])
+            return [{}] * 86
+        app_mod.store_account = lambda k_: _acc.get(k_)
+        app_mod.store_owned, app_mod.store_profile_fetch = _owned, lambda k_: None
+        app_mod.store_counts = lambda ks_: {k_: {"games": 1086, "here": 3, "ar": 2} for k_ in ks_}
+        app_mod.store_list_time, app_mod.store_owned_cached = (lambda k_: time.time() - 300), (lambda k_: [{}] * 86)
+        app_mod.store_repair = lambda k_: _said.append("repair") or 5
+        app_mod.store_logout = lambda k_: _acc.pop(k_, None)
+        app_mod.fetch_media_file = lambda u_: None
+        w.toast = lambda *a_, **k_: _said.append(a_)
+        w.store_link_dialog = lambda k_, manual=False: _opened.append(("enter", k_))
+        w.store_login = lambda k_, then=None, swap=False: _opened.append(("swap" if swap else "login", k_))
+        w.accounts_check = lambda force=False: None
+        _host = None
+        try:
+            w.go(0)
+            w.resize(1400, 820)
+            yield 200
+            w.acct_info.clear()
+            w.store_cards_sync()
+            w.store_counts_soon()
+            c_ = w.store_cards["gog"]
+            yield from until(lambda: w.store_nums.get("gog") and c_.isVisible() and "1,086" in c_.nums["games"].text())
+            assert w.steam_card.isHidden() and w.platform_chip.isVisible() and "GOG" in w.platform_chip.toolTip(), w.platform_chip.toolTip()
+            assert c_.nm.text() == "moayad" and c_.tone is not None and "5" in c_.sub.text(), c_.sub.text()
+            w.store_card_fetch("gog", True)
+            yield from until(lambda: "متصل" == c_.state.text())
+            assert _got == ["gog"] and c_.note.isHidden() and c_.again.isHidden()
+            for x_ in list(c_.nums.values()) + [c_.state, c_.sub]:
+                assert x_.fontMetrics().horizontalAdvance(x_.text()) <= x_.width(), "نص مقصوص في بطاقة GOG: " + x_.text()
+            shot(w, "gog-card")
+            _err[0] = "timeout"  # بلا إنترنت: يقول ذلك، ويعيد المحاولة وحده بعد دقيقتين لا قبلها
+            w.store_card_fetch("gog")
+            yield from until(lambda: c_.state.text() == "لا اتصال")
+            assert "نعيد المحاولة" in c_.note.text() and c_.again.isHidden() and not _said, _said
+            _n = len(_got)
+            w.store_cards_tick()
+            assert len(_got) == _n and not c_.fetching
+            w._store_try["gog"], _err[0] = 0, "انتهت جلسة GOG. ادخل من جديد."
+            w.store_cards_tick()
+            yield from until(lambda: c_.state.text() == "انتهت الجلسة")
+            assert c_.again.isVisible() and "كالمعتاد" in c_.note.text()
+            shot(w, "gog-card-ended")
+            w._store_try["gog"], _n = 0, len(_got)
+            w.store_cards_tick()  # انتهت الجلسة: لا محاولات بلا فائدة
+            assert len(_got) == _n and not c_.fetching
+            c_.again.click()
+            assert _opened == [("enter", "gog")], _opened
+            c_.fold.click()  # مطوية: سطر واحد يبقى فيه التنبيه
+            yield 100
+            assert c_.body.isHidden() and c_.tools.isHidden() and c_.short.text() == "انتهت الجلسة" and c_.height() < 70, c_.height()
+            assert app_mod.load_cfg().get("cards_folded") == ["gog"]
+            shot(w, "gog-card-folded")
+            c_.fold.click()
+            assert not c_.body.isHidden() and app_mod.load_cfg().get("cards_folded") == []
+            w.platform_chip.click()
+            assert w.platform_col.isHidden()
+            w.platform_chip.click()
+            assert not w.platform_col.isHidden()
+            _acc["steam"] = {"name": "abukarar", "id": "1"}  # بطاقتان: الزر يجمع شعاريهما، والعمود يُمرَّر في نافذة قصيرة
+            w.steam_card_fetch = lambda asked=False: None
+            w.steam_card_sync()
+            w.store_cards_sync()
+            yield 100
+            assert w.steam_card.isVisible() and c_.isVisible() and c_.y() > w.steam_card.y() + w.steam_card.height() - 1
+            assert w.platform_chip.iconSize().width() > 40 and "GOG" in w.platform_chip.toolTip(), w.platform_chip.toolTip()
+            shot(w, "two-cards")
+            w.resize(1200, 620)
+            yield 200
+            assert w.height() <= 640 and w.platform_col.verticalScrollBar().maximum() > 0, (w.height(), "البطاقات تمدّ النافذة")
+            _r = w.lib_scroll.mapTo(w.home_page, QtCore.QPoint(0, 0)).x()
+            assert w.platform_col.x() + w.platform_col.width() <= _r and c_.width() == 300
+            shot(w, "two-cards-short")
+            w.resize(1400, 820)
+            del _acc["steam"]
+            w.steam_card_sync()
+            w.store_cards_sync()
+            yield 200
+            w.platform_account_swap("gog")
+            assert _opened[-1] == ("swap", "gog") and "gog" in _acc, "تبديل الحساب أخرج الحالي قبل الدخول بالآخر"
+            _host = QtWidgets.QWidget()
+            _hv = QtWidgets.QVBoxLayout(_host)
+            _s0 = w.store_set["gog"]
+            for x_ in w.store_section("gog"):
+                _hv.addWidget(x_)
+            _hv.addStretch(1)
+            _host.resize(640, 620)
+            _host.show()
+            yield 100
+            _s = w.store_set["gog"]
+            assert "انتهت الجلسة" in _s.acc.text() and _s.enter.isVisible() and not _s.swap.isVisible(), _s.acc.text()
+            w.acct_info["gog"] = ("ok", "moayad")
+            w.store_settings_load()
+            yield 100
+            assert "86 لعبة" in _s.acc.text() and _s.swap.isVisible() and _s.out.isVisible() and not _s.enter.isVisible(), _s.acc.text()
+            shot(_host, "gog-settings")
+            _s.lang.setCurrentIndex(_s.lang.findData("fr"))
+            assert app_mod.load_cfg().get("gog_lang") == "fr"
+            _s.lang.setCurrentIndex(0)
+            _dir = os.path.join(os.path.expanduser("~"), "OtherDisk")
+            os.makedirs(_dir, exist_ok=True)
+            _gd = QtWidgets.QFileDialog.getExistingDirectory
+            QtWidgets.QFileDialog.getExistingDirectory = staticmethod(lambda *a_, **k_: _dir)
+            w.store_root_pick("gog")
+            QtWidgets.QFileDialog.getExistingDirectory = _gd
+            assert w.install_root_last("gog") == os.path.abspath(_dir) and os.path.basename(_dir) in _s.where.text(), _s.where.text()
+            QtWidgets.QMessageBox.question = lambda *a_, **k_: QtWidgets.QMessageBox.StandardButton.Yes
+            _err[0] = None
+            _s.fix.click()
+            yield from until(lambda: any(isinstance(x_, tuple) and "أُصلحت" in x_[0] for x_ in _said))
+            assert "repair" in _said and _s.fix.isEnabled()
+            yield from until(lambda: not c_.fetching)
+            _s.out.click()  # بلا حساب: لا بطاقة ولا خيارات، صف الدخول وحده
+            yield 100
+            assert "gog" not in _acc and c_.isHidden() and w.platform_chip.isHidden()
+            assert _s.enter.isVisible() and not _s.out.isVisible() and all(g_.isHidden() for g_ in _s.more)
+            w.store_set["gog"] = _s0
+        finally:
+            for k_, v_ in _keep.items():
+                setattr(app_mod, k_, v_)
+            QtWidgets.QMessageBox.question = _q0
+            for k_ in ("toast", "store_link_dialog", "store_login", "accounts_check", "steam_card_fetch"):
+                w.__dict__.pop(k_, None)
+            w.toast = _toast0
+            _c = app_mod.load_cfg()
+            for k_ in ("install_last", "install_roots", "gog_lang", "cards_folded"):
+                _c.pop(k_, None)
+            app_mod.save_cfg(_c)
+            w.acct_info.clear()
+            w.acct_info.update(_info)
+            if _host is not None:
+                _host.close()
+                _host.deleteLater()
+            w.resize(_sz)
+            w.steam_card_sync()
+            w.store_cards_sync()
+        ok("✔ بطاقة GOG وقسمه في الإعدادات: الحالات الثلاث، والطي، وتبديل الحساب، والإصلاح، والخروج")
+
         state["step"] = "store login"  # نافذة الدخول إلى GOG وEpic بكل حالاتها، بصفحة منصة وهمية
         _sp = []  # ما يصل لعملية الصفحة: الرأس وأيقوناته، وانهيار أول مرة يعيدها بالوضع الآمن
         w.web_spawn = lambda args, on_event, on_exit, safe=False: _sp.append((args, on_event, on_exit, safe)) or len(_sp)
@@ -1768,7 +1923,7 @@ def drive():
         w.__dict__.pop("web_spawn")
         _keep = {k_: getattr(app_mod, k_) for k_ in ("gog_login", "epic_login", "store_owned", "store_account")}
         _pg, _raised, _said, _err = [], [], [], [None]
-        w.web_login_page = lambda kind, res, end, ready=None, why="": _pg.append(
+        w.web_login_page = lambda kind, res, end, ready=None, why="", fresh=False: _pg.append(
             {"kind": kind, "res": res, "end": end, "ready": ready, "why": why, "pr": None}) or _pg[-1]
         w.web_ready = lambda ask=True: True
         w.web_send = lambda pr, **c_: _raised.append(c_)
