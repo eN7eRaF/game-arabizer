@@ -85,8 +85,10 @@ def _renpy_scan_text(txt, add):
         add(text)
 
 
-def renpy_extract(game_dir, log=None):
-    """يستخرج نصوص الحوار والخيارات والواجهة من .rpy و .rpyc وأرشيفات .rpa — دون تعديل أي ملف."""
+def renpy_extract(game_dir, log=None, names=None):
+    """يستخرج نصوص الحوار والخيارات والواجهة من .rpy و .rpyc وأرشيفات .rpa — دون تعديل أي ملف.
+    names: قائمة تُضاف إليها أسماء المتحدثين (RenpySpeakers) من الملفات نفسها."""
+    who = RenpySpeakers()
     out, seen = [], set()
     stats = {"rpy": 0, "rpyc": 0, "rpa": 0, "fail": 0}
 
@@ -111,13 +113,14 @@ def renpy_extract(game_dir, log=None):
             continue
         loose_rpy.add(os.path.relpath(p, game_dir).replace("\\", "/"))
         _renpy_scan_text(txt, add_raw)
+        who.feed(txt)
         stats["rpy"] += 1
     for p in _walk_files(game_dir, {".rpyc"}, skip=skipdirs):
         rel = os.path.relpath(p, game_dir).replace("\\", "/")
         if rel[:-1] in loose_rpy or os.path.basename(p).startswith(("zz_arabizer", "zz_arabic_rtl")):
             continue
         try:
-            rpyc_strings(rpyc_load(open(p, "rb").read()), add_exact)
+            rpyc_strings(rpyc_load(open(p, "rb").read()), add_exact, who.feed)
             stats["rpyc"] += 1
         except Exception:  # noqa
             stats["fail"] += 1
@@ -130,19 +133,23 @@ def renpy_extract(game_dir, log=None):
             stats["fail"] += 1
             continue
         stats["rpa"] += 1
-        names = set(idx)
+        packed = set(idx)
         for name, ent in idx.items():
             low = name.lower()
             try:
                 if low.endswith(".rpy") and not low.startswith(("renpy/", "tl/")):
-                    _renpy_scan_text(rpa_read(p, ent).decode("utf-8", "replace"), add_raw)
+                    txt = rpa_read(p, ent).decode("utf-8", "replace")
+                    _renpy_scan_text(txt, add_raw)
+                    who.feed(txt)
                     stats["rpy"] += 1
-                elif low.endswith(".rpyc") and name[:-1] not in names and name[:-1] not in loose_rpy \
+                elif low.endswith(".rpyc") and name[:-1] not in packed and name[:-1] not in loose_rpy \
                         and not low.startswith(("renpy/", "tl/")):
-                    rpyc_strings(rpyc_load(rpa_read(p, ent)), add_exact)
+                    rpyc_strings(rpyc_load(rpa_read(p, ent)), add_exact, who.feed)
                     stats["rpyc"] += 1
             except Exception:  # noqa
                 stats["fail"] += 1
+    if names is not None:
+        names += who.names()
     if log:
         log("Ren'Py: قُرئ %(rpy)d سكربت نصي و %(rpyc)d سكربت مُجهّز و %(rpa)d أرشيف (تعذر %(fail)d)" % stats)
     return out
@@ -282,8 +289,78 @@ _LIT_RE = re.compile(r'^\s*(?:_{1,2}\(\s*)?[ruRU]?(["\'])((?:\\.|(?!\1).)*)\1\s*
 _CHAR_RE = re.compile(r'Character\(\s*(?:_\(\s*)?[ruRU]?(["\'])((?:\\.|(?!\1).)+)\1')
 
 
-def rpyc_strings(tree, add):
-    """يجمع نصوص العرض من شجرة Ren'Py: الحوارات، الخيارات، أسماء الشخصيات، نصوص الشاشات."""
+class RenpySpeakers:
+    """أسماء المتحدثين كما تعرّفها اللعبة: Character("Mark")، أو متغير (Character("[hero]") و default hero = "Mark")، أو دالة
+    من اللعبة تلف Character (Lust in suburbs). feed لكل قطعة كود، ثم names()."""
+    _DEF = re.compile(r"\bdef\s+(\w+)\s*\(([^)]*)\)\s*:")
+    _RET = re.compile(r"\breturn\s+(?:\w+\.)*\w*Character\s*\(")
+    _CALL = re.compile(r"(?m)^[ \t]*(?:define[ \t]+|default[ \t]+|\$[ \t]*)?[\w.]+[ \t]*=[ \t]*(\w+)\(")
+    _CHAR = re.compile(r"Character\(")
+    _SET = re.compile(r"""(?m)^[ \t]*(?:define[ \t]+|default[ \t]+|\$[ \t]*)?(?:store\.|persistent\.)?(\w+)[ \t]*=[ \t]*"""
+                      r"""(?:[^"'=\n]*\bor[ \t]+)?(?:_\([ \t]*)?u?(["'])([^"'\[\]{}\n]{1,30})\2[ \t]*\)?[ \t]*(?:\#.*)?$""")
+    _STR = re.compile(r"""(["'])((?:\\.|(?!\1).)*)\1""")
+
+    def __init__(self):
+        self.args, self.calls, self.values, self.wrappers = [], [], {}, set()
+
+    def feed(self, code):
+        defs = list(self._DEF.finditer(code))
+        for i, m in enumerate(defs):
+            if self._RET.search(code, m.end(), defs[i + 1].start() if i + 1 < len(defs) else len(code)):
+                self.wrappers.add(m.group(1))
+        for m in self._CHAR.finditer(code):
+            inside = [d for d in defs if d.start() < m.start()]
+            params = set(re.findall(r"\w+", inside[-1].group(2))) if inside else set()
+            self.args.append((self._first_arg(code, m.end()), params))
+        for m in self._CALL.finditer(code):
+            if m.group(1) != "Character":
+                self.calls.append((m.group(1), code[m.end():m.end() + 300]))
+        for m in self._SET.finditer(code):
+            self.values.setdefault(m.group(1), []).append(m.group(3))
+
+    @staticmethod
+    def _first_arg(code, start):
+        depth, quote, i = 0, "", start
+        end = min(len(code), start + 300)
+        while i < end:
+            c = code[i]
+            if quote:
+                if c == "\\":
+                    i += 1
+                elif c == quote:
+                    quote = ""
+            elif c in "\"'":
+                quote = c
+            elif c in "([{":
+                depth += 1
+            elif c in ")]}":
+                if not depth:
+                    break
+                depth -= 1
+            elif c == "," and not depth:
+                break
+            i += 1
+        return code[start:i]
+
+    def names(self):
+        out = []
+        for arg, params in self.args + [(self._first_arg(a, 0), set()) for f, a in self.calls if f in self.wrappers]:
+            used = []
+            for m in self._STR.finditer(arg):
+                v = m.group(2)
+                var = re.fullmatch(r"\[(\w+)\]", v)
+                if var:
+                    used.append(var.group(1))
+                elif "[" not in v and "{" not in v:
+                    out.append(v)
+            used += [w for w in re.findall(r"\b[A-Za-z_]\w*", self._STR.sub(" ", arg)) if w not in params]
+            for w in used:
+                out += self.values.get(w, [])
+        return list(dict.fromkeys(n.strip() for n in out if n.strip()))
+
+
+def rpyc_strings(tree, add, code_seen=None):
+    """يجمع نصوص العرض من شجرة Ren'Py: الحوارات، الخيارات، أسماء الشخصيات، نصوص الشاشات. code_seen لكل قطعة كود."""
     seen, stack, n = set(), [tree], 0
 
     def code_of(o):
@@ -292,6 +369,9 @@ def rpyc_strings(tree, add):
         if isinstance(o, _PDummy):
             if o._args and isinstance(o._args[0], str):
                 return o._args[0]
+            st = o.__dict__.get("_state")  # PyCode: (إصدار، الكود، المكان، …)
+            if isinstance(st, tuple) and len(st) > 1 and isinstance(st[1], (str, _PDummy)):
+                return code_of(st[1])
             src = o.__dict__.get("source")
             if src is not None and src is not o:
                 return code_of(src)
@@ -325,6 +405,10 @@ def rpyc_strings(tree, add):
                     add(m.group(2).replace('\\"', '"').replace("\\'", "'"))
                 for m in _CHAR_RE.finditer(code):
                     add(m.group(2))
+                if code_seen:
+                    code_seen(code)
+        elif code_seen and cls in ("Define", "Default") and isinstance(d.get("varname"), str):
+            code_seen("%s = %s" % (d["varname"], code_of(d.get("code")) or ""))
         stack.extend(v for k, v in d.items() if k not in ("_d",))
         stack.extend(d.get("_d", {}).values())
 
@@ -855,6 +939,84 @@ init 1000 python:
             return False
     _ar_plate = _ar_plate_drawn()
 
+    def _ar_say_view():
+        # شاشة الحوار تضع النص داخل viewport (Lust in suburbs)؟ يعيد عرض النص المرئي فيه، وإلا None.
+        # فرض gui.dialogue_width هناك أعرض من المرئي بشريط التمرير، فيُقص أول حرف من كل سطر
+        _g = globals()
+        try:
+            _root = renpy.display.screen.get_screen_variant("say").ast
+        except Exception:
+            _root = None
+        if _root is None:
+            return None
+
+        def _kw(_node):
+            try:
+                return dict(_it[:2] for _it in getattr(_node, "keyword", None) or [])
+            except Exception:
+                return {}
+
+        def _value(_v):
+            try:
+                return eval(_v, _g) if hasattr(_v, "strip") else _v
+            except Exception:  # متغير داخل الشاشة نفسها
+                return None
+
+        def _find(_node, _vp, _deep):
+            if _node is None or _deep > 60:
+                return None
+            _k = _kw(_node)
+            if "id" in _k and _value(_k["id"]) == "what":
+                return (_k, _vp)
+            _nm = getattr(_node, "name", None) or getattr(getattr(_node, "displayable", None), "__name__", "")
+            if _nm in ("viewport", "sl2viewport"):
+                _vp = _k
+            _kids = list(getattr(_node, "children", None) or [])
+            for _en in getattr(_node, "entries", None) or []:  # if / showif
+                _kids.append(_en[1])
+            for _c in _kids:
+                _r = _find(_c, _vp, _deep + 1)
+                if _r is not None:
+                    return _r
+            return None
+
+        def _width(_k):
+            for _p in ("xsize", "xmaximum"):
+                _v = _value(_k[_p]) if _p in _k else None
+                if isinstance(_v, int) and _v > 0:
+                    return _v
+            return None
+        _hit = _find(_root, None, 0)
+        if _hit is None or _hit[1] is None:
+            return None
+        _gui = _g.get("gui")
+        _bar = getattr(_gui, "scrollbar_size", None)
+        _bar = _bar if isinstance(_bar, int) and _bar > 0 else 12
+        _seen = _width(_hit[1])
+        if _seen is not None and "scrollbars" in _hit[1]:
+            _seen -= _bar
+        _own = _width(_hit[0])
+        if _own is None and _seen is None:
+            _dw = getattr(_gui, "dialogue_width", None)
+            return _dw - _bar if isinstance(_dw, int) and _dw > _bar else None
+        return min(_v for _v in (_own, _seen) if _v is not None)
+
+    def _ar_box():
+        # صندوق نص الحوار: (مكانه، عرضه)، وNone لما لا يُعرف. داخل viewport لا مكان له: يحدده الـ viewport
+        _gui = globals().get("gui")
+        _dx, _dw = getattr(_gui, "dialogue_xpos", None), getattr(_gui, "dialogue_width", None)
+        try:
+            _vw = _ar_say_view()
+        except Exception as _e:
+            _ar_diag("say view: %r" % (_e,))
+            _vw = None
+        if _vw and _vw <= config.screen_width:
+            return None, _vw
+        if isinstance(_dx, int) and isinstance(_dw, int) and _dw > 0 and 0 <= _dx and _dx + _dw <= config.screen_width:
+            return _dx, _dw
+        return None, None
+    _ar_box_x, _ar_box_w = _ar_box()
+
     # معرّب الألعاب: اتجاه من اليمين لليسار — يبدأ الحوار من اليمين، ومربع الاسم على اليمين
     def _ar_rtl_layout():
         _sw = config.screen_width
@@ -865,10 +1027,9 @@ init 1000 python:
                 _st.textalign = 1.0
             except Exception:
                 pass
-            _dx, _dw = getattr(globals().get("gui"), "dialogue_xpos", None), getattr(globals().get("gui"), "dialogue_width", None)
-            if isinstance(_dx, int) and isinstance(_dw, int) and _dw > 0 and 0 <= _dx and _dx + _dw <= _sw:
-                _st.min_width = _dw  # المحاذاة داخل النص نفسه تعتمد على هذه لا على xminimum
-                _st.xminimum = _dw  # عرض الصندوق كاملاً ليظهر النص من اليمين دون أن يتحرك الصندوق
+            if _ar_box_w:
+                _st.min_width = _ar_box_w  # المحاذاة داخل النص نفسه تعتمد على هذه لا على xminimum
+                _st.xminimum = _ar_box_w  # عرض الصندوق كاملاً ليظهر النص من اليمين دون أن يتحرك الصندوق
         except Exception:
             pass
         try:
@@ -886,7 +1047,6 @@ init 1000 python:
     def _ar_rtl_chars():
         # خصائص النص تُمرَّر لكل شخصية مباشرة: تعمل حتى لو حدّدت شاشة الحوار موضع النص بنفسها
         _g = globals()
-        _dx, _dw = getattr(globals().get("gui"), "dialogue_xpos", None), getattr(globals().get("gui"), "dialogue_width", None)
         _n = 0
         for _k, _c in list(_g.items()):
             if _k in ("centered", "vcentered", "style", "gui", "config", "persistent", "store") or _k.startswith("_"):
@@ -899,17 +1059,15 @@ init 1000 python:
                 continue
             try:
                 _c.what_args["text_align"] = 1.0
-                if isinstance(_dw, int) and _dw > 0 and isinstance(_dx, int) and 0 <= _dx and \
-                        _dx + _dw <= config.screen_width and getattr(_c, "mode", None) != "nvl" and \
-                        type(_c).__name__ != "NVLCharacter":
-                    _c.what_args["xminimum"] = _dw
-                    _c.what_args["min_width"] = _dw
-                    _c.what_args["xmaximum"] = _dw
+                if _ar_box_w and getattr(_c, "mode", None) != "nvl" and type(_c).__name__ != "NVLCharacter":
+                    _c.what_args["xminimum"] = _ar_box_w
+                    _c.what_args["min_width"] = _ar_box_w
+                    _c.what_args["xmaximum"] = _ar_box_w
                 _n += 1
             except Exception:
                 pass
         _ar_diag("rtl layout: %d characters, dialogue_xpos=%r width=%r name_xpos=%r screen=%r" % (
-            _n, _dx, _dw, getattr(globals().get("gui"), "name_xpos", None), config.screen_width))
+            _n, _ar_box_x, _ar_box_w, getattr(globals().get("gui"), "name_xpos", None), config.screen_width))
     try:
         _ar_rtl_layout()
     except Exception:
@@ -931,7 +1089,6 @@ init 1000 python:
             _gui = gui
         except NameError:  # Ren'Py قبل 6.99.12 (مثل Loren) بلا كائن gui: نحسب عرض الحوار من النمط نفسه
             _gui = None
-        _dx, _dw = getattr(_gui, "dialogue_xpos", None), getattr(_gui, "dialogue_width", None)
         _nx = getattr(_gui, "name_xpos", None)
         _extra = {"what_text_align": 1.0}
         try:  # Ren'Py 8.1+ سمّاها textalign (والاسم القديم قد لا يغلب نمط اللعبة)
@@ -940,14 +1097,15 @@ init 1000 python:
             del _extra["what_text_align"]
         except Exception:
             pass
-        if isinstance(_dx, int) and isinstance(_dw, int) and _dw > 0 and 0 <= _dx and _dx + _dw <= _sw:
+        if _ar_box_w:
             # نبقي صندوق النص في مكانه الأصلي بعرضه كاملاً، ونحاذي النص لليمين داخله:
             # لا يخرج النص عن الشاشة مهما كان تصميم نافذة الحوار
-            _extra["what_xpos"] = _dx
-            _extra["what_xanchor"] = 0.0
-            _extra["what_xminimum"] = _dw
-            _extra["what_min_width"] = _dw  # Ren'Py يحاذي أسطر النص ضمنها؛ بدونها تبقى الجملة القصيرة يساراً
-            _extra["what_xmaximum"] = _dw
+            if _ar_box_x is not None:
+                _extra["what_xpos"] = _ar_box_x
+                _extra["what_xanchor"] = 0.0
+            _extra["what_xminimum"] = _ar_box_w
+            _extra["what_min_width"] = _ar_box_w  # Ren'Py يحاذي أسطر النص ضمنها؛ بدونها تبقى الجملة القصيرة يساراً
+            _extra["what_xmaximum"] = _ar_box_w
         if isinstance(_nx, int) and 0 <= _nx < _sw and not _ar_plate and "namebox" in (getattr(config, "character_id_prefixes", None) or []):
             _extra["namebox_xpos"] = _sw - _nx
             _extra["namebox_xanchor"] = 1.0 - float(getattr(_gui, "name_xalign", 0.0) or 0.0)
@@ -984,7 +1142,7 @@ init 1000 python:
                 pass
             if not isinstance(_sz, int):
                 _sz = getattr(_gui, "text_size", 22)
-            _ww = _dw
+            _ww = _ar_box_w or getattr(_gui, "dialogue_width", None)
             if not (isinstance(_ww, int) and _ww > 0):
                 # بلا gui: أقصى عرض للحوار من النمط، وإلا 80% من الشاشة (التقسيم المبكر قليلاً لا يضر،
                 # أما ترك Ren'Py يقسم النص العربي فيقلب ترتيب الأسطر)
