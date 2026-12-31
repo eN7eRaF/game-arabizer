@@ -11532,6 +11532,30 @@ class TallReaderBox(unittest.TestCase):
         self.assertLess(max(max(abs(a - b) for a, b in zip(c, grey)) for ln in k["bg"] for c in ln), 13)
 
 
+class ReaderRenewal(unittest.TestCase):
+    """جهاز مؤيد: 11 نسخة من أداة القراءة على الماك تعمل معاً (700 م.ب)، لأن التجديد كل 400 طلب لم يغلق القديمة."""
+
+    def test_old_reader_is_closed(self):
+        self.assertTrue(issubclass(APP._MacHelper, APP._LineTool))
+        self.assertTrue(APP._MacHelper.RENEW)
+        code = "import sys\nprint('{\"ready\": true}', flush=True)\nfor l in sys.stdin: print('{\"lines\": []}', flush=True)"
+
+        class Tool(APP._LineTool):
+            NAME, RENEW, _lock = "أداة", 3, threading.Lock()
+
+            def _open(self):
+                return [sys.executable, "-c", code], os.path.join(HOME, "tool.err"), {}
+        seen = []
+        for _k in range(10):
+            Tool.call({})
+            if Tool._inst.p not in seen:
+                seen.append(Tool._inst.p)
+        self.assertEqual(len(seen), 4)
+        self.assertEqual([p.poll() is None for p in seen], [False, False, False, True])
+        Tool.shut()
+        self.assertIsNotNone(seen[-1].poll())
+
+
 class LorenNotices(unittest.TestCase):
     """صورة مؤيد من Loren The Amazon Princess: رسالتان في شاشة البداية جُمعتا جملة واحدة وظهرتا مربعاً أسود."""
 
@@ -11555,6 +11579,85 @@ class LorenNotices(unittest.TestCase):
                          ["Visuals and story elements are are still being refined, and some things might be incomplete."])
         shop = [{"text": "Potion", "x": 100, "y": 100, "w": 120, "h": 30}, {"text": "Shield", "x": 300, "y": 100, "w": 120, "h": 30}]
         self.assertEqual(len(APP.merge_lines(shop)), 2)
+
+    def test_shop_fields_stay_apart(self):
+        """صورة مؤيد من متجر Loren: الكمية والسعر وعرض البائع والفئة صارت فقرة واحدة تخرج من لوحتها."""
+        ls = [{"text": "Price: 13 Vendor's Offer: 3", "x": 900, "y": 100, "w": 420, "h": 30},
+              {"text": "Category: Light Edged Weapon", "x": 900, "y": 135, "w": 420, "h": 30},
+              {"text": "Damage Type: Normal", "x": 900, "y": 170, "w": 300, "h": 30},
+              {"text": "Type: One-Handed", "x": 900, "y": 205, "w": 260, "h": 30}]
+        self.assertEqual([p["text"] for p in APP.merge_lines(ls)], [l["text"] for l in ls])
+        talk = [{"text": "Elenor: I told you that we", "x": 100, "y": 600, "w": 500, "h": 30},
+                {"text": "should have left at dawn.", "x": 100, "y": 642, "w": 460, "h": 30}]
+        self.assertEqual(len(APP.merge_lines(talk)), 1)  # المتكلم وكلامه الملتف
+        self.assertEqual(APP.known_field("Price: 50"), "السعر: 50")
+        self.assertEqual(APP.known_field("Type: One-Handed"), "النوع: بيد واحدة")
+        self.assertIsNone(APP.known_field("Elenor: Follow me"))
+        self.assertIsNone(APP.known_field("Price: a kiss"))
+
+    def test_numbers_drawn_like_letters(self):
+        """خط Loren يرسم 0 و1 كالحرفين o وI: ظهرت 0(0) «س (س)» و1(0) «أنا (س)»."""
+        for t in ("o(o)", "I(o)", "o (-I)", "5(4)%", "I/I", "+I %", "OO5OOO/2", "ı(O)", "II(I4)", "II", "o(б)"):
+            self.assertFalse(APP.ocr_worth(t), t)
+        for t in ("Oil", "Oil (I)", "Ill", "Io", "No (I)"):
+            self.assertTrue(APP.ocr_worth(t), t)
+
+    def test_game_translations_are_reused(self):
+        """مؤيد: هل تستورد ترجمة الشاشة النصوص المعرّبة؟ نعم: بصياغتها، بلا طلب، وما كتبه اللاعب أولاً."""
+        root = tempfile.mkdtemp()
+        os.makedirs(os.path.join(root, APP.BACKUP_DIR))
+        with open(os.path.join(root, APP.BACKUP_DIR, "memory.json"), "w", encoding="utf-8") as f:
+            json.dump({"memory": {"Leave the shop": "غادر المتجر", "Hello [name]!": "أهلاً [name]!", "Elenor smiles at you.": "إلينور تبتسم لك.",
+                                  "Ok": "Ok", "Standard Dagger": "خنجر", "Will": "سوف", "Stop!!": "قف!!",
+                                  "Stop": "توقف", "{i}Review your party{/i} first.": "{i}راجع فريقك{/i} أولاً."}}, f, ensure_ascii=False)
+        m = APP.ScreenMemory("x", path=os.path.join(root, "m.json"))
+        m.put("Leave the shop", "اترك المتجر")
+        with mock.patch.object(APP, "manual_load", lambda r: {"Standard Dagger": "خنجر عادي"}):
+            m.use_game(APP.game_translations(root))
+        self.assertEqual(m.get("Leave the Shop"), "غادر المتجر")
+        self.assertEqual(m.get("Standard Dagger"), "خنجر عادي")
+        self.assertEqual(m.get("E1enor smiles at you"), "إلينور تبتسم لك.")
+        self.assertIsNone(m.get("Hello name"))
+        self.assertIsNone(m.get("Will"))  # اسم القدرة أو الشخص لا يصير «سوف»
+        self.assertEqual((m.get("Stop"), m.get("Stop!!"), m.get("Stop.")), ("توقف", "قف!!", "توقف"))
+        self.assertEqual(m.get("Review your party first."), "راجع فريقك أولاً.")
+        self.assertIsNone(m.get("Ok"))
+        m.save()
+        with open(m.path, encoding="utf-8") as f:
+            self.assertNotIn("standard dagger", json.load(f))
+
+    def test_fields_split_by_text(self):
+        f = APP.field_starts
+        self.assertEqual(f("Quantity: 2 Price: 13 Discount: 3"), [12, 22])
+        self.assertEqual(f("Quantity 2 Price: 13"), [11])
+        self.assertEqual(f("Type: One Handed Price: 3"), [17])
+        for t in ("Elenor: Wait: go!", "Price: 13", "She said: we must leave the castle tonight Then: silence", "New Game"):
+            self.assertEqual(f(t), [], t)
+        self.assertTrue(APP.may_cut("Discount: 3medium"))
+        self.assertFalse(APP.may_cut("The 3 guards left."))
+
+    def test_cut_line_at_real_gaps(self):
+        """أعمدة بيضاء فوق أسود مكان الحروف: القطع عند الفراغ الأوسع، والباهت في آخر السطر ليس من الحقل."""
+        w, h, px = 224, 20, bytearray(224 * 20 * 3)
+
+        def word(x, n, v):
+            for i in range(n):
+                for y in range(4, 16):
+                    for c in range(6):
+                        px[(y * w + x + i * 8 + c) * 3:(y * w + x + i * 8 + c) * 3 + 3] = bytes([v] * 3)
+        x = 0
+        for n in (6, 2, 9, 1):  # Price: 13 Discount: 3
+            word(x, n, 250)
+            x += n * 8 + 8
+        word(x - 6, 6, 70)
+        got = APP.cut_line({"text": "Price: 13 Discount: 3medium", "x": 100, "y": 50, "w": 224, "h": 20}, bytes(px), w, h)
+        self.assertEqual([g["text"] for g in got], ["Price: 13", "Discount: 3"])
+        self.assertTrue(166 <= got[0]["x"] + got[0]["w"] == got[1]["x"] <= 184, got)
+        self.assertLess(got[1]["x"] + got[1]["w"], 100 + x)
+
+    def test_stat_words(self):
+        for en, ar in (("Damage", "الضرر"), ("HPRegen", "تجدد HP"), ("SPRegen", "تجدد SP"), ("Vendor's Offer", "عرض البائع")):
+            self.assertEqual(APP.known_ui(en), ar)
 
     def test_quit_misread(self):
         self.assertEqual(APP.clean_ocr("Ouit"), "Quit")  # من سجل اللعبة: ظهرت «أويت»
@@ -11842,7 +11945,7 @@ class ScreenLanguage(unittest.TestCase):
             self.looks.append(lang)
             return self.lines(), APP.letters_lang([self.now]), False
 
-        def read(png, be, lang):
+        def read(png, be, lang, cut=None):
             self.reads.append(lang)
             return self.lines()
         for n, f in (("screen_look", look), ("ocr_image", read), ("screen_log", lambda m: None)):
@@ -15113,6 +15216,28 @@ class ShortUiToLocalModel(unittest.TestCase):
         self.assertEqual((asked, self.sent), ([], []))
         APP.Translator("google", source_lang="en").translate(["Wind Crystal Shard"])  # التعريب قبل اللعب: كما كان
         self.assertEqual(len(asked), 1)
+
+    def test_local_model_leaves_when_a_game_starts(self):
+        """جهاز مؤيد (8 غ.ب): التحسين شغّل النموذج بعد إغلاق اللعبة، وبقي في الذاكرة حين فُتحت من جديد."""
+        sent = []
+        with mock.patch.object(APP, "_http", lambda url, body=None, **k: sent.append((url, body)) or {}):
+            APP._local_ctx_model = lambda: "gemma3:4b"
+            llm = APP.Translator._llm
+
+            def starts(tr, masked):
+                APP.PLAYING[0] = lambda: True  # بدأت لعبة أثناء الطلب الأول
+                return llm(tr, masked)
+            APP.Translator._llm = starts
+            try:
+                APP.Translator("google", source_lang="en").translate(["Moon %s Key" % w for w in "ABCDEFGHIJKLMNOPQRSTUVWX"])
+                self.assertEqual(len([p for p, _m in self.sent if p == "ollama"]), 1)  # لا دفعة ثانية
+                self.assertEqual([(u.rsplit("/", 1)[1], b) for u, b in sent], [("generate", {"model": "gemma3:4b", "keep_alive": 0})])
+                n = len(self.sent)
+                APP.Translator("google", source_lang="en").translate(["Wind Crystal Shard"])
+                self.assertEqual(len(self.sent), n)
+            finally:
+                APP.PLAYING[0] = lambda: False
+            self.assertFalse(APP.local_model_rest())  # خرج مرة، ولا يُطلب ثانية
 
     def test_local_labels_report_progress(self):
         """النموذج المحلي يأخذ دقائق لمئات الكلمات القصيرة، وكان الشريط بلا نسبة حتى ينتهي."""

@@ -25,6 +25,7 @@ class Main(QtWidgets.QMainWindow):
         self.launches = {}
         self.dl_tiles, self.lib_dl_keys, self.dl_cover_req = {}, [], set()  # بطاقات ما يتنزّل (main_dl_library.py)
         self._dl_stamp, self.shop_g, self.shop_dl, self.shop_from_lib = None, None, None, False
+        PLAYING[0] = lambda: bool(self.sessions) or self.__dict__.get("screen") is not None
         self.refine_stop = threading.Event()
         self.refine_root = None
         self.refine_queue = []

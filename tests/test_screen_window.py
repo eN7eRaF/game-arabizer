@@ -73,7 +73,7 @@ def main():
         setattr(QtWidgets.QMessageBox, k, staticmethod(lambda *a, **kw: print("نافذة:", a[1:3])))
     QtWidgets.QDialog.exec = lambda self: (print("نافذة:", self.windowTitle()), 0)[1]
     APP.screen_backend = lambda: ("test", "")
-    APP.GameLang.read = lambda self, png, be: [
+    APP.GameLang.read = lambda self, png, be, cut=None: [
         {"text": "The elder has been waiting for you.", "x": 60, "y": 300, "w": 500, "h": 30, "lh": 30, "n": 1}]
 
     def spot(wid):

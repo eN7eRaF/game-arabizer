@@ -45,6 +45,19 @@ def clean_ocr(s):
     return _OCR_JUNK_EDGE.sub("", s).strip()
 
 
+def _number_like(t):
+    """عدد رسمه خط اللعبة كالحروف فقرأه القارئ حروفاً: o(o) هي 0(0)، وI(-I) هي 1(-1). كلمات (Oil، I) ليست كذلك."""
+    if re.fullmatch(r"I{2,3}", t):
+        return True  # 11، أو رقم جزء: كلاهما يبقى كما هو
+    t = re.sub(r"[ıІ]", "I", re.sub(r"[зЗ]", "3", t).replace("б", "6"))  # الرقم نفسه قُرئ أحياناً حرفاً روسياً
+    return bool(re.fullmatch(r"[\doOIl|i()\[\]+\-−%/.,:\s]+", t) and re.search(r"[\d()\[\]+%/]", t)
+                and not re.search(r"(?![oO]{3})[oOIl|i]{3}", t))
+
+
+# «السعر: 13»: اسم حقل قصير يبدأ بحرف كبير، ثم قيمته
+_FIELD_RX = re.compile(r"(?:^|\s)([A-Z][\w'’]*(?: [A-Za-z][\w'’]*){0,2}):(?=\s*\S)")
+
+
 def ocr_worth(s):
     """نص يستحق الترجمة؟ (لا أرقام ولا رموز ولا نص عربي أصلاً ولا معرّفات/تواريخ)."""
     t = (s or "").strip()
@@ -53,7 +66,7 @@ def ocr_worth(s):
     if _CJK_RX.search(t):  # 「はい。」: أكثرها علامات، وهي جواب كامل
         t = re.sub(r"[\u3000-\u303f\uff01-\uff0f\uff1a-\uff1f\u30fb]", "", t)
     letters = sum(1 for c in t if c.isalpha())
-    if letters < 2:
+    if letters < 2 or _number_like(t):
         return False
     vis = sum(1 for c in t if not c.isspace())
     if letters < 0.5 * vis:
@@ -142,6 +155,8 @@ def text_look(px, w, h, pad, cols=16, rows=4):
     edge = [c for band in (at[:pad], at[h - pad:]) for r in band for c in r]
     if share < 0.6 and sum(_dist(c, base) < 40 for c in edge) < 0.12 * len(edge):
         base = mean  # الأكثر تكراراً داخل المربع لا يظهر حوله: هو الحبر (حروف سميكة، أو نص فوق رسم) لا الخلفية
+    elif 0.25 < share < 0.65:
+        base = _under_rim(at[pad:h - pad], inner, base) or base
     # لون النص: الأكثر تكراراً بين البعيد عن الخلفية (حواف الحروف الممزوجة أقل من لبّها)
     d = [(min(_dist(c, mean), _dist(c, base)), c) for c in inner]
     top = max(x for x, _c in d)
@@ -280,8 +295,8 @@ def _ink_rows(rows, w, h, base, pad):
         ink, y = h // 2, h // 2
         while 0 <= y < h and far[y] <= 0.93:
             if far[y] >= 0.02:
-                if abs(y - ink) > max(2, h // 10):
-                    break  # بعد فراغ: سطر آخر أو زاوية إطار
+                if abs(y - ink) > max(2, h // 10) and min(far[ink + step:y] if step > 0 else far[y + 1:ink]) <= 0.004:
+                    break  # بعد فراغ: سطر آخر أو زاوية إطار (ذيل y وحده بينهما ليس فراغاً)
                 ink = y
             y += step
         while abs(y - ink) > 2 and 0 <= ink + step < h and far[ink + step] > 0.004:
@@ -293,6 +308,39 @@ def _ink_rows(rows, w, h, base, pad):
     if (a < 0 or top - a < 2) and (b >= h or b - low < 2):
         return None  # لا فراغ بلون اللوحة بين الحروف وما ظُن إطاراً، من أي جهة
     return top, low + 1, a + 1, b
+
+
+def _under_rim(rows, inner, rim):
+    """حد حروف سميك يغطي من المربع أكثر مما بقي من لون الزر، فيُظن هو الخلفية. الزر لون ثالث يظهر بين الحروف في الصفوف
+    الوسطى ولا يلمس الحروف نفسها: بينه وبينها الحد دائماً. يعيد لون الزر أو None."""
+    rest = [c for c in inner if _dist(c, rim) >= 40]
+    if len(rest) < 0.3 * len(inner):
+        return None
+    a, _n = _dominant(rest)
+    b, _n = _dominant([c for c in rest if _dist(c, a) >= 40])
+    if not b or _dist(a, b) < 60:
+        return None
+    ink, panel = (a, b) if _dist(a, rim) > _dist(b, rim) else (b, a)
+    if _dist(ink, rim) < 100 or sum(_dist(c, panel) < 25 for c in inner) < 0.15 * len(inner):
+        return None
+    half = len(rows[0]) // 2
+    for c in (ink, panel):  # قيمة بلون غير لون اسمها («النوع: بيد واحدة»): كل لون في نصف، وليس أحدهما لوحة
+        n = [sum(_dist(v, c) < 40 for row in rows for v in part(row)) for part in (lambda q: q[:half], lambda q: q[half:])]
+        if min(n) < 0.3 * max(n):
+            return None
+    pairs, mid = {}, rows[len(rows) // 4:len(rows) - len(rows) // 4]
+    for row in mid:
+        last = None
+        for c in row:
+            d, k = min((_dist(c, ink), "i"), (_dist(c, rim), "r"), (_dist(c, panel), "p"))
+            if d >= 30:
+                continue
+            if last and last != k:
+                k2 = "".join(sorted(last + k))
+                pairs[k2] = pairs.get(k2, 0) + 1
+            last = k
+    out, on = pairs.get("pr", 0), pairs.get("ir", 0)
+    return panel if out >= 4 * len(mid) and on >= 4 * len(mid) and pairs.get("ip", 0) < 0.15 * out else None
 
 
 def _which_ink(at, a, b, base):
@@ -372,6 +420,30 @@ def _shadow(at, inner, fg, pad):
     k = sum(_dist(c, dark) < 14 for c in rest)
     letters = sum(_dist(c, fg) <= far for c in inner)
     return col if k > 0.1 * len(inner) and k > 0.5 * len(rest) and n + k + letters > 0.6 * len(inner) else None
+
+
+def field_ink(px, w, h, text, k):
+    """«الفئة:» بيضاء وقيمتها صفراء في السطر نفسه: (لون الاسم، لون القيمة)، أو None إن كانا لوناً واحداً. k من text_look."""
+    m = _FIELD_RX.match(text)
+    if not m or k["fg"] is None:
+        return None
+    full = float(sum(map(_advance, text)))
+    at = int(w * sum(map(_advance, text[:m.end()])) / full)
+    far = [sorted(_dist(px[(y * w + x) * 3:(y * w + x) * 3 + 3], k["base"]) for y in range(h // 5, h * 4 // 5))[-2] for x in range(w)]
+    inked = [x for x in range(w) if far[x] > 50]
+    words = inked and _word_gaps(far[inked[0]:inked[-1] + 1], max(far), text, 1)
+    a, b = words[m.group(0).count(" ")] if words else (at - max(1, h // 6), at + max(1, h // 6))
+    a, b = (a + inked[0], b + inked[0]) if words else (a, b)
+    out = []
+    for a, b in ((0, a), (b, w)):
+        part = [tuple(px[i:i + 3]) for y in range(h // 5, h * 4 // 5) for i in range((y * w + max(0, a)) * 3, (y * w + b) * 3, 3)]
+        far = [(_dist(c, k["base"]), c) for c in part]
+        top = max([d for d, _c in far] or [0])
+        ink = _dominant([c for d, c in far if d > 0.75 * top])[0] if top > 100 else None
+        if not ink or k.get("rim") and _dist(ink, k["rim"]) < 40:
+            return None
+        out.append(ink)
+    return tuple(out) if _dist(*out) >= 60 and min(contrast(c, k["base"]) for c in out) >= 3 else None
 
 
 def corner_depth(px, w, h, pad, bg, left):
@@ -558,12 +630,12 @@ def screen_groups(items):
     def chains(idx, gap, ok):
         out = []
         for i in idx:
-            for g in sorted(out, key=lambda g: -items[g[1][-1]][1] - items[g[1][-1]][3]):  # الأقرب فوقه أولاً
-                common = g[0] & rel(g[1][-1], i, gap) if ok(g[1][-1], i) else set()
-                if common:
-                    g[0] = common
-                    g[1].append(i)
-                    break
+            near = [(g[0] & rel(g[1][-1], i, gap), g) for g in out if ok(g[1][-1], i)]
+            near = [(c, g) for c, g in near if c]
+            if near:  # من يشاركه حافته أولاً (ما بجانبه في الصف فوقه قد يصادف وسطه)، ثم الأقرب فوقه
+                common, g = min(near, key=lambda n: ("left" not in n[0], -items[n[1][1][-1]][1] - items[n[1][1][-1]][3]))
+                g[0] = common
+                g[1].append(i)
             else:
                 out.append([{"left", "center"}, [i]])
         return out
@@ -615,6 +687,11 @@ def _continues(prev, nxt):
         return False
     if b[0].islower() or a.endswith(("-", ",", "،", "、")):
         return True
+    if _FIELD_RX.match(b):  # حقل جديد («الفئة: سلاح») أو متكلم جديد
+        return False
+    fields = _FIELD_RX.findall(a)
+    if len(fields) > 1 or fields and _FIELD_RX.match(a) and len(a.split(":", 1)[1].split()) <= 3:
+        return False  # سطر حقول في متجر أو جدول صفات: ليس جملة تلتف
     if a.endswith((".", "!", "?", ":", "…", "。", "！", "？", '"', "」")) and not a.endswith(("...", "…")):
         return False
     if len(a.split()) >= 4:
@@ -648,10 +725,121 @@ def _join_row(ls):
     return out
 
 
-def merge_lines(lines):
+def _advance(c):
+    """عرض الحرف تقريباً بالنسبة لغيره في خطوط الألعاب: يكفي لمعرفة أي فراغ في الصورة هو الفراغ المطلوب."""
+    return 0.45 if c in " .,:;'’!|iIlj" else 0.65 if c in "()[]-tfr1" else 1.5 if c in "mwMW" else 1.25 if c.isupper() else 1.0
+
+
+def _gaps_in(far, limit):
+    """الفراغات بين الحروف: [(بدايته، نهايته)] من أوضح ما في كل عمود."""
+    out, run = [], None
+    for x, v in enumerate(far):
+        if v <= limit:
+            run = x if run is None else run
+        elif run is not None:
+            if run:
+                out.append((run, x))
+            run = None
+    return out
+
+
+def _word_gaps(far, peak, text, least):
+    """فراغ كل مسافة في النص، مرتبة، أو None إن لم تتميز عن الفراغ بين الحروف. الحد المنخفض أدق (رقم 1 حوله فراغ واسع)،
+    والمرتفع حين يكون خلف النص نص باهت."""
+    n = text.count(" ")
+    for limit in (0.12, 0.4):
+        gaps = sorted(_gaps_in(far, limit * peak), key=lambda g: g[0] - g[1])
+        if n and len(gaps) >= n and gaps[n - 1][1] - gaps[n - 1][0] >= least and (
+                len(gaps) == n or limit == 0.4 or gaps[n - 1][1] - gaps[n - 1][0] > gaps[n][1] - gaps[n][0]):
+            return sorted(gaps[:n])
+    return None
+
+
+def cut_line(ln, px, w, h):
+    """سطر واحد عند القارئ وهو في اللعبة أكثر من نص: «Quantity: 2 Price: 13 Discount: 3» حقول متجاورة، و«3medium» رقم التصق
+    به ما يظهر باهتاً من خلف النافذة. يُقطع عند الفراغ الحقيقي في الصورة. px: بكسلات مربعه بمقاس w×h."""
+    text = " ".join(ln["text"].split())
+    if len(px) < w * h * 3 or w < 32:
+        return [ln]
+    at = [(px[i], px[i + 1], px[i + 2]) for i in range(0, w * h * 3, 3)]
+    base = _dominant(at)[0]
+    far = [sorted(_dist(at[y * w + x], base) for y in range(h))[-2] for x in range(w)]  # أوضح ما في كل عمود
+    peak = sorted(far)[len(far) * 9 // 10]
+    if peak < 90:
+        return [ln]
+    strong = [i for i, v in enumerate(far) if v > 0.4 * peak]
+    x0, x1, end = strong[0], strong[-1] + 1, len(text)
+    if w - x1 > 0.8 * h and sum(v > 0.12 * peak for v in far[x1:]) > 0.3 * (w - x1):  # ما بعده باهت كله
+        spots = [m.start() for m in re.finditer(r"(?<=[\d.!?)\s])(?=[A-Za-z])", text)]
+        full = float(sum(map(_advance, text)))
+        want = [(abs(sum(map(_advance, text[:i])) / full - x1 / float(w)) * w, i) for i in spots]
+        if want and min(want)[0] < 2.0 * h:
+            end = min(want)[1]
+    if end == len(text):
+        x1 = w
+    body = text[:end].rstrip()
+    marks = field_starts(body)
+    if end == len(text) and not marks:
+        return [ln]
+    gaps = [(a + x0, b + x0) for a, b in _gaps_in(far[x0:x1], 0.4 * peak)]
+    full, cuts, prev = float(sum(map(_advance, body))), [], x0
+    words = _word_gaps(far[x0:x1], peak, body, 0.08 * h)
+    words = words and [(a + x0, b + x0) for a, b in words]
+    for i in marks:
+        if words:
+            cuts.append(words[body[:i].count(" ") - 1])
+            continue
+        want = x0 + (x1 - x0) * sum(map(_advance, body[:i])) / full
+        near = [g for g in gaps if g[0] > prev and g[1] - g[0] >= 0.1 * h and abs((g[0] + g[1]) / 2.0 - want) < 1.5 * h]
+        if not near:
+            return [ln]
+        cuts.append(max(near, key=lambda g: 2.0 * (g[1] - g[0]) - abs((g[0] + g[1]) / 2.0 - want)))
+        prev = cuts[-1][1]
+    cuts = [((a + b) / 2.0,) * 2 for a, b in cuts]  # الحقلان متلاصقان عند وسط الفراغ: لا يبقى بينهما من الأصل شيء
+    k, out = ln["w"] / float(w), []
+    for i, j, a, b in zip([0] + marks, marks + [len(body)], [0 if x0 < h else x0] + [g[1] for g in cuts], [g[0] for g in cuts] + [x1]):
+        t = body[i:j].strip()
+        m = re.match(r"([A-Z][A-Za-z' ]+) (\d+)$", t)
+        if marks and m and known_ui(m.group(1)):  # نقطتان لم تُقرآ: «Quantity 2»
+            t = "%s: %s" % m.groups()
+        out.append(dict(ln, text=t, x=ln["x"] + a * k, w=(b - a) * k, cut=True))
+    rest = text[end:].strip()
+    if " " in rest:  # كلمة وحدها بقية جملة تغطيها النافذة: لا معنى لترجمتها
+        out.append(dict(ln, text=rest, x=ln["x"] + x1 * k, w=(w - x1) * k))
+    return out
+
+
+def field_starts(text):
+    """أماكن بداية الحقل الثاني وما بعده في «Quantity: 2 Price: 13 Discount: 3»، أو [] إن كان جملة عادية."""
+    at = []
+    for m in _FIELD_RX.finditer(text):
+        i, name = m.start(1), m.group(1)
+        words = name.split(" ")
+        for n in range(1, len(words)):  # «One Handed Price»: القيمة السابقة التصقت باسم الحقل
+            if known_ui(" ".join(words[n:])) and not known_ui(name):
+                i = m.end(1) - len(" ".join(words[n:]))
+                break
+        at.append(i)
+    at = [i for i in at if i > 0]
+    parts = [text[a:b].strip() for a, b in zip([0] + at, at + [len(text)])]
+    if not at or any(not p or len(p.split(":", 1)[-1].split()) > 4 or re.search(r"[!?…]", p) for p in parts):
+        return []
+    return at
+
+
+def may_cut(text):
+    """هل يستحق السطر النظر في صورته؟ (سطر حقول، أو رقم ملتصق بكلمة)."""
+    return bool(field_starts(" ".join(text.split())) or re.search(r"\d[A-Za-z]{3,}", text))
+
+
+def merge_lines(lines, cut=None):
     """يجمع أسطر OCR المتتالية في فقرات (جملة الحوار على سطرين تُترجم كجملة واحدة).
-    lines: [{"text","x","y","w","h"}] بإحداثيات الصورة. يعيد الفقرات بالشكل نفسه مع lh (ارتفاع السطر) وn."""
-    ls = sorted(_join_row(l for l in lines if (l.get("text") or "").strip()), key=lambda l: (l["y"], l["x"]))
+    lines: [{"text","x","y","w","h"}] بإحداثيات الصورة. يعيد الفقرات بالشكل نفسه مع lh (ارتفاع السطر) وn.
+    cut(سطر) ← أسطر: يقطع سطراً فيه أكثر من نص بالنظر في الصورة (cut_line)."""
+    ls = _join_row(l for l in lines if (l.get("text") or "").strip())
+    if cut:
+        ls = [q for l in ls for q in (cut(l) if may_cut(l["text"]) else [l])]
+    ls.sort(key=lambda l: (l["y"], l["x"]))
     paras = []
     for ln in ls:
         best = None
@@ -693,7 +881,7 @@ def merge_lines(lines):
                 txt = _join_text(txt, t) if txt else t
         out.append({"text": clean_ocr(txt), "x": p["x"], "y": p["y"], "w": p["w"], "h": p["h"],
                     "lh": sum(l["h"] for l in p["lines"]) / float(len(p["lines"])), "n": len(p["lines"]),
-                    "mid": _centred(p["lines"])})
+                    "mid": _centred(p["lines"]), "cut": any(l.get("cut") for l in p["lines"])})
     return out
 
 
@@ -1489,6 +1677,8 @@ class _KoReader(_RapidReader):
 
 def readers_shut():
     """توقف القارئات التي في عمليات وحدها، وتعود ذاكرتها للجهاز."""
+    _MacHelper.shut()
+    _WinOcr.shut()
     _RapidReader.shut()
     _KoReader.shut()
 
@@ -1667,7 +1857,7 @@ def platform_mac_ver():
     return platform.mac_ver()[0] or "0"
 
 
-def ocr_image(png, backend, src_lang="auto"):
+def ocr_image(png, backend, src_lang="auto", cut=None):
     """يقرأ صورة ويعيد الفقرات [{"text","x","y","w","h","lh","n"}] بإحداثيات الصورة."""
     if backend == "vision":
         lines = ocr_vision(png, src_lang)
@@ -1699,7 +1889,7 @@ def ocr_image(png, backend, src_lang="auto"):
         lines = ocr_tesseract(png, tess_lang(src_lang))
     else:
         raise RuntimeError("لا يوجد محرك قراءة للشاشة")
-    return [p for p in merge_lines(lines) if ocr_worth(p["text"])]
+    return [p for p in merge_lines(lines, cut) if ocr_worth(p["text"])]
 
 
 # ---------------- نوافذ النظام: قائمتها ومكانها ----------------
@@ -1782,81 +1972,24 @@ function run(argv) {
 """
 
 
-class _MacHelper:
+class _MacHelper(_LineTool):
     """عملية osascript واحدة تبقى تعمل: قائمة النوافذ والقراءة بلا تكلفة تشغيل أداة جديدة في كل لقطة."""
-    _inst = None
+    NAME = "أداة القراءة على Mac"
+    RENEW = 400  # احتياطاً من تراكم الذاكرة فيها
     _lock = threading.Lock()
 
-    @classmethod
-    def call(cls, req, timeout=25):
-        with cls._lock:
-            if cls._inst is None or cls._inst.dead():
-                cls._inst = cls()
-            h = cls._inst
-            try:
-                return h._call(req, timeout)
-            except Exception:
-                h.close()
-                cls._inst = None
-                raise
-
-    def __init__(self):
-        import subprocess
-        import queue
+    def _open(self):
         os.makedirs(SCREEN_DIR, exist_ok=True)
         fp = os.path.join(SCREEN_DIR, "mac_helper.js")
         with open(fp, "w", encoding="utf-8") as f:
             f.write(MAC_HELPER_JS)
-        self.errf = os.path.join(SCREEN_DIR, "mac_helper.err")
-        with open(self.errf, "wb") as ef:  # أخطاء الأداة تُحفظ للتشخيص (تُرفق في التقارير عبر السجلات)
-            self.p = subprocess.Popen(["osascript", "-l", "JavaScript", fp], stdin=subprocess.PIPE,
-                                      stdout=subprocess.PIPE, stderr=ef)
-        self.q = queue.Queue()
-        self.n = 0
-        threading.Thread(target=self._read, daemon=True).start()
-        first = self.q.get(timeout=20)
-        if not first or not first.get("ready"):
-            self.close()
-            raise RuntimeError("أداة القراءة على Mac لم تبدأ")
-
-    def _read(self):
-        for ln in iter(self.p.stdout.readline, b""):
-            try:
-                self.q.put(json.loads(ln.decode("utf-8", "replace")))
-            except ValueError:
-                pass
-        self.q.put(None)
-
-    def dead(self):
-        return self.p.poll() is not None or self.n >= 400  # نعيد تشغيلها دورياً احتياطاً من تراكم الذاكرة
+        return ["osascript", "-l", "JavaScript", fp], os.path.join(SCREEN_DIR, "mac_helper.err"), {}
 
     def _call(self, req, timeout):
-        import queue
-        self.n += 1
-        self.p.stdin.write((json.dumps(req) + "\n").encode("utf-8"))
-        self.p.stdin.flush()
-        try:
-            r = self.q.get(timeout=timeout)
-        except queue.Empty:
-            raise RuntimeError("أداة القراءة على Mac لم تستجب")
-        if r is None:
-            err = ""
-            try:
-                with open(self.errf, encoding="utf-8", errors="replace") as f:
-                    err = f.read().strip()[-300:]
-            except OSError:
-                pass
-            screen_log("أداة macOS توقفت: " + err)
-            raise RuntimeError("أداة القراءة على Mac توقفت: " + err)
+        r = _LineTool._call(self, req, timeout)
         if r.get("error") and "windows" not in r and "lines" not in r:
             screen_log("أداة macOS: " + str(r["error"])[:300])
         return r
-
-    def close(self):
-        try:
-            self.p.kill()
-        except Exception:  # noqa
-            pass
 
 
 def _mac_raw_windows():
@@ -2516,6 +2649,38 @@ def screen_fold(k):
 _OCR_ALIKE = str.maketrans("i1|0q5", "lllogs")
 
 
+_STYLE_TAGS = re.compile(r"\{/?(?:i|b|u|s|w|p|nw|fast|cps|color|size|font|alpha|outlinecolor|k|vspace|space)(?:=[^{}]*)?\}"
+                         r"|</?(?:i|b|u|s|color|size|font|nobr|br)(?:[ =][^<>]*)?/?>", re.I)
+
+
+def game_translations(root):
+    """{مفتاح النص: {النص: ترجمته}} مما عُرّبت به اللعبة: ترجمة الشاشة تعرضه بصياغته بلا طلب جديد. وسوم التنسيق تُحذف،
+    وما فيه متغيرات لا يُقرأ من الشاشة كما كُتب، فيُترك."""
+    out = {}
+
+    def add(k, v):
+        if not isinstance(v, str) or not has_arabic(v):
+            return
+        k, v = (" ".join(_STYLE_TAGS.sub("", x).split()) for x in (clean_ocr(k), v))
+        n = screen_norm(k)
+        if n and n not in _WORD_NAMES and not re.search(r"[\[\]{}\\<>%\uFB50-\uFDFF\uFE70-\uFEFC]", k + v):
+            out.setdefault(n, {})[k] = v
+    for fp in reversed(_memory_files(root)):  # ذاكرة اللعبة نفسها آخراً: هي الأحدث
+        if os.path.abspath(fp) == os.path.abspath(_draft_path(root)):
+            continue
+        try:
+            with open(fp, encoding="utf-8") as f:
+                d = json.load(f)
+            d = d.get("memory", d)
+        except Exception:  # noqa
+            continue
+        for k, v in d.items() if isinstance(d, dict) else ():
+            add(k, v)
+    for k, v in manual_load(root).items():  # ما كتبه اللاعب بيده أولاً
+        add(k, v)
+    return out
+
+
 class ScreenMemory:
     """النص المقروء ← ترجمته، محفوظ على الجهاز. القراءة التي أخطأت في حرف متشابه تأخذ ترجمة الجملة نفسها."""
     REV = "\x00rev"  # في الملف: روجع ما حفظته المطابقة القديمة، ومعه ما ينتظر ترجمة جديدة
@@ -2523,6 +2688,7 @@ class ScreenMemory:
     def __init__(self, key, path=None):
         self.path = path or os.path.join(SCREEN_DIR, "memory", key + ".json")
         self.mem = {}
+        self.game, self.game_folds = {}, {}  # ترجمات تعريب اللعبة (use_game): لا تُنسخ في ملف الشاشة
         self.lock = threading.Lock()
         self.dirty = 0
         try:
@@ -2558,10 +2724,30 @@ class ScreenMemory:
     def __len__(self):
         return len(self.mem)
 
+    def use_game(self, tr):
+        """tr من game_translations."""
+        folds = {}
+        for k in tr:
+            if len(k) >= 12:
+                folds.setdefault(screen_fold(k), k)
+        self.game, self.game_folds = tr, folds
+
+    def from_game(self, text):
+        """ترجمة النص من تعريب اللعبة، أو None. النص نفسه بترقيمه أولاً («Stop» غير «Stop!!»)، ثم أقلها ترقيماً."""
+        k = screen_norm(text)
+        same = self.game.get(k) or (self.game.get(self.game_folds.get(screen_fold(k))) if len(k) >= 12 else None)
+        if not same:
+            return None
+        t = " ".join(text.split())
+        return same.get(t) or same[min(same, key=lambda s: (len(re.findall(r"[^\w\s]", s)), s.isupper() != t.isupper()))]
+
     def get(self, text):
         k = screen_norm(text)
         if not k:
             return None
+        v = self.game and self.from_game(text)
+        if v:
+            return v
         with self.lock:
             v = self.mem.get(k) if k not in self.redo else None
             if v or len(k) < 12:

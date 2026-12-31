@@ -1388,6 +1388,8 @@ def play_or_end(self, p):
 def sync_running(self, p):
     """تحديث أزرار التشغيل في المكتبة وصفحة اللعبة."""
     on = p in self.running
+    if p in self.sessions:
+        threading.Thread(target=local_model_rest, daemon=True).start()
     if p in self.tiles:
         self.tiles[p].set_running(on)
     try:

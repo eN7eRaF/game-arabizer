@@ -230,13 +230,19 @@ class ScreenOverlay(QtWidgets.QWidget):
         return res
 
     @staticmethod
-    def _wrap(text, font, width):
+    def _wrap(text, font, width, val=None):
         """أسطر النص بهذا الخط والعرض: (التخطيط، عرض أطول سطر). كلمة أعرض من المساحة تظهر في العرض."""
         t = QtGui.QTextLayout(text, font)
         o = QtGui.QTextOption(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignAbsolute)
         o.setTextDirection(Qt.LayoutDirection.RightToLeft)
         o.setWrapMode(QtGui.QTextOption.WrapMode.WordWrap)
         t.setTextOption(o)
+        if val and ":" in text:  # قيمة الحقل بلونها في اللعبة
+            f = QtGui.QTextLayout.FormatRange()
+            f.start = text.index(":") + 1
+            f.length = len(text) - f.start
+            f.format.setForeground(QtGui.QColor(*val))
+            t.setFormats([f])
         t.beginLayout()
         wide = 0.0
         while True:
@@ -350,7 +356,8 @@ class ScreenOverlay(QtWidgets.QWidget):
         f.setWeight(QtGui.QFont.Weight.DemiBold)
         f.setPixelSize(size)
         l, r, side = x["l"], x["r"], x["side"]
-        t, tw = self._wrap(text, f, r - l)
+        val = look.get("val") if look and mode == "erase" and not look["faint"] else None
+        t, tw = self._wrap(text, f, r - l, val)
         up, down = self._gaps(items, i, lh)
         if mode == "erase":
             room = look.get("room") or (0, 0, 0, 0)
@@ -365,7 +372,7 @@ class ScreenOverlay(QtWidgets.QWidget):
         if keep < c or tw > r - l + 0.5:
             cut = t.lineAt(keep - 1).textStart()
             tail = QtGui.QFontMetricsF(f).elidedText(text[cut:], Qt.TextElideMode.ElideRight, r - l)
-            t, tw = self._wrap(text[:cut] + tail, f, r - l)
+            t, tw = self._wrap(text[:cut] + tail, f, r - l, val)
             keep = min(keep, t.lineCount())
         tall = (keep - 1) * pitch + ilh
         top = oy if tall > oh or n > 1 else oy + (oh - tall) / 2.0
@@ -385,7 +392,7 @@ class ScreenOverlay(QtWidgets.QWidget):
         if mode == "erase":
             room = [min(pad, v) for v in look.get("room") or (pad,) * 4]  # المحو لا يمس إطار الزر
             rect = cover.adjusted(-room[0], -room[2], room[1], room[3])
-            patch, fg = self._patch(look["bg"], rect, pad), QtGui.QColor(*look["fg"])
+            patch, fg = self._patch(look["bg"], rect, pad, look.get("cut")), QtGui.QColor(*look["fg"])
             fill = None
         else:
             rect = cover.united(ink).adjusted(-0.45 * lh, -0.2 * lh, 0.45 * lh, 0.2 * lh)
@@ -422,8 +429,9 @@ class ScreenOverlay(QtWidgets.QWidget):
         return its
 
     @staticmethod
-    def _patch(bg, rect, pad):
-        """خلفية النص بلا حروفه، ممدودة بنعومة، وحوافها تذوب في اللعبة فلا يظهر لها إطار."""
+    def _patch(bg, rect, pad, cut=False):
+        """خلفية النص بلا حروفه، ممدودة بنعومة، وحوافها تذوب في اللعبة فلا يظهر لها إطار. cut: بجانبه حقل
+        ملاصق في السطر نفسه، فلا تذوب حافتاه الجانبيتان وإلا ظهر بينهما طرف حرف."""
         w, h = max(1, int(round(rect.width()))), max(1, int(round(rect.height())))
         small = QtGui.QImage(len(bg[0]), len(bg), QtGui.QImage.Format.Format_RGB32)
         for j, line in enumerate(bg):
@@ -436,7 +444,7 @@ class ScreenOverlay(QtWidgets.QWidget):
         p.drawImage(QtCore.QRectF(0, 0, w, h), small)
         p.setCompositionMode(QtGui.QPainter.CompositionMode.CompositionMode_DestinationIn)
         soft = 0.6 * pad
-        for x1, y1, size in ((w, 0, w), (0, h, h)):
+        for x1, y1, size in ((0, h, h),) if cut else ((w, 0, w), (0, h, h)):
             gr = QtGui.QLinearGradient(0, 0, x1, y1)
             e = min(0.45, soft / size)
             for at, al in ((0, 0), (e, 255), (1 - e, 255), (1, 0)):
@@ -518,6 +526,8 @@ class ScreenSession(QtCore.QObject):
         self.backend = backend or screen_backend()[0]
         self.lang = GameLang(screen_mem_key(root, win), (cfg.get("source_lang") or "auto").strip(), root)
         self.memory = ScreenMemory(screen_mem_key(root, win))
+        if root:  # ملفات كبيرة: في الخلفية، وما ظهر قبلها يُترجم كالمعتاد
+            threading.Thread(target=self._game_memory, daemon=True).start()
         self.regions = screen_regions_get(screen_mem_key(root, win))  # مناطق القراءة (فارغة = النافذة كلها)
         self.ctx = ScreenContext()
         self.tr = ScreenTranslator(main.live, make=self._translator, scene=self.ctx.scene)
@@ -579,6 +589,7 @@ class ScreenSession(QtCore.QObject):
     # ---------- التشغيل والإيقاف ----------
     def start(self):
         os.makedirs(SCREEN_DIR, exist_ok=True)
+        threading.Thread(target=local_model_rest, daemon=True).start()
         prov = cfg.get("provider") or "google"
         if is_ai_provider(prov) and cfg.get("live_fast", True):
             prov = cfg.get("live_fast_provider", "google") + " (بدل %s أثناء اللعب)" % prov
@@ -620,8 +631,7 @@ class ScreenSession(QtCore.QObject):
         for s, t in self.better.items():
             self.memory.put(s, t)
         self.memory.save()
-        if self.backend in ("rapidocr", "winocr"):  # في الخلفية: قد تكون قراءة جارية
-            threading.Thread(target=readers_shut, daemon=True).start()
+        threading.Thread(target=readers_shut, daemon=True).start()  # في الخلفية: قد تكون قراءة جارية
         try:
             self.overlay.remote_stop()
             self.overlay.hide()
@@ -897,6 +907,16 @@ class ScreenSession(QtCore.QObject):
         bpl, raw = s.bytesPerLine(), bytes(s.constBits())
         return b"".join(raw[y * bpl:y * bpl + w * 3] for y in range(h))
 
+    def _cut(self, img, ln):
+        """سطر واحد فيه أكثر من نص: يُقطع كما هو في الصورة."""
+        try:
+            r = QtCore.QRectF(ln["x"], ln["y"], ln["w"], ln["h"]).toAlignedRect().intersected(img.rect())
+            h = min(32, r.height())
+            w = min(900, r.width() * h // max(1, r.height()))
+            return cut_line(ln, self._pixels(img, r, w, h), w, h)
+        except Exception:  # noqa — تحسين فقط
+            return [ln]
+
     def _no_icon(self, img, p):
         """يفصل يد المؤشر عن نص القائمة: تبقى ظاهرة ولا تدخل الترجمة."""
         if p["n"] != 1 or " " not in p["text"]:
@@ -935,7 +955,8 @@ class ScreenSession(QtCore.QObject):
             y0, y1 = max(p["y"], top - min(m, (top - a) * 0.4)), min(p["y"] + p["h"], low + min(m, (b - low) * 0.4))
             if y1 - y0 <= 0.3 * p["h"]:
                 return p
-            return dict(p, y=y0, h=y1 - y0, lh=y1 - y0, edge=max(1.0, min(y0 - a if at[2] > 0 else m, b - y1 if at[3] < h else m)),
+            lh, y0, y1 = y1 - y0, min(y0, max(top, p["y"] - 0.15 * p["h"])), max(y1, min(low, p["y"] + 1.15 * p["h"]))  # ذيل y وp خارج مربع القارئ يُمحى مع حروفه
+            return dict(p, y=y0, h=y1 - y0, lh=lh, edge=max(1.0, min(y0 - a if at[2] > 0 else m, b - y1 if at[3] < h else m)),
                         walls=(y0 - a if at[2] > 0 else 1e9, b - y1 if at[3] < h else 1e9))
         except Exception:  # noqa — تحسين فقط
             return p
@@ -945,16 +966,20 @@ class ScreenSession(QtCore.QObject):
         try:
             m = max(2.0, min(p["lh"] * ky * 0.2, p.get("edge", 1e9) * 0.8))
             up, down = [min(m, max(0.0, v - 1)) for v in p.get("walls", (1e9, 1e9))]  # الإطار خارج ما يُقاس
-            r = QtCore.QRectF(p["x"] * kx - m, p["y"] * ky - up, p["w"] * kx + 2 * m, p["h"] * ky + up + down)
+            mx = 0 if p.get("cut") or (p.get("look") or {}).get("cut") else m  # حقل ملاصق: هامشه آخر حرف من جاره
+            r = QtCore.QRectF(p["x"] * kx - mx, p["y"] * ky - up, p["w"] * kx + 2 * mx, p["h"] * ky + up + down)
             r = r.toAlignedRect().intersected(img.rect())
             w, h = min(96, r.width()), min(40, r.height())
             if w < 16 or h < 8:
                 return None
             px, pad = self._pixels(img, r, w, h), max(1, int(round(m * h / r.height())))
             k = text_look(px, w, h, pad)
+            inks = k and p["n"] == 1 and field_ink(px, w, h, p.get("text") or p.get("src") or "", k)
+            if inks:
+                k["fg"], k["val"] = inks
             if k:
-                k["room"] = [v + m for v in self._room(img, r, k["bg"])]
-                if k["busy"] < 14 or "walls" in p:
+                k["room"] = [v + (m if i > 1 else mx) for i, v in enumerate(self._room(img, r, k["bg"]))]
+                if mx and (k["busy"] < 14 or "walls" in p):
                     n = min(int(m * 1.5) + 1, r.width() // 2)
                     for i, x in enumerate((r.x(), r.x() + r.width() - n)):  # زاوية الإطار بجانب النص لا تُمحى
                         c = min(12, n)
@@ -980,7 +1005,7 @@ class ScreenSession(QtCore.QObject):
             if b and look_moved(a, b, 6):
                 moved = True
                 u, v, w, h = b["room"]
-                b.update(room=(u / kx, v / kx, w / ky, h / ky), mid=a.get("mid"))
+                b.update(room=(u / kx, v / kx, w / ky, h / ky), mid=a.get("mid"), cut=a.get("cut"))
                 p = dict(p, look=b)
             new.append(p)
         if not moved:
@@ -1110,7 +1135,7 @@ class ScreenSession(QtCore.QObject):
                                       Qt.TransformationMode.SmoothTransformation)
                 if not (saved and whole and f == 1.0) or zone:
                     src.save(self.tmp, "PNG", 80)  # ضغط خفيف: المعتاد يأخذ نصف ثانية بملء الشاشة
-                paras = self.lang.read(self.tmp, self.backend)
+                paras = self.lang.read(self.tmp, self.backend, lambda ln: self._cut(src, ln))
                 if self.mac and whole:
                     paras = [p for p in paras if not in_title_bar(
                         dict(p, x=p["x"] * sx, y=p["y"] * sy, w=p["w"] * sx, h=p["h"] * sy), geom["w"], geom["h"], shown)]
@@ -1135,7 +1160,7 @@ class ScreenSession(QtCore.QObject):
                     p["look"] = self._look(part, p, kx, ky)
                     if p["look"]:
                         a, b, c, d_ = p["look"]["room"]
-                        p["look"].update(room=(a * sx, b * sx, c * sy, d_ * sy), mid=p.get("mid"))
+                        p["look"].update(room=(a * sx, b * sx, c * sy, d_ * sy), mid=p.get("mid"), cut=p.get("cut"))
                 out += [{"src": p["text"], "x": (ox + p["x"] * kx) * sx, "y": (oy + p["y"] * ky) * sy,
                          "w": p["w"] * kx * sx, "h": p["h"] * ky * sy, "lh": p["lh"] * ky * sy, "n": p["n"],
                          "look": p["look"]}
@@ -1149,7 +1174,7 @@ class ScreenSession(QtCore.QObject):
         except Exception as e:  # noqa
             self.main.bridge.ui.emit(lambda e=e: (setattr(self, "busy", False), self.fail(e)))
         finally:
-            if not self.alive and self.backend in ("rapidocr", "winocr"):
+            if not self.alive:
                 readers_shut()  # توقفت الجلسة أثناء القراءة: لا تبقى عملية القارئ بعدها
 
     # ---------- العرض والترجمة ----------
@@ -1258,7 +1283,8 @@ class ScreenSession(QtCore.QObject):
             self.memory.put(s, self.better.pop(s))
         if self.refiner:
             for p in self.paras:
-                if not p.get("held") and p["src"] not in self.ctx.fixed and self._tr(p["src"]):
+                if not p.get("held") and p["src"] not in self.ctx.fixed and self._tr(p["src"]) \
+                        and not (self.memory.from_game(p["src"]) or self.memory.from_game(self.ctx.ask(p["src"]))):
                     self.refiner.add(self.ctx.ask(p["src"]), self.ctx.scene())
         for src in wanted:
             ask = self.ctx.ask(src)
@@ -1266,13 +1292,22 @@ class ScreenSession(QtCore.QObject):
             if self._tr(src) is None and k not in self.inflight and not self._skipped(k):
                 self.request(ask)
 
+    def _game_memory(self):
+        try:
+            tr = game_translations(self.root)
+            self.memory.use_game(tr)
+            if tr:
+                screen_log("من تعريب اللعبة: %d ترجمة جاهزة" % len(tr))
+        except Exception as e:  # noqa — بدونها تُترجم من جديد
+            screen_log("تعذرت قراءة ترجمات اللعبة: %s" % e)
+
     def _tr(self, src):
         """ترجمة النص كما هو على هذه الشاشة، أو None."""
         fixed = self.ctx.fixed.get(src) or self.ctx.names.get(src)
         if fixed:
             return fixed
         ask = self.ctx.ask(src)
-        tr = self.memory.get(ask)
+        tr = self.memory.from_game(src) or self.memory.get(ask)  # الخيار كما كتبته اللعبة، قبل صيغة السؤال عنه
         if tr and self.ctx.named(src, tr):
             return self.ctx.names[src]
         if tr and self.ctx.person(src) and not self._skipped(screen_norm(src)):

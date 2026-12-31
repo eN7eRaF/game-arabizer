@@ -313,6 +313,11 @@ GAME_TERMS = {
     "Hit Points": "نقاط الصحة", "Magic Points": "نقاط السحر", "Encounters": "المواجهات",
     "Auto-Battle": "قتال تلقائي", "Auto Battle": "قتال تلقائي", "Target": "الهدف", "All": "الكل",
     "Ally": "حليف", "Allies": "الحلفاء", "Poison": "تسمم", "Sleep": "نوم", "Paralysis": "شلل",
+    "Damage": "الضرر", "Damage Type": "نوع الضرر", "Critical Hit": "ضربة حاسمة", "Critical Chance": "فرصة الضربة الحاسمة",
+    "Price": "السعر", "Amount": "الكمية", "Quantity": "الكمية", "Category": "الفئة", "Type": "النوع",
+    "Discount": "الخصم", "Vendor": "البائع", "Vendor's Offer": "عرض البائع", "Merchant": "التاجر", "One-Handed": "بيد واحدة", "Two-Handed": "بيدين",
+    "HPRegen": "تجدد HP", "HP Regen": "تجدد HP", "MPRegen": "تجدد MP", "MP Regen": "تجدد MP",
+    "SPRegen": "تجدد SP", "SP Regen": "تجدد SP",
     "Silence": "صمت", "Blind": "عمى", "Confusion": "ارتباك", "Revive": "إحياء", "Heal": "علاج",
 }
 for _k, _v in GAME_TERMS.items():

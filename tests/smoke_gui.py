@@ -3616,12 +3616,12 @@ def drive():
                        "n": 2},
                       {"text": "New Game", "x": 600, "y": 40, "w": 120, "h": 26, "lh": 26, "n": 1}]
         ocr_calls = []
-        app_mod.ocr_image = lambda png, be, lang="auto": (ocr_calls.append(png), [dict(p) for p in fake_paras])[1]
+        app_mod.ocr_image = lambda png, be, lang="auto", cut=None: (ocr_calls.append(png), [dict(p) for p in fake_paras])[1]
         read_ = app_mod.GameLang.read
 
-        def plain_read(self, png, be):  # القراءة المصنوعة هنا؛ معرفة اللغة لها خطوتها
+        def plain_read(self, png, be, cut=None):  # القراءة المصنوعة هنا؛ معرفة اللغة لها خطوتها
             self.sure = True
-            return app_mod.ocr_image(png, be, self.lang)
+            return app_mod.ocr_image(png, be, self.lang, cut)
         app_mod.GameLang.read = plain_read
         app_mod.screen_backend = lambda: ("test", "")
         app_mod.mac_screen_access = lambda request=False: True
@@ -3764,7 +3764,7 @@ def drive():
         state["step"] = "screen partial read"
         sizes_, ocr_ = [], app_mod.ocr_image
 
-        def part_ocr(png, be, lang="auto"):
+        def part_ocr(png, be, lang="auto", cut=None):
             sizes_.append(QtGui.QImage(png).size())
             if len(sizes_) == 1:
                 return [dict(fake_paras[1]), dict(fake_paras[1], text="Hold the gate!", x=60, y=370, w=300)]
@@ -3815,7 +3815,7 @@ def drive():
             return img
         reads_, ocr_ = [], app_mod.ocr_image
 
-        def typed_ocr(png, be, lang="auto"):
+        def typed_ocr(png, be, lang="auto", cut=None):
             now_ = QtGui.QImage(png).text("line")
             reads_.append(now_)
             n_ = 1 + len(now_) // 60
@@ -3854,7 +3854,7 @@ def drive():
             return ja_rows(), "ja", False
         look_, ocr_ = app_mod.screen_look, app_mod.ocr_image
         app_mod.screen_look = ja_look
-        app_mod.ocr_image = lambda png, be, lang="auto": (langs_.append(lang), ja_rows())[1]
+        app_mod.ocr_image = lambda png, be, lang="auto", cut=None: (langs_.append(lang), ja_rows())[1]
         app_mod.GameLang.read = read_
         key_ = app_mod.screen_mem_key(renpy, fwin)
         for rnd in (1, 2):
@@ -3880,7 +3880,7 @@ def drive():
                   [row_("...refused, but still helped them that night.", 100, 520),
                    row_("...reported them to the authorities at dawn.", 140, 520)]]
         now_, asked_, refined_ = [0], [], []
-        app_mod.ocr_image = lambda png, be, lang="auto": [dict(x_) for x_ in scene_[now_[0]]]
+        app_mod.ocr_image = lambda png, be, lang="auto", cut=None: [dict(x_) for x_ in scene_[now_[0]]]
 
         class FakeAI:
             halt, scene = None, ""
@@ -3941,7 +3941,7 @@ def drive():
             img.setText("t", repr(t_))
             return img
 
-        def crawl_ocr(png, be, lang="auto"):
+        def crawl_ocr(png, be, lang="auto", cut=None):
             t_ = float(QtGui.QImage(png).text("t") or time.time())
             time.sleep(0.25)  # القراءة تأخذ وقتاً والنص يصعد
             ls_ = [{"text": s_t, "x": 120, "y": y_, "w": 10 * len(s_t), "h": 24} for s_t, y_ in rows_at(t_) if 0 < y_ < 426]
@@ -3991,7 +3991,7 @@ def drive():
             p_.end()
             return img
 
-        def btn_ocr(png, be, lang="auto"):
+        def btn_ocr(png, be, lang="auto", cut=None):
             f_ = QtGui.QFont()
             f_.setPixelSize(20)
             wide_ = [QtGui.QFontMetricsF(f_).horizontalAdvance(s_t) for s_t in btn_]
@@ -4012,6 +4012,43 @@ def drive():
             assert modes_ == ["erase"] * 3, "ارتفاعات القراءة %s: %s" % (tall_, modes_)
         app_mod.ocr_image = ocr_
         ok("✔ ترجمة الشاشة: كل خيار داخل زره ولو كبر مربع القراءة")
+        state["step"] = "screen shop fields"  # ثلاثة حقول قرأها القارئ سطراً واحداً: كل حقل في مكانه بلونيه
+        row_, font_ = [("Quantity:", "2"), ("Price:", "13"), ("Discount:", "3")], QtGui.QFont()
+        font_.setPixelSize(22)
+        fm_ = QtGui.QFontMetricsF(font_)
+        ends_ = []
+
+        def shop_grab(win):
+            img = QtGui.QImage(800, 450, QtGui.QImage.Format.Format_RGB32)
+            img.fill(QtGui.QColor(18, 24, 60))
+            p_ = QtGui.QPainter(img)
+            p_.setFont(font_)
+            x_, ends_[:] = 100.0, []
+            for pair_ in row_:
+                for s_t, c_ in zip(pair_, ((255, 255, 255), (250, 210, 90))):
+                    p_.setPen(QtGui.QColor(*c_))
+                    p_.drawText(QtCore.QPointF(x_, 200), s_t)
+                    x_ += fm_.horizontalAdvance(s_t + " ")
+                ends_.append(x_)
+            p_.end()
+            return img
+        app_mod.ocr_image = lambda png, be, lang="auto", cut=None: app_mod.merge_lines([{
+            "text": "Quantity 2 Price: 13 Discount: 3", "x": 98, "y": 200 - fm_.ascent(), "w": ends_[-1] - 100, "h": fm_.height()}], cut)
+        s_ = w.screen_start(renpy, win=fwin, grab=shop_grab)
+        for _i in range(60):
+            yield 100
+            if len([it for it in s_.overlay.items if it["text"]]) == 3:
+                break
+        yield 300
+        its_ = sorted(s_.overlay.items, key=lambda it: it["rect"].x())
+        shot(s_.overlay, "screen_shop")
+        w.screen_toggle()
+        yield 200
+        app_mod.ocr_image = ocr_
+        assert [it["text"] for it in its_] == ["الكمية: 2", "السعر: 13", "الخصم: 3"], [it["text"] for it in its_]
+        assert all(it["mode"] == "erase" and it["layout"].formats() for it in its_), "قيمة الحقل بلا لونها"
+        assert all(a_["rect"].right() <= b_["rect"].left() + 2 for a_, b_ in zip(its_, its_[1:])), "حقول المتجر تتداخل"
+        ok("✔ ترجمة الشاشة: حقول المتجر كل واحد في مكانه بلونيه")
         # حماية ضد الغش: سؤال واحد لهذه اللعبة. «إلغاء» لا يشغّل شيئاً ولا يُعدّ جواباً
         state["step"] = "screen anti cheat"
         eac_ = os.path.join(renpy, "EasyAntiCheat")
