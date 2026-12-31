@@ -1570,7 +1570,8 @@ def drive():
         with open(os.path.join(_gd1, "index.html"), "w") as _f:
             _f.write("<html></html>")
         app_mod.store_account = lambda k_: {"name": "moayad"} if k_ == "gog" else _gr["store_account"](k_)
-        app_mod.gog_latest_ver = lambda j_: "build:2|"
+        # البرنامج يفحص النسخ وحده بعد 60 ث من فتحه، وقد تقع هنا: لا نسخة أحدث قبل أن يطلبها الفحص نفسه
+        app_mod.gog_latest_ver = lambda j_: "build:1|"
 
         def _run(j_, stop, progress=None, log=print, say=None):
             say("يتحقق من الملفات 40٪")
@@ -1593,6 +1594,9 @@ def drive():
             _btn = lambda: next((b_ for b_ in w.findChildren(QtWidgets.QPushButton)  # noqa: E731
                                  if b_.accessibleName() == "storeUpdateBtn" and b_.isVisible()), None)
             assert _btn() is None, "تنبيه تحديث بلا تحديث"
+            yield from until(lambda: not getattr(w, "_store_upd_busy", False))
+            app_mod.gog_latest_ver = lambda j_: "build:2|"
+            app_mod.dl_update("gog:77", chk_t=0)
             w.store_updates_bg()
             yield from until(lambda: app_mod.dl_load()["gog:77"].get("update_ver"))
             w.open_game(_gd1)
