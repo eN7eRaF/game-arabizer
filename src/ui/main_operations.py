@@ -1406,8 +1406,7 @@ def sync_running(self, p):
     on = p in self.running
     if p in self.sessions:
         threading.Thread(target=local_model_rest, daemon=True).start()
-    if p in self.tiles:
-        self.tiles[p].set_running(on)
+    self.lib_touch(p)
     try:
         if getattr(self, "game_path", None) == p and hasattr(self, "game_play"):
             self.set_play_state(p, "running" if on else "idle")
@@ -1417,14 +1416,10 @@ def sync_running(self, p):
         pass
 
 def fetch_cover(self, e):
+    """يجلب غلاف لعبة طلب اللاعب تجديده."""
     p = e.get("path")
     lib_set(p, cover_tried=time.time())
-
-    def job():
-        c = find_cover(e, allow_net=True)
-        if c:
-            self.bridge.ui.emit(lambda: self.tiles.get(p) and self.tiles[p].set_cover(c))
-    threading.Thread(target=job, daemon=True).start()
+    self.covers.net.put(p, lambda: find_cover(e, allow_net=True) and self.bridge.ui.emit(lambda: self.covers.renew(p)))
 
 
 def lib_forget_missing(self, paths=None):

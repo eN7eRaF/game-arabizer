@@ -5,7 +5,7 @@ def build_stores_state(self):
     """قوائم الحسابات وما يتنزّل منها. تُجهَّز قبل الصفحات لأن المكتبة أول من يقرؤها."""
     self.stores_games, self.acct_info = {}, {}
     self.stores_art_req, self.stores_pending, self.stores_busy = set(), set(), set()
-    self.stores_art_pool, self.stores_errs = None, []
+    self.stores_errs = []
     self._stores_loading, self._stores_seq, self._stores_scan_t = False, 0, 0
     t = self.stores_art_t = QtCore.QTimer(self)  # عدة أغلفة تصل معاً: رسمة واحدة
     t.setSingleShot(True)
@@ -15,7 +15,7 @@ def build_stores_state(self):
     t.timeout.connect(self.stores_watch)
     t.start(45000)
     t = self.stores_busy_t = QtCore.QTimer(self)  # نسبة التحميل تتقدم وأنت تنظر
-    t.timeout.connect(lambda: self.stores_busy and self.owned_host.isVisible() and self.owned_list.viewport().update())
+    t.timeout.connect(lambda: [self.lib_touch(k) for k in self.stores_busy])
     t.start(1000)
     QtCore.QTimer.singleShot(1500, lambda: self.accounts_check())
 
@@ -132,23 +132,15 @@ def stores_item_tip(self, g):
 
 
 def stores_want_art(self, g):
-    """غلاف لعبة ظاهرة الآن وليس على الجهاز: يُطلب مرة واحدة، والشبكة تُرسم من جديد حين يصل."""
+    """غلاف لعبة في صف «مثبتة وليست في مكتبتك» وليس على الجهاز: يُطلب مرة واحدة، ويُرسم حين يصل."""
     if g["key"] in self.stores_art_req:
         return
     self.stores_art_req.add(g["key"])
-    if self.stores_art_pool is None:
-        from concurrent.futures import ThreadPoolExecutor
-        self.stores_art_pool = ThreadPoolExecutor(6, thread_name_prefix="store-art")
-
-    def one():
-        if store_cover_fetch(g):
-            self.bridge.ui.emit(lambda: self.stores_art_t.start())
-    self.stores_art_pool.submit(one)
+    self.covers.net.put(g["key"], lambda: store_cover_fetch(g) and self.bridge.ui.emit(lambda: self.stores_art_t.start()))
 
 
 def stores_art_arrived(self):
     try:
-        self.owned_list.viewport().update()
         for c in self.lib_new.cards:
             c.sync_art()
     except RuntimeError:
@@ -170,10 +162,7 @@ def stores_action_text(self, g):
         return "تنزيل نسخة Windows"
     return "ثبّت من %s" % STORE_NAMES[g["store"]]
 
-def stores_menu(self, pos, lw):
-    g = self.stores_games.get(lw.itemAt(pos).data(Qt.ItemDataRole.UserRole)) if lw.itemAt(pos) is not None else None
-    if not g:
-        return
+def stores_menu(self, g):
     m = QtWidgets.QMenu(self)
     m.addAction(self.stores_action_text(g), lambda: self.store_action(g))
     if g.get("url"):
@@ -182,15 +171,7 @@ def stores_menu(self, pos, lw):
         m.addAction("📂 افتح مجلد اللعبة", lambda: self.open_url(QtCore.QUrl.fromLocalFile(g["path"]).toString()))
     m.addSeparator()
     m.addAction("🔄 تحديث القوائم", self.owned_refresh)
-    m.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
-    m.popup(lw.viewport().mapToGlobal(pos))
-
-def stores_update_item(self, key):
-    """تغيّرت حالة لعبة (تحميل أو تثبيت): يُعاد رسم الشبكة فقط."""
-    try:
-        self.owned_list.viewport().update()
-    except (RuntimeError, AttributeError):
-        pass
+    return m
 
 def store_action(self, g):
     """الضغطة الواحدة: مثبتة ← افتحها في المكتبة (أو أضفها)، غير مثبتة ← ثبّتها."""

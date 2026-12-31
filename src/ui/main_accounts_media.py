@@ -233,8 +233,7 @@ def media_set(self, p, it, kind):
                 except OSError:
                     pass
             self.statusBar().showMessage("✔ تم تعيين " + ("صورة الخلفية" if kind == "hero" else "صورة البطاقة"), 5000)
-            if kind == "wide" and self.tiles.get(p):
-                self.tiles[p].set_cover(dst)
+            self.covers.renew(p)
             self._media_reopen(p)
         self.bridge.ui.emit(apply)
     threading.Thread(target=job, daemon=True).start()

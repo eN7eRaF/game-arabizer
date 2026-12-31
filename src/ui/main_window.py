@@ -21,9 +21,9 @@ class Main(QtWidgets.QMainWindow):
         self.dirty = False
         self.t0 = time.time()
         self.live_n = 0
-        self.sessions, self.tiles = {}, {}  # جلسات اللعب (src/launch/session.py)
+        self.sessions = {}  # جلسات اللعب (src/launch/session.py)
         self.launches = {}
-        self.dl_tiles, self.lib_dl_keys, self.dl_cover_req = {}, [], set()  # بطاقات ما يتنزّل (main_dl_library.py)
+        self.lib_cards, self.lib_dl_keys, self.covers = {}, [], CoverStore(self)  # ألعاب المكتبة المعروضة (lib_cards.py)
         self._dl_stamp, self.shop_g, self.shop_dl, self.shop_from_lib = None, None, None, False
         PLAYING[0] = lambda: bool(self.sessions) or self.__dict__.get("screen") is not None
         self.refine_stop = threading.Event()

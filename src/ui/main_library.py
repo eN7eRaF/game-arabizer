@@ -114,15 +114,7 @@ def build_home(self):
                  Qt.AlignmentFlag.AlignCenter)
     self.home_stack.addWidget(self.drop)
 
-    class LibScroll(QtWidgets.QScrollArea):
-        def resizeEvent(self, ev):
-            super().resizeEvent(ev)
-            for g in getattr(main_, "grids", []):
-                try:
-                    g.relayout()
-                except RuntimeError:
-                    pass
-    scroll = LibScroll()
+    scroll = QtWidgets.QScrollArea()
     scroll.setWidgetResizable(True)
     scroll.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
     scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -133,12 +125,11 @@ def build_home(self):
     self.sections_box.setContentsMargins(14 if sys.platform == "darwin" else 4, 0, 0, 40)  # +10 عرض شريط التمرير
     self.sections_box.setSpacing(26)
     self.sections_box.addStretch(1)
-    self.sections = []
-    self.grids = []
+    self.sections, self.grids = [], []  # الأقسام (LibSection) وشبكاتها
+    self.lib_empty = None
     self.sections_box.insertWidget(0, self.build_lib_hero())
     self.sections_box.insertWidget(1, self.build_lib_bar())
     self.sections_box.insertWidget(2, self.build_lib_new())
-    self.sections_box.insertWidget(3, self.build_lib_owned())
     scroll.setWidget(body)
     self.home_stack.addWidget(scroll)
     mid = QtWidgets.QHBoxLayout()
@@ -430,7 +421,7 @@ def lib_source_set(self, k):
 
 def lib_fade(self):
     """ألعاب التصفية الجديدة تظهر بتدرّج بدل أن تتبدل فجأة."""
-    for w in ([self.shelf] if self.shelf.isVisible() else [self.owned_host] if self.owned_host.isVisible() else self.grids):
+    for w in [self.shelf] if self.shelf.isVisible() else self.sections:
         self.fade_in(w, DS_MOTION["base"], slide=False)
 
 
@@ -721,90 +712,71 @@ def _do_refresh_library(self):
         one = next(iter(hits.values()), "") if len(hits) == 1 else ""
         if one:
             self.lib_count.setText("«%s» في %s" % (one[:60], (lib_get(next(iter(hits))) or {}).get("name", "")))
-    if owned:
-        self.owned_show(q)
+    cards = self.owned_cards(q) if owned else [GameCard(self, x) for x in items]
     if q or f != "all" or self.lib_source != "all" or cfg.get("lib_recent", True) is False:
         self.cont_card.hide()
-    for w in self.sections:
-        self.sections_box.removeWidget(w)
-        w.hide()
-        w.deleteLater()
-    self.sections, self.grids, self.tiles, self.dl_tiles = [], [], {}, {}
-    parts = [("", items)]
-    if mode in (3, 4):  # تجميع حسب المحرك أو المصدر (الأكثر ألعاباً أولاً)
+    parts = [("", cards)]
+    if mode == 4 or mode == 3 and not owned:  # تجميع حسب المصدر أو المحرك (الأكثر ألعاباً أولاً)
         bucket = {}
-        for x in items:
-            if mode == 3:
-                k_ = (ENGINE_PRESETS.get(x.get("engine") or "", (None,))[0] or x.get("label") or "أخرى")
-                k_ = k_.split(" (")[0]
-            else:
-                k_ = game_source_name(x)
-            bucket.setdefault(k_, []).append(x)
+        for c in cards:
+            k_ = c.side() if mode == 4 else lib_engine_name(c.it)
+            bucket.setdefault(k_, []).append(c)
         parts = sorted(bucket.items(), key=lambda kv: (-len(kv[1]), kv[0]))
         if dls:
             parts.insert(0, ("تتنزّل الآن", []))
+    if dls:
+        parts[0] = (parts[0][0], [DlCard(self, j) for j in dls] + parts[0][1])
     self.lib_new_sync()
-    pos = self.sections_box.indexOf(self.lib_new_box) + 1
-    for title, part in parts:
-        here, dls = dls, []  # التنزيلات في أول قسم وحده
-        if not part and not here:
-            continue
-        sec = QtWidgets.QWidget()
-        sv = QtWidgets.QVBoxLayout(sec)
-        sv.setContentsMargins(0, 0, 0, 0)
-        sv.setSpacing(18)
-        if title:
-            hr = QtWidgets.QHBoxLayout()
-            hr.setSpacing(10)
-            hr.addWidget(label(title, "secTitle"))
-            hr.addWidget(label(str(len(part) + len(here)), "secCount"), 0, Qt.AlignmentFlag.AlignVCenter)
-            hr.addStretch(1)
-            sv.addLayout(hr)
-        g = TileGrid()
-        g.avail = lambda: self.lib_scroll.viewport().width() - self.sections_box.contentsMargins().left()
-        self.dl_tiles.update((j["key"], DlTile(self, j)) for j in here)
-        widgets = list(self.dl_tiles.values()) if here else []
-        for e in part:
-            t = Tile(self, e)
-            widgets.append(t)
-            self.tiles[e.get("path")] = t
-            fresh = time.time() - (e.get("cover_tried") or 0) > 86400
-            want_sgdb = bool(cfg.get("sgdb_key")) and not e.get("cover") and not os.path.exists(auto_cover_path(e["path"]))
-            if fresh and (want_sgdb or not find_cover(e, allow_net=False)):
-                self.fetch_cover(e)
-            if time.time() - (e.get("wide_tried2") or 0) > 86400 and \
-                    not os.path.exists(_art_path(e["path"], "_wide.jpg")):
-                self.fetch_wide(e)
-        g.set_items(widgets)
-        sv.addWidget(g)
-        self.sections_box.insertWidget(pos, sec)
-        pos += 1
-        self.sections.append(sec)
-        self.grids.append(g)
-    self.dl_tiles_sync()
-    if owned:
-        pass
-    elif not self.sections and every:
-        sec = empty_state("search", "لا توجد ألعاب بهذا البحث أو الفلتر",
-                          "جرّب كلمة أخرى، أو اعرض كل الألعاب.", "اعرض كل الألعاب", self.lib_reset_view)
-        self.sections_box.insertWidget(pos, sec)
-        self.sections.append(sec)
-    elif not every:
-        sec = empty_state("library", "مكتبتك فارغة",
-                          "أضف مجلد لعبة، أو ثبّت لعبة من حساباتك: تجدها في «غير مثبتة».",
-                          "اكتشف ألعابي المثبتة", self.discover_ui)
-        self.sections_box.insertWidget(pos, sec)
-        self.sections.append(sec)
+    self.lib_sections_fill([x for x in parts if x[1]])
+    empty = None
+    if not every and not owned:
+        empty = empty_state("library", "مكتبتك فارغة",
+                            "أضف مجلد لعبة، أو ثبّت لعبة من حساباتك: تجدها في «غير مثبتة».",
+                            "اكتشف ألعابي المثبتة", self.discover_ui)
+    elif not self.sections and not owned:
+        empty = empty_state("search", "لا توجد ألعاب بهذا البحث أو الفلتر",
+                            "جرّب كلمة أخرى، أو اعرض كل الألعاب.", "اعرض كل الألعاب", self.lib_reset_view)
+    if self.lib_empty is not None:
+        self.lib_empty.hide()
+        self.lib_empty.deleteLater()
+    self.lib_empty = empty
+    if empty is not None:
+        self.sections_box.insertWidget(self.sections_box.indexOf(self.lib_new_box) + 1, empty)
     if self.pages.currentIndex() == 4 and getattr(self, "game_path", None) and lib_get(self.game_path):
         self.open_game(self.game_path)
 
-def fetch_wide(self, e):
-    p = e.get("path")
-    lib_set(p, wide_tried2=time.time())
+def lib_sections_fill(self, parts):
+    """يوزع الألعاب [(العنوان، [LibCard])] على أقسام المكتبة: القسم الموجود يبقى مكانه وتتبدل ألعابه، فلا تُبنى الصفحة
+    من جديد ولا يتحرك التمرير، والتحديد يبقى على لعبته ولو انتقلت إلى قسم آخر."""
+    pad = getattr(self, "pad", None)
+    was = next((g for g in self.grids if g.currentRow() >= 0), None)
+    sel = was.card(was.currentIndex()).key if was else None
+    pos = self.sections_box.indexOf(self.lib_new_box) + 1
+    while len(self.sections) < len(parts):
+        s = LibSection(self)
+        self.sections_box.insertWidget(pos + len(self.sections), s)
+        self.sections.append(s)
+    while len(self.sections) > len(parts):
+        s = self.sections.pop()
+        self.sections_box.removeWidget(s)
+        s.hide()
+        s.deleteLater()
+    self.lib_cards = {c.key: c for _t, cards in parts for c in cards}
+    for s, (title, cards) in zip(self.sections, parts):
+        s.fill(title, cards)
+    self.grids = [s.grid for s in self.sections]
+    now = self.lib_cards.get(sel)
+    if now is not None and now.grid is not was:
+        now.grid.setCurrentRow(now.grid.rows[sel])
+        if pad is not None and pad.cur is was:
+            pad.cur = now.grid
 
-    def job():
-        c = find_wide(e, allow_net=True)
-        if c:
-            self.bridge.ui.emit(lambda: self.tiles.get(p) and self.tiles[p].art.pm is None and self.tiles[p].set_cover(c))
-    threading.Thread(target=job, daemon=True).start()
 
+def lib_touch(self, key):
+    """تغيّرت حال لعبة (تشغيل، تعريب، تنزيل، غلاف): بطاقتها وحدها تُرسم من جديد."""
+    card = self.lib_cards.get(key)
+    if card is not None and card.grid is not None:
+        try:
+            card.grid.touch(key)
+        except RuntimeError:  # أُغلق البرنامج
+            pass

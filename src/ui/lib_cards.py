@@ -1,0 +1,334 @@
+# @arabizer-part indent=4
+# ================= لعبة في المكتبة: بياناتها وحالها وأوامرها في مكان واحد، مهما كان شكل العرض =================
+class LibCard:
+    """ما تعرفه كل أشكال العرض عن لعبة واحدة. الأنواع الثلاثة تحته: على الجهاز، وتتنزّل، وغير مثبتة.
+    لا رسم هنا: الشكل يسأل عن الاسم والحال والزر والغلاف، ويمرّر الضغطة إلى أوامرها."""
+    grid = None     # الشبكة التي تعرضها الآن
+    wait = 0.0      # صورتها في الطريق من الإنترنت حتى هذا الوقت
+    moving = False  # شريطها يتحرك بلا نسبة معروفة
+    line_h = 2
+
+    def __init__(self, main, key, name):
+        self.main, self.key, self.name = main, key, name
+        self.asked = set()  # مقاسات طُلب غلافها منذ آخر تحديث للمكتبة
+
+    def state(self):
+        """(النص، لونه، نسبة الخط أو None بلا خط، رمادي؟)"""
+        return "", "muted", None, False
+
+    def side(self):
+        """ما يُكتب في آخر سطر الحال: مصدرها."""
+        return ""
+
+    def tip(self):
+        return self.name
+
+    def badge(self):
+        return ""
+
+    def running(self):
+        return False
+
+    def button(self, active):
+        """زر على الغلاف: (نصه، شكله) أو None. active: المؤشر أو التحديد عليها."""
+        return None
+
+    def press(self):
+        """ضغطة الزر الذي على الغلاف."""
+
+    def can_play(self):
+        return False
+
+    def play(self):
+        """تشغيلها مباشرة."""
+
+    def open(self):
+        """صفحتها."""
+
+    def menu(self):
+        """قائمة خياراتها (QMenu)."""
+
+    # الثلاثة التالية تُستدعى في خيط خلفي: لا واجهة فيها
+    def find_art(self):
+        """صورتها المحفوظة على الجهاز، أو None."""
+
+    def wants_art(self, path):
+        """هل تُطلب صورتها من الإنترنت؟ path: ما وُجد على الجهاز."""
+        return False
+
+    def fetch_art(self):
+        """يجلب صورتها. يعيد True إن وصل جديد."""
+        return False
+
+    def art_id(self):
+        """رقم طلب الصورة: لا يتكرر الطلب نفسه في التشغيلة الواحدة."""
+        return self.key
+
+
+class GameCard(LibCard):
+    """لعبة في المكتبة (على الجهاز)."""
+    def __init__(self, main, it):
+        nm = it.get("_display") or it.get("name", "?")
+        super().__init__(main, it.get("path", ""), nm + ("  ·  %d أجزاء" % it["_parts"] if it.get("_parts", 1) > 1 else ""))
+        self.it, self.path = it, it.get("path", "")
+
+    def state(self):
+        return tile_state(self.main, self.it)
+
+    def side(self):
+        return game_source_name(self.it)
+
+    def tip(self):
+        t = self.it.get("name", "")
+        if self.it.get("_parts", 1) > 1:
+            t += "\n%d أجزاء — تختار الجزء عند التشغيل" % self.it["_parts"]
+        return t + ("\nنسخة جديدة متوفرة في صفحة اللعبة" if self.badge() else "")
+
+    def badge(self):
+        return "⬆  v%s" % self.it["new_ver"] if self.it.get("new_ver") else ""
+
+    def running(self):
+        return self.path in self.main.running
+
+    def button(self, active):
+        if self.it.get("dl_fresh") and game_status(self.it)[1] == "plain":  # اكتمل تنزيلها الآن: التعريب بضغطة
+            return "عرّب الآن", "accent"
+        return None
+
+    def press(self):
+        self.main.arabize_fresh(self.path)
+
+    def can_play(self):
+        return not self.running() and os.path.exists(self.path)
+
+    def play(self):
+        self.main.play(self.path)
+
+    def open(self):
+        self.main.open_game(self.path)
+
+    def menu(self):
+        return self.main.build_game_menu(self.path, self.it)
+
+    def find_art(self):
+        return find_cover(self.it, allow_net=False) or find_wide(self.it, allow_net=False)
+
+    def _due(self, k):
+        return time.time() - (self.it.get(k) or 0) > 86400  # مرة في اليوم على الأكثر
+
+    def wants_art(self, path):
+        return self._wants_cover() or self._wants_wide()
+
+    def _wants_cover(self):
+        better = bool(cfg.get("sgdb_key")) and not self.it.get("cover") and not os.path.exists(auto_cover_path(self.path))
+        return self._due("cover_tried") and (better or not find_cover(self.it, allow_net=False))
+
+    def _wants_wide(self):
+        return self._due("wide_tried2") and not os.path.exists(_art_path(self.path, "_wide.jpg"))
+
+    def fetch_art(self):
+        got = False
+        if self._wants_cover():
+            lib_set(self.path, cover_tried=time.time())
+            got = bool(find_cover(self.it, allow_net=True))
+        if self._wants_wide():
+            lib_set(self.path, wide_tried2=time.time())
+            got = bool(find_wide(self.it, allow_net=True)) or got
+        return got
+
+
+class StoreArtCard(LibCard):
+    """لعبة ليست على الجهاز بعد: غلافها من منصتها."""
+    def art(self):
+        """اللعبة بصيغة المنصة (store_cover_fetch)."""
+
+    def find_art(self):
+        return store_cover_cached(self.art())[0]
+
+    def wants_art(self, path):
+        return not store_cover_cached(self.art())[1]
+
+    def fetch_art(self):
+        return bool(store_cover_fetch(self.art()))
+
+    def art_id(self):
+        return self.key, self.art().get("image")
+
+
+class DlCard(StoreArtCard):
+    """لعبة لم يكتمل تنزيلها. لا تشغيل ولا تعريب قبل الاكتمال، فليست في ملف المكتبة: تُبنى من سجل التنزيلات."""
+    line_h = 4
+
+    def __init__(self, main, j):
+        super().__init__(main, "dl:" + j["key"], j.get("title") or j["key"])
+        self.sync(j)
+
+    def sync(self, j):
+        """حال التنزيل الآن."""
+        if getattr(self, "j", None) and self.j.get("image") != j.get("image"):
+            self.asked.clear()  # عُرف رابط صورتها بعد أن بدأ تنزيلها
+        self.j, self.dl_key = j, j["key"]
+        self.st = self.main.dl_card_state(j)
+        self.moving = self.main.dl_state(j) == "installing"
+
+    def state(self):
+        return self.st
+
+    def tip(self):
+        return "\n".join(x for x in (self.name, self.j.get("err") if self.j.get("status") == "error" else "") if x)
+
+    def open(self):
+        self.main.dl_open_game(self.dl_key)
+
+    def menu(self):
+        m = QtWidgets.QMenu(self.main)
+        m.addAction("افتح صفحتها", self.open)
+        for text, cb in self.main.dl_actions(self.dl_key):
+            m.addAction(text, cb)
+        m.addAction("عرض التنزيلات", self.main.open_downloads)
+        return m
+
+    def art(self):
+        return dl_art_key(self.j)
+
+
+class OwnedCard(StoreArtCard):
+    """لعبة في حساب اللاعب ليست على جهازه."""
+    def __init__(self, main, g):
+        super().__init__(main, g["key"], g["title"])
+        self.g = g
+
+    def state(self):
+        txt, tone = self.main.stores_status(self.g)
+        return txt, tone, None, False
+
+    def side(self):
+        return STORE_NAMES[self.g["store"]]
+
+    def tip(self):
+        return self.main.stores_item_tip(self.g)
+
+    def button(self, active):
+        if not active:
+            return None
+        return self.main.stores_action_text(self.g), "busy" if self.key in self.main.stores_busy else "light"
+
+    def press(self):
+        self.main.store_action(self.g)
+
+    def open(self):
+        self.main.owned_open(self.g)
+
+    def menu(self):
+        return self.main.stores_menu(self.g)
+
+    def art(self):
+        return self.g
+
+
+# ---------------- الأغلفة: تُقرأ وتُصغّر في الخلفية ----------------
+class LifoPool:
+    """خيوط قليلة تنفذ الأحدث أولاً: ما ظهر الآن قبل ما مرّ سريعاً مع التمرير. وما زاد عن cap يُترك (drop)."""
+    def __init__(self, n, cap=0, drop=None):
+        self.n, self.cap, self.drop = n, cap, drop
+        self.jobs, self.cv, self.alive = collections.deque(), threading.Condition(), 0
+
+    def put(self, key, fn):
+        gone = None
+        with self.cv:
+            self.jobs.append((key, fn))
+            if self.cap and len(self.jobs) > self.cap:
+                gone = self.jobs.popleft()
+            if self.alive < self.n:
+                self.alive += 1
+                threading.Thread(target=self._run, daemon=True).start()
+        if gone and self.drop:
+            self.drop(gone[0])
+
+    def _run(self):
+        while True:
+            with self.cv:
+                if not self.jobs:
+                    self.alive -= 1
+                    return
+                fn = self.jobs.pop()[1]
+            try:
+                fn()
+            except Exception as ex:  # noqa — غلاف تعذّر لا يوقف البقية
+                _diag("cover job: %r" % ex)
+
+
+class CoverStore:
+    """أغلفة المكتبة بمقاسها على الشاشة. الشكل يطلب، فيأخذ ما هو جاهز، والباقي يصل من الخلفية ويُرسم وحده.
+    الذاكرة محدودة (BUDGET) مهما كبرت المكتبة: الأقدم استعمالاً يخرج ويُقرأ ثانية حين يظهر."""
+    BUDGET = 96 * 1024 * 1024
+
+    def __init__(self, main):
+        self.main = main
+        self.pms, self.size = collections.OrderedDict(), 0  # المقاس ← (الصورة، بصمة الملف)
+        self.pending, self.net_done = set(), set()
+        self.disk = LifoPool(3, 240, self.pending.discard)
+        self.net = LifoPool(6)
+
+    def get(self, card, w, h, dpr):
+        """(الصورة أو None، هل هي صورة اللعبة لا بديلها)."""
+        slot = (card.key, w, h, dpr)
+        hit = self.pms.get(slot)
+        if slot not in self.pending and (hit is None or slot not in card.asked):
+            card.asked.add(slot)
+            self.pending.add(slot)
+            self.disk.put(slot, lambda: self._read(card, slot, hit and hit[1]))
+        if hit is None:
+            return None, False
+        self.pms.move_to_end(slot)
+        return hit[0], hit[1][0] is not None
+
+    def path(self, key):
+        """ملف الغلاف المعروض للعبة، أو None."""
+        return next((sig[0] for slot, (_pm, sig) in self.pms.items() if slot[0] == key), None)
+
+    def _read(self, card, slot, have):
+        _key, w, h, dpr = slot
+        size = round(w * dpr), round(h * dpr)
+        im, net = None, False
+        try:
+            path = card.find_art()
+            sig = (path, os.stat(path).st_mtime_ns if path else 0, "" if path else card.name)
+            net = card.wants_art(path)
+            if sig != have:
+                im = cover_image(path, *size, card.name, round(12 * dpr))
+        except Exception as ex:  # noqa — ملف حُذف أو تالف: اسمها على لون هادئ، ويُعاد مع تحديث المكتبة
+            _diag("cover: %r" % ex)
+            sig = (None, 0, card.name)
+            im = cover_image(None, *size, card.name, round(12 * dpr))
+        self.main.bridge.ui.emit(lambda: self._ready(card, slot, im, sig, net))
+
+    def _ready(self, card, slot, im, sig, net):
+        self.pending.discard(slot)
+        if im is not None:
+            pm = QtGui.QPixmap.fromImage(im)
+            pm.setDevicePixelRatio(slot[3])
+            self._drop(slot)
+            self.pms[slot] = (pm, sig)
+            self.size += im.sizeInBytes()
+            while self.size > self.BUDGET and len(self.pms) > 1:
+                self._drop(next(iter(self.pms)))
+        if net and card.art_id() not in self.net_done:
+            self.net_done.add(card.art_id())
+            card.wait = time.time() + 6
+            self.net.put(card.key, lambda: card.fetch_art() and self.main.bridge.ui.emit(lambda: self.renew(card.key)))
+        if im is not None or slot not in self.pms or net:
+            self.main.lib_touch(card.key)
+
+    def _drop(self, slot):
+        old = self.pms.pop(slot, None)
+        if old:
+            self.size -= int(old[0].width() * old[0].height() * 4)
+
+    def renew(self, key):
+        """تغيّرت صورة لعبة: تُقرأ من جديد، والقديمة تبقى معروضة حتى تجهز."""
+        card = self.main.lib_cards.get(key)
+        if card is not None:
+            card.asked.clear()
+            card.wait = 0.0
+            self.main.lib_touch(key)

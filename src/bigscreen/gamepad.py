@@ -683,18 +683,13 @@ class PadNav(QtCore.QObject):
 
     def _set(self, w):
         old = self.cur
-        if old is not w and self._alive(old) and isinstance(old, Tile):
-            old.leaveEvent(None)
         if old is not w and isinstance(old, StoreGrid) and self._alive(old):
             old.setCurrentRow(-1)
         self.cur = w
         if isinstance(w, StoreGrid) and w.count():  # الدخول إلى الشبكة: أقرب غلاف لمكان التحديد السابق
             near = old is not w and self._alive(old)
             if w.currentRow() < 0 or near:
-                c = self._rect(old).center() if near else None
-                d = lambda i: (lambda r: abs(r.x() - c.x()) + abs(r.y() - c.y()))(  # noqa: E731
-                    w.viewport().mapTo(self.main, w.visualRect(w.model().index(i, 0)).center()))
-                w.setCurrentRow(min(range(w.count()), key=d) if c is not None else 0)
+                w.setCurrentRow(w.nearest(self._rect(old).center(), self.main) if near else 0)
             self.ring.hide()
             w.scrollTo(w.currentIndex())
             self.hint.show()
@@ -708,8 +703,8 @@ class PadNav(QtCore.QObject):
                 self._follow(p, w)
                 break
             p = p.parentWidget()
-        if isinstance(w, Tile):
-            w.enterEvent(None)
+        if isinstance(w, BigCover):
+            w.shelf.select(w.i)
         if isinstance(w, (QtWidgets.QLineEdit, QtWidgets.QAbstractSpinBox)):
             w.setFocus()
         else:  # حقل تركناه: لا يبقى بإطاره المضيء كأنه المختار
@@ -766,7 +761,7 @@ class PadNav(QtCore.QObject):
     def _cands(self):
         out = []
         cur_toast = self._alive(self.cur) and self._in_toast(self.cur)
-        kinds = (Tile, QtWidgets.QAbstractButton, QtWidgets.QComboBox, QtWidgets.QLineEdit,
+        kinds = (BigCover, QtWidgets.QAbstractButton, QtWidgets.QComboBox, QtWidgets.QLineEdit,
                  QtWidgets.QAbstractSpinBox, QtWidgets.QListWidget)
         for w in self.main.findChildren(QtWidgets.QWidget):
             if not isinstance(w, kinds) or w is self.ring or w.objectName() == "chipBrand":
@@ -776,13 +771,10 @@ class PadNav(QtCore.QObject):
                     continue
             except RuntimeError:
                 continue
-            par, inside_tile = w.parentWidget(), False
-            while par is not None and par is not self.main:
-                if isinstance(par, Tile) or not par.isVisible():
-                    inside_tile = True
-                    break
+            par = w.parentWidget()
+            while par is not None and par is not self.main and par.isVisible():
                 par = par.parentWidget()
-            if inside_tile:
+            if par is not None and par is not self.main:
                 continue
             if not cur_toast and self._in_toast(w):
                 continue  # الإشعارات المنبثقة تختفي وحدها: لا تخطف التحديد من الصفحة تحتها
@@ -803,9 +795,11 @@ class PadNav(QtCore.QObject):
             p = p.parentWidget()
         return z
 
-    def _rect(self, w):
+    def _rect(self, w, at=None):
+        """مكان العنصر على الشاشة. ومن الشبكة: لعبتها المختارة، وإلا الأقرب إلى at."""
         if isinstance(w, StoreGrid) and w.count():
-            r = w.visualRect(w.currentIndex() if w.currentRow() >= 0 else w.model().index(0, 0))
+            i = w.currentRow() if w.currentRow() >= 0 else w.nearest(at, self.main) if at is not None else 0
+            r = w.visualRect(w.model().index(i, 0))
             return QtCore.QRect(w.viewport().mapTo(self.main, r.topLeft()), r.size())
         tl = w.mapTo(self.main, QtCore.QPoint(0, 0))
         return QtCore.QRect(tl, w.size())
@@ -814,8 +808,6 @@ class PadNav(QtCore.QObject):
         c = self._cands()
         if not c:
             return None
-        tiles = [w for w in c if isinstance(w, Tile)]
-        pool = tiles or c
         if self.on_shelf() and self.main.shelf.covers:
             return self.main.shelf.covers[self.main.shelf.cur]
         if self.main.pages.currentIndex() == 3 and self.main.set_pill.target() is not None:
@@ -826,10 +818,10 @@ class PadNav(QtCore.QObject):
             return self.main.shop_list
         if self.main.pages.currentIndex() == 8 and self._alive(self.main.shop_go):
             return self.main.shop_go
-        if self.main.pages.currentIndex() == 0 and self.main.owned_host.isVisible() and self.main.owned_list.count():
-            return self.main.owned_list
+        if self.main.pages.currentIndex() == 0 and self.main.grids and self._alive(self.main.grids[0]):
+            return self.main.grids[0]
         # المحتوى العربي يبدأ من اليمين: أعلى عنصر ثم أقصى اليمين
-        return min(pool, key=lambda w: (self._rect(w).top() // 20, -self._rect(w).right()))
+        return min(c, key=lambda w: (self._rect(w).top() // 20, -self._rect(w).right()))
 
     def _list_step(self, lw, dx, dy):
         """داخل شبكة قائمة (ألعاب غير مثبتة، أو متجر): الاتجاه ينقل لأقرب لعبة في نفس الاتجاه على الشاشة
@@ -946,19 +938,21 @@ class PadNav(QtCore.QObject):
         if isinstance(self.cur, QtWidgets.QListWidget) and self._list_step(self.cur, dx, dy):
             snd("nav")
             return
-        c = self._rect(self.cur).center()
+        cr = self._rect(self.cur)
+        c = cr.center()
         here = self._zone(self.cur)
         best, bs = None, None
         for w in self._cands():
             if w is self.cur:
                 continue
-            r = self._rect(w).center()
+            wr = self._rect(w, c)
+            r = wr.center()
             ddx, ddy = r.x() - c.x(), r.y() - c.y()
             main_d = ddx * dx + ddy * dy
             if main_d <= 4:
                 continue
             side = abs(ddy) if dx else abs(ddx)
-            if dx and side > main_d and side > (self._rect(w).height() + self.cur.height()) // 2:
+            if dx and side > main_d and side > (wr.height() + cr.height()) // 2:
                 continue  # يمين/يسار يبقى في الصف: كان يقفز إلى الشريط العلوي لأنه «أبعد يساراً» بقليل
             score = main_d + side * 2.2
             # الأولوية للمكان الذي فيه المؤشر (الشريط الجانبي، بطاقة التنزيل، محتوى الصفحة): ستيم دك — كان التحديد
@@ -1024,8 +1018,9 @@ class PadNav(QtCore.QObject):
         if isinstance(w, QtWidgets.QLineEdit) and BIGMODE["on"] and not w.isReadOnly():
             self.keyboard(w)
             return
-        if isinstance(w, Tile):
-            self.main.open_game(w.path)
+        card = self._card()
+        if card is not None or isinstance(w, BigCover):
+            card.open() if card is not None else self.main.open_game(w.path)
             QtCore.QTimer.singleShot(250, lambda: self._set(self._first_on_page()))
         elif isinstance(w, QtWidgets.QComboBox):
             w.showPopup()
@@ -1041,6 +1036,10 @@ class PadNav(QtCore.QObject):
             QtCore.QTimer.singleShot(300, self._recheck)
         else:
             w.setFocus()
+
+    def _card(self):
+        """اللعبة المختارة في شبكة المكتبة، أو None."""
+        return self.cur.card(self.cur.currentIndex()) if isinstance(self.cur, LibGrid) and self._alive(self.cur) else None
 
     def _first_on_page(self):
         """بعد فتح صفحة لعبة: التحديد على زر التشغيل."""
@@ -1084,11 +1083,14 @@ class PadNav(QtCore.QObject):
             QtCore.QTimer.singleShot(250, lambda: self._set(self._first()))
 
     def menu(self):
-        p = None
+        p, card = None, self._card()
+        if card is not None:
+            self._popup(card.menu(), self.cur.viewport().mapToGlobal(self.cur.visualRect(self.cur.currentIndex()).center()))
+            return
         if isinstance(self.cur, StoreGrid) and self.cur.currentItem() is not None:
             self.cur.menu(self.cur.visualRect(self.cur.currentIndex()).center())
             return
-        if isinstance(self.cur, Tile) and self._alive(self.cur):
+        if isinstance(self.cur, BigCover) and self._alive(self.cur):
             p, it = self.cur.path, self.cur.it
             at = self.cur.mapToGlobal(self.cur.rect().center())
         elif self.main.pages.currentIndex() == 4 and getattr(self.main, "game_path", None):
@@ -1100,21 +1102,23 @@ class PadNav(QtCore.QObject):
 
     def game_menu(self, p, it, at):
         """قائمة خيارات اللعبة (☰ في ستيم دك): تشغيل، ترجمة الشاشة، اللغة، المجلد، الإزالة…"""
-        m = self.main.build_game_menu(p, it)
-        m.popup(at)
-        QtCore.QTimer.singleShot(50, lambda: self._key(m, Qt.Key.Key_Down))
+        self._popup(self.main.build_game_menu(p, it), at)
 
     def lib_menu(self, filters, at):
         """X الفلاتر وY الترتيب، كمكتبة ستيم دك."""
-        m = self.main.build_lib_filter_menu() if filters else self.main.build_lib_menu()
+        self._popup(self.main.build_lib_filter_menu() if filters else self.main.build_lib_menu(), at)
+
+    def _popup(self, m, at):
+        """يفتح قائمة وأول خيار فيها محدد."""
+        m.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         m.popup(at)
         QtCore.QTimer.singleShot(50, lambda: self._key(m, Qt.Key.Key_Down))
 
     def start(self):
         if self.main.pages.currentIndex() == 4 and getattr(self.main, "game_path", None):
             self.main.play_or_end(self.main.game_path)
-        elif isinstance(self.cur, Tile) and self._alive(self.cur):
-            self.main.play(self.cur.path)
+        elif self._card() is not None and self._card().can_play():
+            self._card().play()
 
     def _active(self):
         # أثناء اللعب لا نتدخل: الأزرار للعبة، والبرنامج يستجيب فقط إذا كانت نافذته هي النشطة
@@ -1147,7 +1151,7 @@ class PadNav(QtCore.QObject):
             return
         if BIGMODE["on"] and num in (self.LB, self.RB, self.START) and self._overlay() is None:
             if num == self.START:  # ☰ قائمة خيارات اللعبة (الغلاف المختار أو صفحة اللعبة)، ولا يفتح الإعدادات أبداً
-                if (isinstance(self.cur, Tile) and self._alive(self.cur)) or \
+                if isinstance(self.cur, (BigCover, StoreGrid)) and self._alive(self.cur) or \
                         (self.main.pages.currentIndex() == 4 and getattr(self.main, "game_path", None)):
                     snd("open")
                     self.menu()

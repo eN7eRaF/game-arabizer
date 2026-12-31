@@ -522,8 +522,7 @@ def on_log(self, m):
 def gp_job_refresh(self):
     """يعرض تقدم التعريب الجاري داخل صفحة اللعبة نفسها إذا كانت هي المفتوحة."""
     self.rail_job.sync()
-    t_ = self.tiles.get(getattr(self, "job_root", None))
-    t_ is not None and t_.sync_state()  # «يُعرّب الآن 64٪» تحت غلافها
+    self.lib_touch(getattr(self, "job_root", None))  # «يُعرّب الآن 64٪» تحت غلافها
     g = getattr(self, "gp", None)
     if not g:
         return

@@ -16,7 +16,7 @@ def steam_app_install(self, g):
     self.dl_boot()
     self.open_url(store_install_uri(g))
     dl_app_add(g)
-    self.stores_update_item(g["key"])
+    self.lib_touch(g["key"])
     self.dl_page_refresh(True)
     self.toast("فُتح التثبيت في Steam", "وافق على التثبيت في نافذته. تتابع «%s» من «التنزيلات»، وتُضاف إلى مكتبتك عند اكتمالها."
                % g["title"], actions=(("عرض التنزيلات", lambda: self.open_downloads()),))
@@ -58,7 +58,7 @@ def dl_app_apply(self, j, st, a, b, path, root):
             self.dl_prog[key] = (a, b, dl_speed_update(spd, a))
         else:
             self.dl_prog.pop(key, None)
-        self.stores_update_item(key)
+        self.lib_touch(key)
         return
     self.dl_prog.pop(key, None)
     self.__dict__.get("_dl_app_spd", {}).pop(key, None)
