@@ -879,17 +879,21 @@ _WIN_LANG = {"auto": "en-US", "en": "en-US", "ja": "ja", "zh": "zh-Hans", "zh-CN
              "tr": "tr", "nl": "nl"}
 
 
-class _WinOcr(object):
-    """عملية PowerShell واحدة تبقى تعمل: محرك Windows OCR يُحمَّل مرة واحدة لا مع كل لقطة."""
+class _LineTool(object):
+    """أداة قراءة تبقى تعمل في عملية وحدها: طلب JSON في سطر، ورده في سطر. النموذج يُحمَّل مرة لا مع كل لقطة،
+    وتعليقها أو انهيارها لا يمس البرنامج. الوارث يعطي الاسم وأمر التشغيل (_open)."""
+    NAME = ""
+    RENEW = None  # عدد الطلبات التي تُستبدل العملية بعدها
     _inst = None
     _lock = threading.Lock()
 
     @classmethod
     def call(cls, req, timeout=30):
         with cls._lock:
-            if cls._inst is None or cls._inst.p.poll() is not None or cls._inst.n >= 500:
+            if cls._inst is None or cls._inst.p.poll() is not None or (cls.RENEW and cls._inst.n >= cls.RENEW):
                 if cls._inst is not None:
                     cls._inst.close()
+                cls._inst = None
                 cls._inst = cls()
             h = cls._inst
             try:
@@ -899,18 +903,24 @@ class _WinOcr(object):
                 cls._inst = None
                 raise
 
+    @classmethod
+    def shut(cls):
+        """يوقف الأداة ويعيد ذاكرتها للجهاز؛ أول طلب بعده يشغّلها من جديد."""
+        with cls._lock:
+            if cls._inst is not None:
+                cls._inst.close()
+                cls._inst = None
+
+    def _open(self):
+        """(الأمر، ملف الأخطاء، إعدادات Popen)"""
+        raise NotImplementedError
+
     def __init__(self):
         import subprocess
         import queue
-        os.makedirs(SCREEN_DIR, exist_ok=True)
-        fp = os.path.join(SCREEN_DIR, "win_ocr.ps1")
-        with open(fp, "w", encoding="utf-8-sig") as f:
-            f.write(WIN_OCR_PS)
-        self.errf = os.path.join(SCREEN_DIR, "win_ocr.err")
+        cmd, self.errf, kw = self._open()
         with open(self.errf, "wb") as ef:
-            self.p = subprocess.Popen(["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
-                                       "-File", fp], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=ef,
-                                      creationflags=_NOWIN)
+            self.p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=ef, **kw)
         self.q = queue.Queue()
         self.n = 0
         threading.Thread(target=self._read, daemon=True).start()
@@ -920,7 +930,7 @@ class _WinOcr(object):
             first = None
         if not first or not first.get("ready"):
             self.close()
-            raise RuntimeError("قارئ النصوص المدمج في ويندوز لم يبدأ: " + self._err())
+            raise RuntimeError("%s لم يبدأ: %s" % (self.NAME, self._err()))
         self.langs = first.get("langs") or []
 
     def _err(self):
@@ -931,11 +941,12 @@ class _WinOcr(object):
             return ""
 
     def _read(self):
-        for ln in iter(self.p.stdout.readline, b""):
-            try:
-                self.q.put(json.loads(ln.decode("utf-8-sig", "replace")))
-            except ValueError:
-                pass
+        with self.p.stdout as f:
+            for ln in iter(f.readline, b""):
+                try:
+                    self.q.put(json.loads(ln.decode("utf-8-sig", "replace")))
+                except ValueError:
+                    pass
         self.q.put(None)
 
     def _call(self, req, timeout):
@@ -946,18 +957,35 @@ class _WinOcr(object):
         try:
             r = self.q.get(timeout=timeout)
         except queue.Empty:
-            raise RuntimeError("قارئ النصوص في ويندوز لم يستجب")
+            raise RuntimeError("%s لم يستجب" % self.NAME)
         if r is None:
             err = self._err()
-            screen_log("Windows OCR توقف: " + err)
-            raise RuntimeError("قارئ النصوص في ويندوز توقف: " + err)
+            screen_log("%s توقف: %s" % (self.NAME, err))
+            raise RuntimeError("%s توقف: %s" % (self.NAME, err))
         return r
 
     def close(self):
         try:
             self.p.kill()
+            self.p.wait(5)
+            self.p.stdin.close()
         except Exception:  # noqa
             pass
+
+
+class _WinOcr(_LineTool):
+    """Windows OCR المدمج عبر PowerShell."""
+    NAME = "قارئ النصوص المدمج في ويندوز"
+    RENEW = 500
+    _lock = threading.Lock()
+
+    def _open(self):
+        os.makedirs(SCREEN_DIR, exist_ok=True)
+        fp = os.path.join(SCREEN_DIR, "win_ocr.ps1")
+        with open(fp, "w", encoding="utf-8-sig") as f:
+            f.write(WIN_OCR_PS)
+        return (["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", fp],
+                os.path.join(SCREEN_DIR, "win_ocr.err"), {"creationflags": _NOWIN})
 
 
 def ocr_windows(png, src_lang="auto"):
@@ -979,89 +1007,237 @@ def ocr_windows(png, src_lang="auto"):
     return out
 
 
-# ---------------- RapidOCR (لينكس / ستيم دك): نماذج PaddleOCR بـ onnxruntime على المعالج ----------------
+# ---------------- RapidOCR (لينكس / ستيم دك، واحتياط ويندوز): نماذج PaddleOCR بـ onnxruntime على المعالج ----------------
 # أدق من Tesseract على نصوص الألعاب ولا «يرى» كلاماً في الخلفيات (تقارير ستيم دك: «Sol le»، «GAIDE HIKE»).
-# يُثبَّت مرة واحدة تلقائياً في الخلفية (نحو 80 ميغابايت)، وTesseract احتياط إن تعذّر.
-RAPID_PKG = "rapidocr_onnxruntime==1.2.3"
-RAPID_DEPS = ("onnxruntime", "opencv-python-headless", "pyclipper", "shapely", "six", "pyyaml", "Pillow", "numpy")
+# قارئان جنباً إلى جنب: "v6" (PP-OCRv6 small، يقرأ اليابانية أيضاً) و"v3" السابق. يُثبَّتان في الخلفية، ثم يقيسهما الجهاز
+# نفسه (rapid_probe): الجديد لا يُستخدم حتى يقرأ صورة الفحص هنا وبسرعة مقبولة، وإلا بقي السابق. وTesseract بعدهما.
+RAPID_PKGS = {"v6": "rapidocr==3.10.1", "v3": "rapidocr_onnxruntime==1.2.3"}
+RAPID_DEPS = ("onnxruntime", "opencv-python-headless", "pyclipper", "shapely", "six", "pyyaml", "Pillow", "numpy",
+              "omegaconf", "colorlog", "tqdm", "requests")
 RAPID_MIN_SCORE = 0.6
-_RAPID = {}
+RAPID_SLOWER = 1.5  # الجديد أبطأ من السابق على هذا الجهاز بأكثر من هذا ← يبقى السابق
+_RAPID = {"fails": 0}
 _RAPID_LOCK = threading.Lock()
+
+# عملية القارئ. أولويتها منخفضة فاللعبة قبلها، ولا تعمل إلا والترجمة تعمل (نحو 330 ميغابايت تعود للجهاز بعدها).
+RAPID_PY = r'''
+import json, os, sys, time
+kind, threads = sys.argv[1], int(sys.argv[2])
+out = os.fdopen(os.dup(1), "w", encoding="utf-8", newline="\n")
+os.dup2(2, 1)  # ما تطبعه المكتبات لا يختلط بالردود
+try:
+    os.nice(10)
+    with open("/proc/self/autogroup", "w") as f:  # لينكس يوزّع المعالج على المجموعات أولاً، فأولوية العملية وحدها لا تكفي
+        f.write("10")
+except Exception:
+    pass
+
+
+def send(o):
+    out.write(json.dumps(o) + "\n")
+    out.flush()
+
+
+if kind == "v6":
+    import logging
+    logging.disable(logging.CRITICAL)
+    from rapidocr import RapidOCR
+    eng = RapidOCR(params={"Global.use_cls": False, "Det.limit_type": "max", "Det.limit_side_len": 960,
+                           "EngineConfig.onnxruntime.intra_op_num_threads": threads})
+
+    def read(img):
+        r = eng(img)
+        return [] if r.boxes is None else [[b.tolist(), t, float(s)] for b, t, s in zip(r.boxes, r.txts, r.scores)]
+else:
+    from rapidocr_onnxruntime import RapidOCR
+    eng = RapidOCR()
+
+    def read(img):
+        return [[[[float(x), float(y)] for x, y in b], t, float(s)] for b, t, s in (eng(img)[0] or [])]
+
+
+def probe():
+    import cv2
+    import numpy as np
+    img = np.full((800, 1280, 3), (52, 38, 30), np.uint8)
+    rows = ["New Game", "Load Game", "Options", "Quit"]
+    for i, t in enumerate(rows):
+        cv2.putText(img, t, (980, 90 + 60 * i), cv2.FONT_HERSHEY_SIMPLEX, 1.0, (240, 240, 240), 2, cv2.LINE_AA)
+    for i, t in enumerate(["Welcome to the village, traveler.", "The elder has been waiting for you."]):
+        cv2.putText(img, t, (90, 640 + 50 * i), cv2.FONT_HERSHEY_SIMPLEX, 1.0, (240, 240, 240), 2, cv2.LINE_AA)
+    secs = []
+    for _ in range(4):
+        t0 = time.time()
+        got = read(img)
+        secs.append(time.time() - t0)
+    return {"text": " ".join(x[1] for x in got), "sec": sorted(secs[1:])[1]}
+
+
+send({"ready": True})
+for ln in sys.stdin:
+    try:
+        q = json.loads(ln)
+        send(probe() if q["cmd"] == "probe" else {"lines": read(q["path"])})
+    except Exception as e:
+        send({"error": "%s: %s" % (type(e).__name__, str(e)[-300:])})
+'''
 
 
 def _rapid_dir():
     return os.path.join(CACHE_DIR, "rapidocr")
 
 
-def rapidocr_available():
+def rapid_installed(kind):
+    """هل القارئ مثبّت بمكتباته؟ (لا يعني أنه يعمل: rapid_probe)"""
     import importlib.util
     try:
-        return all(importlib.util.find_spec(m) is not None for m in ("rapidocr_onnxruntime", "onnxruntime", "cv2"))
+        return all(importlib.util.find_spec(m) is not None
+                   for m in (RAPID_PKGS[kind].split("==")[0], "onnxruntime", "cv2"))
     except (ImportError, ValueError):
         return False
 
 
-def rapidocr_install(progress=None, log=print):
-    """يثبّت RapidOCR (بلا opencv الكاملة: نسخة headless تكفي وأصغر). يرفع خطأ إن فشل."""
+def _rapid_state():
+    """نتيجة القياس على هذا الجهاز {"pkg","cpu","ver","use","v6","v3"}، أو {} إن لم يُقس أو تغيّر القارئ أو المعالج."""
+    try:
+        with open(os.path.join(_rapid_dir(), "reader.json"), encoding="utf-8") as f:
+            st = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    ok = isinstance(st, dict) and st.get("pkg") == RAPID_PKGS["v6"] and st.get("cpu") == os.cpu_count()
+    return st if ok else {}
+
+
+def _rapid_save(st):
+    os.makedirs(_rapid_dir(), exist_ok=True)
+    fp = os.path.join(_rapid_dir(), "reader.json")
+    with open(fp + ".tmp", "w", encoding="utf-8") as f:
+        json.dump(st, f, ensure_ascii=False)
+    os.replace(fp + ".tmp", fp)
+
+
+def rapid_kind():
+    """القارئ المستخدم: "v6" بعد أن يثبت على هذا الجهاز، وإلا "v3" السابق إن كان مثبّتاً، وإلا None."""
+    if _rapid_state().get("use") == "v6" and rapid_installed("v6"):
+        return "v6"
+    return "v3" if rapid_installed("v3") else None
+
+
+def rapidocr_available():
+    return rapid_kind() is not None
+
+
+def rapidocr_install(log=print):
+    """يثبّت القارئين (بلا opencv الكاملة: نسخة headless تكفي وأصغر). يرفع خطأ إن فشل، ولا يمس ما كان مثبّتاً."""
     import importlib
     import subprocess
     with _RAPID_LOCK:
-        if rapidocr_available():
+        need = [k for k in ("v6", "v3") if not rapid_installed(k)]
+        if not need:
             return True
-        steps = [[RAPID_PKG, "--no-deps"], list(RAPID_DEPS)]
-        for i, pk in enumerate(steps):
-            if progress:
-                progress(i, len(steps))
+        for pk in [list(RAPID_DEPS)] + [[RAPID_PKGS[k], "--no-deps"] for k in need]:
             log("تجهيز قارئ الشاشة: %s" % " ".join(p for p in pk if not p.startswith("-")))
             r = subprocess.run([sys.executable, "-m", "pip", "install", "--quiet", "--disable-pip-version-check"] + pk,
                                capture_output=True, text=True, creationflags=_NOWIN)
             if r.returncode != 0:
                 raise RuntimeError("تعذر تثبيت قارئ الشاشة: %s" % (r.stderr or r.stdout)[-300:])
         importlib.invalidate_caches()
-        if progress:
-            progress(len(steps), len(steps))
-        if not rapidocr_available():
+        if not all(rapid_installed(k) for k in need):
             raise RuntimeError("ثُبّت قارئ الشاشة لكنه لم يعمل")
         return True
 
 
+def rapid_pick(v6, v3):
+    """أي القارئين يُستخدم؟ v6/v3: رد الفحص {"text","sec"} أو {"error"}. الجديد يلزمه أن يقرأ صورة الفحص كلها."""
+    def good(r):
+        t = re.sub(r"\W+", "", (r or {}).get("text") or "").lower()
+        return all(w in t for w in ("loadgame", "options", "village", "waitingforyou"))
+    if not good(v6):
+        return "v3"
+    return "v3" if good(v3) and v6["sec"] > RAPID_SLOWER * v3["sec"] else "v6"
+
+
+def rapid_probe():
+    """يقيس القارئين على هذا الجهاز مرة واحدة ويحفظ أيهما يُستخدم. قياس رفض الجديد يُعاد مع إصدار جديد من البرنامج.
+    True إن صار الجديد هو المستخدم الآن."""
+    st = _rapid_state()
+    if not rapid_installed("v6") or st.get("use") == "v6" or st.get("ver") == VERSION:
+        return False
+    st = {"pkg": RAPID_PKGS["v6"], "cpu": os.cpu_count(), "ver": VERSION}
+    for k in ("v6", "v3"):
+        tool = None
+        try:
+            if not rapid_installed(k):
+                raise RuntimeError("غير مثبّت")
+            tool = _RapidReader(k)  # عملية للقياس وحده: لا تمس جلسة ترجمة تعمل
+            st[k] = tool._call({"cmd": "probe"}, 90)
+        except Exception as e:  # noqa — قارئ لا يعمل هنا: الآخر
+            st[k] = {"error": str(e)[-300:]}
+        finally:
+            if tool is not None:
+                tool.close()
+    st["use"] = rapid_pick(st["v6"], st["v3"])
+    _rapid_save(st)
+    screen_log("قياس القارئ على هذا الجهاز (%s نواة): %s ← %s" % (st["cpu"], "، ".join(
+        "%s %s" % (k, "%.2fث" % st[k]["sec"] if "sec" in st[k] else st[k].get("error")) for k in ("v6", "v3")), st["use"]))
+    return st["use"] == "v6"
+
+
 def rapidocr_auto_install(log=print):
-    """لينكس / ستيم دك وويندوز: يثبّت RapidOCR في الخلفية مرة واحدة (إعادة المحاولة بعد 6 ساعات). True إن ثُبّت الآن."""
-    if not (sys.platform.startswith("linux") or os.name == "nt") or rapidocr_available():
+    """لينكس / ستيم دك وويندوز: يثبّت القارئ في الخلفية ويقيسه (إعادة المحاولة بعد 6 ساعات). True إن صار قارئ أدق جاهزاً الآن."""
+    if not (sys.platform.startswith("linux") or os.name == "nt"):
         return False
-    mark = os.path.join(_rapid_dir(), "auto_install.json")
-    try:
-        with open(mark, encoding="utf-8") as f:
-            st = json.load(f)
-    except (OSError, ValueError):
-        st = {}
-    if time.time() - float(st.get("last") or 0) < TESS_AUTO_RETRY:
-        return False
-    os.makedirs(_rapid_dir(), exist_ok=True)
-    st = {"last": time.time(), "fails": int(st.get("fails") or 0)}
-    try:
-        rapidocr_install(log=log)
-        st["ok"] = True
-        return True
-    except Exception as e:  # noqa
-        st["fails"] += 1
-        st["error"] = str(e)[:300]
-        log("تثبيت RapidOCR تلقائياً: %s" % e)
-        return False
-    finally:
+    had = rapidocr_available()
+    if not (rapid_installed("v6") and rapid_installed("v3")):
+        mark = os.path.join(_rapid_dir(), "auto_install.json")
+        try:
+            with open(mark, encoding="utf-8") as f:
+                st = json.load(f)
+        except (OSError, ValueError):
+            st = {}
+        if time.time() - float(st.get("last") or 0) < TESS_AUTO_RETRY and st.get("pkg") == RAPID_PKGS["v6"]:
+            return False
+        os.makedirs(_rapid_dir(), exist_ok=True)
+        st = {"last": time.time(), "fails": int(st.get("fails") or 0), "pkg": RAPID_PKGS["v6"]}
+        try:
+            rapidocr_install(log=log)
+            st["ok"] = True
+        except Exception as e:  # noqa
+            st["fails"] += 1
+            st["error"] = str(e)[:300]
+            log("تثبيت RapidOCR تلقائياً: %s" % e)
         try:
             with open(mark, "w", encoding="utf-8") as f:
                 json.dump(st, f)
         except OSError:
             pass
+    try:
+        return rapid_probe() or (not had and rapidocr_available())
+    except OSError as e:
+        log("قياس قارئ الشاشة: %s" % e)
+        return False
 
 
-def _rapid_engine():
-    with _RAPID_LOCK:
-        if "e" not in _RAPID:
-            from rapidocr_onnxruntime import RapidOCR
-            _RAPID["e"] = RapidOCR()
-        return _RAPID["e"]
+class _RapidReader(_LineTool):
+    """قارئ RapidOCR في عملية وحده."""
+    NAME = "قارئ الشاشة RapidOCR"
+    _lock = threading.Lock()
+
+    def __init__(self, kind=None):
+        self.kind = kind or rapid_kind() or "v3"
+        super().__init__()
+
+    def _open(self):
+        os.makedirs(_rapid_dir(), exist_ok=True)
+        fp = os.path.join(_rapid_dir(), "reader.py")
+        with open(fp + ".tmp%d" % threading.get_ident(), "w", encoding="utf-8") as f:
+            f.write(RAPID_PY)
+        os.replace(f.name, fp)
+        # 4 خيوط على الأكثر (نصف معالج ستيم دك)، وتقديم اللعبة على القارئ بالأولوية لا بتقليلها أكثر
+        cmd = [sys.executable, fp, self.kind, str(min(4, os.cpu_count() or 4))]
+        # ويندوز: 0x4000 أولوية أقل من العادية
+        kw = {"creationflags": _NOWIN | 0x4000} if os.name == "nt" else {"start_new_session": True}
+        return cmd, os.path.join(_rapid_dir(), "reader-%s.err" % self.kind), kw
 
 
 def parse_rapidocr(res, min_score=RAPID_MIN_SCORE):
@@ -1085,8 +1261,66 @@ def parse_rapidocr(res, min_score=RAPID_MIN_SCORE):
 
 
 def ocr_rapid(png):
-    res, _el = _rapid_engine()(png)
-    return parse_rapidocr(res)
+    """يقرأ بالقارئ المستخدم. فشل الجديد (تعليق أو انهيار) ← هذه اللقطة بالسابق، وفشلان متتاليان ← السابق من الآن."""
+    kind = rapid_kind()
+    try:
+        r = _RapidReader.call({"cmd": "ocr", "path": os.path.abspath(png)})
+        if r.get("error"):
+            raise RuntimeError("RapidOCR: %s" % r["error"])
+        _RAPID["fails"] = 0
+    except Exception as e:  # noqa
+        if kind != "v6" or not rapid_installed("v3"):
+            raise
+        _RAPID["fails"] += 1
+        screen_log("القارئ الجديد ← السابق: %s" % e)
+        if _RAPID["fails"] >= 2:
+            _rapid_save(dict(_rapid_state(), use="v3", ver=VERSION, v6={"error": str(e)[-300:]}))
+            _RapidReader.shut()
+            return ocr_rapid(png)
+        tool = _RapidReader("v3")
+        try:
+            r = tool._call({"cmd": "ocr", "path": os.path.abspath(png)}, 30)
+        finally:
+            tool.close()
+        if r.get("error"):
+            raise RuntimeError("RapidOCR: %s" % r["error"])
+    return parse_rapidocr(r.get("lines"))
+
+
+def changed_zone(old, new, w, h, paras):
+    """الجزء الذي تغيّر من الشاشة (x، y، عرض، ارتفاع) ليُقرأ وحده، أو None إن لزمت قراءة الشاشة كلها.
+    old/new المصغّرتان (screen_changed) عند آخر قراءة والآن، وparas ما قُرئ حينها. كل فقرة إما داخله كاملة أو خارجه كاملة."""
+    sw, sh = SCREEN_SIG_SIZE
+    if not old or len(old) != sw * sh or len(new) != len(old):
+        return None
+    hit = [i for i in range(len(new)) if abs(old[i] - new[i]) > 2]
+    if not hit:
+        return None
+    lhs = sorted(p["lh"] for p in paras)
+    pad = max(16.0, 0.02 * h, lhs[len(lhs) // 2] if lhs else 0)
+    xs, ys = [i % sw for i in hit], [i // sw for i in hit]
+    a, b = min(xs) * w / float(sw) - pad, min(ys) * h / float(sh) - pad
+    c, d = (max(xs) + 1) * w / float(sw) + pad, (max(ys) + 1) * h / float(sh) + pad
+    left = list(paras)
+    grown = True
+    while grown:
+        grown = False
+        for p in list(left):
+            m = max(pad, p["lh"])
+            if p["x"] - m < c and p["x"] + p["w"] + m > a and p["y"] - m < d and p["y"] + p["h"] + m > b:
+                a, b = min(a, p["x"] - m), min(b, p["y"] - m)
+                c, d = max(c, p["x"] + p["w"] + m), max(d, p["y"] + p["h"] + m)
+                left.remove(p)
+                grown = True
+    a, b, c, d = int(max(0, a)), int(max(0, b)), int(min(w, c)), int(min(h, d))
+    return (a, b, c - a, d - b) if (c - a) * (d - b) <= 0.5 * w * h else None
+
+
+def zone_merge(paras, zone, fresh):
+    """ما قُرئ سابقاً خارج الجزء، مع ما قُرئ الآن داخله (بإحداثيات الجزء)."""
+    x, y, w, h = zone
+    keep = [p for p in paras if p["x"] + p["w"] <= x or p["x"] >= x + w or p["y"] + p["h"] <= y or p["y"] >= y + h]
+    return sorted(keep + [dict(p, x=p["x"] + x, y=p["y"] + y) for p in fresh], key=lambda p: (p["y"], p["x"]))
 
 
 def screen_backend():
