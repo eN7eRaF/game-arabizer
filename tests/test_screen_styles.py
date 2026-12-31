@@ -267,8 +267,9 @@ class Shop(Scene):
         value = r.choice([f for f in fills if dist(f, self.fill) > 70 and dist(f, self.panel) > 0.5 * dist(self.fill, self.panel)
                           and (sum(f) > sum(self.panel)) == (sum(self.fill) > sum(self.panel))] or [self.fill])
         x0, y, n = 0.05 * self.w, 0.08 * self.h, r.randint(2, 4)
-        self.box(p, x0 - lh, y - lh, 0.92 * self.w, n * 1.6 * lh + 2 * lh)
+        self.box(p, x0 - lh, y - lh, 0.92 * self.w, n * 1.6 * lh + 3 * lh)
         space, colon = self.fm.horizontalAdvance(" "), r.random() < 0.8
+        dim = QtGui.QColor(*(int(b + 0.3 * (f - b)) for b, f in zip(self.panel, self.fill)))
         for k in range(n):
             x, parts, text = x0, [], ""
             for name, vals in r.sample(self.FIELDS[:5] if k == 0 else self.FIELDS, r.randint(2, 3) if k == 0 else r.randint(1, 2)):
@@ -282,17 +283,25 @@ class Shop(Scene):
                 text += (" " if text else "") + (name + (":" if colon or text or not val.isdigit() else "") + " " + val)
                 x += r.choice((0, 0.3, 1.0)) * lh
             if r.random() < 0.5 and text[-1].isdigit():  # بقية جملة باهتة من خلف النافذة
-                pen = QtGui.QColor(*(int(b + 0.3 * (f - b)) for b, f in zip(self.panel, self.fill)))
-                p.setPen(pen)
+                tail = r.choice(("medium", "/medium"))
+                p.setPen(dim)
                 p.setFont(self.font)
-                p.drawText(QtCore.QPointF(end + 0.08 * lh, y + self.fm.ascent() + 0.1 * lh), "medium")
+                p.drawText(QtCore.QPointF(end + 0.08 * lh, y + self.fm.ascent() + 0.1 * lh), tail)
                 p.setPen(Qt.PenStyle.NoPen)
-                end += 0.08 * lh + self.fm.horizontalAdvance("medium")
-                text += "medium"
+                end += 0.08 * lh + self.fm.horizontalAdvance(tail)
+                text += tail
             up = 0.12 * lh
             self.rows.append(({"text": text, "x": x0 - r.uniform(0, 0.1) * lh, "y": y + self.fm.descent() * 0.5 - up * r.random(), "w": end - x0 + 0.1 * lh,
                                "h": self.fm.ascent() + self.fm.descent() * 0.6 + up * r.random()}, parts))
             y += 1.6 * lh
+        if r.random() < 0.5:  # زر خلف النافذة تحت آخر حقل، قُرئ بلا أول حروفه
+            p.setPen(dim)
+            p.setFont(self.font)
+            p.drawText(QtCore.QPointF(x0 + 0.5 * lh, y - 0.2 * lh + self.fm.ascent()), "Open Inventory")
+            p.setPen(Qt.PenStyle.NoPen)
+            a = self.fm.horizontalAdvance("O")
+            self.rows.append(({"text": "pen Inventory", "x": x0 + 0.5 * lh + a, "y": y - 0.2 * lh + self.fm.descent() * 0.5,
+                               "w": self.fm.horizontalAdvance("pen Inventory"), "h": self.fm.ascent() + self.fm.descent() * 0.6}, []))
 
 
 def run_shop(root, seeds, keep=None):
@@ -302,7 +311,7 @@ def run_shop(root, seeds, keep=None):
     bad, total = {}, 0
     for seed in seeds:
         s, errs = Shop(seed), set()
-        got = app.merge_lines([dict(ln) for ln, _p in s.rows], lambda ln: Session._cut(me, s.shot, ln))
+        got = app.merge_lines([dict(ln) for ln, _p in s.rows], lambda ln, *above: Session._cut(me, s.shot, ln, *above))
         want = [(ln, f) for ln, parts in s.rows for f in parts]
         total += len(want)
         if len(got) != len(want):

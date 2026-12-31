@@ -199,10 +199,10 @@ class ScreenOverlay(QtWidgets.QWidget):
                 not self.roll or all(self._flat(k) for k in looks))
             if self.blend and calm:
                 done = self._lay(items, g, kind, "erase", cap)
-                if done is None and kind != "talk" and len(g) > 1:  # خيار لا يتسع زره: هو وحده في صندوق، لا القائمة كلها
-                    for i in g:
-                        self._show(items, [i], "one", out, cap)
-                    return
+            if done is None and self.blend and kind != "talk" and len(g) > 1:  # خيار لا يتسع زره أو خلفه رسم: هو وحده في صندوق، لا القائمة كلها
+                for i in g:
+                    self._show(items, [i], "one", out, cap)
+                return
         if done is None:  # خلفية متحركة أو مزخرفة، أو نص لا يتسع مكانه
             done = self._lay(items, g, kind, "box" if self.adapt and all(looks) else "dark", cap)
         for i, it in zip(g, done):
@@ -280,6 +280,16 @@ class ScreenOverlay(QtWidgets.QWidget):
             else:
                 m = max(0.0, min(l, r, 0.5 * w + 3 * lh) - 0.3 * lh)
                 spots.append((x - m, x + w + m, 0))
+        if mode == "erase":  # ما بجانبه في الصف مكانه له: لا تُكتب العربية فوقه
+            for k, (it, (l, r, side)) in enumerate(zip(its, spots)):
+                for o in items:
+                    if o is it or min(it[1] + it[3], o[1] + o[3]) - max(it[1], o[1]) < 0.4 * min(it[4], o[4]):
+                        continue
+                    if o[0] >= it[0] + it[2] - 0.2 * lh:
+                        r = max(it[0] + it[2], min(r, o[0]))
+                    elif o[0] + o[2] <= it[0] + 0.2 * lh:
+                        l = min(it[0], max(l, o[0] + o[2]))
+                spots[k] = (l, r, side)
         if mode != "erase":  # الصندوق: هامش داخله، ويمتد إلى الجانبين داخل النافذة ما لم يغطِّ ترجمة أخرى
             spots = [self._widen(items, g, it, sp, kind, lh, x0, x1) for it, sp in zip(its, spots)]
         big = max(11, min(int(round(lh * 0.84)), cap or 80, 80))
@@ -392,7 +402,7 @@ class ScreenOverlay(QtWidgets.QWidget):
         if mode == "erase":
             room = [min(pad, v) for v in look.get("room") or (pad,) * 4]  # المحو لا يمس إطار الزر
             rect = cover.adjusted(-room[0], -room[2], room[1], room[3])
-            patch, fg = self._patch(look["bg"], rect, pad, look.get("cut")), QtGui.QColor(*look["fg"])
+            patch, fg = self._patch(look["bg"], rect, pad, room, look.get("cut")), QtGui.QColor(*look["fg"])
             fill = None
         else:
             rect = cover.united(ink).adjusted(-0.45 * lh, -0.2 * lh, 0.45 * lh, 0.2 * lh)
@@ -429,9 +439,9 @@ class ScreenOverlay(QtWidgets.QWidget):
         return its
 
     @staticmethod
-    def _patch(bg, rect, pad, cut=False):
-        """خلفية النص بلا حروفه، ممدودة بنعومة، وحوافها تذوب في اللعبة فلا يظهر لها إطار. cut: بجانبه حقل
-        ملاصق في السطر نفسه، فلا تذوب حافتاه الجانبيتان وإلا ظهر بينهما طرف حرف."""
+    def _patch(bg, rect, pad, room=None, cut=False):
+        """خلفية النص بلا حروفه، ممدودة بنعومة، وحوافها تذوب في اللعبة فلا يظهر لها إطار. room: ما زاد عن النص من كل
+        جهة، ولا تذوب الحافة إلا فيه وقليل بعده: ما ذاب فوق الحروف ظهر منها طرف (ذيل p، وآخر حرف من حقل ملاصق)."""
         w, h = max(1, int(round(rect.width()))), max(1, int(round(rect.height())))
         small = QtGui.QImage(len(bg[0]), len(bg), QtGui.QImage.Format.Format_RGB32)
         for j, line in enumerate(bg):
@@ -443,11 +453,11 @@ class ScreenOverlay(QtWidgets.QWidget):
         p.setRenderHint(QtGui.QPainter.RenderHint.SmoothPixmapTransform)
         p.drawImage(QtCore.QRectF(0, 0, w, h), small)
         p.setCompositionMode(QtGui.QPainter.CompositionMode.CompositionMode_DestinationIn)
-        soft = 0.6 * pad
-        for x1, y1, size in ((0, h, h),) if cut else ((w, 0, w), (0, h, h)):
+        room, side = room or (pad,) * 4, 0 if cut else 0.3 * pad
+        for x1, y1, size, ends, more in ((w, 0, w, room[:2], side), (0, h, h, room[2:], 0.2 * pad)):
             gr = QtGui.QLinearGradient(0, 0, x1, y1)
-            e = min(0.45, soft / size)
-            for at, al in ((0, 0), (e, 255), (1 - e, 255), (1, 0)):
+            a, b = [min(0.45, min(0.6 * pad, v + more) / size) for v in ends]
+            for at, al in ((0, 0 if a else 255), (a, 255), (1 - b, 255), (1, 0 if b else 255)):
                 gr.setColorAt(at, QtGui.QColor(0, 0, 0, al))
             p.fillRect(QtCore.QRectF(0, 0, w, h), gr)
         p.end()
@@ -907,15 +917,22 @@ class ScreenSession(QtCore.QObject):
         bpl, raw = s.bytesPerLine(), bytes(s.constBits())
         return b"".join(raw[y * bpl:y * bpl + w * 3] for y in range(h))
 
-    def _cut(self, img, ln):
-        """سطر واحد فيه أكثر من نص: يُقطع كما هو في الصورة."""
+    def _cut(self, img, ln, above=None):
+        """سطر واحد فيه أكثر من نص: يُقطع كما هو في الصورة. above: السطر الذي فوقه ← نسبة وضوح السطر إليه."""
         try:
+            if above:
+                tone = []
+                for q in (ln, above):
+                    r = QtCore.QRectF(q["x"], q["y"], q["w"], q["h"]).toAlignedRect().intersected(img.rect())
+                    w, h = min(200, r.width()), min(24, r.height())
+                    tone.append(line_tone(self._pixels(img, r, w, h), w, h))
+                return tone[0] / float(max(1, tone[1]))
             r = QtCore.QRectF(ln["x"], ln["y"], ln["w"], ln["h"]).toAlignedRect().intersected(img.rect())
             h = min(32, r.height())
             w = min(900, r.width() * h // max(1, r.height()))
             return cut_line(ln, self._pixels(img, r, w, h), w, h)
         except Exception:  # noqa — تحسين فقط
-            return [ln]
+            return 1.0 if above else [ln]
 
     def _no_icon(self, img, p):
         """يفصل يد المؤشر عن نص القائمة: تبقى ظاهرة ولا تدخل الترجمة."""
@@ -961,10 +978,10 @@ class ScreenSession(QtCore.QObject):
         except Exception:  # noqa — تحسين فقط
             return p
 
-    def _look(self, img, p, kx, ky):
+    def _look(self, img, p, kx, ky, near=0.2):
         """لون الخلفية حول الفقرة ولون نصها من الصورة نفسها (عينات قليلة: أجزاء من الألف من الثانية)."""
         try:
-            m = max(2.0, min(p["lh"] * ky * 0.2, p.get("edge", 1e9) * 0.8))
+            m = max(2.0, min(p["lh"] * ky * near, p.get("edge", 1e9) * 0.8))
             up, down = [min(m, max(0.0, v - 1)) for v in p.get("walls", (1e9, 1e9))]  # الإطار خارج ما يُقاس
             mx = 0 if p.get("cut") or (p.get("look") or {}).get("cut") else m  # حقل ملاصق: هامشه آخر حرف من جاره
             r = QtCore.QRectF(p["x"] * kx - mx, p["y"] * ky - up, p["w"] * kx + 2 * mx, p["h"] * ky + up + down)
@@ -989,6 +1006,9 @@ class ScreenSession(QtCore.QObject):
                 if "walls" in p:  # عُرفت لوحته بين إطارين: خلفيته هادئة ولو مسّ القياس الإطار، والمحو يقف عنده
                     k["busy"] = min(k["busy"], 8)
                     k["room"][2:] = [max(0.0, min(v, u)) for v, u in zip(k["room"][2:], p["walls"])]
+                if k["busy"] > SCREEN_BUSY and near > 0.1:  # قد يكون ما حوله حافة لوحة قريبة لا رسماً خلفه
+                    q = ScreenSession._look(self, img, p, kx, ky, 0.07)
+                    k = q if q and q["busy"] <= SCREEN_BUSY else k
             return k
         except Exception:  # noqa — التلوين تحسين فقط: يبقى الصندوق الداكن
             return None
@@ -1135,7 +1155,7 @@ class ScreenSession(QtCore.QObject):
                                       Qt.TransformationMode.SmoothTransformation)
                 if not (saved and whole and f == 1.0) or zone:
                     src.save(self.tmp, "PNG", 80)  # ضغط خفيف: المعتاد يأخذ نصف ثانية بملء الشاشة
-                paras = self.lang.read(self.tmp, self.backend, lambda ln: self._cut(src, ln))
+                paras = self.lang.read(self.tmp, self.backend, lambda ln, above=None: self._cut(src, ln, above))
                 if self.mac and whole:
                     paras = [p for p in paras if not in_title_bar(
                         dict(p, x=p["x"] * sx, y=p["y"] * sy, w=p["w"] * sx, h=p["h"] * sy), geom["w"], geom["h"], shown)]
@@ -1307,7 +1327,7 @@ class ScreenSession(QtCore.QObject):
         if fixed:
             return fixed
         ask = self.ctx.ask(src)
-        tr = self.memory.from_game(src) or self.memory.get(ask)  # الخيار كما كتبته اللعبة، قبل صيغة السؤال عنه
+        tr = self.memory.from_game(src) or known_field(src) or known_item(src) or self.memory.get(ask)  # الخيار كما كتبته اللعبة، قبل صيغة السؤال عنه
         if tr and self.ctx.named(src, tr):
             return self.ctx.names[src]
         if tr and self.ctx.person(src) and not self._skipped(screen_norm(src)):
