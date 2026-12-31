@@ -701,7 +701,7 @@ def on_finished(self, r):
         lib_set(r["info"]["root"], upd_ask_old=None)
         QtCore.QTimer.singleShot(900, lambda rt=r["info"]["root"], o=_upd_old: self.game_update_ask_old(rt, o, r))
     if r.get("ok") and not self.stop.is_set():
-        self.glossary_queue_add(r["info"]["root"])
+        self.glossary_after_job(r["info"]["root"])
     QtCore.QTimer.singleShot(300, self._gp_reload_after_job)
     QtCore.QTimer.singleShot(1500, lambda rt=r["info"]["root"]: self.patch_copy_offer(rt))
     if r.get("ok") and game_mode_session():  # ستيم دك: لعبة من خارج Steam تُضاف لمكتبته مرة واحدة
