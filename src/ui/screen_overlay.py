@@ -383,7 +383,8 @@ class ScreenOverlay(QtWidgets.QWidget):
         pad = max(3.0, ilh * 0.2)
         cover = QtCore.QRectF(ox, oy, ow, oh)
         if mode == "erase":
-            rect = cover.adjusted(-pad, -pad, pad, pad)
+            room = [min(pad, v) for v in look.get("room") or (pad,) * 4]  # المحو لا يمس إطار الزر
+            rect = cover.adjusted(-room[0], -room[2], room[1], room[3])
             patch, fg = self._patch(look["bg"], rect, pad), QtGui.QColor(*look["fg"])
             fill = None
         else:
@@ -917,18 +918,52 @@ class ScreenSession(QtCore.QObject):
         except Exception:  # noqa — تحسين فقط
             return p
 
+    def _trim(self, img, p):
+        """مربع سطر أطول من حروفه ويمس إطار الزر: يعود إلى قدر الحروف، ومعه "edge" أقرب إطار إليه فلا يُقاس ولا يُمحى."""
+        if p["n"] != 1:
+            return p
+        try:
+            m = p["h"] * 0.25
+            r = QtCore.QRectF(p["x"] - m, p["y"] - m, p["w"] + 2 * m, p["h"] + 2 * m).toAlignedRect().intersected(img.rect())
+            w, h = min(160, r.width()), min(64, r.height())
+            at = ink_rows(self._pixels(img, r, w, h), w, h, int(w * m / max(1, r.width())))
+            if not at:
+                return p
+            k = r.height() / float(h)
+            top, low, a, b = (r.y() + v * k for v in at)
+            m = 0.2 * (low - top)
+            y0, y1 = max(p["y"], top - min(m, (top - a) * 0.4)), min(p["y"] + p["h"], low + min(m, (b - low) * 0.4))
+            if y1 - y0 <= 0.3 * p["h"]:
+                return p
+            return dict(p, y=y0, h=y1 - y0, lh=y1 - y0, edge=max(1.0, min(y0 - a if at[2] > 0 else m, b - y1 if at[3] < h else m)),
+                        walls=(y0 - a if at[2] > 0 else 1e9, b - y1 if at[3] < h else 1e9))
+        except Exception:  # noqa — تحسين فقط
+            return p
+
     def _look(self, img, p, kx, ky):
         """لون الخلفية حول الفقرة ولون نصها من الصورة نفسها (عينات قليلة: أجزاء من الألف من الثانية)."""
         try:
-            m = max(2.0, p["lh"] * ky * 0.2)
-            r = QtCore.QRectF(p["x"] * kx - m, p["y"] * ky - m, p["w"] * kx + 2 * m, p["h"] * ky + 2 * m)
+            m = max(2.0, min(p["lh"] * ky * 0.2, p.get("edge", 1e9) * 0.8))
+            up, down = [min(m, max(0.0, v - 1)) for v in p.get("walls", (1e9, 1e9))]  # الإطار خارج ما يُقاس
+            r = QtCore.QRectF(p["x"] * kx - m, p["y"] * ky - up, p["w"] * kx + 2 * m, p["h"] * ky + up + down)
             r = r.toAlignedRect().intersected(img.rect())
             w, h = min(96, r.width()), min(40, r.height())
             if w < 16 or h < 8:
                 return None
-            k = text_look(self._pixels(img, r, w, h), w, h, max(1, int(round(m * h / r.height()))))
+            px, pad = self._pixels(img, r, w, h), max(1, int(round(m * h / r.height())))
+            k = text_look(px, w, h, pad)
             if k:
                 k["room"] = [v + m for v in self._room(img, r, k["bg"])]
+                if k["busy"] < 14 or "walls" in p:
+                    n = min(int(m * 1.5) + 1, r.width() // 2)
+                    for i, x in enumerate((r.x(), r.x() + r.width() - n)):  # زاوية الإطار بجانب النص لا تُمحى
+                        c = min(12, n)
+                        deep = corner_depth(self._pixels(img, QtCore.QRect(x, r.y(), n, r.height()), c, h), c, h, pad, k["bg"], i == 0)
+                        if deep:
+                            k["room"][i] = max(0.0, m - (deep + 1) * n / float(c))
+                if "walls" in p:  # عُرفت لوحته بين إطارين: خلفيته هادئة ولو مسّ القياس الإطار، والمحو يقف عنده
+                    k["busy"] = min(k["busy"], 8)
+                    k["room"][2:] = [max(0.0, min(v, u)) for v, u in zip(k["room"][2:], p["walls"])]
             return k
         except Exception:  # noqa — التلوين تحسين فقط: يبقى الصندوق الداكن
             return None
@@ -951,6 +986,7 @@ class ScreenSession(QtCore.QObject):
         if not moved:
             return None
         clamp_rooms(new)
+        agree_inks(new)
         return old, new
 
     @staticmethod
@@ -1073,14 +1109,14 @@ class ScreenSession(QtCore.QObject):
                     src = part.scaled(int(part.width() * f), int(part.height() * f), Qt.AspectRatioMode.KeepAspectRatio,
                                       Qt.TransformationMode.SmoothTransformation)
                 if not (saved and whole and f == 1.0) or zone:
-                    src.save(self.tmp, "PNG")
+                    src.save(self.tmp, "PNG", 80)  # ضغط خفيف: المعتاد يأخذ نصف ثانية بملء الشاشة
                 paras = self.lang.read(self.tmp, self.backend)
                 if self.mac and whole:
                     paras = [p for p in paras if not in_title_bar(
                         dict(p, x=p["x"] * sx, y=p["y"] * sy, w=p["w"] * sx, h=p["h"] * sy), geom["w"], geom["h"], shown)]
                 if self.grab_bg and whole and not zone and gamescope_session():
                     paras = drop_steam_toasts(paras, src.width(), src.height())
-                paras = [self._no_icon(src, p) for p in paras]
+                paras = [self._trim(src, self._no_icon(src, p)) for p in paras]
                 if zone:
                     paras = zone_merge(self.last["paras"], zone, paras)
                     src = part
@@ -1105,6 +1141,7 @@ class ScreenSession(QtCore.QObject):
                          "look": p["look"]}
                         for p in paras]
             clamp_rooms(out)
+            agree_inks(out)
             self.unit = (max(1.0, geom["w"] / d), max(1.0, geom["h"] / d))
             self.t_last_ocr = time.time() - t_ocr
             self.part_read = zone and 100 * zone[2] * zone[3] // (img.width() * img.height())

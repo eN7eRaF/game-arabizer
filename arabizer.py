@@ -34,7 +34,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.195.0"
+VERSION = "5.195.2"
 
 PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل عند الفتح، ويُغلق البرنامج بعد انتهائها (اختصار Steam)
 # ---------------- ملاحظات التحديث (قسم «ملاحظات التحديث» في الإعدادات) ----------------
@@ -43,6 +43,11 @@ PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل ع
 # النوع من رقم الإصدار: آخر رقم 0 ← «تحديث كبير»، وغيره ← «إصلاح سريع» (يُغيَّر بـ "kind" عند الحاجة).
 
 PATCH_NOTES = [
+    {"v": "5.195.2", "date": "2026-12-31", "items": [
+        "ترجمة الشاشة: كل خيار يبقى داخل زره في أشكال أكثر من الأزرار، ولا يجتمع خياران في صندوق واحد",
+        "الترجمة تُكتب مكان النص في لوحات كانت تظهر فيها صندوقاً، ولا تمس إطار الزر، ولا يبقى ظل الحروف القديمة حولها",
+        "ترجمة الشاشة على الماك بملء الشاشة أسرع: كان حفظ اللقطة وحده يأخذ نحو نصف ثانية",
+        "النص الذي له حد أو ظل يبقى بلون حروفه، لا بلون حده"]},
     {"v": "5.195.0", "date": "2026-12-31", "items": [
         "ترجمة الشاشة: مقدمة القصة التي يصعد نصها من أسفل الشاشة تصعد العربية معها بسرعتها، وأسماء فريق العمل تبقى كما هي",
         "قائمة تمرّرها بيدك تختفي ترجمتها أثناء التمرير وتعود في مكانها حين تتوقف",
@@ -43350,7 +43355,25 @@ def text_look(px, w, h, pad, cols=16, rows=4):
     # لون النص: الأكثر تكراراً بين البعيد عن الخلفية (حواف الحروف الممزوجة أقل من لبّها)
     d = [(min(_dist(c, mean), _dist(c, base)), c) for c in inner]
     top = max(x for x, _c in d)
-    fg = _dominant([c for x, c in d if x >= max(50, top * 0.7)])[0]
+    inks = [c for x, c in d if x >= max(50, top * 0.7)]
+    fg = _dominant(inks)[0]
+    rim, sure = None, False  # حد الحروف أو ظلها: لون في الجهة الأخرى من الخلفية (أسود حول أخضر فوق رمادي)
+    if fg and share >= 0.3:
+        up = sum(fg) > sum(base)
+        rest = [c for x, c in d if x >= 45 and (sum(c) > sum(base)) != up]
+        rim = _dominant(rest)[0] if len(rest) > 0.25 * len(inks) else None
+        if rim and sum(min(_dist(c, fg), _dist(c, rim), _dist(c, base)) < 45 for c in inner) < 0.7 * len(inner):
+            rim = None  # ألوان كثيرة: رسم خلف النص لا حد حوله
+        if rim:
+            fill = _which_ink(at, fg, rim, base)
+            sure = bool(fill)
+            if fill == rim or not fill and sum(rim) > sum(fg):  # لا دليل: الحد والظل أغمق من الحروف غالباً
+                fg, rim = rim, fg  # لون الحروف لا حدها، ولو كان أكثر منها
+    if fg and not rim and share >= 0.3:
+        fg = _unfringe(d, fg, base)
+    panel = _shadow(at, inner, fg, pad) if fg else None
+    if panel:
+        base = panel[h // 2]
     ink = 0.6 * _dist(fg, base) if fg else 0
     grid = []
     for j in range(rows):
@@ -43358,7 +43381,8 @@ def text_look(px, w, h, pad, cols=16, rows=4):
         line = []
         for k in range(cols):
             seg = [c for r in band for c in r[k * w // cols:(k + 1) * w // cols]]
-            free = sorted((c for c in seg if not fg or _dist(c, fg) > ink), key=sum)
+            free = sorted((c for c in seg if (not fg or _dist(c, fg) > ink) and (
+                not rim or _dist(c, rim) > _dist(c, base))), key=sum)
             line.append(free[len(free) // 2] if len(free) * 6 >= len(seg) else None)  # خلية كلها حبر: من جيرانها
         grid.append(line)
     for j in range(rows):
@@ -43368,15 +43392,24 @@ def text_look(px, w, h, pad, cols=16, rows=4):
                               if grid[y][x] is not None)
                 line = near and grid[near[0][1]][near[0][2]]
                 grid[j][k] = line or base
-    if min(busy) < 6:  # ظل حرف نازل في الهامش يلطّخ خلية أو اثنتين: وسيط جيرانها، والتدرّج يبقى
+    if panel:
+        for j in range(rows):
+            band = panel[pad + j * (h - 2 * pad) // rows:pad + (j + 1) * (h - 2 * pad) // rows]
+            grid[j] = [tuple(sum(c[i] for c in band) // len(band) for i in range(3))] * cols
+    elif min(busy) < 6:  # ظل حرف نازل في الهامش يلطّخ خلية أو اثنتين: وسيط جيرانها، والتدرّج يبقى
         side = [sorted(side[r + max(0, k - 2):r + min(cols, k + 3)], key=sum)[(min(cols, k + 3) - max(0, k - 2)) // 2]
                 for r in (0, cols) for k in range(cols)]
-    if min(busy) < 6:  # خلفية ناعمة: ما فوق النص وتحته أصدق من الفراغ الضيق بين حروف سميكة
+    if panel:
+        pass
+    elif min(busy) < 6:  # خلفية ناعمة: ما فوق النص وتحته أصدق من الفراغ الضيق بين حروف سميكة
         for j in range(rows):
             t = (j + 0.5) / rows
             for k in range(cols):
                 a, b = side[k], side[cols + k]
-                if max(_dist(a, base), _dist(b, base)) < 60:
+                if share > 0.3 and min(_dist(a, base), _dist(b, base)) > 12 and (sum(a) > sum(base)) == (sum(b) > sum(base)):
+                    if _dist(grid[j][k], base) > 30:  # فوق النص وتحته تظليل حافة الزر، لا لون وسطه
+                        grid[j][k] = base
+                elif max(_dist(a, base), _dist(b, base)) < 60:
                     grid[j][k] = tuple(int(x + (y - x) * t) for x, y in zip(a, b))
                 elif _dist(grid[j][k], base) > 60 and share > 0.45:
                     grid[j][k] = base
@@ -43387,6 +43420,17 @@ def text_look(px, w, h, pad, cols=16, rows=4):
                 ref = min(side[k], side[cols + k], key=lambda c: _dist(c, base))
                 if _dist(ref, base) < 30 and 12 < _dist(grid[j][k], ref) < 120:
                     grid[j][k] = ref
+    if not panel and min(busy) < 14:  # حد حروف من لون بين الحبر واللوحة: الخلية من بكسلات اللوحة التي فيها
+        for j in range(rows):
+            band = at[pad + j * (h - 2 * pad) // rows:pad + (j + 1) * (h - 2 * pad) // rows]
+            near = sorted((c for r in band for c in r if _dist(c, base) < 30), key=sum)
+            if len(near) < 0.12 * len(band) * w:
+                continue
+            ref = near[len(near) // 2]
+            for k in range(cols):
+                own = sorted((c for r in band for c in r[k * w // cols:(k + 1) * w // cols] if _dist(c, ref) < 14), key=sum)
+                if _dist(grid[j][k], ref) >= 14 and len(own) * 8 >= len(band) * (w // cols):
+                    grid[j][k] = own[len(own) // 2]
     flat = sorted((c for line in grid for c in line), key=sum)
     mid = flat[len(flat) // 2]
     if fg is None or contrast(fg, mid) < 2.0:  # اللعبة نفسها تعرضه بهذا اللون: لا يُغيَّر إلا إن كان باهتاً حقاً
@@ -43397,7 +43441,161 @@ def text_look(px, w, h, pad, cols=16, rows=4):
         box = tuple(int(v + (end - v) * t) for v in mean)
         if contrast(fg, box) >= 4.5:
             break
-    return {"bg": grid, "fg": fg, "base": base, "box": box, "busy": min(busy), "faint": min(contrast(fg, c) for c in flat) < 3.0}
+    return {"bg": grid, "fg": fg, "base": base, "box": box, "busy": min(busy), "rim": rim, "sure": sure, "faint": min(contrast(fg, c) for c in flat) < 3.0}
+
+
+def ink_rows(px, w, h, pad=0):
+    """القارئ يرسم أحياناً مربعاً أطول من سطره فيدخله إطار الزر، ويُظن الإطار جزءاً من خلفية النص. من بكسلات المربع
+    وما حوله: (أعلى الحروف، أسفلها، أول صف داخل الإطار، أول صف بعده)، أو None إن لم يكن حول الحروف إطار (المربع سليم). pad: أعمدة الهامش في كل طرف."""
+    if w < 8 or h < 12 or len(px) < w * h * 3:
+        return None
+    rows = [[(px[i], px[i + 1], px[i + 2]) for i in range(y * w * 3, (y + 1) * w * 3, 3)] for y in range(h)]
+    mid, side = rows[h * 3 // 10:h * 7 // 10], max(2, w // 40)
+    seen = []  # لون اللوحة: من طرفي المربع حيث لا حروف، ثم الأكثر داخله
+    for part in ([c for row in mid for c in row[:side]], [c for row in mid for c in row[-side:]],
+                 [c for row in rows[h // 6:h * 5 // 6] for c in row]):
+        base, share = _dominant(part)
+        if share < 0.3 or any(_dist(base, b) < 12 for b in seen):
+            continue
+        seen.append(base)
+        at = _ink_rows(rows, w, h, base, pad)
+        if at:
+            return at
+    return None
+
+
+def _ink_rows(rows, w, h, base, pad):
+    mid, x0, x1 = rows[h * 3 // 10:h * 7 // 10], 0, w
+    for x in range(pad):  # إطار الزر من الجانب: أعمدة في الهامش كلها بلون آخر
+        if sum(_dist(row[x], base) > 45 for row in mid) > 0.9 * len(mid):
+            x0 = x + 1
+        if sum(_dist(row[w - 1 - x], base) > 45 for row in mid) > 0.9 * len(mid):
+            x1 = w - 1 - x
+    rows, w = [row[x0:x1] for row in rows], x1 - x0
+    if w < 8:
+        return None
+    lim, far = max(1, w // 10), []
+    for row in rows:
+        ink = [_dist(c, base) > 45 for c in row]
+        full = sum(ink) / float(w)
+        if full <= 0.93:  # زاوية إطار مشطوفة أو مدوّرة تدخل من طرف الصف: ليست حروفاً
+            for line in (ink, ink[::-1]):
+                x = next((x for x in range(min(pad, lim)) if line[x]), None)
+                while x is not None and x < pad + lim and any(line[x:x + 2]):
+                    x += 1
+                full -= sum(line[:x or 0]) / float(w)
+        far.append(full)
+    ends = []
+    for step in (-1, 1):  # من وسط السطر إلى الخارج: آخر صف فيه حروف، ثم أول صف كله من لون آخر (الإطار)
+        ink, y = h // 2, h // 2
+        while 0 <= y < h and far[y] <= 0.93:
+            if far[y] >= 0.02:
+                if abs(y - ink) > max(2, h // 10):
+                    break  # بعد فراغ: سطر آخر أو زاوية إطار
+                ink = y
+            y += step
+        while abs(y - ink) > 2 and 0 <= ink + step < h and far[ink + step] > 0.004:
+            ink += step  # ذيل حرف واحد في سطر طويل
+        ends.append((ink, y))
+    (top, a), (low, b) = ends
+    if a < 0 and b >= h or low - top < h // 6 or a > h // 3 or b < h * 2 // 3:
+        return None
+    if (a < 0 or top - a < 2) and (b >= h or b - low < 2):
+        return None  # لا فراغ بلون اللوحة بين الحروف وما ظُن إطاراً، من أي جهة
+    return top, low + 1, a + 1, b
+
+
+def _which_ink(at, a, b, base):
+    """لونان في النص، أحدهما حد الآخر أو ظله: أيهما لون الحروف؟ الحد يلف الحروف من كل جهة فلا تلمس الخلفية إلا قليلاً،
+    والظل من جهة واحدة تحتها."""
+    ways = []
+    for lines in (zip(*at), at):  # الأعمدة ثم الصفوف
+        seen = {}
+        for line in lines:
+            last = None
+            for c in line:
+                d, k = min((_dist(c, a), "a"), (_dist(c, b), "b"), (_dist(c, base), "-"))
+                if d >= 40:
+                    continue  # حافة ممزوجة
+                if last and last != k:
+                    seen[last + k] = seen.get(last + k, 0) + 1
+                last = k
+        n = lambda *ks: sum(seen.get(k, 0) for k in ks)  # noqa: E731
+        ways.append((n("a-", "-a"), n("b-", "-b"), n("ab"), n("ba")))
+    out_a, out_b, ab, ba = ways[0]
+    if ab + ba < 6:
+        return None
+    for few in (0.2, 0.4):  # أحدهما لا يكاد يلمس الخلفية: يلفه الآخر
+        for u, v, m, n in ways:
+            if min(u, v) < 0.25 * (m + n) and min(u, v) < few * max(u, v) and min(m, n) >= 0.6 * max(m, n):
+                return a if u < v else b
+        if min(ab, ba) < 0.5 * max(ab, ba):  # ظل تحت الحروف فقط
+            return a if ab > ba else b
+    u, v, m, n = [x + y for x, y in zip(*ways)]
+    if min(u, v) < 0.45 * max(u, v) and min(m, n) >= 0.7 * max(m, n):
+        return a if u < v else b
+    if min(out_a, out_b) < 0.25 * (ab + ba) and min(out_a, out_b) < 0.4 * max(out_a, out_b):
+        return a if out_a < out_b else b
+    if min(ab, ba) < 0.6 * max(ab, ba):
+        return a if ab > ba else b
+    return None
+
+
+def _unfringe(d, fg, base):
+    """حروف ويندوز (ClearType) الرفيعة: حافة كل حرف حمراء أو زرقاء، ولون الحرف الصافي قليل بينها. كل قناة تبلغ قيمتها
+    الصحيحة في بكسلات غير الأخرى، فيُؤخذ اللون من أبعد قيم كل قناة. d: [(البعد عن الخلفية، اللون)]. يعيد fg كما هو إن لم تكن كذلك."""
+    inks = [c for x, c in d if x >= 50]
+    if sum(_dist(c, fg) < 12 for c in inks) > 0.25 * len(inks):
+        return fg  # لون صافٍ يغلب
+    far = []
+    for i in range(3):
+        up = sum(c[i] - base[i] for c in inks) >= 0
+        v = sorted((c[i] for c in inks), reverse=up)
+        far.append(v[len(v) // 10] if v else base[i])
+    if min(abs(far[0] - base[0]), abs(far[2] - base[2])) < 40:
+        return fg
+    lean = [(c[0] - base[0]) / float(far[0] - base[0]) - (c[2] - base[2]) / float(far[2] - base[2]) for c in inks]
+    if min(sum(v > 0.25 for v in lean), sum(v < -0.25 for v in lean)) < 0.12 * len(lean):
+        return fg
+    if sum(_dist(c, far) < 45 for c in inks) < 0.04 * len(inks):
+        return fg  # لا بكسل بهذا اللون: لونان (حروف وحدّها) لا حواف ملوّنة
+    return tuple(far)
+
+
+def _shadow(at, inner, fg, pad):
+    """ظل حروف قريب من لون اللوحة (زر رمادي وظل أغمق منه بقليل) يغطي أكثر مما يبقى من اللوحة بين الحروف، فيُظن هو
+    الخلفية. يعيد لون اللوحة لكل صف من طرف النص حيث لا حروف، أو None إن لم يكن هناك ظل كهذا."""
+    h, w = len(at), len(at[0])
+    best = (0, None)
+    for x in (0, w - 2):
+        col = [tuple((a + b) // 2 for a, b in zip(at[y][x], at[y][x + 1])) for y in range(h)]
+        n = sum(_dist(c, col[y]) < 10 for y in range(pad, h - pad) for c in at[y])
+        best = max(best, (n, col), key=lambda b: b[0])
+    n, col = best
+    if n < 0.12 * len(inner) or any(_dist(col[y], col[y + 1]) > 24 for y in range(pad, h - pad - 1)):
+        return None
+    far = 0.6 * _dist(fg, col[h // 2])
+    rest = [c for y in range(pad, h - pad) for c in at[y] if _dist(c, col[y]) >= 14 and _dist(c, fg) > far]
+    dark, _share = _dominant(rest)
+    if not dark or (sum(dark) < sum(col[h // 2])) == (sum(fg) < sum(col[h // 2])):
+        return None
+    k = sum(_dist(c, dark) < 14 for c in rest)
+    letters = sum(_dist(c, fg) <= far for c in inner)
+    return col if k > 0.1 * len(inner) and k > 0.5 * len(rest) and n + k + letters > 0.6 * len(inner) else None
+
+
+def corner_depth(px, w, h, pad, bg, left):
+    """كم عموداً تدخل زاوية الإطار (مشطوفة أو مدوّرة) من طرف منطقة النص الأيسر أو الأيمن: لون آخر متصل بالطرف.
+    px: شريط ضيق عند ذلك الطرف بلا تصغير، وbg من text_look."""
+    deep = 0
+    for y in range(h):
+        base = bg[min(len(bg) - 1, max(0, (y - pad) * len(bg) // max(1, h - 2 * pad)))][0 if left else -1]
+        for x in range(w + 1):
+            i = (y * w + (x if left else w - 1 - x)) * 3
+            if x == w or _dist(px[i:i + 3], base) <= 45:
+                break
+        deep = max(deep, x)
+    return deep
 
 
 def free_run(px, n, m, base, near=30):
@@ -43410,6 +43608,22 @@ def free_run(px, n, m, base, near=30):
             return i
         last = now
     return n
+
+
+def agree_inks(paras):
+    """نصوص بلونين متبادلين على لوحة واحدة (أبيض حده أسود، وبجانبه أسود حده أبيض): أسلوب واحد قُرئ مرة مقلوباً.
+    لونها لون من عُرف حده يقيناً، وإلا لون الأكثر."""
+    ks = [p["look"] for p in paras if p.get("look") and p["look"].get("rim")]
+    for i, k in enumerate(ks):
+        twins = [o for o in ks[i:] if _dist(o["base"], k["base"]) < 25 and (
+            max(_dist(o["fg"], k["fg"]), _dist(o["rim"], k["rim"])) < 40 or max(_dist(o["fg"], k["rim"]), _dist(o["rim"], k["fg"])) < 40)]
+        votes = [o["fg"] for o in twins if o.get("sure")] or [o["fg"] for o in twins]
+        fg = max(votes, key=lambda c: (sum(_dist(c, v) < 40 for v in votes), contrast(c, k["base"])))
+        for o in twins:
+            if _dist(o["fg"], fg) >= 40:
+                o["fg"], o["rim"] = o["rim"], o["fg"]
+                o["faint"] = min(contrast(o["fg"], c) for ln in o["bg"] for c in ln) < 3.0
+            o["sure"] = True
 
 
 def clamp_rooms(paras):
@@ -43518,9 +43732,12 @@ def _is_sentence(it):
 def _walled(a, b):
     """بين a وb التي تحته إطار أو فراغ من لون آخر: زران أو لوحتان، لا نص واحد. الفراغان لا يصلان أحدهما بالآخر."""
     p, q = a[7], b[7]
-    if not p or not q or "room" not in p or "room" not in q or max(p.get("busy", 0), q.get("busy", 0)) > 14:
+    if not p or not q or "room" not in p or "room" not in q:
         return False
     gap = b[1] - a[1] - a[3]
+    noisy = [k.get("busy", 0) > 14 for k in (p, q)]
+    if any(noisy):  # مربع أحدهما يمس إطاره: يكفي أن تنتهي لوحة الآخر قريباً منه
+        return not all(noisy) and gap > 0.5 * max(a[4], b[4]) and (q["room"][2] if noisy[0] else p["room"][3]) < 0.4 * gap
     return gap > 0.5 * max(a[4], b[4]) and p["room"][3] + q["room"][2] < 0.75 * gap
 
 
@@ -54062,7 +54279,8 @@ def qt_gui():
             pad = max(3.0, ilh * 0.2)
             cover = QtCore.QRectF(ox, oy, ow, oh)
             if mode == "erase":
-                rect = cover.adjusted(-pad, -pad, pad, pad)
+                room = [min(pad, v) for v in look.get("room") or (pad,) * 4]  # المحو لا يمس إطار الزر
+                rect = cover.adjusted(-room[0], -room[2], room[1], room[3])
                 patch, fg = self._patch(look["bg"], rect, pad), QtGui.QColor(*look["fg"])
                 fill = None
             else:
@@ -54596,18 +54814,52 @@ def qt_gui():
             except Exception:  # noqa — تحسين فقط
                 return p
 
+        def _trim(self, img, p):
+            """مربع سطر أطول من حروفه ويمس إطار الزر: يعود إلى قدر الحروف، ومعه "edge" أقرب إطار إليه فلا يُقاس ولا يُمحى."""
+            if p["n"] != 1:
+                return p
+            try:
+                m = p["h"] * 0.25
+                r = QtCore.QRectF(p["x"] - m, p["y"] - m, p["w"] + 2 * m, p["h"] + 2 * m).toAlignedRect().intersected(img.rect())
+                w, h = min(160, r.width()), min(64, r.height())
+                at = ink_rows(self._pixels(img, r, w, h), w, h, int(w * m / max(1, r.width())))
+                if not at:
+                    return p
+                k = r.height() / float(h)
+                top, low, a, b = (r.y() + v * k for v in at)
+                m = 0.2 * (low - top)
+                y0, y1 = max(p["y"], top - min(m, (top - a) * 0.4)), min(p["y"] + p["h"], low + min(m, (b - low) * 0.4))
+                if y1 - y0 <= 0.3 * p["h"]:
+                    return p
+                return dict(p, y=y0, h=y1 - y0, lh=y1 - y0, edge=max(1.0, min(y0 - a if at[2] > 0 else m, b - y1 if at[3] < h else m)),
+                            walls=(y0 - a if at[2] > 0 else 1e9, b - y1 if at[3] < h else 1e9))
+            except Exception:  # noqa — تحسين فقط
+                return p
+
         def _look(self, img, p, kx, ky):
             """لون الخلفية حول الفقرة ولون نصها من الصورة نفسها (عينات قليلة: أجزاء من الألف من الثانية)."""
             try:
-                m = max(2.0, p["lh"] * ky * 0.2)
-                r = QtCore.QRectF(p["x"] * kx - m, p["y"] * ky - m, p["w"] * kx + 2 * m, p["h"] * ky + 2 * m)
+                m = max(2.0, min(p["lh"] * ky * 0.2, p.get("edge", 1e9) * 0.8))
+                up, down = [min(m, max(0.0, v - 1)) for v in p.get("walls", (1e9, 1e9))]  # الإطار خارج ما يُقاس
+                r = QtCore.QRectF(p["x"] * kx - m, p["y"] * ky - up, p["w"] * kx + 2 * m, p["h"] * ky + up + down)
                 r = r.toAlignedRect().intersected(img.rect())
                 w, h = min(96, r.width()), min(40, r.height())
                 if w < 16 or h < 8:
                     return None
-                k = text_look(self._pixels(img, r, w, h), w, h, max(1, int(round(m * h / r.height()))))
+                px, pad = self._pixels(img, r, w, h), max(1, int(round(m * h / r.height())))
+                k = text_look(px, w, h, pad)
                 if k:
                     k["room"] = [v + m for v in self._room(img, r, k["bg"])]
+                    if k["busy"] < 14 or "walls" in p:
+                        n = min(int(m * 1.5) + 1, r.width() // 2)
+                        for i, x in enumerate((r.x(), r.x() + r.width() - n)):  # زاوية الإطار بجانب النص لا تُمحى
+                            c = min(12, n)
+                            deep = corner_depth(self._pixels(img, QtCore.QRect(x, r.y(), n, r.height()), c, h), c, h, pad, k["bg"], i == 0)
+                            if deep:
+                                k["room"][i] = max(0.0, m - (deep + 1) * n / float(c))
+                    if "walls" in p:  # عُرفت لوحته بين إطارين: خلفيته هادئة ولو مسّ القياس الإطار، والمحو يقف عنده
+                        k["busy"] = min(k["busy"], 8)
+                        k["room"][2:] = [max(0.0, min(v, u)) for v, u in zip(k["room"][2:], p["walls"])]
                 return k
             except Exception:  # noqa — التلوين تحسين فقط: يبقى الصندوق الداكن
                 return None
@@ -54630,6 +54882,7 @@ def qt_gui():
             if not moved:
                 return None
             clamp_rooms(new)
+            agree_inks(new)
             return old, new
 
         @staticmethod
@@ -54752,14 +55005,14 @@ def qt_gui():
                         src = part.scaled(int(part.width() * f), int(part.height() * f), Qt.AspectRatioMode.KeepAspectRatio,
                                           Qt.TransformationMode.SmoothTransformation)
                     if not (saved and whole and f == 1.0) or zone:
-                        src.save(self.tmp, "PNG")
+                        src.save(self.tmp, "PNG", 80)  # ضغط خفيف: المعتاد يأخذ نصف ثانية بملء الشاشة
                     paras = self.lang.read(self.tmp, self.backend)
                     if self.mac and whole:
                         paras = [p for p in paras if not in_title_bar(
                             dict(p, x=p["x"] * sx, y=p["y"] * sy, w=p["w"] * sx, h=p["h"] * sy), geom["w"], geom["h"], shown)]
                     if self.grab_bg and whole and not zone and gamescope_session():
                         paras = drop_steam_toasts(paras, src.width(), src.height())
-                    paras = [self._no_icon(src, p) for p in paras]
+                    paras = [self._trim(src, self._no_icon(src, p)) for p in paras]
                     if zone:
                         paras = zone_merge(self.last["paras"], zone, paras)
                         src = part
@@ -54784,6 +55037,7 @@ def qt_gui():
                              "look": p["look"]}
                             for p in paras]
                 clamp_rooms(out)
+                agree_inks(out)
                 self.unit = (max(1.0, geom["w"] / d), max(1.0, geom["h"] / d))
                 self.t_last_ocr = time.time() - t_ocr
                 self.part_read = zone and 100 * zone[2] * zone[3] // (img.width() * img.height())
@@ -75869,7 +76123,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 40), ('core/startup_guard.py', 818), ('core/telemetry.py', 1101), ('core/safe_archive.py', 1375), ('core/arabic_text.py', 1522), ('engines/formats_basic.py', 2003), ('engines/renpy_qsp_formats.py', 2634), ('engines/rgss_formats.py', 3374), ('engines/twine_tyrano_godot_formats.py', 4589), ('engines/more_engines.py', 4978), ('engines/web_story.py', 5783), ('engines/gamemaker.py', 6008), ('engines/system4.py', 6588), ('engines/electron_js.py', 7027), ('engines/pgmmv.py', 7513), ('translation/translator.py', 7853), ('engines/presets_detect.py', 9061), ('engines/html_unreal_wolf.py', 9586), ('engines/wolf_archive3.py', 11345), ('engines/godot_kirikiri.py', 11485), ('engines/artemis.py', 12343), ('engines/libgdx_java.py', 12669), ('platform/install_patches.py', 13356), ('engines/unity_infile.py', 14601), ('engines/fonts_live_hooks.py', 16592), ('engines/ue4ss_vtable_427.py', 19220), ('engines/ue4ss_compat.py', 19862), ('engines/ue_live_fonts.py', 20110), ('engines/ue_live_edit.py', 20368), ('engines/renpy_runtime.py', 20627), ('engines/renpy_web.py', 21871), ('translation/original_mode.py', 21975), ('translation/names_live_server.py', 22154), ('translation/controller.py', 22947), ('library/library.py', 24140), ('library/covers_sgdb.py', 25170), ('library/youtube.py', 26325), ('library/versions_discovery.py', 26467), ('library/store_secret.py', 27073), ('library/stores.py', 27154), ('library/steam_agent.py', 28528), ('library/storage.py', 28758), ('library/downloads.py', 28950), ('library/steam_app.py', 29624), ('library/steamcmd.py', 29665), ('library/dl_engine.py', 29985), ('library/gog_files.py', 30420), ('library/epic_files.py', 31151), ('library/cloud_sync.py', 31670), ('library/gog_cloud.py', 32090), ('library/epic_cloud.py', 32276), ('library/gog_play.py', 32490), ('library/game_versions.py', 32568), ('library/shops.py', 32746), ('library/shop_front.py', 33327), ('runners/wine_nwjs.py', 33443), ('runners/rpgm_plugin_names.py', 34453), ('runners/wine_packages.py', 34560), ('runners/graphics.py', 35048), ('runners/wine_base.py', 35217), ('runners/steam_windows.py', 35335), ('runners/steam_library.py', 36085), ('runners/steam_verify.py', 36200), ('runners/steam_session.py', 36276), ('runners/steam_quiet.py', 36558), ('runners/steam_exit.py', 36603), ('runners/steam_offline.py', 36685), ('runners/steam_cloud.py', 36761), ('runners/steam_settings.py', 36855), ('library/steam_profile.py', 37083), ('library/store_card.py', 37264), ('library/steam_local.py', 37342), ('library/install_options.py', 37498), ('library/steam_uninstall.py', 37718), ('runners/qsp_mkxp.py', 37810), ('runners/godot_runner.py', 39157), ('runners/love_nw_runner.py', 39299), ('runners/electron_runner.py', 39480), ('support/reports.py', 39646), ('support/fd_watch.py', 40461), ('launch/plan.py', 40549), ('launch/needs.py', 40775), ('launch/session.py', 40833), ('launch/profile.py', 40907), ('launch/fallback.py', 41020), ('engines/renpy_sdk_xunity.py', 41058), ('translation/arabize_game.py', 41510), ('translation/chat_refine.py', 42158), ('translation/faithful_lines.py', 42316), ('translation/game_card.py', 42552), ('translation/game_world.py', 42630), ('translation/game_glossary.py', 42712), ('screen/screen_core.py', 43207), ('screen/screen_lang.py', 46362), ('screen/anti_cheat.py', 46570), ('screen/screen_translate.py', 46630), ('screen/screen_context.py', 46778), ('screen/screen_scroll.py', 47041), ('ui/cli.py', 47195), ('ui/tk_gui.py', 47265), ('ui/design_tokens.py', 47830), ('ui/nav_map.py', 47879), ('ui/qt_config.py', 47909), ('ui/qt_start.py', 48457), ('ui/widgets_basic.py', 48643), ('ui/widgets_pages.py', 50748), ('ui/widgets_shop.py', 52704), ('ui/widgets_dl.py', 53113), ('ui/widgets_platform.py', 53205), ('bigscreen/big_shelf.py', 53363), ('ui/screen_overlay.py', 53681), ('ui/web_portal.py', 55125), ('ui/main_window.py', 55176), ('bigscreen/main_bigscreen.py', 55548), ('ui/main_library.py', 55692), ('ui/main_lib_owned.py', 56508), ('ui/main_game_page.py', 56667), ('ui/main_game_sections.py', 57359), ('ui/main_game_layouts.py', 57625), ('ui/main_game_settings.py', 57840), ('ui/main_game_quality.py', 57951), ('ui/main_operations.py', 58118), ('ui/main_downloads.py', 59539), ('ui/main_dl_library.py', 60269), ('ui/main_dl_app.py', 60452), ('ui/main_game_update.py', 60539), ('ui/main_play.py', 60792), ('ui/main_steam.py', 61774), ('ui/main_platform.py', 61924), ('ui/main_steam_settings.py', 62273), ('ui/main_steam_card.py', 62459), ('ui/main_store_card.py', 62689), ('ui/main_store_game.py', 62829), ('ui/main_store_cloud.py', 62996), ('ui/main_epic.py', 63224), ('ui/main_store_play.py', 63274), ('ui/main_store_settings.py', 63303), ('ui/main_steam_chat.py', 63398), ('ui/main_steam_exit.py', 63483), ('ui/main_steam_game.py', 63520), ('ui/launch_panel.py', 63891), ('ui/main_screen.py', 63980), ('update/main_update.py', 64682), ('ui/main_accounts_media.py', 64810), ('ui/main_stores.py', 65561), ('ui/main_shops.py', 66497), ('ui/main_shop_front.py', 67029), ('ui/main_shop_game.py', 67163), ('ui/install_dialog.py', 67344), ('ui/main_web.py', 67617), ('ui/main_store_login.py', 67860), ('ui/main_pages.py', 68099), ('ui/main_dialogs.py', 69230), ('ui/main_settings_extra.py', 69276), ('ui/main_nav.py', 69895), ('ui/main_jobs.py', 70180), ('ui/main_chat_refine.py', 71010), ('ui/main_glossary.py', 71183), ('ui/main_editor.py', 71473), ('ui/main_shared.py', 71869), ('bigscreen/gamepad.py', 72184), ('ui/qt_run.py', 73413), ('update/runtime_update.py', 73588), ('update/web_login_head.py', 73906), ('update/web_helper.py', 74018), ('update/steam_chat.py', 74577), ('update/sync.py', 74765), ('library/shared_library.py', 74995), ('update/icons.py', 75411), ('update/launch.py', 75873)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 40), ('core/startup_guard.py', 823), ('core/telemetry.py', 1106), ('core/safe_archive.py', 1380), ('core/arabic_text.py', 1527), ('engines/formats_basic.py', 2008), ('engines/renpy_qsp_formats.py', 2639), ('engines/rgss_formats.py', 3379), ('engines/twine_tyrano_godot_formats.py', 4594), ('engines/more_engines.py', 4983), ('engines/web_story.py', 5788), ('engines/gamemaker.py', 6013), ('engines/system4.py', 6593), ('engines/electron_js.py', 7032), ('engines/pgmmv.py', 7518), ('translation/translator.py', 7858), ('engines/presets_detect.py', 9066), ('engines/html_unreal_wolf.py', 9591), ('engines/wolf_archive3.py', 11350), ('engines/godot_kirikiri.py', 11490), ('engines/artemis.py', 12348), ('engines/libgdx_java.py', 12674), ('platform/install_patches.py', 13361), ('engines/unity_infile.py', 14606), ('engines/fonts_live_hooks.py', 16597), ('engines/ue4ss_vtable_427.py', 19225), ('engines/ue4ss_compat.py', 19867), ('engines/ue_live_fonts.py', 20115), ('engines/ue_live_edit.py', 20373), ('engines/renpy_runtime.py', 20632), ('engines/renpy_web.py', 21876), ('translation/original_mode.py', 21980), ('translation/names_live_server.py', 22159), ('translation/controller.py', 22952), ('library/library.py', 24145), ('library/covers_sgdb.py', 25175), ('library/youtube.py', 26330), ('library/versions_discovery.py', 26472), ('library/store_secret.py', 27078), ('library/stores.py', 27159), ('library/steam_agent.py', 28533), ('library/storage.py', 28763), ('library/downloads.py', 28955), ('library/steam_app.py', 29629), ('library/steamcmd.py', 29670), ('library/dl_engine.py', 29990), ('library/gog_files.py', 30425), ('library/epic_files.py', 31156), ('library/cloud_sync.py', 31675), ('library/gog_cloud.py', 32095), ('library/epic_cloud.py', 32281), ('library/gog_play.py', 32495), ('library/game_versions.py', 32573), ('library/shops.py', 32751), ('library/shop_front.py', 33332), ('runners/wine_nwjs.py', 33448), ('runners/rpgm_plugin_names.py', 34458), ('runners/wine_packages.py', 34565), ('runners/graphics.py', 35053), ('runners/wine_base.py', 35222), ('runners/steam_windows.py', 35340), ('runners/steam_library.py', 36090), ('runners/steam_verify.py', 36205), ('runners/steam_session.py', 36281), ('runners/steam_quiet.py', 36563), ('runners/steam_exit.py', 36608), ('runners/steam_offline.py', 36690), ('runners/steam_cloud.py', 36766), ('runners/steam_settings.py', 36860), ('library/steam_profile.py', 37088), ('library/store_card.py', 37269), ('library/steam_local.py', 37347), ('library/install_options.py', 37503), ('library/steam_uninstall.py', 37723), ('runners/qsp_mkxp.py', 37815), ('runners/godot_runner.py', 39162), ('runners/love_nw_runner.py', 39304), ('runners/electron_runner.py', 39485), ('support/reports.py', 39651), ('support/fd_watch.py', 40466), ('launch/plan.py', 40554), ('launch/needs.py', 40780), ('launch/session.py', 40838), ('launch/profile.py', 40912), ('launch/fallback.py', 41025), ('engines/renpy_sdk_xunity.py', 41063), ('translation/arabize_game.py', 41515), ('translation/chat_refine.py', 42163), ('translation/faithful_lines.py', 42321), ('translation/game_card.py', 42557), ('translation/game_world.py', 42635), ('translation/game_glossary.py', 42717), ('screen/screen_core.py', 43212), ('screen/screen_lang.py', 46579), ('screen/anti_cheat.py', 46787), ('screen/screen_translate.py', 46847), ('screen/screen_context.py', 46995), ('screen/screen_scroll.py', 47258), ('ui/cli.py', 47412), ('ui/tk_gui.py', 47482), ('ui/design_tokens.py', 48047), ('ui/nav_map.py', 48096), ('ui/qt_config.py', 48126), ('ui/qt_start.py', 48674), ('ui/widgets_basic.py', 48860), ('ui/widgets_pages.py', 50965), ('ui/widgets_shop.py', 52921), ('ui/widgets_dl.py', 53330), ('ui/widgets_platform.py', 53422), ('bigscreen/big_shelf.py', 53580), ('ui/screen_overlay.py', 53898), ('ui/web_portal.py', 55379), ('ui/main_window.py', 55430), ('bigscreen/main_bigscreen.py', 55802), ('ui/main_library.py', 55946), ('ui/main_lib_owned.py', 56762), ('ui/main_game_page.py', 56921), ('ui/main_game_sections.py', 57613), ('ui/main_game_layouts.py', 57879), ('ui/main_game_settings.py', 58094), ('ui/main_game_quality.py', 58205), ('ui/main_operations.py', 58372), ('ui/main_downloads.py', 59793), ('ui/main_dl_library.py', 60523), ('ui/main_dl_app.py', 60706), ('ui/main_game_update.py', 60793), ('ui/main_play.py', 61046), ('ui/main_steam.py', 62028), ('ui/main_platform.py', 62178), ('ui/main_steam_settings.py', 62527), ('ui/main_steam_card.py', 62713), ('ui/main_store_card.py', 62943), ('ui/main_store_game.py', 63083), ('ui/main_store_cloud.py', 63250), ('ui/main_epic.py', 63478), ('ui/main_store_play.py', 63528), ('ui/main_store_settings.py', 63557), ('ui/main_steam_chat.py', 63652), ('ui/main_steam_exit.py', 63737), ('ui/main_steam_game.py', 63774), ('ui/launch_panel.py', 64145), ('ui/main_screen.py', 64234), ('update/main_update.py', 64936), ('ui/main_accounts_media.py', 65064), ('ui/main_stores.py', 65815), ('ui/main_shops.py', 66751), ('ui/main_shop_front.py', 67283), ('ui/main_shop_game.py', 67417), ('ui/install_dialog.py', 67598), ('ui/main_web.py', 67871), ('ui/main_store_login.py', 68114), ('ui/main_pages.py', 68353), ('ui/main_dialogs.py', 69484), ('ui/main_settings_extra.py', 69530), ('ui/main_nav.py', 70149), ('ui/main_jobs.py', 70434), ('ui/main_chat_refine.py', 71264), ('ui/main_glossary.py', 71437), ('ui/main_editor.py', 71727), ('ui/main_shared.py', 72123), ('bigscreen/gamepad.py', 72438), ('ui/qt_run.py', 73667), ('update/runtime_update.py', 73842), ('update/web_login_head.py', 74160), ('update/web_helper.py', 74272), ('update/steam_chat.py', 74831), ('update/sync.py', 75019), ('library/shared_library.py', 75249), ('update/icons.py', 75665), ('update/launch.py', 76127)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)

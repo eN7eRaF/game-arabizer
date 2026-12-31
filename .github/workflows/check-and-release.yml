@@ -95,6 +95,15 @@ jobs:
           exit 1
       - name: تثبيت PySide6 (نفس ما يثبّته البرنامج للمستخدمين)
         run: python -m pip install -q PySide6-Essentials
+      - name: ترجمة الشاشة — مئات الشاشات بأشكال مختلفة (أزرار ولوحات وحوار وقوائم)
+        run: python -c "import os; os.makedirs('styles', exist_ok=True)" && python tests/test_screen_styles.py 0-400 . styles
+      - name: صور الشاشات المرسومة التي فشلت
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: styles-${{ matrix.os }}-${{ github.event_name }}
+          path: styles/
+          if-no-files-found: ignore
       - name: البرنامج يفتح ويبقى سليماً ويُغلق طبيعياً
         run: python tests/smoke_gui.py startup
       - name: تحديث معطوب يتوقف عند الفتح ← رجوع تلقائي للإصدار السابق
