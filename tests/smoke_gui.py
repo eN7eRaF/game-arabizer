@@ -260,8 +260,8 @@ def drive():
         w.go(0)
         w.refresh_library()
         yield 800
-        assert w.tiles[renpy].src_lbl.text() == "itch.io", "المصدر لم يظهر تحت الغلاف: " + w.tiles[renpy].src_lbl.text()
-        shown = [p for p in w.tiles if p]
+        assert w.lib_cards[renpy].side() == "itch.io", "المصدر لم يظهر تحت الغلاف: " + w.lib_cards[renpy].side()
+        shown = [p for p in w.lib_cards if p]
         assert len(shown) >= 4, "المكتبة التجريبية لم تظهر كاملة: %s" % shown
         ok("✔ المكتبة التجريبية ظهرت: %d ألعاب" % len(shown))
         for size in ((1280, 800), (960, 640), (1600, 1000), (1240, 820)):  # تغيير الحجم (سبب توقف 5.60.1)
@@ -342,12 +342,11 @@ def drive():
         w.busy, w.job_root, w.job_stage, w.job_prog, w.t0 = True, renpy, 2, (64, 100), time.time() - 640
         w.gp_job_refresh()
         assert w.rail_job.isVisible() and w.rail_job.info.text() == "64٪، بقي نحو 6 دقائق", w.rail_job.info.text()
-        assert w.tiles[renpy].st_lbl.text() == "يُعرّب الآن 64٪", w.tiles[renpy].st_lbl.text()
+        assert w.lib_cards[renpy].state()[0] == "يُعرّب الآن 64٪", w.lib_cards[renpy].state()
         yield 700
         shot(w, "rail_job")
         w.busy, w.job_root, w.job_prog = False, None, (0, 0)
         w.rail_job.sync()
-        w.tiles[renpy].sync_state()
         assert w.rail_job.isHidden()
         w.rail_btn.click()
         yield 450
@@ -902,16 +901,17 @@ def drive():
         assert [(b_.text(), b_.n) for b_ in w.source_tabs.values()][0] == ("الكل", "4"), list(w.source_tabs)
         w.source_tabs["itch.io"].click()
         yield 400
-        assert list(w.tiles) == [renpy], "تبويب itch.io يعرض غيره: %s" % list(w.tiles)
+        assert list(w.lib_cards) == [renpy], "تبويب itch.io يعرض غيره: %s" % list(w.lib_cards)
         w.source_tabs["all"].click()
         yield 400
         w.lib_seg.btns["wait"].click()
         yield 400
-        names_ = {t_.it["name"] for t_ in w.tiles.values()}
+        names_ = {t_.it["name"] for t_ in w.lib_cards.values()}
         assert w.lib_filter == "wait" and "Half Done" in names_ and "Moved Away Game" not in names_, names_
         w.lib_seg.btns["all"].click()
         yield 400
-        assert len(w.tiles) == 4
+        assert len(w.lib_cards) == 4
+        _sb, _sec = w.lib_scroll.verticalScrollBar(), w.sections[0]
         m_ = w.build_lib_menu()
         assert [a_.text() for a_ in m_.actions() if a_.isChecked()] == ["آخر نشاط"], [a_.text() for a_ in m_.actions()]
         next(a_ for a_ in m_.actions() if a_.text() == "تجميع حسب المحرك").trigger()
@@ -919,8 +919,41 @@ def drive():
         assert len(w.sections) >= 2 and w.lib_sort == 3, "التجميع حسب المحرك لم يعمل"
         w.lib_set_sort(0)
         yield 400
-        t_ = next(iter(w.tiles.values()))
-        assert abs(t_.art.height() - t_.art.width() * 1.5) <= 1, "الغلاف ليس 2:3: %s" % t_.art.size()
+        assert len(w.sections) == 1 and w.sections[0] is _sec, "القسم بُني من جديد بدل أن تتبدل ألعابه"
+        g_ = w.grids[0]
+        a_ = g_.dele.art_rect(g_.visualRect(g_.model().index(0, 0)))
+        assert abs(a_.height() - a_.width() * 1.5) <= 1, "الغلاف ليس 2:3: %s" % a_.size()
+        # التحديد يبقى على لعبته حين يتغير الترتيب، والغلاف يُقرأ في الخلفية ثم يُحفظ
+        g_.setCurrentRow(g_.rows[renpy])
+        w.lib_set_sort(1)
+        yield 300
+        assert g_ is w.grids[0] and g_.card(g_.currentIndex()).key == renpy, "ضاع التحديد مع تغيير الترتيب"
+        w.lib_set_sort(0)
+        yield from until(lambda: w.covers.pms and not w.covers.pending)
+        assert w.covers.pms and not w.covers.pending and w.covers.size <= w.covers.BUDGET, "الأغلفة لم تصل من الخلفية"
+        # الفأرة: ضغطة تفتح الصفحة، والزر الأيمن القائمة، وعلامة التشغيل تشغّل بعد أن تظهر بوضوح
+        from PySide6.QtTest import QTest
+        _calls, _saved = [], (w.open_game, w.play, w.build_game_menu)
+        w.open_game, w.play = (lambda p_: _calls.append(("open", p_))), (lambda p_: _calls.append(("play", p_)))
+        w.build_game_menu = lambda p_, it_: _calls.append(("menu", p_))
+        try:
+            a_ = g_.dele.art_rect(g_.visualRect(g_.model().index(g_.rows[renpy], 0)))
+            QTest.mouseMove(g_.viewport(), a_.center())
+            QTest.mouseClick(g_.viewport(), QtCore.Qt.MouseButton.LeftButton, pos=a_.center())  # ضغطة عابرة: الصفحة
+            yield 60
+            g_.hover_t = time.time() - 1
+            QTest.mouseClick(g_.viewport(), QtCore.Qt.MouseButton.LeftButton, pos=a_.center())
+            yield 60
+            QTest.mouseClick(g_.viewport(), QtCore.Qt.MouseButton.LeftButton, pos=a_.topLeft() + QtCore.QPoint(8, 8))
+            yield 60
+            g_.menu(a_.center())
+            g_.setFocus()
+            QTest.keyClick(g_, QtCore.Qt.Key.Key_Return)
+            yield 60
+            assert _calls == [("open", renpy), ("play", renpy), ("open", renpy), ("menu", renpy), ("open", renpy)], _calls
+        finally:
+            w.open_game, w.play, w.build_game_menu = _saved
+            QTest.mouseMove(w, QtCore.QPoint(1, 1))  # لا يبقى المؤشر فوق ما يُفتح بعدها
         ok("✔ المكتبة: تبويبات المصدر، واختيار الحالة، والترتيب، وأغلفة 2:3")
         # الحالات الفارغة: بحث بلا نتائج ← «اعرض كل الألعاب»
         w.lib_search.setText("zzzz-لا-توجد")
@@ -929,7 +962,7 @@ def drive():
         assert es and hasattr(es[0], "btn"), "حالة «لا توجد ألعاب بهذا البحث» لم تظهر"
         es[0].btn.click()
         yield 700
-        assert not w.lib_search.text() and len([p for p in w.tiles if p]) >= 4, "زر «اعرض كل الألعاب» لم يعمل"
+        assert not w.lib_search.text() and len([p for p in w.lib_cards if p]) >= 4, "زر «اعرض كل الألعاب» لم يعمل"
         w.go(2)
         yield 200
         assert w.gloss_empty.isVisible() == (w.gloss.rowCount() == 0), "حالة المسرد الفارغ"
@@ -2776,12 +2809,12 @@ def drive():
             w.go(0)
             w.stores_populate()
             yield 200
-            assert w.lib_seg.btns["not"].isVisible() and w.owned_host.isHidden()
+            assert w.lib_seg.btns["not"].isVisible() and w.owned_rb.isHidden()
             w.lib_seg.btns["not"].toggle()  # كما يفعل VoiceOver: قلب الزر بلا نقرة
-            yield from until(lambda: w.owned_host.isVisible() and w.owned_list.count() == 3)
-            _names = lambda: [w.owned_list.item(i_).text() for i_ in range(w.owned_list.count())]  # noqa: E731
+            _names = lambda: [c_.name for c_ in w.lib_cards.values() if type(c_).__name__ == "OwnedCard"]  # noqa: E731
+            yield from until(lambda: len(_names()) == 3)
             assert _names() == ["Alpha", "Zelda-like", "Beta"], _names()
-            assert not w.tiles and "3 ألعاب" in w.lib_count.text(), w.lib_count.text()
+            assert renpy not in w.lib_cards and "3 ألعاب" in w.lib_count.text(), w.lib_count.text()
             assert set(w.source_tabs) == {"all", "Steam", "GOG"}, list(w.source_tabs)
             shot(w, "library-not-installed")
             w.lib_source_set("GOG")
@@ -2792,11 +2825,12 @@ def drive():
             yield from until(lambda: _names() == ["Zelda-like"])
             assert _names() == ["Zelda-like"], _names()
             w.lib_search.clear()
-            yield from until(lambda: w.owned_list.count() == 3)
-            _or = w.owned_list.visualItemRect(w.owned_list.item(0))
-            from PySide6.QtTest import QTest
-            QTest.mouseClick(w.owned_list.viewport(), Qt.MouseButton.LeftButton,
-                             pos=w.owned_list.dele.art_rect(_or).topLeft() + QtCore.QPoint(20, 20))  # ضغطة واحدة تفتحها
+            yield from until(lambda: len(_names()) == 3)
+            yield 100
+            _og = w.grids[0]
+            _or = _og.visualItemRect(_og.item(0))
+            QTest.mouseClick(_og.viewport(), Qt.MouseButton.LeftButton,
+                             pos=_og.dele.art_rect(_or).topLeft() + QtCore.QPoint(20, 20))  # ضغطة واحدة تفتحها
             yield from until(lambda: w.pages.currentIndex() == 8)
             assert w.pages.currentIndex() == 8 and w.shop_game == "steam:2" and w.shop_go.isVisible(), w.shop_game
             assert "Steam" in w.shop_go.text() or "Windows" in w.shop_go.text(), w.shop_go.text()
@@ -2804,8 +2838,8 @@ def drive():
             assert w.pages.currentIndex() == 0
             assert app_mod.load_cfg().get("lib_filter") != "not", "المكتبة ستفتح على غير المثبتة"
             w.lib_filter_set("all")
-            yield from until(lambda: w.owned_host.isHidden() and renpy in w.tiles)
-            assert w.owned_host.isHidden() and renpy in w.tiles, "الألعاب المثبتة لم تعد"
+            yield from until(lambda: renpy in w.lib_cards)
+            assert w.owned_rb.isHidden() and renpy in w.lib_cards, "الألعاب المثبتة لم تعد"
         finally:
             for k_, v_ in _old.items():
                 setattr(app_mod, k_, v_)
@@ -2821,7 +2855,7 @@ def drive():
             return dict({"key": k_, "store": "itch", "id": 995, "title": "Smoke Card", "image": None, "url": "https://x.itch.io/y",
                          "dest": os.path.join(app_mod.store_games_dir("itch"), "Smoke Card"), "status": st_, "files": [],
                          "t": time.time(), "size": 1000}, **kw_)
-        _ck = "itch:995"
+        _ck, _dk = "itch:995", "dl:itch:995"
         _saved_dl, _sdet = app_mod.dl_load(), app_mod.shop_detail
         app_mod.shop_detail = lambda g_: dict(g_, desc="A quiet town.", dev="Dev X", shots=[], tags=[], genre="RPG")
         try:
@@ -2834,23 +2868,24 @@ def drive():
             _im.save(_art)
             app_mod.dl_save({_ck: _dlj(_ck, "downloading")})
             w.dl_prog[_ck] = (420 * 1024 ** 2, 1000 * 1024 ** 2, 18 * 1024 ** 2)
-            yield from until(lambda: _ck in w.dl_tiles)
-            t_ = w.dl_tiles[_ck]
-            assert w.grids[0].items[0] is t_, "بطاقة التنزيل ليست أول المكتبة"
-            assert "42٪" in t_.st_lbl.text() and "/s" in t_.st_lbl.text() and "د" in t_.st_lbl.text(), t_.st_lbl.text()
-            assert abs(t_.art.ratio - 0.42) < 0.01, t_.art.ratio
-            assert not t_._can_quick_play(), "تشغيل لعبة لم تكتمل"
+            yield from until(lambda: _dk in w.lib_cards)
+            t_ = w.lib_cards[_dk]
+            assert w.grids[0].cards[0] is t_, "بطاقة التنزيل ليست أول المكتبة"
+            assert "42٪" in t_.state()[0] and "/s" in t_.state()[0] and "د" in t_.state()[0], t_.state()[0]
+            assert abs(t_.state()[2] - 0.42) < 0.01, t_.state()[2]
+            assert not t_.can_play(), "تشغيل لعبة لم تكتمل"
             assert not any(x_.get("name") == "Smoke Card" for x_ in app_mod.lib_load()), "دخلت ملف المكتبة قبل اكتمالها"
-            fm_ = t_.st_lbl.fontMetrics()
-            assert fm_.horizontalAdvance(t_.st_lbl.text()) <= t_.width(), "سطر التنزيل أعرض من البطاقة"
+            _dg = w.grids[0]
+            _da = _dg.dele.art_rect(_dg.visualRect(_dg.model().index(0, 0)))
+            assert QtGui.QFontMetrics(_dg.dele.fonts()[1]).horizontalAdvance(t_.state()[0]) <= _da.width(), "سطر التنزيل أعرض من البطاقة"
             yield 600
-            _px = t_.art.grab().toImage()
+            _px = _dg.viewport().grab(_da).toImage()
             _up, _dn = _px.pixelColor(_px.width() // 2, _px.height() // 5), _px.pixelColor(_px.width() // 2, _px.height() * 9 // 10)
             assert _up.hsvSaturation() < 20 < 100 < _dn.hsvSaturation(), "الغلاف لا يتلوّن من أسفله: %s %s" % (_up.name(), _dn.name())
             shot(w, "library-downloading")
             w.dl_prog[_ck] = (800 * 1024 ** 2, 1000 * 1024 ** 2, 18 * 1024 ** 2)
-            yield from until(lambda: abs(t_.art.ratio - 0.8) < 0.01)
-            assert w.dl_tiles[_ck] is t_ and abs(t_.art.ratio - 0.8) < 0.01, "البطاقة أُعيد بناؤها أو لم تتحرك"
+            yield from until(lambda: abs(t_.state()[2] - 0.8) < 0.01)
+            assert w.lib_cards[_dk] is t_ and abs(t_.state()[2] - 0.8) < 0.01, "البطاقة أُعيد بناؤها أو لم تتحرك"
             w.dl_open_game(_ck)
             yield 500
             assert w.pages.currentIndex() == 8 and w.shop_dl is not None, "صفحة اللعبة بلا شريط التنزيل"
@@ -2873,40 +2908,43 @@ def drive():
             w.go_back()
             assert w.pages.currentIndex() == 0, "الرجوع من لعبة فُتحت من المكتبة لم يعد إليها"
             app_mod.dl_update(_ck, status="error", err="انقطع الاتصال")
-            yield from until(lambda: _ck in w.dl_tiles and "تعذر" in w.dl_tiles[_ck].st_lbl.text())
-            t_ = w.dl_tiles[_ck]
-            assert "تعذر" in t_.st_lbl.text() and "انقطع الاتصال" in t_.toolTip(), (t_.st_lbl.text(), t_.toolTip())
+            yield from until(lambda: _dk in w.lib_cards and "تعذر" in w.lib_cards[_dk].state()[0])
+            t_ = w.lib_cards[_dk]
+            assert "تعذر" in t_.state()[0] and "انقطع الاتصال" in t_.tip(), (t_.state()[0], t_.tip())
             w.lib_search.setText("zzz-none")
-            yield from until(lambda: not w.dl_tiles)
-            assert not w.dl_tiles, "التنزيل يظهر في بحث لا يطابقه"
+            yield from until(lambda: _dk not in w.lib_cards)
+            assert _dk not in w.lib_cards, "التنزيل يظهر في بحث لا يطابقه"
             w.lib_search.setText("")
-            yield from until(lambda: _ck in w.dl_tiles)
-            assert _ck in w.dl_tiles
+            yield from until(lambda: _dk in w.lib_cards)
+            assert _dk in w.lib_cards
             _root = os.path.join(app_mod.store_games_dir("itch"), "Smoke Card")
             shutil.copytree(renpy, _root)
             app_mod.dl_update(_ck, status="done", err=None)
             app_mod.store_add_to_library({"store": "itch", "id": 995, "key": _ck, "title": "Smoke Card", "path": _root})
             _lp = app_mod.store_lib_path({"path": _root})
             app_mod.lib_set(_lp, dl_fresh=True)
-            yield from until(lambda: not w.dl_tiles and _lp in w.tiles and w.tiles[_lp].fresh_b is not None
-                             and w.tiles[_lp].fresh_b.isVisible())  # يظهر في دورة الرسم التالية لبناء البطاقة
-            assert not w.dl_tiles and w.tiles[_lp].fresh_b is not None and w.tiles[_lp].fresh_b.isVisible(), \
-                ("بلا «عرّب الآن» عند الاكتمال", w.dl_tiles, w.tiles.get(_lp), app_mod.lib_get(_lp), w.pages.currentIndex())
+            _fresh = lambda: _lp in w.lib_cards and w.lib_cards[_lp].button(False)  # noqa: E731
+            yield from until(lambda: _dk not in w.lib_cards and _fresh())
+            assert _dk not in w.lib_cards and _fresh(), \
+                ("بلا «عرّب الآن» عند الاكتمال", list(w.lib_cards), app_mod.lib_get(_lp), w.pages.currentIndex())
             shot(w, "library-downloaded")
             _got, _sj = [], w.start_job
             w.start_job = lambda p_, *a_: _got.append(p_)
-            w.tiles[_lp].fresh_b.click()
+            _dg = w.grids[0]
+            _dc = _dg.visualRect(_dg.model().index(_dg.rows[_lp], 0))
+            QTest.mouseClick(_dg.viewport(), Qt.MouseButton.LeftButton, pos=_dg.dele.btn_geo(w.lib_cards[_lp], _dc, False)[0].center())
+            yield 100
             w.start_job = _sj
-            yield from until(lambda: _lp in w.tiles and w.tiles[_lp].fresh_b is None)
-            assert _got == [_lp] and w.tiles[_lp].fresh_b is None, _got
+            yield from until(lambda: _lp in w.lib_cards and not _fresh())
+            assert _got == [_lp] and not _fresh(), _got
             app_mod.lib_remove(_lp)
             shutil.rmtree(_root, ignore_errors=True)
             app_mod.dl_save({_ck: _dlj(_ck, "queued")})  # أُلغي: تختفي البطاقة
-            yield from until(lambda: _ck in w.dl_tiles)
-            assert _ck in w.dl_tiles
+            yield from until(lambda: _dk in w.lib_cards)
+            assert _dk in w.lib_cards
             app_mod.dl_cancel(_ck)
-            yield from until(lambda: not w.dl_tiles)
-            assert not w.dl_tiles, "التنزيل الملغى بقي في المكتبة"
+            yield from until(lambda: _dk not in w.lib_cards)
+            assert _dk not in w.lib_cards, "التنزيل الملغى بقي في المكتبة"
         finally:
             app_mod.shop_detail = _sdet
             w.dl_prog.pop(_ck, None)
@@ -3314,7 +3352,7 @@ def drive():
                                 {"name": "MP — Part II", "path": _pp[1], "group": "itch:77", "group_name": "MP"}])
         w.refresh_library()
         yield 400
-        assert sum(1 for _p in w.tiles if _p in _pp) == 1, "أجزاء اللعبة ظهرت أكثر من بطاقة"
+        assert sum(1 for _p in w.lib_cards if _p in _pp) == 1, "أجزاء اللعبة ظهرت أكثر من بطاقة"
         w.open_game(_pp[0])
         yield 400
         assert w.findChild(QtWidgets.QComboBox, "partCombo") is not None, "محدد الأجزاء مفقود في صفحة اللعبة"
@@ -4678,16 +4716,17 @@ def drive():
             json.dump([{"key": "steam:999001", "store": "steam", "id": "999001", "title": "Not Installed Game", "image": ""}], f)
         w.stores_open("steam")
         yield 500
-        assert w.pages.currentIndex() == 0 and w.lib_filter == "not" and w.owned_host.isVisible(), "«غير مثبتة» لم تُفتح"
+        assert w.pages.currentIndex() == 0 and w.lib_filter == "not" and w.owned_rb.isVisible(), "«غير مثبتة» لم تُفتح"
         assert w.source_tabs["Steam"].isChecked() and w.owned_filter.isVisible() and w.owned_rb.isVisible(), "تبويب المتجر أو الأدوات"
-        assert w.owned_list.count() == 1, "ألعاب المنصة لم تظهر: %d" % w.owned_list.count()
+        assert list(w.lib_cards) == ["steam:999001"], "ألعاب المنصة لم تظهر: %s" % list(w.lib_cards)
         g_ = w.stores_games["steam:999001"]
-        assert not w.owned_list.dele.cover(g_, 160, 240).isNull(), "لعبة بلا صورة بلا غلاف بديل"
+        yield from until(lambda: any(k_[0] == "steam:999001" for k_ in w.covers.pms))
+        assert any(k_[0] == "steam:999001" for k_ in w.covers.pms), "لعبة بلا صورة بلا غلاف بديل"
         assert w.stores_status(g_)[0] == "غير مثبتة", w.stores_status(g_)
-        r_ = w.owned_list.visualRect(w.owned_list.model().index(0, 0))
-        a_ = w.owned_list.dele.art_rect(r_)
-        assert abs(a_.height() - a_.width() * 1.5) <= 1 and w.owned_host.rect().right() - w.owned_list.mapTo(
-            w.owned_host, a_.topRight()).x() in (0, 1), "الغلاف ليس 2:3 أو ليس على حافة الصفحة"
+        og_, oh_ = w.grids[0], w.sections[0].host
+        a_ = og_.dele.art_rect(og_.visualRect(og_.model().index(0, 0)))
+        assert abs(a_.height() - a_.width() * 1.5) <= 1 and oh_.rect().right() - og_.mapTo(
+            oh_, a_.topRight()).x() in (0, 1), "الغلاف ليس 2:3 أو ليس على حافة الصفحة"
         assert "Steam" in w.stores_action_text(g_), "زر التثبيت لم يظهر"
         # الماك: لعبة ستيم بلا نسخة ماك ← «حمّل نسخة ويندوز» بـ SteamCMD (لا رابط ستيم الذي يرفضها)
         _plat, _gw = app_mod.sys.platform, dict(g_)
@@ -4984,7 +5023,7 @@ def drive():
         shot(w, "library-owned-filter")
         [c for cb, i, c in gl.chips if c.text() == "macOS"][0].click()
         yield 300
-        assert "macOS" in w.owned_filter.text() and w.owned_list.count() == 0 and "النظام" in w.lib_count.text(), w.lib_count.text()
+        assert "macOS" in w.owned_filter.text() and not w.lib_cards and "النظام" in w.lib_count.text(), w.lib_count.text()
         gl.reset()
         gl.close_panel()
         w._glass = None
@@ -5000,7 +5039,7 @@ def drive():
         w.owned_os.setCurrentIndex(0)
         w.resize(_sz)
         yield 300
-        assert w.owned_list.count() == 1 and "macOS" not in w.owned_filter.text()
+        assert len(w.lib_cards) == 1 and "macOS" not in w.owned_filter.text()
         _rf, w.stores_refresh = [], lambda force=False: _rf.append(force)
         w.owned_rb.click()
         del w.stores_refresh
@@ -5027,14 +5066,14 @@ def drive():
         assert w.lib_new_box.isHidden()
         w.lib_filter_set("not")
         yield 200
-        assert w.lib_new_box.isHidden() and w.owned_list.count() == 0, "المثبتة ما زالت في «غير مثبتة»"
+        assert w.lib_new_box.isHidden() and not w.lib_cards, "المثبتة ما زالت في «غير مثبتة»"
         w.lib_filter_set("wait")
         yield 200
         assert w.lib_new_box.isVisible()
         app_mod.lib_add_discovered({"name": "Not Installed Game", "path": _inst, "engine": "custom", "label": ""})
         w.refresh_library()
         yield 300
-        assert w.lib_new_box.isHidden() and _inst in w.tiles, "بقيت بعد دخولها المكتبة"
+        assert w.lib_new_box.isHidden() and _inst in w.lib_cards, "بقيت بعد دخولها المكتبة"
         app_mod.lib_remove(_inst)
         w.refresh_library()
         w.stores_populate()
@@ -5044,11 +5083,11 @@ def drive():
         w.lib_filter_set("not")
         w.stores_populate()
         yield 300
-        assert w.owned_list.count() == 1 and w.lib_new_box.isHidden()
+        assert len(w.lib_cards) == 1 and w.lib_new_box.isHidden()
         app_mod.store_logout("steam")
         w.accounts_after_link()
         yield 200
-        assert w.owned_list.count() == 0, "الخروج لم يُخفِ ألعاب Steam"
+        assert not w.lib_cards, "الخروج لم يُخفِ ألعاب Steam"
         w.lib_filter_set("all")
         yield 300
         assert w.owned_rb.isHidden() and w.owned_filter.isHidden(), "أدوات «غير مثبتة» بقيت بعد تركها"
@@ -5456,7 +5495,7 @@ def drive():
         assert w.pages.currentIndex() == 0, "☰ غيّر الصفحة بدل عرض القائمة"
         pad.on_button("b", True)  # B يغلق القائمة كما في ستيم
         yield 200
-        assert not mn_.isVisible(), "B لم يغلق قائمة الخيارات"
+        assert QtWidgets.QApplication.activePopupWidget() is None, "B لم يغلق قائمة الخيارات"
         # X الفلاتر وY الترتيب كمكتبة ستيم دك
         for b_, want_ in (("x", "بانتظار التعريب"), ("y", w.LIB_SORTS[0])):
             pad.on_button(b_, True)
@@ -5547,14 +5586,14 @@ def drive():
         assert not _o.isVisible(), "B لم يغلق لوحة المفاتيح"
         _fld.setText("")
         # ستيم دك: «تتراقص فوق وتحت» — غلاف أطول من العرض مع هامشه: متابعته مرة ثانية لا تحرّك الصفحة
-        ar_, tl_ = pad._scroll_area(), next((c_ for c_ in pad._cands() if type(c_).__name__ == "Tile"), None)
+        ar_, tl_ = pad._scroll_area(), next((c_ for c_ in pad._cands() if type(c_).__name__ == "LibGrid"), None)
         if ar_ is not None and tl_ is not None:
             seen_ = []
             sz_ = w.size()
             w.resize(1280, 720)
             yield 200
             for _ in range(3):
-                pad._follow(ar_, tl_)
+                pad._follow(ar_, tl_, tl_.visualRect(tl_.model().index(tl_.count() - 1, 0)))
                 yield 320
                 seen_.append(ar_.verticalScrollBar().value())
             assert len(set(seen_)) == 1, "الشبكة تهتز مع كل نقلة: %s" % seen_
@@ -5605,24 +5644,25 @@ def drive():
         yield 300
         m_ = w.build_lib_filter_menu()  # X في يد التحكم
         next(a_ for a_ in m_.actions() if a_.text() == "غير مثبتة").trigger()
-        yield from until(lambda: w.owned_host.isVisible() and w.owned_list.count() == 6)
-        assert w.owned_list.count() == 6 and w.shelf.isHidden() and pad._first() is w.owned_list, w.owned_list.count()
+        yield from until(lambda: len(w.lib_cards) == 6 and w.lib_filter == "not")
+        ol_ = w.grids[0]
+        assert ol_.count() == 6 and w.shelf.isHidden() and pad._first() is ol_, ol_.count()
         shot(w, "library-not-installed-big")
-        pad._set(w.owned_list)
+        pad._set(ol_)
         yield 100
-        w.owned_list.setCurrentRow(-1)
+        ol_.setCurrentRow(-1)
         pad.direction(0, 1)  # أول ضغطة: تحديد أول لعبة
         pad.direction(-1, 0)
         yield 150
-        assert w.owned_list.currentRow() >= 1, "يد التحكم لا تتنقل بين ألعاب المنصات: %d" % w.owned_list.currentRow()
+        assert ol_.currentRow() >= 1, "يد التحكم لا تتنقل بين ألعاب المنصات: %d" % ol_.currentRow()
         pad.direction(0, -1)
         for _ in range(6):
             pad.direction(0, -1)
             yield 60
-        assert not isinstance(pad.cur, QtWidgets.QListWidget) and w.owned_list.currentRow() < 0, "لا خروج من الشبكة لأعلى"
+        assert not isinstance(pad.cur, QtWidgets.QListWidget) and ol_.currentRow() < 0, "لا خروج من الشبكة لأعلى"
         w.big_go_back()  # B: من «غير مثبتة» إلى صف الأغلفة
         yield 300
-        assert w.lib_filter == "all" and w.owned_host.isHidden() and w.shelf.isVisible(), "الرجوع من «غير مثبتة»"
+        assert w.lib_filter == "all" and w.owned_rb.isHidden() and w.shelf.isVisible(), "الرجوع من «غير مثبتة»"
         app_mod.store_logout("steam")
         w.show_settings("storage")  # التخزين في الشاشة الكبيرة: يد التحكم تتنقل بين الأقسام وأزرار التنظيف
         yield 600

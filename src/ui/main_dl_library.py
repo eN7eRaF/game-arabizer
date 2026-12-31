@@ -59,31 +59,13 @@ def dl_actions(self, key):
     return [(first[0], lambda: first[1](key)), ("إلغاء التنزيل", lambda: self.dl_cancel_ui(key))]
 
 
-def dl_tiles_sync(self, dls=None):
-    """يحدّث بطاقات التنزيل في مكانها، ويطلب أغلفتها الناقصة."""
-    for j in self.lib_downloads() if dls is None else dls:
-        t = self.dl_tiles.get(j["key"])
-        if t is None:
-            continue
-        try:
-            t.sync_job(j)
-        except RuntimeError:
-            continue
-        g = dl_art_key(j)
-        want = (j["key"], g.get("image"))
-        if t.art.pm is None and want not in self.dl_cover_req:
-            self.dl_cover_req.add(want)
-            t.art.start_skeleton()
-            threading.Thread(target=lambda k=j["key"], g=g: self.dl_cover_job(k, g), daemon=True).start()
-
-
-def dl_cover_job(self, key, g):
-    try:
-        c = store_cover_fetch(g)
-    except Exception:  # noqa — بلا غلاف يبقى الاسم على لون هادئ
-        c = None
-    if c:
-        self.bridge.ui.emit(lambda: self.dl_tiles.get(key) and self.dl_tiles[key].set_cover(c))
+def dl_cards_sync(self, dls):
+    """يحدّث بطاقات التنزيل في مكانها."""
+    for j in dls:
+        card = self.lib_cards.get("dl:" + j["key"])
+        if card is not None:
+            card.sync(j)
+            self.lib_touch(card.key)
 
 
 def dl_lib_tick(self):
@@ -106,7 +88,7 @@ def dl_lib_tick(self):
     if [j["key"] for j in dls] != self.lib_dl_keys:
         self.refresh_library()
     else:
-        self.dl_tiles_sync(dls)
+        self.dl_cards_sync(dls)
 
 
 def arabize_fresh(self, p):

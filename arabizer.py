@@ -34,7 +34,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.202.0"
+VERSION = "5.203.0"
 
 PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل عند الفتح، ويُغلق البرنامج بعد انتهائها (اختصار Steam)
 # ---------------- ملاحظات التحديث (قسم «ملاحظات التحديث» في الإعدادات) ----------------
@@ -43,6 +43,13 @@ PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل ع
 # النوع من رقم الإصدار: آخر رقم 0 ← «تحديث كبير»، وغيره ← «إصلاح سريع» (يُغيَّر بـ "kind" عند الحاجة).
 
 PATCH_NOTES = [
+    {"v": "5.203.0", "date": "2026-12-31", "items": [
+        "المكتبة سريعة مهما كثرت ألعابك: التبويبات والبحث والترتيب بلا توقف، والأغلفة تُقرأ في الخلفية، "
+        "والذاكرة التي تأخذها المكتبة الكبيرة نزلت إلى نحو السدس",
+        "الألعاب المثبتة وغير المثبتة وما يتنزّل ببطاقة واحدة وبالمزايا نفسها. والتحديد ومكانك في الصفحة يبقيان حين تتغير القائمة",
+        "الصورة العريضة تظهر كاملة داخل الغلاف الطولي، فلا يُقص اسم اللعبة ولا وجوهها",
+        "المكتبة بلوحة المفاتيح: Tab يدخلها، والأسهم تتنقل بين الألعاب، وEnter يفتح صفحة اللعبة",
+        "«تجميع حسب المصدر» يعمل في «غير مثبتة» أيضاً"]},
     {"v": "5.202.0", "date": "2026-12-31", "items": [
         "Amazon Games في البرنامج: تدخل من صفحة Amazon الرسمية، وتظهر ألعابك في المكتبة ببطاقة فيها عددها والمثبت والمعرّب منها",
         "ثبّت ألعاب Amazon Games وشغّلها من البرنامج مباشرة، بلا مشغّل آخر. التنزيل يتوقف ويكمل من مكانه، وكل ملف يُفحص قبل وضعه",
@@ -53553,33 +53560,11 @@ def qt_gui():
             self.pm = None
             self.name = ""
             self.hue = 220
-            self.hover = False
             self.ring = False
             self.dim = 0
             self.play_mark = False
             self._cache = None
-            self.zoom = 0.0  # حركة التمرير مثل GameHub: تكبير ناعم للصورة وإطار فاتح
-            self._zanim = None
-            self.skeleton_until = 0.0  # هيكل متلألئ أثناء انتظار الصورة
             self._fade = 1.0
-            self._skt = None
-
-        def start_skeleton(self, secs=6.0):
-            self.skeleton_until = time.time() + secs
-            if self._skt is None:
-                self._skt = QtCore.QTimer(self)
-                self._skt.setInterval(33)
-                self._skt.timeout.connect(self._sk_tick)
-            self._skt.start()
-
-        def _sk_tick(self):
-            try:
-                if self.pm is not None or time.time() > self.skeleton_until:
-                    self._skt.stop()
-                if self.isVisible():
-                    self.update()
-            except RuntimeError:
-                pass
 
         def _fade_in(self):
             an = QtCore.QVariantAnimation(self)
@@ -53596,24 +53581,6 @@ def qt_gui():
                     pass
             an.valueChanged.connect(st)
             an.start(QtCore.QAbstractAnimation.DeletionPolicy.DeleteWhenStopped)
-
-        def animate_hover(self, on):
-            if self._zanim is None:
-                self._zanim = QtCore.QVariantAnimation(self)
-                self._zanim.setEasingCurve(QtCore.QEasingCurve.Type.OutQuart)
-                self._zanim.valueChanged.connect(self._zstep)
-            self._zanim.stop()
-            self._zanim.setDuration(DS_MOTION["fast"])
-            self._zanim.setStartValue(float(self.zoom))
-            self._zanim.setEndValue(1.0 if on else 0.0)
-            self._zanim.start()
-
-        def _zstep(self, v):
-            try:
-                self.zoom = float(v)
-                self.update()
-            except RuntimeError:
-                pass
 
         def set_image(self, path, name=None):
             import hashlib
@@ -53696,19 +53663,11 @@ def qt_gui():
             p = QtGui.QPainter(self)
             p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
             p.setRenderHint(QtGui.QPainter.RenderHint.SmoothPixmapTransform)
-            # بطاقات المكتبة: الإطار كله (لا الصورة وحدها) يكبر عند التمرير/التحديد مثل GameHub
-            gp = float(getattr(self, "grow_pad", 0) or 0)
-            ins = gp * (1.0 - self.zoom)
-            r = QtCore.QRectF(self.rect()).adjusted(ins, ins, -ins, -ins)
+            r = QtCore.QRectF(self.rect())
             if self.ring:  # المصغّرة المختارة: إطار أبيض تفصله مسافة عن الصورة
                 p.setPen(QtGui.QPen(_qc("text", "#EBEBEB"), 2))
                 p.drawRoundedRect(r.adjusted(1, 1, -1, -1), self.radius + 1, self.radius + 1)
                 r = r.adjusted(5, 5, -5, -5)
-            if gp and self.zoom > 0.01:  # ظل خفيف تحت البطاقة المرفوعة
-                p.setPen(Qt.PenStyle.NoPen)
-                for k in range(3):
-                    p.setBrush(QtGui.QColor(0, 0, 0, int(28 * self.zoom)))
-                    p.drawRoundedRect(r.adjusted(-k - 1, -k + 1, k + 1, k + 3), self.radius + k, self.radius + k)
             clip = QtGui.QPainterPath()
             rr = r.adjusted(0, 0, self.radius, 0) if getattr(self, "flat_side", None) == "right" else r
             clip.addRoundedRect(rr, self.radius, self.radius)
@@ -53725,29 +53684,11 @@ def qt_gui():
                 s = self._cache[1]
                 src = QtCore.QRectF((s.width() - self.width()) / 2, (s.height() - self.height()) / 2,
                                     self.width(), self.height())
-                if not gp and self.zoom > 0.01:  # المعرض: تكبير الصورة داخل إطار ثابت
-                    z = 1.0 + 0.06 * self.zoom
-                    cw, ch = src.width() / z, src.height() / z
-                    src = QtCore.QRectF(src.center().x() - cw / 2, src.center().y() - ch / 2, cw, ch)
                 if self._fade < 0.999:
                     p.fillRect(r, QtGui.QColor(colors.get("panel2", "#242527")))
                     p.setOpacity(self._fade)
                 p.drawPixmap(r, s, src)
                 p.setOpacity(1.0)
-            elif time.time() < self.skeleton_until:  # هيكل متلألئ حتى تصل الصورة
-                base = QtGui.QColor(colors.get("panel2", "#242527"))
-                p.fillRect(r, base)
-                t = (time.time() * 0.7) % 1.0
-                w = r.width() * 0.6
-                x = r.right() - (r.width() + w) * t  # يمرّ من اليمين لليسار (اتجاه العربية)
-                g = QtGui.QLinearGradient(x, 0, x + w, 0)
-                hi = QtGui.QColor(255, 255, 255, 22 if colors.get("bg", "#000").lower() < "#8" else 90)
-                c0 = QtGui.QColor(hi)
-                c0.setAlpha(0)
-                g.setColorAt(0, c0)
-                g.setColorAt(0.5, hi)
-                g.setColorAt(1, c0)
-                p.fillRect(r, g)
             else:
                 g = QtGui.QLinearGradient(0, 0, self.width(), self.height())
                 g.setColorAt(0, QtGui.QColor.fromHsv(self.hue, 120, 150))
@@ -53789,13 +53730,6 @@ def qt_gui():
                 p.fillRect(QtCore.QRectF(0, self.height() - 4, self.width() * max(0.0, min(1.0, prog)), 4),
                            QtGui.QColor(colors.get("accent", "#E0BC72")))
             p.setClipping(False)
-            if self.zoom > 0.01 or self.hover:
-                a = int(170 * (self.zoom if self.zoom > 0.01 else 1.0))
-                pen = QtGui.QPen(QtGui.QColor(255, 255, 255, a))
-                pen.setWidthF(1.6)
-                p.setPen(pen)
-                p.setBrush(Qt.BrushStyle.NoBrush)
-                p.drawRoundedRect(r.adjusted(0.8, 0.8, -0.8, -0.8), self.radius, self.radius)
             p.end()
 
     class FlowLayout(QtWidgets.QLayout):
@@ -54069,117 +54003,79 @@ def qt_gui():
             if self.results:
                 self.go_game(self.results[self.sel][1])
 
-    class TileGrid(QtWidgets.QWidget):
-        """شبكة أغلفة طولية 2:3: عدد الأعمدة وعرض الغلاف يتبعان عرض الصفحة فتملأ السطر كاملاً."""
-        MINW, GAP = 168, 24
-
-        def __init__(self):
-            super().__init__()
-            self.lay = QtWidgets.QGridLayout(self)
-            self.lay.setContentsMargins(0, 0, 0, 0)
-            self.lay.setHorizontalSpacing(self.GAP)
-            self.lay.setVerticalSpacing(28)
-            self.items = []
-            self.cols = 0
-            self.tw = 0
-            self.avail = None
-            self.setSizePolicy(QtWidgets.QSizePolicy.Policy.Ignored, QtWidgets.QSizePolicy.Policy.Preferred)
-
-        def set_items(self, widgets):
-            for w in self.items:
-                self.lay.removeWidget(w)
-                w.hide()
-                w.deleteLater()
-            self.items = list(widgets)
-            self.cols = 0
-            self.relayout()
-
-        def relayout(self, avail=None):
-            if avail is None:
-                avail = self.avail() if getattr(self, "avail", None) else self.width()
-            avail = int(avail or 0)
-            minw = 210 if BIGMODE["on"] else self.MINW  # الشاشة الكبيرة: أغلفة تُرى من بعيد
-            if avail > 50:
-                cols = max(2, (avail + self.GAP) // (minw + self.GAP))
-                tw = max(100, (avail - self.GAP * (cols - 1)) // cols)
-            else:
-                cols, tw = 3, minw
-            if cols == self.cols and tw == self.tw and self.lay.count() == len(self.items):
-                return
-            self.cols, self.tw = cols, tw
-            for w in self.items:
-                self.lay.removeWidget(w)
-            for i, w in enumerate(self.items):
-                w.set_width(tw)
-                self.lay.addWidget(w, i // cols, i % cols, Qt.AlignmentFlag.AlignTop)
-                w.show()
-            for c in range(cols + 1):
-                self.lay.setColumnStretch(c, 0)
-            self.lay.setColumnStretch(cols, 1)
-
-        def resizeEvent(self, ev):
-            super().resizeEvent(ev)
-            self.relayout()
-
-
-    def portrait_cover(path, w, h, name, r=12):
-        """غلاف طولي من أي صورة: العريضة تظهر كاملة في الوسط فوق نسخة ضبابية منها، بدل قص أطرافها.
-    وبلا صورة: لون هادئ من اسم اللعبة، واسمها عليه إن اتسع."""
+    def cover_image(path, w, h, name, r=12, wide=False):
+        """غلاف بمقاسه النهائي وزواياه، QImage لأنه يُرسم في خيط خلفي. الصورة تملأ الإطار إن لم يُقصّ منها إلا القليل،
+    وإلا تظهر كاملة في الوسط فوق نسخة ضبابية منها. وبلا صورة: لون هادئ من اسم اللعبة، واسمها عليه إن اتسع."""
         import hashlib
-        pm = QtGui.QPixmap(path) if path else QtGui.QPixmap()
-        if not pm.isNull() and pm.width() < pm.height():
-            return make_cover(path, w, h, name, "")
-        out = QtGui.QPixmap(w, h)
-        out.fill(Qt.GlobalColor.transparent)
+        im = QtGui.QImage()
+        if path:
+            rd = QtGui.QImageReader(path)
+            rd.setAutoTransform(True)
+            sz = rd.size()
+            k = max(w / sz.width(), h / sz.height()) if sz.isValid() and sz.width() and sz.height() else 1
+            if k < 0.6:  # أكبر بكثير من مكانها: JPEG تُقرأ مصغّرة، أسرع وأخف
+                rd.setScaledSize(QtCore.QSize(round(sz.width() * k * 1.5), round(sz.height() * k * 1.5)))
+            im = rd.read()
+        out = QtGui.QImage(w, h, QtGui.QImage.Format.Format_ARGB32_Premultiplied)
+        out.fill(0)
         p = QtGui.QPainter(out)
         p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
         p.setRenderHint(QtGui.QPainter.RenderHint.SmoothPixmapTransform)
         clip = QtGui.QPainterPath()
         clip.addRoundedRect(QtCore.QRectF(0, 0, w, h), r, r)
         p.setClipPath(clip)
-        if pm.isNull():
+        if im.isNull():
             hue = int(hashlib.md5((name or "?").encode("utf-8")).hexdigest()[:4], 16) % 360
             gr = QtGui.QLinearGradient(0, 0, 0, h)
             gr.setColorAt(0, QtGui.QColor.fromHsv(hue, 95, 112))
             gr.setColorAt(1, QtGui.QColor.fromHsv(hue, 105, 62))
             p.fillRect(0, 0, w, h, gr)
             if w >= 120:
-                f = p.font()
-                f.setPixelSize(max(13, w // 11))
+                f = QtGui.QFont(QtWidgets.QApplication.font())
+                f.setPixelSize(max(13, min(w, h) // (6 if wide else 11)))
                 f.setWeight(QtGui.QFont.Weight.Medium)
                 p.setFont(f)
                 p.setPen(QtGui.QColor(255, 255, 255, 215))
-                p.drawText(QtCore.QRectF(14, 0, w - 28, h * 0.8),
+                p.drawText(QtCore.QRectF(14, 0, w - 28, h if wide else h * 0.8),
                            int(Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap), name or "")
             p.end()
             return out
-        s = pm.scaled(w, h, Qt.AspectRatioMode.KeepAspectRatioByExpanding, Qt.TransformationMode.SmoothTransformation)
-        p.drawPixmap(0, 0, blur_pixmap(s.copy((s.width() - w) // 2, (s.height() - h) // 2, w, h), w, h, 20))
+        smooth, ratio = Qt.TransformationMode.SmoothTransformation, (im.width() / im.height()) / (w / h)
+        full = im.scaled(w, h, Qt.AspectRatioMode.KeepAspectRatioByExpanding, smooth)
+        full = full.copy((full.width() - w) // 2, (full.height() - h) // 2, w, h)
+        if min(ratio, 1 / ratio) >= 0.86 and im.width() >= w * 0.4:
+            p.drawImage(0, 0, full)
+            p.end()
+            return out
+        p.drawImage(0, 0, full.scaled(max(1, w // 20), max(1, h // 20), Qt.AspectRatioMode.IgnoreAspectRatio, smooth)
+                    .scaled(max(2, w // 4), max(2, h // 4), Qt.AspectRatioMode.IgnoreAspectRatio, smooth)
+                    .scaled(w, h, Qt.AspectRatioMode.IgnoreAspectRatio, smooth))
         p.fillRect(0, 0, w, h, QtGui.QColor(15, 16, 20, 120))
-        m = pm.scaledToWidth(w, Qt.TransformationMode.SmoothTransformation)
-        p.drawPixmap(0, (h - m.height()) // 2, m)
+        room = 1.0 if im.width() >= w * 0.4 or im.height() >= h * 0.4 else 0.55  # أيقونة صغيرة: لا تُمطّ إلى عرض الغلاف
+        m = im.scaled(round(w * room), round(h * room), Qt.AspectRatioMode.KeepAspectRatio, smooth)
+        p.drawImage((w - m.width()) // 2, (h - m.height()) // 2, m)
         p.end()
         return out
 
 
+    def portrait_cover(path, w, h, name, r=12):
+        return QtGui.QPixmap.fromImage(cover_image(path, w, h, name, r))
+
+
     class StoreDelegate(QtWidgets.QStyledItemDelegate):
-        """غلاف لعبة من المنصات: الصورة، ثم الاسم، ثم الحالة والمنصة. المختارة بإطار ذهبي وزر الإجراء على غلافها."""
+        """لعبة في المتجر: صورتها كما في موقعه، ثم الاسم، ثم التقييم والسعر. المختارة بإطار ذهبي وزر الإجراء على صورتها."""
         def __init__(self, grid):
             super().__init__(grid)
             self.grid = grid
             self.pms = collections.OrderedDict()
 
         def cover(self, g, w, h):
-            path, done = store_cover_cached(g)
-            if not path and g.get("entry"):
-                path = find_cover(g["entry"], allow_net=False)
-            if not done:
-                self.grid.main.stores_want_art(g)
+            path = self.grid.main.shop_art(g["image"], g.get("image2") or "")
             dpr = self.grid.devicePixelRatioF()
             key = (g["key"], path, w, dpr)
             pm = self.pms.get(key)
             if pm is None:
-                pm = portrait_cover(path, round(w * dpr), round(h * dpr), g["title"], round(12 * dpr))
+                pm = wide_cover(path, round(w * dpr), round(h * dpr), g["title"], round(12 * dpr))
                 pm.setDevicePixelRatio(dpr)
                 self.pms[key] = pm
                 while len(self.pms) > 160:
@@ -54274,8 +54170,8 @@ def qt_gui():
 
 
     class StoreGrid(QtWidgets.QListWidget):
-        """شبكة ألعاب المنصات: بطولها الكامل داخل الصفحة، والصفحة كلها تتحرك (لا شريط تمرير ثانٍ داخلها)."""
-        GAP, RATIO = 24, 1.5
+        """أساس شبكات الألعاب (المكتبة والمتجر): بطولها الكامل داخل الصفحة، والصفحة كلها تتحرك (لا شريط تمرير ثانٍ
+    داخلها). ما ليس على الشاشة لا يُرسم ولا تُقرأ صورته."""
 
         def __init__(self, main):
             super().__init__()
@@ -54289,45 +54185,12 @@ def qt_gui():
             self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
             self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
             self.setMouseTracking(True)
-            self.dele = self.delegate()
-            self.setItemDelegate(self.dele)
-
-        def delegate(self):
-            return StoreDelegate(self)
-
-        def area(self):
-            return self.main.lib_scroll
-
-        def minw(self):
-            return 210 if BIGMODE["on"] else TileGrid.MINW
-
-        def game(self, idx):
-            return self.main.stores_games.get(idx.data(Qt.ItemDataRole.UserRole))
-
-        def action_text(self, g):
-            return self.main.stores_action_text(g)
-
-        def act(self, g):
-            self.main.store_action(g)
-
-        def menu(self, pos):
-            self.main.stores_menu(pos, self)
-
-        def status(self, g):
-            return self.main.stores_status(g)
-
-        def side(self, g):
-            return STORE_NAMES[g["store"]], "faint"
-
-        def badge(self, g):
-            return ""
 
         def relayout(self, avail):
             """avail: عرض الصفحة. يعيد الطول الكامل للشبكة."""
-            big = BIGMODE["on"]
             cols = max(2, (avail + self.GAP) // (self.minw() + self.GAP))
             cw = (avail + self.GAP - 1) // cols  # -1: عرض يساوي الشبكة تماماً ينقل Qt آخر عمود للسطر التالي
-            ch = int((cw - self.GAP) * self.RATIO) + (72 if big else 60) + 22
+            ch = self.cell_h(cw - self.GAP)
             if self.gridSize() != QtCore.QSize(cw, ch):
                 self.setGridSize(QtCore.QSize(cw, ch))
             return ((self.count() + cols - 1) // cols) * ch + 4
@@ -54338,20 +54201,11 @@ def qt_gui():
                 r = self.visualRect(idx)
                 pad._follow(self.area(), self, r)
 
-        def fill(self, games):
-            """يملأ الشبكة بالألعاب ويبقي المختارة منها."""
-            cur = self.currentItem()
-            sel = cur.data(Qt.ItemDataRole.UserRole) if cur is not None else None
-            self.setUpdatesEnabled(False)
-            self.clear()
-            for g in games:
-                it = QtWidgets.QListWidgetItem(g["title"])
-                it.setData(Qt.ItemDataRole.UserRole, g["key"])
-                it.setToolTip(self.main.stores_item_tip(g))
-                self.addItem(it)
-                if g["key"] == sel:
-                    self.setCurrentItem(it)
-            self.setUpdatesEnabled(True)
+        def nearest(self, at, widget):
+            """رقم اللعبة الأقرب إلى نقطة، والنقطة بإحداثيات widget."""
+            d = lambda i: (lambda r: abs(r.x() - at.x()) + abs(r.y() - at.y()))(  # noqa: E731
+                self.viewport().mapTo(widget, self.visualRect(self.model().index(i, 0)).center()))
+            return min(range(self.count()), key=d)
 
         def wheelEvent(self, ev):
             ev.ignore()  # الصفحة هي التي تتحرك
@@ -54374,33 +54228,6 @@ def qt_gui():
             self.hover = -1
             self.viewport().update()
 
-        def mouseReleaseEvent(self, ev):
-            super().mouseReleaseEvent(ev)
-            pos = ev.position().toPoint()
-            idx = self._over(pos)
-            if ev.button() == Qt.MouseButton.LeftButton and idx is not None \
-                    and self.dele.btn_rect(self.visualRect(idx)).contains(pos):
-                self.act(self.game(idx))
-
-
-    class OwnedGrid(StoreGrid):
-        """ألعاب حساباتك غير المثبتة داخل المكتبة: الضغط على اللعبة يفتح صفحتها، وزر الغلاف ينزّلها."""
-        def mouseReleaseEvent(self, ev):
-            pos = ev.position().toPoint()
-            idx = self._over(pos)
-            g = self.game(idx) if idx is not None and ev.button() == Qt.MouseButton.LeftButton else None
-            on_btn = g and self.dele.btn_rect(self.visualRect(idx)).contains(pos)
-            super().mouseReleaseEvent(ev)
-            if g and not on_btn:
-                self.main.owned_open(g)
-
-        def keyPressEvent(self, ev):  # Enter. لا itemActivated: على الماك ضغطتان لا ضغطة، فكانت الضغطة لا تفتح شيئاً
-            it = self.currentItem()
-            if ev.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and it is not None:
-                self.main.owned_open(self.main.stores_games.get(it.data(Qt.ItemDataRole.UserRole)))
-                return
-            super().keyPressEvent(ev)
-
 
     class StoreGridHost(QtWidgets.QWidget):
         """يمد الشبكة نصف فراغ من كل جهة، فيقع أول غلاف وآخر غلاف على حافتي الصفحة تماماً."""
@@ -54417,24 +54244,6 @@ def qt_gui():
         def resizeEvent(self, ev):
             super().resizeEvent(ev)
             self.fit()
-
-
-    class ShopDelegate(StoreDelegate):
-        """لعبة في متجر F95zone أو itch.io: صورة عريضة كما في الموقع."""
-        def cover(self, g, w, h):
-            path = self.grid.main.shop_art(g["image"], g.get("image2") or "")
-            dpr = self.grid.devicePixelRatioF()
-            key = (g["key"], path, w, dpr)
-            pm = self.pms.get(key)
-            if pm is None:
-                pm = wide_cover(path, round(w * dpr), round(h * dpr), g["title"], round(12 * dpr))
-                pm.setDevicePixelRatio(dpr)
-                self.pms[key] = pm
-                while len(self.pms) > 160:
-                    self.pms.popitem(last=False)
-            else:
-                self.pms.move_to_end(key)
-            return pm
 
 
     def wide_cover(path, w, h, name, r):
@@ -54459,8 +54268,13 @@ def qt_gui():
         """شبكة المتجر: صور 16:9، والضغط على اللعبة يفتح صفحتها داخل البرنامج."""
         GAP, RATIO = 22, 0.5625
 
-        def delegate(self):
-            return ShopDelegate(self)
+        def __init__(self, main):
+            super().__init__(main)
+            self.dele = StoreDelegate(self)
+            self.setItemDelegate(self.dele)
+
+        def cell_h(self, w):
+            return int(w * self.RATIO) + (72 if BIGMODE["on"] else 60) + 22
 
         def area(self):
             return self.main.shop_scroll
@@ -54483,8 +54297,8 @@ def qt_gui():
             g = self.game(idx) if idx is not None and ev.button() == Qt.MouseButton.LeftButton else None
             on_btn = g and self.dele.btn_rect(self.visualRect(idx)).contains(pos)
             super().mouseReleaseEvent(ev)
-            if g and not on_btn:
-                self.main.shop_open_game(g)
+            if g:
+                self.act(g) if on_btn else self.main.shop_open_game(g)
 
         def menu(self, pos):
             self.main.shop_menu(pos)
@@ -54575,6 +54389,11 @@ def qt_gui():
         return ("لم تُعرّب" if tone == "plain" else st), ("faint" if tone == "plain" else "bad"), 0.0, True
 
 
+    def lib_engine_name(it):
+        """اسم المحرك كما يظهر في «تجميع حسب المحرك»."""
+        return (ENGINE_PRESETS.get(it.get("engine") or "", (None,))[0] or it.get("label") or "أخرى").split(" (")[0]
+
+
     SOURCE_SHOWN = {"تطبيقات الماك": "تطبيقات macOS"}  # قيمة محفوظة في مكتبة اللاعب ← ما يُعرض
 
 
@@ -54599,159 +54418,6 @@ def qt_gui():
             if any(x in src for x in keys) or any(("/%s" % x) in p for x in keys):
                 return k
         return None
-
-    class Tile(QtWidgets.QFrame):
-        """بطاقة لعبة: غلاف طولي 2:3، ثم الاسم وخط التقدّم والحالة والمصدر. ضغطة تفتح صفحتها، والزر الأيمن قائمتها."""
-        ART = WideArt
-
-        def __init__(self, main, it):
-            super().__init__()
-            self.main, self.it = main, it
-            self.path = it.get("path", "")
-            self.setObjectName("gcard")
-            self.setCursor(Qt.CursorShape.PointingHandCursor)
-            self.setToolTip(it.get("name", "") + ("\n%d أجزاء — تختار الجزء عند التشغيل" % it["_parts"]
-                                                  if it.get("_parts", 1) > 1 else ""))
-            v = QtWidgets.QVBoxLayout(self)
-            v.setContentsMargins(0, 0, 0, 0)
-            v.setSpacing(6)
-            self.art = self.ART(12)
-            v.addWidget(self.art)
-            v.addSpacing(4)
-            self.nm = QtWidgets.QLabel()
-            self.nm.setObjectName("cardName")
-            self.nm.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignAbsolute | Qt.AlignmentFlag.AlignVCenter)
-            v.addWidget(self.nm)
-            self.line = ProgressLine(2)
-            v.addWidget(self.line)
-            row = QtWidgets.QHBoxLayout()
-            row.setContentsMargins(0, 0, 0, 0)
-            row.setSpacing(6)
-            self.st_lbl = label("", "cardState")
-            row.addWidget(self.st_lbl, 1)
-            self.src_lbl = label(game_source_name(it), "cardSource")
-            row.addWidget(self.src_lbl)
-            v.addLayout(row)
-            self.sync_state()
-            self.run_pill = pill("●  قيد التشغيل", "run")
-            self.run_pill.setParent(self.art)
-            self.run_pill.adjustSize()
-            self.run_pill.move(12, 12)
-            self.run_pill.hide()
-            self.nver_pill = None
-            if it.get("new_ver"):
-                self.nver_pill = pill("⬆  v%s" % it["new_ver"], "ok")
-                self.nver_pill.setParent(self.art)
-                self.nver_pill.setToolTip("نسخة جديدة متوفرة في صفحة اللعبة")
-                self.nver_pill.adjustSize()
-            self.fresh_b = None
-            if it.get("dl_fresh") and game_status(it)[1] == "plain":  # اكتمل تنزيلها الآن: التعريب بضغطة من البطاقة
-                self.fresh_b = button("عرّب الآن", "accentPill", lambda: self.main.arabize_fresh(self.path))
-                self.fresh_b.setParent(self.art)
-                self.fresh_b.setAccessibleName("عرّب %s" % it.get("name", ""))
-                self.fresh_b.adjustSize()
-            self.set_width(TileGrid.MINW)
-            c0 = find_cover(it, allow_net=False) or find_wide(it, allow_net=False)
-            if not c0 and time.time() - (it.get("cover_tried") or 0) > 86400:
-                self.art.start_skeleton()  # الصورة في الطريق: هيكل متلألئ بدل الفراغ
-            self.set_cover(c0)
-            self.set_running(self.path in self.main.running)
-
-        def set_width(self, w):
-            h = int(w * 1.5)
-            self.art.setFixedSize(w, h)
-            for lb in (self.nm, self.st_lbl):
-                lb.ensurePolished()  # خط الاسم من الأنماط (أعرض): بدونه يُقصّ بعرض خط أصغر فيُقطع أول الاسم
-            nh, sh = self.nm.fontMetrics().height(), self.st_lbl.fontMetrics().height()
-            self.setFixedSize(w, h + nh + sh + 2 + 4 + 6 * 4 + 2)
-            if getattr(self, "nver_pill", None) is not None:
-                self.nver_pill.move(w - self.nver_pill.width() - 10, 10)
-            if getattr(self, "fresh_b", None) is not None:
-                self.fresh_b.move((w - self.fresh_b.width()) // 2, h - self.fresh_b.height() - 12)
-            nm = self.it.get("_display") or self.it.get("name", "?")
-            if self.it.get("_parts", 1) > 1:
-                nm = "%s  ·  %d أجزاء" % (nm, self.it["_parts"])
-            self.nm.setText(self.nm.fontMetrics().elidedText(nm, Qt.TextElideMode.ElideRight, w))
-
-        def sync_state(self):
-            try:
-                txt, col, ratio, grey = tile_state(self.main, self.it)
-                self.st_lbl.setText(txt)
-                if self.st_lbl.property("tone") != col:
-                    self.st_lbl.setProperty("tone", col)
-                    repolish(self.st_lbl)
-                self.line.setRange(0, 1000)
-                self.line.setValue(int(ratio * 1000))
-                self.line.set_waiting(grey)
-            except RuntimeError:
-                pass
-
-        def set_cover(self, path):
-            try:
-                self.art.set_image(path, self.it.get("name"))
-            except RuntimeError:
-                pass  # حُذفت البطاقة قبل وصول الصورة
-
-        def set_running(self, on):
-            try:
-                self.run_pill.setVisible(bool(on))
-            except RuntimeError:
-                pass
-
-        def _can_quick_play(self):
-            return os.path.exists(self.path) and self.path not in self.main.running
-
-        def _on_play_mark(self, pt):
-            if not self.art.play_mark:
-                return False
-            d = max(28, min(64, self.art.height() // 3))
-            c = self.art.geometry().center()
-            return (pt.x() - c.x()) ** 2 + (pt.y() - c.y()) ** 2 <= (d / 2 + 6) ** 2
-
-        def enterEvent(self, e):
-            self.art.hover = True
-            self._enter_t = time.time()
-            try:
-                self.art.pm is not None and self.main.ambient(self.art.pm)
-            except Exception:  # noqa
-                pass
-            quick = self._can_quick_play()
-            self.art.play_mark = quick  # تشغيل سريع من البطاقة مثل منصات الألعاب
-            self.art.dim = 55 if quick else 0
-            self.art.animate_hover(True)
-
-        def leaveEvent(self, e):
-            self.art.hover = False
-            try:
-                QtCore.QTimer.singleShot(250, lambda m=self.main: not any(
-                    getattr(t, "art", None) is not None and t.art.hover for t in list(getattr(m, "tiles", {}).values()))
-                    and m.ambient(None))
-            except Exception:  # noqa
-                pass
-            self.art.play_mark = False
-            self.art.dim = 0
-            self.art.animate_hover(False)
-
-        def mouseReleaseEvent(self, e):
-            if e.button() == Qt.MouseButton.LeftButton and self.rect().contains(e.position().toPoint()):
-                pt = e.position().toPoint()
-                # التشغيل السريع فقط بعد ظهور زره بوضوح (لا ضغطة عابرة تمر على منتصف البطاقة فتشغّل اللعبة)
-                if self._on_play_mark(pt) and self._can_quick_play() and \
-                        time.time() - getattr(self, "_enter_t", 0) >= 0.45:
-                    self.art.play_mark = False
-                    self.art.dim = 0
-                    self.art.update()
-                    QtCore.QTimer.singleShot(0, lambda p=self.path: self.main.play(p))
-                else:
-                    QtCore.QTimer.singleShot(0, lambda p=self.path: self.main.open_game(p))
-
-        def build_menu(self):
-            return self.main.build_game_menu(self.path, self.it)
-
-        def contextMenuEvent(self, e):
-            m = self.build_menu()
-            m.exec(e.globalPos())
-            m.deleteLater()
 
     def image_tone(img):
         """اللون الغالب في صورة (QImage أو QPixmap) مشبّعاً قليلاً ليصلح توهّجاً خلف الصفحة، أو None."""
@@ -55805,98 +55471,839 @@ def qt_gui():
             shop_text(p, QtCore.QRectF(x, y - 52, tw, 44), g["title"], 32 if tw > 340 else 26, dark["text"], True)
 
 
-    # ================= بطاقة لعبة تتنزّل، في المكتبة نفسها =================
-    class DlArt(WideArt):
-        """غلاف يتلوّن من أسفله مع التنزيل: ما لم يُنزَّل بعد رمادي معتم، وبينهما خط ذهبي رفيع."""
-        def __init__(self, radius=12):
-            super().__init__(radius)
-            self.ratio, self.frozen = 0.0, False
-            self._grey = None
+    # ================= لعبة في المكتبة: بياناتها وحالها وأوامرها في مكان واحد، مهما كان شكل العرض =================
+    class LibCard:
+        """ما تعرفه كل أشكال العرض عن لعبة واحدة. الأنواع الثلاثة تحته: على الجهاز، وتتنزّل، وغير مثبتة.
+    لا رسم هنا: الشكل يسأل عن الاسم والحال والزر والغلاف، ويمرّر الضغطة إلى أوامرها."""
+        grid = None     # الشبكة التي تعرضها الآن
+        wait = 0.0      # صورتها في الطريق من الإنترنت حتى هذا الوقت
+        moving = False  # شريطها يتحرك بلا نسبة معروفة
+        line_h = 2
 
-        def set_ratio(self, ratio, frozen=False):
-            ratio = max(0.0, min(1.0, ratio))
-            if abs(ratio - self.ratio) > 0.0005 or frozen != self.frozen:
-                self.ratio, self.frozen = ratio, frozen
-                self.update()
+        def __init__(self, main, key, name):
+            self.main, self.key, self.name = main, key, name
+            self.asked = set()  # مقاسات طُلب غلافها منذ آخر تحديث للمكتبة
 
-        def paintEvent(self, ev):
-            super().paintEvent(ev)
-            r = QtCore.QRectF(self.rect())
-            top = r.height() * (1.0 - self.ratio)
-            if top < 1:
-                return
-            p = QtGui.QPainter(self)
-            p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
-            clip = QtGui.QPainterPath()
-            clip.addRoundedRect(r, self.radius, self.radius)
-            p.setClipPath(clip)
-            p.setClipRect(QtCore.QRectF(0, 0, r.width(), top), Qt.ClipOperation.IntersectClip)
-            if self.pm is not None and self._cache:
-                s = self._cache[1]
-                if self._grey is None or self._grey[0] != s.cacheKey():
-                    self._grey = (s.cacheKey(), QtGui.QPixmap.fromImage(
-                        s.toImage().convertToFormat(QtGui.QImage.Format.Format_Grayscale8)))
-                p.drawPixmap(r, self._grey[1], QtCore.QRectF((s.width() - r.width()) / 2, (s.height() - r.height()) / 2,
-                                                             r.width(), r.height()))
-            p.fillRect(r, QtGui.QColor(0, 0, 0, 120))
-            if self.ratio > 0:
-                p.fillRect(QtCore.QRectF(0, top - 2, r.width(), 2),
-                           _qc("wait", "#3A3E47") if self.frozen else _qc("accent", "#E0BC72"))
-            p.end()
+        def state(self):
+            """(النص، لونه، نسبة الخط أو None بلا خط، رمادي؟)"""
+            return "", "muted", None, False
 
+        def side(self):
+            """ما يُكتب في آخر سطر الحال: مصدرها."""
+            return ""
 
-    class DlTile(Tile):
-        """بطاقة لعبة لم يكتمل تنزيلها: غلافها واسمها كبقية المكتبة، وتحتها شريط التنزيل وحاله. ضغطة تفتح صفحتها.
-    لا تشغيل ولا تعريب قبل الاكتمال، فليست في ملف المكتبة: تُبنى من سجل التنزيلات (dl_library_jobs)."""
-        ART = DlArt
+        def tip(self):
+            return self.name
 
-        def __init__(self, main, j):
-            self.key = j["key"]
-            super().__init__(main, {"name": j.get("title") or self.key, "path": "dl:" + self.key,
-                                    "cover": store_cover_cached(dl_art_key(j))[0], "cover_tried": time.time(),
-                                    "source": STORE_NAMES.get(j.get("store"), "")})
-            self.line.setFixedHeight(4)
-            self.src_lbl.hide()  # السطر كله للنسبة والسرعة والوقت الباقي
-            self.sync_job(j)
+        def badge(self):
+            return ""
 
-        def sync_state(self):
-            """حالتها من التنزيل (sync_job) لا من التعريب."""
-
-        def set_width(self, w):
-            super().set_width(w)
-            self.setFixedHeight(self.height() + 2)  # شريط التنزيل أسمك من خط التعريب
-
-        def sync_job(self, j):
-            txt, tone, ratio, frozen = self.main.dl_card_state(j)
-            self.st_lbl.setText("\u200f" + txt)  # يبدأ بنسبة: بلا العلامة يُحاذى يساراً
-            if self.st_lbl.property("tone") != tone:
-                self.st_lbl.setProperty("tone", tone)
-                repolish(self.st_lbl)
-            self.setToolTip("\n".join(x for x in (j.get("title"), j.get("err") if j.get("status") == "error" else "") if x))
-            if self.main.dl_state(j) == "installing":
-                self.line.setRange(0, 0)
-            else:
-                self.line.setRange(0, 1000)
-                self.line.setValue(int(ratio * 1000))
-            self.line.set_waiting(frozen)
-            self.art.set_ratio(ratio, frozen)
-
-        def _can_quick_play(self):
+        def running(self):
             return False
 
-        def mouseReleaseEvent(self, e):
-            if e.button() == Qt.MouseButton.LeftButton and self.rect().contains(e.position().toPoint()):
-                QtCore.QTimer.singleShot(0, lambda k=self.key: self.main.dl_open_game(k))
+        def button(self, active):
+            """زر على الغلاف: (نصه، شكله) أو None. active: المؤشر أو التحديد عليها."""
+            return None
 
-        def build_menu(self):
-            m = QtWidgets.QMenu(self)
-            m.addAction("افتح صفحتها", lambda: self.main.dl_open_game(self.key))
-            for text, cb in self.main.dl_actions(self.key):
+        def press(self):
+            """ضغطة الزر الذي على الغلاف."""
+
+        def can_play(self):
+            return False
+
+        def play(self):
+            """تشغيلها مباشرة."""
+
+        def open(self):
+            """صفحتها."""
+
+        def menu(self):
+            """قائمة خياراتها (QMenu)."""
+
+        # الثلاثة التالية تُستدعى في خيط خلفي: لا واجهة فيها
+        def find_art(self):
+            """صورتها المحفوظة على الجهاز، أو None."""
+
+        def wants_art(self, path):
+            """هل تُطلب صورتها من الإنترنت؟ path: ما وُجد على الجهاز."""
+            return False
+
+        def fetch_art(self):
+            """يجلب صورتها. يعيد True إن وصل جديد."""
+            return False
+
+        def art_id(self):
+            """رقم طلب الصورة: لا يتكرر الطلب نفسه في التشغيلة الواحدة."""
+            return self.key
+
+
+    class GameCard(LibCard):
+        """لعبة في المكتبة (على الجهاز)."""
+        def __init__(self, main, it):
+            nm = it.get("_display") or it.get("name", "?")
+            super().__init__(main, it.get("path", ""), nm + ("  ·  %d أجزاء" % it["_parts"] if it.get("_parts", 1) > 1 else ""))
+            self.it, self.path = it, it.get("path", "")
+
+        def state(self):
+            return tile_state(self.main, self.it)
+
+        def side(self):
+            return game_source_name(self.it)
+
+        def tip(self):
+            t = self.it.get("name", "")
+            if self.it.get("_parts", 1) > 1:
+                t += "\n%d أجزاء — تختار الجزء عند التشغيل" % self.it["_parts"]
+            return t + ("\nنسخة جديدة متوفرة في صفحة اللعبة" if self.badge() else "")
+
+        def badge(self):
+            return "⬆  v%s" % self.it["new_ver"] if self.it.get("new_ver") else ""
+
+        def running(self):
+            return self.path in self.main.running
+
+        def button(self, active):
+            if self.it.get("dl_fresh") and game_status(self.it)[1] == "plain":  # اكتمل تنزيلها الآن: التعريب بضغطة
+                return "عرّب الآن", "accent"
+            return None
+
+        def press(self):
+            self.main.arabize_fresh(self.path)
+
+        def can_play(self):
+            return not self.running() and os.path.exists(self.path)
+
+        def play(self):
+            self.main.play(self.path)
+
+        def open(self):
+            self.main.open_game(self.path)
+
+        def menu(self):
+            return self.main.build_game_menu(self.path, self.it)
+
+        def find_art(self):
+            return find_cover(self.it, allow_net=False) or find_wide(self.it, allow_net=False)
+
+        def _due(self, k):
+            return time.time() - (self.it.get(k) or 0) > 86400  # مرة في اليوم على الأكثر
+
+        def wants_art(self, path):
+            return self._wants_cover() or self._wants_wide()
+
+        def _wants_cover(self):
+            better = bool(cfg.get("sgdb_key")) and not self.it.get("cover") and not os.path.exists(auto_cover_path(self.path))
+            return self._due("cover_tried") and (better or not find_cover(self.it, allow_net=False))
+
+        def _wants_wide(self):
+            return self._due("wide_tried2") and not os.path.exists(_art_path(self.path, "_wide.jpg"))
+
+        def fetch_art(self):
+            got = False
+            if self._wants_cover():
+                lib_set(self.path, cover_tried=time.time())
+                got = bool(find_cover(self.it, allow_net=True))
+            if self._wants_wide():
+                lib_set(self.path, wide_tried2=time.time())
+                got = bool(find_wide(self.it, allow_net=True)) or got
+            return got
+
+
+    class StoreArtCard(LibCard):
+        """لعبة ليست على الجهاز بعد: غلافها من منصتها."""
+        def art(self):
+            """اللعبة بصيغة المنصة (store_cover_fetch)."""
+
+        def find_art(self):
+            return store_cover_cached(self.art())[0]
+
+        def wants_art(self, path):
+            return not store_cover_cached(self.art())[1]
+
+        def fetch_art(self):
+            return bool(store_cover_fetch(self.art()))
+
+        def art_id(self):
+            return self.key, self.art().get("image")
+
+
+    class DlCard(StoreArtCard):
+        """لعبة لم يكتمل تنزيلها. لا تشغيل ولا تعريب قبل الاكتمال، فليست في ملف المكتبة: تُبنى من سجل التنزيلات."""
+        line_h = 4
+
+        def __init__(self, main, j):
+            super().__init__(main, "dl:" + j["key"], j.get("title") or j["key"])
+            self.sync(j)
+
+        def sync(self, j):
+            """حال التنزيل الآن."""
+            if getattr(self, "j", None) and self.j.get("image") != j.get("image"):
+                self.asked.clear()  # عُرف رابط صورتها بعد أن بدأ تنزيلها
+            self.j, self.dl_key = j, j["key"]
+            self.st = self.main.dl_card_state(j)
+            self.moving = self.main.dl_state(j) == "installing"
+
+        def state(self):
+            return self.st
+
+        def tip(self):
+            return "\n".join(x for x in (self.name, self.j.get("err") if self.j.get("status") == "error" else "") if x)
+
+        def open(self):
+            self.main.dl_open_game(self.dl_key)
+
+        def menu(self):
+            m = QtWidgets.QMenu(self.main)
+            m.addAction("افتح صفحتها", self.open)
+            for text, cb in self.main.dl_actions(self.dl_key):
                 m.addAction(text, cb)
             m.addAction("عرض التنزيلات", self.main.open_downloads)
             return m
 
+        def art(self):
+            return dl_art_key(self.j)
 
+
+    class OwnedCard(StoreArtCard):
+        """لعبة في حساب اللاعب ليست على جهازه."""
+        def __init__(self, main, g):
+            super().__init__(main, g["key"], g["title"])
+            self.g = g
+
+        def state(self):
+            txt, tone = self.main.stores_status(self.g)
+            return txt, tone, None, False
+
+        def side(self):
+            return STORE_NAMES[self.g["store"]]
+
+        def tip(self):
+            return self.main.stores_item_tip(self.g)
+
+        def button(self, active):
+            if not active:
+                return None
+            return self.main.stores_action_text(self.g), "busy" if self.key in self.main.stores_busy else "light"
+
+        def press(self):
+            self.main.store_action(self.g)
+
+        def open(self):
+            self.main.owned_open(self.g)
+
+        def menu(self):
+            return self.main.stores_menu(self.g)
+
+        def art(self):
+            return self.g
+
+
+    # ---------------- الأغلفة: تُقرأ وتُصغّر في الخلفية ----------------
+    class LifoPool:
+        """خيوط قليلة تنفذ الأحدث أولاً: ما ظهر الآن قبل ما مرّ سريعاً مع التمرير. وما زاد عن cap يُترك (drop)."""
+        def __init__(self, n, cap=0, drop=None):
+            self.n, self.cap, self.drop = n, cap, drop
+            self.jobs, self.cv, self.alive = collections.deque(), threading.Condition(), 0
+
+        def put(self, key, fn):
+            gone = None
+            with self.cv:
+                self.jobs.append((key, fn))
+                if self.cap and len(self.jobs) > self.cap:
+                    gone = self.jobs.popleft()
+                if self.alive < self.n:
+                    self.alive += 1
+                    threading.Thread(target=self._run, daemon=True).start()
+            if gone and self.drop:
+                self.drop(gone[0])
+
+        def _run(self):
+            while True:
+                with self.cv:
+                    if not self.jobs:
+                        self.alive -= 1
+                        return
+                    fn = self.jobs.pop()[1]
+                try:
+                    fn()
+                except Exception as ex:  # noqa — غلاف تعذّر لا يوقف البقية
+                    _diag("cover job: %r" % ex)
+
+
+    class CoverStore:
+        """أغلفة المكتبة بمقاسها على الشاشة. الشكل يطلب، فيأخذ ما هو جاهز، والباقي يصل من الخلفية ويُرسم وحده.
+    الذاكرة محدودة (BUDGET) مهما كبرت المكتبة: الأقدم استعمالاً يخرج ويُقرأ ثانية حين يظهر."""
+        BUDGET = 96 * 1024 * 1024
+
+        def __init__(self, main):
+            self.main = main
+            self.pms, self.size = collections.OrderedDict(), 0  # المقاس ← (الصورة، بصمة الملف)
+            self.pending, self.net_done = set(), set()
+            self.disk = LifoPool(3, 240, self.pending.discard)
+            self.net = LifoPool(6)
+
+        def get(self, card, w, h, dpr):
+            """(الصورة أو None، هل هي صورة اللعبة لا بديلها)."""
+            slot = (card.key, w, h, dpr)
+            hit = self.pms.get(slot)
+            if slot not in self.pending and (hit is None or slot not in card.asked):
+                card.asked.add(slot)
+                self.pending.add(slot)
+                self.disk.put(slot, lambda: self._read(card, slot, hit and hit[1]))
+            if hit is None:
+                return None, False
+            self.pms.move_to_end(slot)
+            return hit[0], hit[1][0] is not None
+
+        def path(self, key):
+            """ملف الغلاف المعروض للعبة، أو None."""
+            return next((sig[0] for slot, (_pm, sig) in self.pms.items() if slot[0] == key), None)
+
+        def _read(self, card, slot, have):
+            _key, w, h, dpr = slot
+            size = round(w * dpr), round(h * dpr)
+            im, net = None, False
+            try:
+                path = card.find_art()
+                sig = (path, os.stat(path).st_mtime_ns if path else 0, "" if path else card.name)
+                net = card.wants_art(path)
+                if sig != have:
+                    im = cover_image(path, *size, card.name, round(12 * dpr))
+            except Exception as ex:  # noqa — ملف حُذف أو تالف: اسمها على لون هادئ، ويُعاد مع تحديث المكتبة
+                _diag("cover: %r" % ex)
+                sig = (None, 0, card.name)
+                im = cover_image(None, *size, card.name, round(12 * dpr))
+            self.main.bridge.ui.emit(lambda: self._ready(card, slot, im, sig, net))
+
+        def _ready(self, card, slot, im, sig, net):
+            self.pending.discard(slot)
+            if im is not None:
+                pm = QtGui.QPixmap.fromImage(im)
+                pm.setDevicePixelRatio(slot[3])
+                self._drop(slot)
+                self.pms[slot] = (pm, sig)
+                self.size += im.sizeInBytes()
+                while self.size > self.BUDGET and len(self.pms) > 1:
+                    self._drop(next(iter(self.pms)))
+            if net and card.art_id() not in self.net_done:
+                self.net_done.add(card.art_id())
+                card.wait = time.time() + 6
+                self.net.put(card.key, lambda: card.fetch_art() and self.main.bridge.ui.emit(lambda: self.renew(card.key)))
+            if im is not None or slot not in self.pms or net:
+                self.main.lib_touch(card.key)
+
+        def _drop(self, slot):
+            old = self.pms.pop(slot, None)
+            if old:
+                self.size -= int(old[0].width() * old[0].height() * 4)
+
+        def renew(self, key):
+            """تغيّرت صورة لعبة: تُقرأ من جديد، والقديمة تبقى معروضة حتى تجهز."""
+            card = self.main.lib_cards.get(key)
+            if card is not None:
+                card.asked.clear()
+                card.wait = 0.0
+                self.main.lib_touch(key)
+    # ================= شبكة ألعاب المكتبة: ترسم LibCard من أي نوع =================
+    class LibDelegate(StoreDelegate):
+        """غلاف طولي 2:3، ثم الاسم وخط التقدّم والحالة والمصدر. ما ينتظر أو توقف رمادي، وما يتنزّل يتلوّن غلافه من أسفله."""
+        def __init__(self, grid):
+            super().__init__(grid)
+            self.grey = {}  # نسخة رمادية من أغلفة ما يتنزّل
+
+        def art_rect(self, cell):
+            w = cell.width() - self.grid.GAP
+            return QtCore.QRect(cell.x() + self.grid.GAP // 2, cell.y() + 2, w, int(w * self.grid.RATIO))
+
+        def fonts(self):
+            """(خط الاسم، خط الحالة)"""
+            big, out = BIGMODE["on"], []
+            for px, wt in ((18 if big else 14, QtGui.QFont.Weight.Medium), (16 if big else 12, QtGui.QFont.Weight.Normal)):
+                f = QtGui.QFont(self.grid.font())
+                f.setPixelSize(px)
+                f.setWeight(wt)
+                out.append(f)
+            return out
+
+        def text_h(self):
+            return sum(QtGui.QFontMetrics(f).height() for f in self.fonts()) + 30
+
+        def btn_geo(self, card, cell, active):
+            """(مكان زر الغلاف، نصه، شكله) أو None."""
+            b = card.button(active)
+            if not b:
+                return None
+            a = self.art_rect(cell)
+            if b[1] == "accent":
+                f = QtGui.QFont(self.grid.font())
+                f.setWeight(QtGui.QFont.Weight.DemiBold)
+                h = 48 if BIGMODE["on"] else 42
+                w = min(a.width() - 24, QtGui.QFontMetrics(f).horizontalAdvance(b[0]) + 36)
+                return (QtCore.QRect(a.center().x() - w // 2, a.bottom() - h - 11, w, h),) + b
+            return (self.btn_rect(cell),) + b
+
+        def play_d(self, a):
+            return max(28, min(64, a.height() // 3))
+
+        def paint(self, p, opt, idx):
+            g = self.grid
+            card = g.card(idx)
+            if card is None:
+                return
+            a, big = self.art_rect(opt.rect), BIGMODE["on"]
+            now, on, over = time.time(), g.is_current(idx), g.hover == idx.row()
+            z = g.zoom_of(card.key)
+            r = QtCore.QRectF(a)
+            p.save()
+            p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+            p.setRenderHint(QtGui.QPainter.RenderHint.SmoothPixmapTransform)
+            self.paint_art(p, card, a, z, now)
+            quick = (on or over) and g.quick(card)
+            if quick:
+                self.paint_play(p, r)
+            if z > 0.01 and not on:
+                p.setPen(QtGui.QPen(QtGui.QColor(255, 255, 255, int(170 * z)), 1.6))
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.drawRoundedRect(r.adjusted(0.8, 0.8, -0.8, -0.8), 12, 12)
+            if on:
+                p.setPen(QtGui.QPen(QtGui.QColor(colors["accent"]), 4 if big else 2))
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                k = 2 if big else 1  # داخل حدود الغلاف: خارجها يُقص عند حافة الصفحة
+                p.drawRoundedRect(r.adjusted(k, k, -k, -k), 12, 12)
+            nf, sf = self.fonts()
+            if card.running():
+                self.paint_pill(p, "●  قيد التشغيل", a.x() + 12, a.y() + 12, sf, colors["accent"], colors["on_accent"])
+            if card.badge():
+                self.paint_pill(p, card.badge(), None, a.y() + 10, sf, colors["okbg"], colors["ok"], a.right() - 9)
+            b = self.btn_geo(card, opt.rect, on or over)
+            if b:
+                self.paint_btn(p, *b)
+            self.paint_text(p, card, a, nf, sf)
+            p.restore()
+
+        def paint_art(self, p, card, a, z, now):
+            """الصورة أو بديلها، وما فوقها أثناء التنزيل."""
+            pm, real = self.grid.main.covers.get(card, a.width(), a.height(), self.grid.devicePixelRatioF())
+            r = QtCore.QRectF(a)
+            waiting = not real and now < card.wait
+            soft = pm is None or waiting or z > 0.01 or card.line_h > 2 or self.grid.film_key == card.key
+            if not soft:
+                p.drawPixmap(a.topLeft(), pm)
+                return
+            p.save()
+            clip = QtGui.QPainterPath()
+            clip.addRoundedRect(r, 12, 12)
+            p.setClipPath(clip)
+            if pm is None or waiting:  # هيكل هادئ حتى تصل الصورة، ويتلألأ ما دامت تُجلب من الإنترنت
+                p.fillRect(r, _qc("panel2", "#242527"))
+                if waiting:
+                    w = r.width() * 0.6
+                    x = r.right() - (r.width() + w) * ((now * 0.7) % 1.0)  # يمرّ من اليمين لليسار
+                    hi = QtGui.QColor(255, 255, 255, 22 if colors.get("bg", "#000").lower() < "#8" else 90)
+                    lo = QtGui.QColor(255, 255, 255, 0)
+                    gr = QtGui.QLinearGradient(x, 0, x + w, 0)
+                    for at, c in ((0, lo), (0.5, hi), (1, lo)):
+                        gr.setColorAt(at, c)
+                    p.fillRect(r, gr)
+                    self.grid.animate(card.key)
+            else:
+                k = 1.0 + 0.06 * z
+                full = QtCore.QRectF(pm.rect())
+                src = QtCore.QRectF(0, 0, full.width() / k, full.height() / k)
+                src.moveCenter(full.center())
+                p.drawPixmap(r, pm, src)
+                self.paint_frame(p, card, r)
+            if card.line_h > 2:
+                self.paint_missing(p, card, r, pm)
+            p.restore()
+
+        def paint_frame(self, p, card, r):
+            """غلاف متحرك (GIF): إطاره الحالي فوق صورته الثابتة، ما دام المؤشر أو التحديد عليه."""
+            fr = self.grid.film.currentPixmap() if self.grid.film_key == card.key else None
+            if fr is None or fr.isNull():
+                return
+            k = (fr.width() / fr.height()) / (r.width() / r.height())
+            size = QtCore.QSizeF(fr.size()).scaled(r.size(), Qt.AspectRatioMode.KeepAspectRatioByExpanding
+                                                   if min(k, 1 / k) >= 0.86 else Qt.AspectRatioMode.KeepAspectRatio)
+            to = QtCore.QRectF(QtCore.QPointF(0, 0), size)
+            to.moveCenter(r.center())
+            p.drawPixmap(to, fr, QtCore.QRectF(fr.rect()))
+
+        def paint_missing(self, p, card, r, pm):
+            """ما لم يُنزَّل بعد رمادي معتم من أعلى الغلاف، وبينه وبين ما نزل خط ذهبي رفيع."""
+            _t, _tone, ratio, frozen = card.state()
+            ratio = max(0.0, min(1.0, ratio or 0.0))
+            top = QtCore.QRectF(r.x(), r.y(), r.width(), r.height() * (1.0 - ratio))
+            if top.height() < 1:
+                return
+            p.setClipRect(top, Qt.ClipOperation.IntersectClip)
+            if pm is not None:
+                if self.grey.get(card.key, (0,))[0] != pm.cacheKey():
+                    if len(self.grey) > 20:
+                        self.grey.clear()
+                    self.grey[card.key] = (pm.cacheKey(), QtGui.QPixmap.fromImage(
+                        pm.toImage().convertToFormat(QtGui.QImage.Format.Format_Grayscale8)))
+                gm = self.grey[card.key][1]
+                p.drawPixmap(r, gm, QtCore.QRectF(gm.rect()))
+            p.fillRect(r, QtGui.QColor(0, 0, 0, 120))
+            if ratio > 0:
+                p.fillRect(QtCore.QRectF(r.x(), top.bottom() - 2, r.width(), 2),
+                           _qc("wait", "#3A3E47") if frozen else _qc("accent", "#E0BC72"))
+
+        def paint_play(self, p, r):
+            """علامة التشغيل السريع وسط الغلاف."""
+            clip = QtGui.QPainterPath()
+            clip.addRoundedRect(r, 12, 12)
+            p.fillPath(clip, QtGui.QColor(0, 0, 0, 55))
+            d, c = self.play_d(r), r.center()
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QtGui.QColor(0, 0, 0, 150))
+            p.drawEllipse(c, d / 2, d / 2)
+            p.setBrush(QtGui.QColor("white"))
+            p.drawPolygon(QtGui.QPolygonF([QtCore.QPointF(c.x() - d * 0.14, c.y() - d * 0.22),
+                                           QtCore.QPointF(c.x() - d * 0.14, c.y() + d * 0.22),
+                                           QtCore.QPointF(c.x() + d * 0.24, c.y())]))
+
+        def paint_pill(self, p, text, x, y, font, bg, fg, right=None):
+            f = QtGui.QFont(font)
+            f.setWeight(QtGui.QFont.Weight.DemiBold)
+            fm = QtGui.QFontMetrics(f)
+            w, h = fm.horizontalAdvance(text) + 20, fm.height() + 8
+            r = QtCore.QRectF(right - w if x is None else x, y, w, h)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QtGui.QColor(bg))
+            p.drawRoundedRect(r, 12, 12)
+            p.setFont(f)
+            p.setPen(QtGui.QColor(fg))
+            p.drawText(r, int(Qt.AlignmentFlag.AlignCenter), text)
+
+        def paint_btn(self, p, r, text, kind):
+            bg, fg = {"accent": (colors["accent"], colors["on_accent"]), "busy": (colors["panel3"], colors["text"])}.get(
+                kind, ("#EBEBEB", "#141414"))
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QtGui.QColor(bg))
+            p.drawRoundedRect(QtCore.QRectF(r), 12, 12)
+            f = QtGui.QFont(self.grid.font())
+            f.setPixelSize(17 if BIGMODE["on"] else 14)
+            f.setWeight(QtGui.QFont.Weight.DemiBold)
+            p.setFont(f)
+            p.setPen(QtGui.QColor(fg))
+            p.drawText(r, int(Qt.AlignmentFlag.AlignCenter),
+                       QtGui.QFontMetrics(f).elidedText(text, Qt.TextElideMode.ElideRight, r.width() - 16))
+
+        def paint_line(self, p, card, r, tone_ratio):
+            """خط التقدّم الرفيع: يمتلئ من اليمين. ذهبي أثناء التعريب، أخضر عند الاكتمال، رمادي في الانتظار."""
+            ratio, grey = tone_ratio
+            rad = r.height() / 2
+            clip = QtGui.QPainterPath()
+            clip.addRoundedRect(r, rad, rad)
+            p.fillPath(clip, _qc("track", "#2E3139"))
+            col = _qc("wait", "#3A3E47") if grey else _qc("ok", "#8CCB9B") if ratio >= 1.0 and not card.moving else \
+                _qc("accent", "#E0BC72")
+            if card.moving:
+                w = r.width() * 0.28
+                x = r.left() + (r.width() + w) * ((time.time() * 0.75) % 1.0) - w
+                p.save()
+                p.setClipPath(clip)
+                p.fillRect(QtCore.QRectF(x, r.top(), w, r.height()), col)
+                p.restore()
+                self.grid.animate(card.key)
+            elif ratio > 0:
+                w = r.width() * min(1.0, ratio)
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(col)
+                p.drawRoundedRect(QtCore.QRectF(r.right() - w, r.top(), w, r.height()), rad, rad)
+
+        def paint_text(self, p, card, a, nf, sf):
+            al = Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignAbsolute
+            txt, tone, ratio, grey = card.state()
+            fm = QtGui.QFontMetrics(nf)
+            y = a.bottom() + 12
+            p.setFont(nf)
+            p.setPen(QtGui.QColor(colors["text"]))
+            p.drawText(QtCore.QRect(a.x(), y, a.width(), fm.height()), int(al | Qt.AlignmentFlag.AlignRight),
+                       fm.elidedText(card.name, Qt.TextElideMode.ElideRight, a.width()))
+            y += fm.height() + 6
+            if ratio is not None:
+                self.paint_line(p, card, QtCore.QRectF(a.x(), y, a.width(), card.line_h), (ratio, grey))
+            y += card.line_h + 6
+            fm = QtGui.QFontMetrics(sf)
+            p.setFont(sf)
+            side = card.side()
+            sw = fm.horizontalAdvance(side)
+            p.setPen(QtGui.QColor(colors["faint"]))
+            p.drawText(QtCore.QRect(a.x(), y, sw + 2, fm.height()), int(al | Qt.AlignmentFlag.AlignLeft), side)
+            room = a.width() - (sw + 8 if side else 0)
+            p.setPen(QtGui.QColor(colors.get(tone) or colors["muted"]))
+            p.drawText(QtCore.QRect(a.right() + 1 - room, y, room, fm.height()), int(al | Qt.AlignmentFlag.AlignRight),
+                       fm.elidedText("\u200f" + txt, Qt.TextElideMode.ElideRight, room))  # قد يبدأ بنسبة
+
+
+    class LibGrid(StoreGrid):
+        """ألعاب قسم من المكتبة. ضغطة تفتح صفحة اللعبة، والزر الأيمن قائمتها، وعلامة التشغيل تشغّلها، والأسهم وEnter للوحة المفاتيح."""
+        GAP, RATIO, MINW = 24, 1.5, 168
+
+        def __init__(self, main):
+            super().__init__(main)
+            self.cards, self.rows = [], {}
+            self.dele = LibDelegate(self)
+            self.setItemDelegate(self.dele)
+            self.keys = False       # التحديد من لوحة المفاتيح: يُرسم. ومن ضغطة الفأرة لا
+            self.hover_t = 0.0
+            self.down = None        # اللعبة التي بدأت عليها الضغطة
+            self._quick = (None, False)
+            self.zoom, self.live = {}, set()
+            self.film, self.film_key = None, None  # غلاف متحرك يعمل الآن (QMovie)
+            self.anim = QtCore.QTimer(self)
+            self.anim.setInterval(16)
+            self.anim.timeout.connect(self._tick)
+            self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+            self.customContextMenuRequested.connect(self._ask_menu)
+            self.currentRowChanged.connect(lambda *_: self._film_sync())
+
+        # ---------------- القياس ----------------
+        def area(self):
+            return self.main.lib_scroll
+
+        def minw(self):
+            return 210 if BIGMODE["on"] else self.MINW  # الشاشة الكبيرة: أغلفة تُرى من بعيد
+
+        def cell_h(self, w):
+            return int(w * self.RATIO) + self.dele.text_h() + 28
+
+        # ---------------- الألعاب ----------------
+        def card(self, idx):
+            i = idx.row() if idx is not None and idx.isValid() else -1
+            return self.cards[i] if 0 <= i < len(self.cards) else None
+
+        def fill(self, cards):
+            """الألعاب نفسها بالترتيب نفسه: تتبدل بياناتها فقط. وإلا تُملأ من جديد، والتحديد والمؤشر يبقيان على لعبتيهما."""
+            same = [c.key for c in cards] == [c.key for c in self.cards]
+            sel, over = self.card(self.currentIndex()), self.cards[self.hover] if 0 <= self.hover < len(self.cards) else None
+            self.cards, self.rows = list(cards), {c.key: i for i, c in enumerate(cards)}
+            self._quick = (None, False)
+            for c in cards:
+                c.grid = self
+            if not same:
+                self.setUpdatesEnabled(False)
+                self.blockSignals(True)
+                self.clear()
+                self.addItems([c.name for c in cards])
+                self.setCurrentRow(self.rows.get(sel.key, -1) if sel else -1)
+                self.blockSignals(False)
+                self.hover = self.rows.get(over.key, -1) if over else -1
+                self.setUpdatesEnabled(True)
+            self.viewport().update()
+
+        def touch(self, key):
+            """تغيّر شيء في لعبة واحدة: تُرسم وحدها."""
+            i = self.rows.get(key)
+            if i is None:
+                return
+            if self._quick[0] == key:
+                self._quick = (None, False)
+            self.viewport().update(self.visualRect(self.model().index(i, 0)))
+
+        def is_current(self, idx):
+            """التحديد يُرسم مع يد التحكم ولوحة المفاتيح فقط."""
+            if idx.row() != self.currentRow():
+                return False
+            pad = getattr(self.main, "pad", None)
+            return (pad is not None and pad.cur is self) or (self.keys and self.hasFocus())
+
+        def quick(self, card):
+            """هل تُشغَّل من غلافها؟ يُسأل القرص مرة لكل وقوف عليها لا مع كل رسمة."""
+            if self._quick[0] != card.key:
+                self._quick = (card.key, card.can_play())
+            return self._quick[1]
+
+        # ---------------- الحركة ----------------
+        def animate(self, key):
+            self.live.add(key)
+            if not self.anim.isActive():
+                self.anim.start()
+
+        def zoom_of(self, key):
+            return self.zoom.get(key, 0.0)
+
+        def _tick(self):
+            """خطوة واحدة لكل ما يتحرك على الشاشة (تكبير تحت المؤشر، وهيكل الصورة، وشريط التثبيت)، ثم يقف وحده."""
+            live, self.live = self.live, set()
+            over = self.card(self.model().index(self.hover, 0)) if self.hover >= 0 else None
+            step = self.anim.interval() / DS_MOTION["fast"]
+            for k in set(self.zoom) | ({over.key} if over else set()):
+                goal, z = (1.0 if over and over.key == k else 0.0), self.zoom.get(k, 0.0)
+                if z == goal:
+                    continue
+                z = min(goal, z + step) if goal > z else max(goal, z - step)
+                self.zoom[k] = z
+                if not z:
+                    del self.zoom[k]
+                live.add(k)
+            if not live:
+                self.anim.stop()
+            for k in live:
+                self.touch(k)
+
+        def hideEvent(self, ev):
+            super().hideEvent(ev)
+            self.anim.stop()
+            self._film_sync(None)
+
+        # ---------------- الفأرة ----------------
+        def _over(self, pos):
+            idx = self.indexAt(pos)
+            gap = self.GAP // 2
+            return idx if idx.isValid() and self.visualRect(idx).adjusted(gap, 0, -gap, -28).contains(pos) else None
+
+        def mouseMoveEvent(self, ev):
+            was = self.hover
+            super().mouseMoveEvent(ev)
+            if self.hover != was:
+                self.hover_t = time.time()
+                self._glow()
+                self._film_sync()
+                self.animate(None)
+
+        def leaveEvent(self, ev):
+            super().leaveEvent(ev)
+            self._glow()
+            self._film_sync()
+            self.animate(None)
+
+        def _film_sync(self, card=False):
+            """الأغلفة المتحركة تتحرك تحت المؤشر أو التحديد فقط: تشغيلها كلها معاً يثقل الجهاز مع مكتبة كبيرة."""
+            if card is False:
+                card = self.cards[self.hover] if 0 <= self.hover < len(self.cards) else \
+                    self.card(self.currentIndex()) if self.is_current(self.currentIndex()) else None
+            key = card.key if card else None
+            if key == self.film_key:
+                return
+            if self.film is not None:
+                self.film.stop()
+                self.film.deleteLater()
+            old, self.film, self.film_key = self.film_key, None, None
+            path = self.main.covers.path(key)
+            if path and _is_animated(path):
+                self.film, self.film_key = QtGui.QMovie(path, parent=self), key
+                self.film.frameChanged.connect(lambda *_: self.touch(key))
+                self.film.start()
+            self.touch(old)
+
+        def _glow(self):
+            """لون الغلاف تحت المؤشر ينعكس على الصفحة (الخيار «لون الغلاف» في الإعدادات)."""
+            if not cfg.get("ambient", False):
+                return
+            card = self.cards[self.hover] if 0 <= self.hover < len(self.cards) else None
+            if card is None:
+                QtCore.QTimer.singleShot(250, lambda: self.hover < 0 and self.main.ambient(None))
+                return
+            a = self.dele.art_rect(self.visualRect(self.model().index(self.hover, 0)))
+            pm, real = self.main.covers.get(card, a.width(), a.height(), self.devicePixelRatioF())
+            if real:
+                self.main.ambient(pm)
+
+        def mousePressEvent(self, ev):
+            self.keys = False
+            super().mousePressEvent(ev)
+            self.down = self.card(self._over(ev.position().toPoint())) if ev.button() == Qt.MouseButton.LeftButton else None
+
+        def mouseReleaseEvent(self, ev):
+            super().mouseReleaseEvent(ev)
+            pos = ev.position().toPoint()
+            idx = self._over(pos)
+            card, down, self.down = self.card(idx), self.down, None
+            if card is None or down is None or down.key != card.key or ev.button() != Qt.MouseButton.LeftButton:
+                return
+            cell = self.visualRect(idx)
+            b, a = self.dele.btn_geo(card, cell, True), self.dele.art_rect(cell)
+            c, d = a.center(), self.dele.play_d(a) / 2 + 6
+            if b and b[0].contains(pos):
+                go = card.press
+            # التشغيل السريع فقط بعد ظهور علامته بوضوح (لا ضغطة عابرة تمر على منتصف الغلاف فتشغّل اللعبة)
+            elif self.hover == idx.row() and time.time() - self.hover_t >= 0.45 and self.quick(card) and \
+                    (pos.x() - c.x()) ** 2 + (pos.y() - c.y()) ** 2 <= d * d:
+                go = card.play
+            else:
+                go = card.open
+            QtCore.QTimer.singleShot(0, go)  # بعد انتهاء الحدث: فتح الصفحة قد يعيد بناء المكتبة
+
+        def _ask_menu(self, pos):
+            idx = self.indexAt(pos)
+            if self.keys and self.currentIndex().isValid():  # زر القائمة في لوحة المفاتيح
+                idx = self.currentIndex()
+                pos = self.visualRect(idx).center()
+            self.menu(pos, idx)
+
+        def menu(self, pos, idx=None):
+            card = self.card(self.indexAt(pos) if idx is None else idx)
+            m = card and card.menu()
+            if m:
+                m.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+                m.popup(self.viewport().mapToGlobal(pos))
+
+        def viewportEvent(self, ev):
+            if ev.type() == QtCore.QEvent.Type.ToolTip:
+                card = self.card(self._over(ev.pos()))
+                QtWidgets.QToolTip.showText(ev.globalPos(), card.tip() if card else "", self)
+                return True
+            return super().viewportEvent(ev)
+
+        # ---------------- لوحة المفاتيح ----------------
+        def focusInEvent(self, ev):
+            super().focusInEvent(ev)
+            if ev.reason() in (Qt.FocusReason.TabFocusReason, Qt.FocusReason.BacktabFocusReason) and self.count():
+                self.keys = True
+                self.setCurrentRow(max(0, self.currentRow()))
+                self.scrollTo(self.currentIndex())
+                self.viewport().update()
+
+        def focusOutEvent(self, ev):
+            super().focusOutEvent(ev)
+            self.viewport().update()
+
+        def keyPressEvent(self, ev):
+            card = self.card(self.currentIndex())
+            if ev.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and card:  # لا itemActivated: على الماك ضغطتان لا ضغطة
+                QtCore.QTimer.singleShot(0, card.open)
+                return
+            self.keys = True
+            super().keyPressEvent(ev)
+            self.scrollTo(self.currentIndex())
+            self.viewport().update()
+
+        def scrollTo(self, idx, hint=QtWidgets.QAbstractItemView.ScrollHint.EnsureVisible):
+            pad = getattr(self.main, "pad", None)
+            if pad is not None and idx.isValid() and (pad.cur is self or self.keys and self.hasFocus()):
+                pad._follow(self.area(), self, self.visualRect(idx))
+
+
+    class LibSection(QtWidgets.QWidget):
+        """قسم في المكتبة: عنوان وعدد (مع التجميع)، وتحتهما شبكته. يبقى مع كل تحديث وتتبدل ألعابه."""
+        def __init__(self, main):
+            super().__init__()
+            v = QtWidgets.QVBoxLayout(self)
+            v.setContentsMargins(0, 0, 0, 0)
+            v.setSpacing(18)
+            self.head = QtWidgets.QWidget()
+            h = QtWidgets.QHBoxLayout(self.head)
+            h.setContentsMargins(0, 0, 0, 0)
+            h.setSpacing(10)
+            self.title, self.count_ = label("", "secTitle"), label("", "secCount")
+            h.addWidget(self.title)
+            h.addWidget(self.count_, 0, Qt.AlignmentFlag.AlignVCenter)
+            h.addStretch(1)
+            v.addWidget(self.head)
+            self.grid = LibGrid(main)
+            self.host = StoreGridHost(self.grid)
+            v.addWidget(self.host)
+
+        def fill(self, title, cards):
+            self.head.setVisible(bool(title))
+            self.title.setText(title)
+            self.count_.setText(str(len(cards)))
+            self.grid.fill(cards)
+            self.host.fit()
     # ================= عناصر مرسومة لبطاقة حساب المنصة: خلفيتها، الصورة وحولها حالتك، ووجوه الأصدقاء =================
     def round_pixmap(pm, size, dpr, circle=True, radius=0):
         """الصورة مقصوصة من وسطها بمقاس size وبحواف دائرية، بدقة الشاشة."""
@@ -56096,10 +56503,10 @@ def qt_gui():
             p.end()
 
 
-    class BigCover(Tile):
-        """غلاف في صف الشاشة الكبيرة. من نوع Tile ليعرفه التنقل بيد التحكم (اللعبة، قائمتها، فتحها)."""
-        def __init__(self, shelf, it, i):  # noqa — لا نبني بطاقة المكتبة كاملة: الغلاف وحده
-            QtWidgets.QFrame.__init__(self, shelf)
+    class BigCover(QtWidgets.QFrame):
+        """غلاف في صف الشاشة الكبيرة."""
+        def __init__(self, shelf, it, i):
+            super().__init__(shelf)
             self.main, self.it, self.path, self.shelf, self.i = shelf.main, it, it.get("path", ""), shelf, i
             self.setCursor(Qt.CursorShape.PointingHandCursor)
             self.setAccessibleName(it.get("name", ""))
@@ -56107,19 +56514,6 @@ def qt_gui():
 
         def sizeHint(self):
             return QtCore.QSize(190, 285)
-
-        def enterEvent(self, e):
-            if e is None:  # يد التحكم وقفت عليه (الفأرة تمر فوقه بلا اختيار)
-                self.shelf.select(self.i)
-
-        def leaveEvent(self, e):
-            pass
-
-        def resizeEvent(self, e):
-            pass
-
-        def sync_state(self):
-            pass
 
         def mousePressEvent(self, e):
             if e.button() == Qt.MouseButton.LeftButton:
@@ -57984,9 +58378,9 @@ def qt_gui():
             self.dirty = False
             self.t0 = time.time()
             self.live_n = 0
-            self.sessions, self.tiles = {}, {}  # جلسات اللعب (src/launch/session.py)
+            self.sessions = {}  # جلسات اللعب (src/launch/session.py)
             self.launches = {}
-            self.dl_tiles, self.lib_dl_keys, self.dl_cover_req = {}, [], set()  # بطاقات ما يتنزّل (main_dl_library.py)
+            self.lib_cards, self.lib_dl_keys, self.covers = {}, [], CoverStore(self)  # ألعاب المكتبة المعروضة (lib_cards.py)
             self._dl_stamp, self.shop_g, self.shop_dl, self.shop_from_lib = None, None, None, False
             PLAYING[0] = lambda: bool(self.sessions) or self.__dict__.get("screen") is not None
             self.refine_stop = threading.Event()
@@ -58469,9 +58863,8 @@ def qt_gui():
                 self.showFullScreen()
             elif not game_mode_session():
                 self.showNormal()
-            for g in self.findChildren(TileGrid):
-                g.cols = 0
-                g.relayout()
+            for h in self.findChildren(StoreGridHost):
+                h.fit()
             if self.pages.currentIndex() == 4 and getattr(self, "game_path", None):
                 self.open_game(self.game_path)
             pad = getattr(self, "pad", None)
@@ -58594,15 +58987,7 @@ def qt_gui():
                          Qt.AlignmentFlag.AlignCenter)
             self.home_stack.addWidget(self.drop)
 
-            class LibScroll(QtWidgets.QScrollArea):
-                def resizeEvent(self, ev):
-                    super().resizeEvent(ev)
-                    for g in getattr(main_, "grids", []):
-                        try:
-                            g.relayout()
-                        except RuntimeError:
-                            pass
-            scroll = LibScroll()
+            scroll = QtWidgets.QScrollArea()
             scroll.setWidgetResizable(True)
             scroll.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
             scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -58613,12 +58998,11 @@ def qt_gui():
             self.sections_box.setContentsMargins(14 if sys.platform == "darwin" else 4, 0, 0, 40)  # +10 عرض شريط التمرير
             self.sections_box.setSpacing(26)
             self.sections_box.addStretch(1)
-            self.sections = []
-            self.grids = []
+            self.sections, self.grids = [], []  # الأقسام (LibSection) وشبكاتها
+            self.lib_empty = None
             self.sections_box.insertWidget(0, self.build_lib_hero())
             self.sections_box.insertWidget(1, self.build_lib_bar())
             self.sections_box.insertWidget(2, self.build_lib_new())
-            self.sections_box.insertWidget(3, self.build_lib_owned())
             scroll.setWidget(body)
             self.home_stack.addWidget(scroll)
             mid = QtWidgets.QHBoxLayout()
@@ -58910,7 +59294,7 @@ def qt_gui():
 
         def lib_fade(self):
             """ألعاب التصفية الجديدة تظهر بتدرّج بدل أن تتبدل فجأة."""
-            for w in ([self.shelf] if self.shelf.isVisible() else [self.owned_host] if self.owned_host.isVisible() else self.grids):
+            for w in [self.shelf] if self.shelf.isVisible() else self.sections:
                 self.fade_in(w, DS_MOTION["base"], slide=False)
 
 
@@ -59201,104 +59585,75 @@ def qt_gui():
                 one = next(iter(hits.values()), "") if len(hits) == 1 else ""
                 if one:
                     self.lib_count.setText("«%s» في %s" % (one[:60], (lib_get(next(iter(hits))) or {}).get("name", "")))
-            if owned:
-                self.owned_show(q)
+            cards = self.owned_cards(q) if owned else [GameCard(self, x) for x in items]
             if q or f != "all" or self.lib_source != "all" or cfg.get("lib_recent", True) is False:
                 self.cont_card.hide()
-            for w in self.sections:
-                self.sections_box.removeWidget(w)
-                w.hide()
-                w.deleteLater()
-            self.sections, self.grids, self.tiles, self.dl_tiles = [], [], {}, {}
-            parts = [("", items)]
-            if mode in (3, 4):  # تجميع حسب المحرك أو المصدر (الأكثر ألعاباً أولاً)
+            parts = [("", cards)]
+            if mode == 4 or mode == 3 and not owned:  # تجميع حسب المصدر أو المحرك (الأكثر ألعاباً أولاً)
                 bucket = {}
-                for x in items:
-                    if mode == 3:
-                        k_ = (ENGINE_PRESETS.get(x.get("engine") or "", (None,))[0] or x.get("label") or "أخرى")
-                        k_ = k_.split(" (")[0]
-                    else:
-                        k_ = game_source_name(x)
-                    bucket.setdefault(k_, []).append(x)
+                for c in cards:
+                    k_ = c.side() if mode == 4 else lib_engine_name(c.it)
+                    bucket.setdefault(k_, []).append(c)
                 parts = sorted(bucket.items(), key=lambda kv: (-len(kv[1]), kv[0]))
                 if dls:
                     parts.insert(0, ("تتنزّل الآن", []))
+            if dls:
+                parts[0] = (parts[0][0], [DlCard(self, j) for j in dls] + parts[0][1])
             self.lib_new_sync()
-            pos = self.sections_box.indexOf(self.lib_new_box) + 1
-            for title, part in parts:
-                here, dls = dls, []  # التنزيلات في أول قسم وحده
-                if not part and not here:
-                    continue
-                sec = QtWidgets.QWidget()
-                sv = QtWidgets.QVBoxLayout(sec)
-                sv.setContentsMargins(0, 0, 0, 0)
-                sv.setSpacing(18)
-                if title:
-                    hr = QtWidgets.QHBoxLayout()
-                    hr.setSpacing(10)
-                    hr.addWidget(label(title, "secTitle"))
-                    hr.addWidget(label(str(len(part) + len(here)), "secCount"), 0, Qt.AlignmentFlag.AlignVCenter)
-                    hr.addStretch(1)
-                    sv.addLayout(hr)
-                g = TileGrid()
-                g.avail = lambda: self.lib_scroll.viewport().width() - self.sections_box.contentsMargins().left()
-                self.dl_tiles.update((j["key"], DlTile(self, j)) for j in here)
-                widgets = list(self.dl_tiles.values()) if here else []
-                for e in part:
-                    t = Tile(self, e)
-                    widgets.append(t)
-                    self.tiles[e.get("path")] = t
-                    fresh = time.time() - (e.get("cover_tried") or 0) > 86400
-                    want_sgdb = bool(cfg.get("sgdb_key")) and not e.get("cover") and not os.path.exists(auto_cover_path(e["path"]))
-                    if fresh and (want_sgdb or not find_cover(e, allow_net=False)):
-                        self.fetch_cover(e)
-                    if time.time() - (e.get("wide_tried2") or 0) > 86400 and \
-                            not os.path.exists(_art_path(e["path"], "_wide.jpg")):
-                        self.fetch_wide(e)
-                g.set_items(widgets)
-                sv.addWidget(g)
-                self.sections_box.insertWidget(pos, sec)
-                pos += 1
-                self.sections.append(sec)
-                self.grids.append(g)
-            self.dl_tiles_sync()
-            if owned:
-                pass
-            elif not self.sections and every:
-                sec = empty_state("search", "لا توجد ألعاب بهذا البحث أو الفلتر",
-                                  "جرّب كلمة أخرى، أو اعرض كل الألعاب.", "اعرض كل الألعاب", self.lib_reset_view)
-                self.sections_box.insertWidget(pos, sec)
-                self.sections.append(sec)
-            elif not every:
-                sec = empty_state("library", "مكتبتك فارغة",
-                                  "أضف مجلد لعبة، أو ثبّت لعبة من حساباتك: تجدها في «غير مثبتة».",
-                                  "اكتشف ألعابي المثبتة", self.discover_ui)
-                self.sections_box.insertWidget(pos, sec)
-                self.sections.append(sec)
+            self.lib_sections_fill([x for x in parts if x[1]])
+            empty = None
+            if not every and not owned:
+                empty = empty_state("library", "مكتبتك فارغة",
+                                    "أضف مجلد لعبة، أو ثبّت لعبة من حساباتك: تجدها في «غير مثبتة».",
+                                    "اكتشف ألعابي المثبتة", self.discover_ui)
+            elif not self.sections and not owned:
+                empty = empty_state("search", "لا توجد ألعاب بهذا البحث أو الفلتر",
+                                    "جرّب كلمة أخرى، أو اعرض كل الألعاب.", "اعرض كل الألعاب", self.lib_reset_view)
+            if self.lib_empty is not None:
+                self.lib_empty.hide()
+                self.lib_empty.deleteLater()
+            self.lib_empty = empty
+            if empty is not None:
+                self.sections_box.insertWidget(self.sections_box.indexOf(self.lib_new_box) + 1, empty)
             if self.pages.currentIndex() == 4 and getattr(self, "game_path", None) and lib_get(self.game_path):
                 self.open_game(self.game_path)
 
-        def fetch_wide(self, e):
-            p = e.get("path")
-            lib_set(p, wide_tried2=time.time())
+        def lib_sections_fill(self, parts):
+            """يوزع الألعاب [(العنوان، [LibCard])] على أقسام المكتبة: القسم الموجود يبقى مكانه وتتبدل ألعابه، فلا تُبنى الصفحة
+    من جديد ولا يتحرك التمرير، والتحديد يبقى على لعبته ولو انتقلت إلى قسم آخر."""
+            pad = getattr(self, "pad", None)
+            was = next((g for g in self.grids if g.currentRow() >= 0), None)
+            sel = was.card(was.currentIndex()).key if was else None
+            pos = self.sections_box.indexOf(self.lib_new_box) + 1
+            while len(self.sections) < len(parts):
+                s = LibSection(self)
+                self.sections_box.insertWidget(pos + len(self.sections), s)
+                self.sections.append(s)
+            while len(self.sections) > len(parts):
+                s = self.sections.pop()
+                self.sections_box.removeWidget(s)
+                s.hide()
+                s.deleteLater()
+            self.lib_cards = {c.key: c for _t, cards in parts for c in cards}
+            for s, (title, cards) in zip(self.sections, parts):
+                s.fill(title, cards)
+            self.grids = [s.grid for s in self.sections]
+            now = self.lib_cards.get(sel)
+            if now is not None and now.grid is not was:
+                now.grid.setCurrentRow(now.grid.rows[sel])
+                if pad is not None and pad.cur is was:
+                    pad.cur = now.grid
 
-            def job():
-                c = find_wide(e, allow_net=True)
-                if c:
-                    self.bridge.ui.emit(lambda: self.tiles.get(p) and self.tiles[p].art.pm is None and self.tiles[p].set_cover(c))
-            threading.Thread(target=job, daemon=True).start()
 
+        def lib_touch(self, key):
+            """تغيّرت حال لعبة (تشغيل، تعريب، تنزيل، غلاف): بطاقتها وحدها تُرسم من جديد."""
+            card = self.lib_cards.get(key)
+            if card is not None and card.grid is not None:
+                try:
+                    card.grid.touch(key)
+                except RuntimeError:  # أُغلق البرنامج
+                    pass
         # ================= «غير مثبتة» في المكتبة: ألعاب حساباتك التي ليست على الجهاز =================
-        def build_lib_owned(self):
-            """شبكة الألعاب غير المثبتة، مخفية حتى تختارها من صف التبويبات. بياناتها من قوائم المنصات (store_all)."""
-            lw = self.owned_list = OwnedGrid(self)
-            lw.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
-            lw.customContextMenuRequested.connect(lw.menu)
-            self.owned_host = StoreGridHost(lw)
-            self.owned_host.hide()
-            return self.owned_host
-
-
         def build_owned_tools(self, host):
             """زرّان بجانب التبويبات، وأنت في «غير مثبتة» فقط: النظام الذي تعمل عليه، و«حدّث القوائم»."""
             self.owned_os = QtWidgets.QComboBox(host)  # مخفية: تختار منها لوحة الفلترة
@@ -59335,8 +59690,7 @@ def qt_gui():
 
 
         def owned_sync(self, on):
-            """أدوات «غير مثبتة» وشبكتها تظهر معها وتختفي معها."""
-            self.owned_host.setVisible(on)
+            """أدوات «غير مثبتة» تظهر معها وتختفي معها."""
             changed = self.owned_rb.isHidden() == on
             for b in (self.owned_filter, self.owned_rb):
                 b.setVisible(on)
@@ -59421,8 +59775,8 @@ def qt_gui():
                                  "url": g["url"], "image": g.get("image") or ""}, from_lib=True)
 
 
-        def owned_show(self, q):
-            """يعرض ألعاب حساباتك غير المثبتة مكان أغلفة المكتبة، بالبحث والمصدر والترتيب المختار نفسه."""
+        def owned_cards(self, q):
+            """بطاقات ألعاب حساباتك غير المثبتة، بالبحث والمصدر والترتيب المختار نفسه. بياناتها من قوائم المنصات (store_all)."""
             games = [g for g in self.stores_games.values() if not g.get("path") and not g.get("in_lib")]
             every, os_ = len(games), self.owned_os.currentData()
             games = [g for g in games if store_runs_on(g, os_)]
@@ -59437,9 +59791,6 @@ def qt_gui():
                 games.sort(key=lambda g: (-(g.get("last_played") or 0), g["title"].lower()))
             else:
                 games.sort(key=lambda g: g["title"].lower())
-            self.owned_list.fill(games)
-            self.owned_host.show()
-            self.owned_host.fit()
             n = ar_n(len(games), "لعبة واحدة", "لعبتان", "ألعاب", "لعبة")
             self.lib_count.setText("جارٍ جلب ألعابك…" if self._stores_loading else
                                    ("%s لهذا البحث" % n if q else "%s في حساباتك ليست على جهازك" % n) if games else
@@ -59447,6 +59798,7 @@ def qt_gui():
             if self.stores_errs and not self._stores_loading:  # «Steam: السبب» لكل حساب لم تصل قائمته: السبب كاملاً عند الوقوف عليها
                 self.lib_count.setText(self.lib_count.text() + "، ولم تتحدّث قائمة " + " و".join(e.split(":")[0] for e in self.stores_errs))
                 self.lib_count.setToolTip("\n".join(self.stores_errs))
+            return [OwnedCard(self, g) for g in games]
         # ================= صفحة اللعبة (بأسلوب منصات الألعاب) =================
         def build_game_page(self):
             self.game_scroll = QtWidgets.QScrollArea()
@@ -62306,8 +62658,7 @@ def qt_gui():
             on = p in self.running
             if p in self.sessions:
                 threading.Thread(target=local_model_rest, daemon=True).start()
-            if p in self.tiles:
-                self.tiles[p].set_running(on)
+            self.lib_touch(p)
             try:
                 if getattr(self, "game_path", None) == p and hasattr(self, "game_play"):
                     self.set_play_state(p, "running" if on else "idle")
@@ -62317,14 +62668,10 @@ def qt_gui():
                 pass
 
         def fetch_cover(self, e):
+            """يجلب غلاف لعبة طلب اللاعب تجديده."""
             p = e.get("path")
             lib_set(p, cover_tried=time.time())
-
-            def job():
-                c = find_cover(e, allow_net=True)
-                if c:
-                    self.bridge.ui.emit(lambda: self.tiles.get(p) and self.tiles[p].set_cover(c))
-            threading.Thread(target=job, daemon=True).start()
+            self.covers.net.put(p, lambda: find_cover(e, allow_net=True) and self.bridge.ui.emit(lambda: self.covers.renew(p)))
 
 
         def lib_forget_missing(self, paths=None):
@@ -62419,7 +62766,7 @@ def qt_gui():
 
         def _dl_after_enqueue(self, g):
             self.stores_busy.add(g["key"])
-            self.stores_update_item(g["key"])
+            self.lib_touch(g["key"])
             self.dl_kick()
             self.toast("⬇ " + g["title"], "أُضيفت إلى التنزيلات: يمكنك إيقافها مؤقتاً واستئنافها من صفحة «التنزيلات».",
                        actions=(("عرض التنزيلات", lambda: self.open_downloads()),))
@@ -62703,7 +63050,7 @@ def qt_gui():
                     d.pop(key, None)
                     dl_save(d)
                 self.dl_prog.pop(key, None)
-                self.stores_update_item(dl_base_key(key))
+                self.lib_touch(dl_base_key(key))
             self.dl_page_refresh(True)
 
 
@@ -63128,31 +63475,13 @@ def qt_gui():
             return [(first[0], lambda: first[1](key)), ("إلغاء التنزيل", lambda: self.dl_cancel_ui(key))]
 
 
-        def dl_tiles_sync(self, dls=None):
-            """يحدّث بطاقات التنزيل في مكانها، ويطلب أغلفتها الناقصة."""
-            for j in self.lib_downloads() if dls is None else dls:
-                t = self.dl_tiles.get(j["key"])
-                if t is None:
-                    continue
-                try:
-                    t.sync_job(j)
-                except RuntimeError:
-                    continue
-                g = dl_art_key(j)
-                want = (j["key"], g.get("image"))
-                if t.art.pm is None and want not in self.dl_cover_req:
-                    self.dl_cover_req.add(want)
-                    t.art.start_skeleton()
-                    threading.Thread(target=lambda k=j["key"], g=g: self.dl_cover_job(k, g), daemon=True).start()
-
-
-        def dl_cover_job(self, key, g):
-            try:
-                c = store_cover_fetch(g)
-            except Exception:  # noqa — بلا غلاف يبقى الاسم على لون هادئ
-                c = None
-            if c:
-                self.bridge.ui.emit(lambda: self.dl_tiles.get(key) and self.dl_tiles[key].set_cover(c))
+        def dl_cards_sync(self, dls):
+            """يحدّث بطاقات التنزيل في مكانها."""
+            for j in dls:
+                card = self.lib_cards.get("dl:" + j["key"])
+                if card is not None:
+                    card.sync(j)
+                    self.lib_touch(card.key)
 
 
         def dl_lib_tick(self):
@@ -63175,7 +63504,7 @@ def qt_gui():
             if [j["key"] for j in dls] != self.lib_dl_keys:
                 self.refresh_library()
             else:
-                self.dl_tiles_sync(dls)
+                self.dl_cards_sync(dls)
 
 
         def arabize_fresh(self, p):
@@ -63268,7 +63597,7 @@ def qt_gui():
             self.dl_boot()
             self.open_url(store_install_uri(g))
             dl_app_add(g)
-            self.stores_update_item(g["key"])
+            self.lib_touch(g["key"])
             self.dl_page_refresh(True)
             self.toast("فُتح التثبيت في Steam", "وافق على التثبيت في نافذته. تتابع «%s» من «التنزيلات»، وتُضاف إلى مكتبتك عند اكتمالها."
                        % g["title"], actions=(("عرض التنزيلات", lambda: self.open_downloads()),))
@@ -63310,7 +63639,7 @@ def qt_gui():
                     self.dl_prog[key] = (a, b, dl_speed_update(spd, a))
                 else:
                     self.dl_prog.pop(key, None)
-                self.stores_update_item(key)
+                self.lib_touch(key)
                 return
             self.dl_prog.pop(key, None)
             self.__dict__.get("_dl_app_spd", {}).pop(key, None)
@@ -68053,8 +68382,7 @@ def qt_gui():
                         except OSError:
                             pass
                     self.statusBar().showMessage("✔ تم تعيين " + ("صورة الخلفية" if kind == "hero" else "صورة البطاقة"), 5000)
-                    if kind == "wide" and self.tiles.get(p):
-                        self.tiles[p].set_cover(dst)
+                    self.covers.renew(p)
                     self._media_reopen(p)
                 self.bridge.ui.emit(apply)
             threading.Thread(target=job, daemon=True).start()
@@ -68527,7 +68855,7 @@ def qt_gui():
             """قوائم الحسابات وما يتنزّل منها. تُجهَّز قبل الصفحات لأن المكتبة أول من يقرؤها."""
             self.stores_games, self.acct_info = {}, {}
             self.stores_art_req, self.stores_pending, self.stores_busy = set(), set(), set()
-            self.stores_art_pool, self.stores_errs = None, []
+            self.stores_errs = []
             self._stores_loading, self._stores_seq, self._stores_scan_t = False, 0, 0
             t = self.stores_art_t = QtCore.QTimer(self)  # عدة أغلفة تصل معاً: رسمة واحدة
             t.setSingleShot(True)
@@ -68537,7 +68865,7 @@ def qt_gui():
             t.timeout.connect(self.stores_watch)
             t.start(45000)
             t = self.stores_busy_t = QtCore.QTimer(self)  # نسبة التحميل تتقدم وأنت تنظر
-            t.timeout.connect(lambda: self.stores_busy and self.owned_host.isVisible() and self.owned_list.viewport().update())
+            t.timeout.connect(lambda: [self.lib_touch(k) for k in self.stores_busy])
             t.start(1000)
             QtCore.QTimer.singleShot(1500, lambda: self.accounts_check())
 
@@ -68654,23 +68982,15 @@ def qt_gui():
 
 
         def stores_want_art(self, g):
-            """غلاف لعبة ظاهرة الآن وليس على الجهاز: يُطلب مرة واحدة، والشبكة تُرسم من جديد حين يصل."""
+            """غلاف لعبة في صف «مثبتة وليست في مكتبتك» وليس على الجهاز: يُطلب مرة واحدة، ويُرسم حين يصل."""
             if g["key"] in self.stores_art_req:
                 return
             self.stores_art_req.add(g["key"])
-            if self.stores_art_pool is None:
-                from concurrent.futures import ThreadPoolExecutor
-                self.stores_art_pool = ThreadPoolExecutor(6, thread_name_prefix="store-art")
-
-            def one():
-                if store_cover_fetch(g):
-                    self.bridge.ui.emit(lambda: self.stores_art_t.start())
-            self.stores_art_pool.submit(one)
+            self.covers.net.put(g["key"], lambda: store_cover_fetch(g) and self.bridge.ui.emit(lambda: self.stores_art_t.start()))
 
 
         def stores_art_arrived(self):
             try:
-                self.owned_list.viewport().update()
                 for c in self.lib_new.cards:
                     c.sync_art()
             except RuntimeError:
@@ -68692,10 +69012,7 @@ def qt_gui():
                 return "تنزيل نسخة Windows"
             return "ثبّت من %s" % STORE_NAMES[g["store"]]
 
-        def stores_menu(self, pos, lw):
-            g = self.stores_games.get(lw.itemAt(pos).data(Qt.ItemDataRole.UserRole)) if lw.itemAt(pos) is not None else None
-            if not g:
-                return
+        def stores_menu(self, g):
             m = QtWidgets.QMenu(self)
             m.addAction(self.stores_action_text(g), lambda: self.store_action(g))
             if g.get("url"):
@@ -68704,15 +69021,7 @@ def qt_gui():
                 m.addAction("📂 افتح مجلد اللعبة", lambda: self.open_url(QtCore.QUrl.fromLocalFile(g["path"]).toString()))
             m.addSeparator()
             m.addAction("🔄 تحديث القوائم", self.owned_refresh)
-            m.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
-            m.popup(lw.viewport().mapToGlobal(pos))
-
-        def stores_update_item(self, key):
-            """تغيّرت حالة لعبة (تحميل أو تثبيت): يُعاد رسم الشبكة فقط."""
-            try:
-                self.owned_list.viewport().update()
-            except (RuntimeError, AttributeError):
-                pass
+            return m
 
         def store_action(self, g):
             """الضغطة الواحدة: مثبتة ← افتحها في المكتبة (أو أضفها)، غير مثبتة ← ثبّتها."""
@@ -73655,8 +73964,7 @@ def qt_gui():
         def gp_job_refresh(self):
             """يعرض تقدم التعريب الجاري داخل صفحة اللعبة نفسها إذا كانت هي المفتوحة."""
             self.rail_job.sync()
-            t_ = self.tiles.get(getattr(self, "job_root", None))
-            t_ is not None and t_.sync_state()  # «يُعرّب الآن 64٪» تحت غلافها
+            self.lib_touch(getattr(self, "job_root", None))  # «يُعرّب الآن 64٪» تحت غلافها
             g = getattr(self, "gp", None)
             if not g:
                 return
@@ -75820,18 +76128,13 @@ def qt_gui():
 
         def _set(self, w):
             old = self.cur
-            if old is not w and self._alive(old) and isinstance(old, Tile):
-                old.leaveEvent(None)
             if old is not w and isinstance(old, StoreGrid) and self._alive(old):
                 old.setCurrentRow(-1)
             self.cur = w
             if isinstance(w, StoreGrid) and w.count():  # الدخول إلى الشبكة: أقرب غلاف لمكان التحديد السابق
                 near = old is not w and self._alive(old)
                 if w.currentRow() < 0 or near:
-                    c = self._rect(old).center() if near else None
-                    d = lambda i: (lambda r: abs(r.x() - c.x()) + abs(r.y() - c.y()))(  # noqa: E731
-                        w.viewport().mapTo(self.main, w.visualRect(w.model().index(i, 0)).center()))
-                    w.setCurrentRow(min(range(w.count()), key=d) if c is not None else 0)
+                    w.setCurrentRow(w.nearest(self._rect(old).center(), self.main) if near else 0)
                 self.ring.hide()
                 w.scrollTo(w.currentIndex())
                 self.hint.show()
@@ -75845,8 +76148,8 @@ def qt_gui():
                     self._follow(p, w)
                     break
                 p = p.parentWidget()
-            if isinstance(w, Tile):
-                w.enterEvent(None)
+            if isinstance(w, BigCover):
+                w.shelf.select(w.i)
             if isinstance(w, (QtWidgets.QLineEdit, QtWidgets.QAbstractSpinBox)):
                 w.setFocus()
             else:  # حقل تركناه: لا يبقى بإطاره المضيء كأنه المختار
@@ -75903,7 +76206,7 @@ def qt_gui():
         def _cands(self):
             out = []
             cur_toast = self._alive(self.cur) and self._in_toast(self.cur)
-            kinds = (Tile, QtWidgets.QAbstractButton, QtWidgets.QComboBox, QtWidgets.QLineEdit,
+            kinds = (BigCover, QtWidgets.QAbstractButton, QtWidgets.QComboBox, QtWidgets.QLineEdit,
                      QtWidgets.QAbstractSpinBox, QtWidgets.QListWidget)
             for w in self.main.findChildren(QtWidgets.QWidget):
                 if not isinstance(w, kinds) or w is self.ring or w.objectName() == "chipBrand":
@@ -75913,13 +76216,10 @@ def qt_gui():
                         continue
                 except RuntimeError:
                     continue
-                par, inside_tile = w.parentWidget(), False
-                while par is not None and par is not self.main:
-                    if isinstance(par, Tile) or not par.isVisible():
-                        inside_tile = True
-                        break
+                par = w.parentWidget()
+                while par is not None and par is not self.main and par.isVisible():
                     par = par.parentWidget()
-                if inside_tile:
+                if par is not None and par is not self.main:
                     continue
                 if not cur_toast and self._in_toast(w):
                     continue  # الإشعارات المنبثقة تختفي وحدها: لا تخطف التحديد من الصفحة تحتها
@@ -75940,9 +76240,11 @@ def qt_gui():
                 p = p.parentWidget()
             return z
 
-        def _rect(self, w):
+        def _rect(self, w, at=None):
+            """مكان العنصر على الشاشة. ومن الشبكة: لعبتها المختارة، وإلا الأقرب إلى at."""
             if isinstance(w, StoreGrid) and w.count():
-                r = w.visualRect(w.currentIndex() if w.currentRow() >= 0 else w.model().index(0, 0))
+                i = w.currentRow() if w.currentRow() >= 0 else w.nearest(at, self.main) if at is not None else 0
+                r = w.visualRect(w.model().index(i, 0))
                 return QtCore.QRect(w.viewport().mapTo(self.main, r.topLeft()), r.size())
             tl = w.mapTo(self.main, QtCore.QPoint(0, 0))
             return QtCore.QRect(tl, w.size())
@@ -75951,8 +76253,6 @@ def qt_gui():
             c = self._cands()
             if not c:
                 return None
-            tiles = [w for w in c if isinstance(w, Tile)]
-            pool = tiles or c
             if self.on_shelf() and self.main.shelf.covers:
                 return self.main.shelf.covers[self.main.shelf.cur]
             if self.main.pages.currentIndex() == 3 and self.main.set_pill.target() is not None:
@@ -75963,10 +76263,10 @@ def qt_gui():
                 return self.main.shop_list
             if self.main.pages.currentIndex() == 8 and self._alive(self.main.shop_go):
                 return self.main.shop_go
-            if self.main.pages.currentIndex() == 0 and self.main.owned_host.isVisible() and self.main.owned_list.count():
-                return self.main.owned_list
+            if self.main.pages.currentIndex() == 0 and self.main.grids and self._alive(self.main.grids[0]):
+                return self.main.grids[0]
             # المحتوى العربي يبدأ من اليمين: أعلى عنصر ثم أقصى اليمين
-            return min(pool, key=lambda w: (self._rect(w).top() // 20, -self._rect(w).right()))
+            return min(c, key=lambda w: (self._rect(w).top() // 20, -self._rect(w).right()))
 
         def _list_step(self, lw, dx, dy):
             """داخل شبكة قائمة (ألعاب غير مثبتة، أو متجر): الاتجاه ينقل لأقرب لعبة في نفس الاتجاه على الشاشة
@@ -76083,19 +76383,21 @@ def qt_gui():
             if isinstance(self.cur, QtWidgets.QListWidget) and self._list_step(self.cur, dx, dy):
                 snd("nav")
                 return
-            c = self._rect(self.cur).center()
+            cr = self._rect(self.cur)
+            c = cr.center()
             here = self._zone(self.cur)
             best, bs = None, None
             for w in self._cands():
                 if w is self.cur:
                     continue
-                r = self._rect(w).center()
+                wr = self._rect(w, c)
+                r = wr.center()
                 ddx, ddy = r.x() - c.x(), r.y() - c.y()
                 main_d = ddx * dx + ddy * dy
                 if main_d <= 4:
                     continue
                 side = abs(ddy) if dx else abs(ddx)
-                if dx and side > main_d and side > (self._rect(w).height() + self.cur.height()) // 2:
+                if dx and side > main_d and side > (wr.height() + cr.height()) // 2:
                     continue  # يمين/يسار يبقى في الصف: كان يقفز إلى الشريط العلوي لأنه «أبعد يساراً» بقليل
                 score = main_d + side * 2.2
                 # الأولوية للمكان الذي فيه المؤشر (الشريط الجانبي، بطاقة التنزيل، محتوى الصفحة): ستيم دك — كان التحديد
@@ -76161,8 +76463,9 @@ def qt_gui():
             if isinstance(w, QtWidgets.QLineEdit) and BIGMODE["on"] and not w.isReadOnly():
                 self.keyboard(w)
                 return
-            if isinstance(w, Tile):
-                self.main.open_game(w.path)
+            card = self._card()
+            if card is not None or isinstance(w, BigCover):
+                card.open() if card is not None else self.main.open_game(w.path)
                 QtCore.QTimer.singleShot(250, lambda: self._set(self._first_on_page()))
             elif isinstance(w, QtWidgets.QComboBox):
                 w.showPopup()
@@ -76178,6 +76481,10 @@ def qt_gui():
                 QtCore.QTimer.singleShot(300, self._recheck)
             else:
                 w.setFocus()
+
+        def _card(self):
+            """اللعبة المختارة في شبكة المكتبة، أو None."""
+            return self.cur.card(self.cur.currentIndex()) if isinstance(self.cur, LibGrid) and self._alive(self.cur) else None
 
         def _first_on_page(self):
             """بعد فتح صفحة لعبة: التحديد على زر التشغيل."""
@@ -76221,11 +76528,14 @@ def qt_gui():
                 QtCore.QTimer.singleShot(250, lambda: self._set(self._first()))
 
         def menu(self):
-            p = None
+            p, card = None, self._card()
+            if card is not None:
+                self._popup(card.menu(), self.cur.viewport().mapToGlobal(self.cur.visualRect(self.cur.currentIndex()).center()))
+                return
             if isinstance(self.cur, StoreGrid) and self.cur.currentItem() is not None:
                 self.cur.menu(self.cur.visualRect(self.cur.currentIndex()).center())
                 return
-            if isinstance(self.cur, Tile) and self._alive(self.cur):
+            if isinstance(self.cur, BigCover) and self._alive(self.cur):
                 p, it = self.cur.path, self.cur.it
                 at = self.cur.mapToGlobal(self.cur.rect().center())
             elif self.main.pages.currentIndex() == 4 and getattr(self.main, "game_path", None):
@@ -76237,21 +76547,23 @@ def qt_gui():
 
         def game_menu(self, p, it, at):
             """قائمة خيارات اللعبة (☰ في ستيم دك): تشغيل، ترجمة الشاشة، اللغة، المجلد، الإزالة…"""
-            m = self.main.build_game_menu(p, it)
-            m.popup(at)
-            QtCore.QTimer.singleShot(50, lambda: self._key(m, Qt.Key.Key_Down))
+            self._popup(self.main.build_game_menu(p, it), at)
 
         def lib_menu(self, filters, at):
             """X الفلاتر وY الترتيب، كمكتبة ستيم دك."""
-            m = self.main.build_lib_filter_menu() if filters else self.main.build_lib_menu()
+            self._popup(self.main.build_lib_filter_menu() if filters else self.main.build_lib_menu(), at)
+
+        def _popup(self, m, at):
+            """يفتح قائمة وأول خيار فيها محدد."""
+            m.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
             m.popup(at)
             QtCore.QTimer.singleShot(50, lambda: self._key(m, Qt.Key.Key_Down))
 
         def start(self):
             if self.main.pages.currentIndex() == 4 and getattr(self.main, "game_path", None):
                 self.main.play_or_end(self.main.game_path)
-            elif isinstance(self.cur, Tile) and self._alive(self.cur):
-                self.main.play(self.cur.path)
+            elif self._card() is not None and self._card().can_play():
+                self._card().play()
 
         def _active(self):
             # أثناء اللعب لا نتدخل: الأزرار للعبة، والبرنامج يستجيب فقط إذا كانت نافذته هي النشطة
@@ -76284,7 +76596,7 @@ def qt_gui():
                 return
             if BIGMODE["on"] and num in (self.LB, self.RB, self.START) and self._overlay() is None:
                 if num == self.START:  # ☰ قائمة خيارات اللعبة (الغلاف المختار أو صفحة اللعبة)، ولا يفتح الإعدادات أبداً
-                    if (isinstance(self.cur, Tile) and self._alive(self.cur)) or \
+                    if isinstance(self.cur, (BigCover, StoreGrid)) and self._alive(self.cur) or \
                             (self.main.pages.currentIndex() == 4 and getattr(self.main, "game_path", None)):
                         snd("open")
                         self.menu()
@@ -78823,7 +79135,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 40), ('core/startup_guard.py', 895), ('core/telemetry.py', 1178), ('core/safe_archive.py', 1463), ('core/arabic_text.py', 1610), ('engines/formats_basic.py', 2096), ('engines/renpy_qsp_formats.py', 2727), ('engines/rgss_formats.py', 3467), ('engines/twine_tyrano_godot_formats.py', 4682), ('engines/more_engines.py', 5071), ('engines/web_story.py', 5876), ('engines/gamemaker.py', 6101), ('engines/system4.py', 6681), ('engines/electron_js.py', 7120), ('engines/pgmmv.py', 7606), ('translation/translator.py', 7946), ('engines/presets_detect.py', 9182), ('engines/html_unreal_wolf.py', 9707), ('engines/wolf_archive3.py', 11469), ('engines/godot_kirikiri.py', 11609), ('engines/artemis.py', 12467), ('engines/libgdx_java.py', 12793), ('platform/install_patches.py', 13480), ('engines/unity_infile.py', 14858), ('engines/fonts_live_hooks.py', 16849), ('engines/ue4ss_vtable_427.py', 19477), ('engines/ue4ss_compat.py', 20119), ('engines/ue_live_fonts.py', 20367), ('engines/ue_live_edit.py', 20625), ('engines/renpy_runtime.py', 20884), ('engines/renpy_web.py', 22474), ('translation/original_mode.py', 22578), ('translation/names_live_server.py', 22757), ('translation/controller.py', 23585), ('library/library.py', 24785), ('library/covers_sgdb.py', 25871), ('library/youtube.py', 27032), ('library/versions_discovery.py', 27174), ('library/store_secret.py', 27780), ('library/stores.py', 27861), ('library/settings_map.py', 29332), ('library/steam_agent.py', 29370), ('library/storage.py', 29600), ('library/downloads.py', 29792), ('library/steam_app.py', 30467), ('library/steamcmd.py', 30508), ('library/dl_engine.py', 30828), ('library/gog_files.py', 31263), ('library/epic_files.py', 32056), ('library/amazon_api.py', 32575), ('library/amazon_files.py', 32716), ('library/cloud_sync.py', 33049), ('library/gog_cloud.py', 33469), ('library/epic_cloud.py', 33655), ('library/gog_play.py', 33869), ('library/game_versions.py', 33947), ('library/shops.py', 34125), ('library/shop_front.py', 34706), ('runners/wine_nwjs.py', 34822), ('runners/rpgm_plugin_names.py', 35837), ('runners/wine_packages.py', 35944), ('runners/graphics.py', 36432), ('runners/wine_base.py', 36607), ('runners/steam_windows.py', 36725), ('runners/steam_library.py', 37580), ('runners/steam_verify.py', 37695), ('runners/steam_session.py', 37771), ('runners/steam_quiet.py', 38053), ('runners/steam_exit.py', 38098), ('runners/steam_offline.py', 38180), ('runners/steam_cloud.py', 38256), ('runners/steam_settings.py', 38350), ('library/steam_profile.py', 38578), ('library/store_card.py', 38759), ('library/itch_oauth.py', 38841), ('library/steam_local.py', 38920), ('library/install_options.py', 39076), ('library/game_facts.py', 39296), ('library/steam_uninstall.py', 39423), ('runners/qsp_mkxp.py', 39515), ('runners/godot_runner.py', 40862), ('runners/love_nw_runner.py', 41004), ('runners/electron_runner.py', 41185), ('support/report_clean.py', 41351), ('support/report_digest.py', 41674), ('support/reports.py', 41821), ('support/fd_watch.py', 42629), ('launch/plan.py', 42717), ('launch/needs.py', 42946), ('launch/session.py', 43004), ('launch/profile.py', 43078), ('launch/fallback.py', 43191), ('engines/renpy_sdk_xunity.py', 43229), ('translation/arabize_game.py', 43681), ('translation/chat_refine.py', 44331), ('translation/faithful_lines.py', 44489), ('translation/game_card.py', 44725), ('translation/game_world.py', 44803), ('translation/game_glossary.py', 44885), ('screen/screen_core.py', 45380), ('screen/screen_lang.py', 48972), ('screen/anti_cheat.py', 49180), ('screen/screen_translate.py', 49240), ('screen/screen_context.py', 49419), ('screen/screen_scroll.py', 49692), ('ui/cli.py', 49846), ('ui/tk_gui.py', 49916), ('ui/design_tokens.py', 50481), ('ui/nav_map.py', 50530), ('ui/qt_config.py', 50560), ('ui/qt_start.py', 51119), ('ui/widgets_basic.py', 51305), ('ui/widgets_pages.py', 53440), ('ui/widgets_shop.py', 55399), ('ui/widgets_dl.py', 55808), ('ui/widgets_platform.py', 55900), ('bigscreen/big_shelf.py', 56059), ('ui/screen_overlay.py', 56377), ('ui/web_portal.py', 57913), ('ui/main_window.py', 57965), ('bigscreen/main_bigscreen.py', 58338), ('ui/main_library.py', 58482), ('ui/main_lib_owned.py', 59291), ('ui/main_game_page.py', 59450), ('ui/main_game_sections.py', 60143), ('ui/main_game_layouts.py', 60409), ('ui/main_game_settings.py', 60624), ('ui/main_game_quality.py', 60735), ('ui/main_operations.py', 60902), ('ui/main_downloads.py', 62341), ('ui/main_dl_library.py', 63071), ('ui/main_dl_app.py', 63254), ('ui/main_game_update.py', 63341), ('ui/main_play.py', 63594), ('ui/main_steam.py', 64586), ('ui/main_platform.py', 64736), ('ui/main_steam_settings.py', 65080), ('ui/main_steam_card.py', 65261), ('ui/main_store_card.py', 65491), ('ui/main_store_game.py', 65632), ('ui/main_store_cloud.py', 65799), ('ui/main_epic.py', 66027), ('ui/main_amazon.py', 66077), ('ui/main_store_play.py', 66106), ('ui/main_platform_settings.py', 66135), ('ui/main_store_settings.py', 66238), ('ui/main_steam_chat.py', 66301), ('ui/main_steam_exit.py', 66386), ('ui/main_steam_game.py', 66423), ('ui/main_game_addons.py', 66703), ('ui/launch_panel.py', 66898), ('ui/main_screen.py', 66989), ('update/main_update.py', 67694), ('ui/main_accounts_media.py', 67822), ('ui/main_stores.py', 68524), ('ui/main_shops.py', 69438), ('ui/main_shop_front.py', 69970), ('ui/main_shop_game.py', 70104), ('ui/install_dialog.py', 70285), ('ui/main_web.py', 70558), ('ui/main_store_login.py', 70793), ('ui/main_pages.py', 71069), ('ui/main_settings.py', 71585), ('ui/main_dialogs.py', 72250), ('ui/main_settings_extra.py', 72296), ('ui/main_nav.py', 72849), ('ui/main_jobs.py', 73135), ('ui/main_chat_refine.py', 73965), ('ui/main_glossary.py', 74138), ('ui/main_editor.py', 74428), ('ui/main_shared.py', 74824), ('bigscreen/gamepad.py', 75139), ('ui/qt_run.py', 76368), ('update/runtime_update.py', 76543), ('update/web_login_head.py', 76874), ('update/web_helper.py', 76986), ('update/steam_chat.py', 77531), ('update/sync.py', 77719), ('library/shared_library.py', 77949), ('update/icons.py', 78365), ('update/launch.py', 78827)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 40), ('core/startup_guard.py', 902), ('core/telemetry.py', 1185), ('core/safe_archive.py', 1470), ('core/arabic_text.py', 1617), ('engines/formats_basic.py', 2103), ('engines/renpy_qsp_formats.py', 2734), ('engines/rgss_formats.py', 3474), ('engines/twine_tyrano_godot_formats.py', 4689), ('engines/more_engines.py', 5078), ('engines/web_story.py', 5883), ('engines/gamemaker.py', 6108), ('engines/system4.py', 6688), ('engines/electron_js.py', 7127), ('engines/pgmmv.py', 7613), ('translation/translator.py', 7953), ('engines/presets_detect.py', 9189), ('engines/html_unreal_wolf.py', 9714), ('engines/wolf_archive3.py', 11476), ('engines/godot_kirikiri.py', 11616), ('engines/artemis.py', 12474), ('engines/libgdx_java.py', 12800), ('platform/install_patches.py', 13487), ('engines/unity_infile.py', 14865), ('engines/fonts_live_hooks.py', 16856), ('engines/ue4ss_vtable_427.py', 19484), ('engines/ue4ss_compat.py', 20126), ('engines/ue_live_fonts.py', 20374), ('engines/ue_live_edit.py', 20632), ('engines/renpy_runtime.py', 20891), ('engines/renpy_web.py', 22481), ('translation/original_mode.py', 22585), ('translation/names_live_server.py', 22764), ('translation/controller.py', 23592), ('library/library.py', 24792), ('library/covers_sgdb.py', 25878), ('library/youtube.py', 27039), ('library/versions_discovery.py', 27181), ('library/store_secret.py', 27787), ('library/stores.py', 27868), ('library/settings_map.py', 29339), ('library/steam_agent.py', 29377), ('library/storage.py', 29607), ('library/downloads.py', 29799), ('library/steam_app.py', 30474), ('library/steamcmd.py', 30515), ('library/dl_engine.py', 30835), ('library/gog_files.py', 31270), ('library/epic_files.py', 32063), ('library/amazon_api.py', 32582), ('library/amazon_files.py', 32723), ('library/cloud_sync.py', 33056), ('library/gog_cloud.py', 33476), ('library/epic_cloud.py', 33662), ('library/gog_play.py', 33876), ('library/game_versions.py', 33954), ('library/shops.py', 34132), ('library/shop_front.py', 34713), ('runners/wine_nwjs.py', 34829), ('runners/rpgm_plugin_names.py', 35844), ('runners/wine_packages.py', 35951), ('runners/graphics.py', 36439), ('runners/wine_base.py', 36614), ('runners/steam_windows.py', 36732), ('runners/steam_library.py', 37587), ('runners/steam_verify.py', 37702), ('runners/steam_session.py', 37778), ('runners/steam_quiet.py', 38060), ('runners/steam_exit.py', 38105), ('runners/steam_offline.py', 38187), ('runners/steam_cloud.py', 38263), ('runners/steam_settings.py', 38357), ('library/steam_profile.py', 38585), ('library/store_card.py', 38766), ('library/itch_oauth.py', 38848), ('library/steam_local.py', 38927), ('library/install_options.py', 39083), ('library/game_facts.py', 39303), ('library/steam_uninstall.py', 39430), ('runners/qsp_mkxp.py', 39522), ('runners/godot_runner.py', 40869), ('runners/love_nw_runner.py', 41011), ('runners/electron_runner.py', 41192), ('support/report_clean.py', 41358), ('support/report_digest.py', 41681), ('support/reports.py', 41828), ('support/fd_watch.py', 42636), ('launch/plan.py', 42724), ('launch/needs.py', 42953), ('launch/session.py', 43011), ('launch/profile.py', 43085), ('launch/fallback.py', 43198), ('engines/renpy_sdk_xunity.py', 43236), ('translation/arabize_game.py', 43688), ('translation/chat_refine.py', 44338), ('translation/faithful_lines.py', 44496), ('translation/game_card.py', 44732), ('translation/game_world.py', 44810), ('translation/game_glossary.py', 44892), ('screen/screen_core.py', 45387), ('screen/screen_lang.py', 48979), ('screen/anti_cheat.py', 49187), ('screen/screen_translate.py', 49247), ('screen/screen_context.py', 49426), ('screen/screen_scroll.py', 49699), ('ui/cli.py', 49853), ('ui/tk_gui.py', 49923), ('ui/design_tokens.py', 50488), ('ui/nav_map.py', 50537), ('ui/qt_config.py', 50567), ('ui/qt_start.py', 51126), ('ui/widgets_basic.py', 51312), ('ui/widgets_pages.py', 53447), ('ui/widgets_shop.py', 55065), ('ui/lib_cards.py', 55474), ('ui/lib_grid.py', 55807), ('ui/widgets_platform.py', 56307), ('bigscreen/big_shelf.py', 56466), ('ui/screen_overlay.py', 56771), ('ui/web_portal.py', 58307), ('ui/main_window.py', 58359), ('bigscreen/main_bigscreen.py', 58732), ('ui/main_library.py', 58875), ('ui/main_lib_owned.py', 59656), ('ui/main_game_page.py', 59802), ('ui/main_game_sections.py', 60495), ('ui/main_game_layouts.py', 60761), ('ui/main_game_settings.py', 60976), ('ui/main_game_quality.py', 61087), ('ui/main_operations.py', 61254), ('ui/main_downloads.py', 62688), ('ui/main_dl_library.py', 63418), ('ui/main_dl_app.py', 63583), ('ui/main_game_update.py', 63670), ('ui/main_play.py', 63923), ('ui/main_steam.py', 64915), ('ui/main_platform.py', 65065), ('ui/main_steam_settings.py', 65409), ('ui/main_steam_card.py', 65590), ('ui/main_store_card.py', 65820), ('ui/main_store_game.py', 65961), ('ui/main_store_cloud.py', 66128), ('ui/main_epic.py', 66356), ('ui/main_amazon.py', 66406), ('ui/main_store_play.py', 66435), ('ui/main_platform_settings.py', 66464), ('ui/main_store_settings.py', 66567), ('ui/main_steam_chat.py', 66630), ('ui/main_steam_exit.py', 66715), ('ui/main_steam_game.py', 66752), ('ui/main_game_addons.py', 67032), ('ui/launch_panel.py', 67227), ('ui/main_screen.py', 67318), ('update/main_update.py', 68023), ('ui/main_accounts_media.py', 68151), ('ui/main_stores.py', 68852), ('ui/main_shops.py', 69747), ('ui/main_shop_front.py', 70279), ('ui/main_shop_game.py', 70413), ('ui/install_dialog.py', 70594), ('ui/main_web.py', 70867), ('ui/main_store_login.py', 71102), ('ui/main_pages.py', 71378), ('ui/main_settings.py', 71894), ('ui/main_dialogs.py', 72559), ('ui/main_settings_extra.py', 72605), ('ui/main_nav.py', 73158), ('ui/main_jobs.py', 73444), ('ui/main_chat_refine.py', 74273), ('ui/main_glossary.py', 74446), ('ui/main_editor.py', 74736), ('ui/main_shared.py', 75132), ('bigscreen/gamepad.py', 75447), ('ui/qt_run.py', 76680), ('update/runtime_update.py', 76855), ('update/web_login_head.py', 77186), ('update/web_helper.py', 77298), ('update/steam_chat.py', 77843), ('update/sync.py', 78031), ('library/shared_library.py', 78261), ('update/icons.py', 78677), ('update/launch.py', 79139)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)

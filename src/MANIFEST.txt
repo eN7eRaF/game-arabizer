@@ -114,7 +114,8 @@ ui/qt_start.py
 ui/widgets_basic.py
 ui/widgets_pages.py
 ui/widgets_shop.py
-ui/widgets_dl.py
+ui/lib_cards.py
+ui/lib_grid.py
 ui/widgets_platform.py
 bigscreen/big_shelf.py
 ui/screen_overlay.py

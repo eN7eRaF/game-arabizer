@@ -133,9 +133,8 @@ def set_big(self, on, remember=False):
         self.showFullScreen()
     elif not game_mode_session():
         self.showNormal()
-    for g in self.findChildren(TileGrid):
-        g.cols = 0
-        g.relayout()
+    for h in self.findChildren(StoreGridHost):
+        h.fit()
     if self.pages.currentIndex() == 4 and getattr(self, "game_path", None):
         self.open_game(self.game_path)
     pad = getattr(self, "pad", None)

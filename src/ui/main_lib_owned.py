@@ -1,15 +1,5 @@
 # @arabizer-part indent=8
 # ================= «غير مثبتة» في المكتبة: ألعاب حساباتك التي ليست على الجهاز =================
-def build_lib_owned(self):
-    """شبكة الألعاب غير المثبتة، مخفية حتى تختارها من صف التبويبات. بياناتها من قوائم المنصات (store_all)."""
-    lw = self.owned_list = OwnedGrid(self)
-    lw.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
-    lw.customContextMenuRequested.connect(lw.menu)
-    self.owned_host = StoreGridHost(lw)
-    self.owned_host.hide()
-    return self.owned_host
-
-
 def build_owned_tools(self, host):
     """زرّان بجانب التبويبات، وأنت في «غير مثبتة» فقط: النظام الذي تعمل عليه، و«حدّث القوائم»."""
     self.owned_os = QtWidgets.QComboBox(host)  # مخفية: تختار منها لوحة الفلترة
@@ -46,8 +36,7 @@ def owned_refresh(self):
 
 
 def owned_sync(self, on):
-    """أدوات «غير مثبتة» وشبكتها تظهر معها وتختفي معها."""
-    self.owned_host.setVisible(on)
+    """أدوات «غير مثبتة» تظهر معها وتختفي معها."""
     changed = self.owned_rb.isHidden() == on
     for b in (self.owned_filter, self.owned_rb):
         b.setVisible(on)
@@ -132,8 +121,8 @@ def owned_open(self, g):
                          "url": g["url"], "image": g.get("image") or ""}, from_lib=True)
 
 
-def owned_show(self, q):
-    """يعرض ألعاب حساباتك غير المثبتة مكان أغلفة المكتبة، بالبحث والمصدر والترتيب المختار نفسه."""
+def owned_cards(self, q):
+    """بطاقات ألعاب حساباتك غير المثبتة، بالبحث والمصدر والترتيب المختار نفسه. بياناتها من قوائم المنصات (store_all)."""
     games = [g for g in self.stores_games.values() if not g.get("path") and not g.get("in_lib")]
     every, os_ = len(games), self.owned_os.currentData()
     games = [g for g in games if store_runs_on(g, os_)]
@@ -148,9 +137,6 @@ def owned_show(self, q):
         games.sort(key=lambda g: (-(g.get("last_played") or 0), g["title"].lower()))
     else:
         games.sort(key=lambda g: g["title"].lower())
-    self.owned_list.fill(games)
-    self.owned_host.show()
-    self.owned_host.fit()
     n = ar_n(len(games), "لعبة واحدة", "لعبتان", "ألعاب", "لعبة")
     self.lib_count.setText("جارٍ جلب ألعابك…" if self._stores_loading else
                            ("%s لهذا البحث" % n if q else "%s في حساباتك ليست على جهازك" % n) if games else
@@ -158,3 +144,4 @@ def owned_show(self, q):
     if self.stores_errs and not self._stores_loading:  # «Steam: السبب» لكل حساب لم تصل قائمته: السبب كاملاً عند الوقوف عليها
         self.lib_count.setText(self.lib_count.text() + "، ولم تتحدّث قائمة " + " و".join(e.split(":")[0] for e in self.stores_errs))
         self.lib_count.setToolTip("\n".join(self.stores_errs))
+    return [OwnedCard(self, g) for g in games]

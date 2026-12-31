@@ -80,7 +80,7 @@ def dl_pick_uploads(self, g, ups):
 
 def _dl_after_enqueue(self, g):
     self.stores_busy.add(g["key"])
-    self.stores_update_item(g["key"])
+    self.lib_touch(g["key"])
     self.dl_kick()
     self.toast("⬇ " + g["title"], "أُضيفت إلى التنزيلات: يمكنك إيقافها مؤقتاً واستئنافها من صفحة «التنزيلات».",
                actions=(("عرض التنزيلات", lambda: self.open_downloads()),))
@@ -364,7 +364,7 @@ def dl_forget(self, key):
             d.pop(key, None)
             dl_save(d)
         self.dl_prog.pop(key, None)
-        self.stores_update_item(dl_base_key(key))
+        self.lib_touch(dl_base_key(key))
     self.dl_page_refresh(True)
 
 

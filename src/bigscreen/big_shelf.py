@@ -39,10 +39,10 @@ class PadHints(QtWidgets.QWidget):
         p.end()
 
 
-class BigCover(Tile):
-    """غلاف في صف الشاشة الكبيرة. من نوع Tile ليعرفه التنقل بيد التحكم (اللعبة، قائمتها، فتحها)."""
-    def __init__(self, shelf, it, i):  # noqa — لا نبني بطاقة المكتبة كاملة: الغلاف وحده
-        QtWidgets.QFrame.__init__(self, shelf)
+class BigCover(QtWidgets.QFrame):
+    """غلاف في صف الشاشة الكبيرة."""
+    def __init__(self, shelf, it, i):
+        super().__init__(shelf)
         self.main, self.it, self.path, self.shelf, self.i = shelf.main, it, it.get("path", ""), shelf, i
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setAccessibleName(it.get("name", ""))
@@ -50,19 +50,6 @@ class BigCover(Tile):
 
     def sizeHint(self):
         return QtCore.QSize(190, 285)
-
-    def enterEvent(self, e):
-        if e is None:  # يد التحكم وقفت عليه (الفأرة تمر فوقه بلا اختيار)
-            self.shelf.select(self.i)
-
-    def leaveEvent(self, e):
-        pass
-
-    def resizeEvent(self, e):
-        pass
-
-    def sync_state(self):
-        pass
 
     def mousePressEvent(self, e):
         if e.button() == Qt.MouseButton.LeftButton:
