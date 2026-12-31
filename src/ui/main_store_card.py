@@ -1,7 +1,8 @@
 # @arabizer-part indent=8
-# ================= بطاقة حساب المتجر (GOG الآن) في المكتبة (store_card.py) =================
+# ================= بطاقة حساب المتجر (GOG وEpic Games) في المكتبة (store_card.py) =================
 # شكلها من الأساس المشترك (main_platform.py). لا يظهر فيها إلا ما تعطيه المنصة: الاسم والصورة وأرقام الألعاب
-STORE_CARDS = ("gog",)
+STORE_CARDS = ("gog", "epic")
+STORE_PICS = ("gog",)  # منصات تعطي صورة الحساب. غيرها: أول حرف من الاسم
 STORE_CARD_AGE = 3600  # ثوانٍ: قائمة أقدم منها تُجلب من جديد والبطاقة ظاهرة
 STORE_CARD_STATE = {"ok": ("متصل", "ok"), "bad": ("انتهت الجلسة", "warn"), "net": ("لا اتصال", "muted"), "": ("جارٍ التحقق", "muted")}
 
@@ -13,7 +14,7 @@ def build_store_cards(self):
         st.setObjectName("cardPill")
         again = button("ادخل من جديد", "accent", lambda k=kind: self.store_link_dialog(k))
         c = self.store_cards[kind] = self.platform_card(
-            kind, STORE_NAMES[kind], lambda k=kind: self.store_card_fetch(k, True), lambda k=kind: self.store_card_menu(k),
+            kind, "Epic" if kind == "epic" else STORE_NAMES[kind], lambda k=kind: self.store_card_fetch(k, True), lambda k=kind: self.store_card_menu(k),
             (("games", "الألعاب"), ("here", "المثبتة"), ("ar", "المعرّبة")), sub=sub, foot=again)
         c.tools.layout().insertWidget(0, st)
         c.state, c.sub, c.again = st, sub, again
@@ -49,7 +50,8 @@ def store_cards_sync(self):
         t = store_list_time(kind)
         c.sub.setText("\u200f" + ("حُدّثت القائمة: " if key in ("ok", "") else "آخر قائمة محفوظة: ") + fmt_ago(t) if t else "")
         c.sub.setVisible(bool(t))
-        c.note.setText("\u200f" + {"bad": "ألعابك المثبتة تعمل كالمعتاد. ادخل من جديد لتنزيل الألعاب وتحديثها.",
+        c.note.setText("\u200f" + {"bad": "ألعابك المثبتة تعمل كالمعتاد. ادخل من جديد " + (
+                                       "لتحديث قائمة ألعابك." if kind == "epic" else "لتنزيل الألعاب وتحديثها."),
                                    "net": "تعذر الوصول إلى %s الآن. نعيد المحاولة وحدنا." % nm}.get(key, ""))
         c.note.setVisible(key in ("bad", "net"))
         c.again.setVisible(key == "bad")
@@ -94,7 +96,8 @@ def store_cards_tick(self):
         key, now = (self.acct_info.get(kind) or ("",))[0], time.time()
         if key == "bad" or now - self._store_try.get(kind, 0) < 120:
             continue
-        if key == "net" or now - store_list_time(kind) > self.STORE_CARD_AGE or "avatar" not in (store_account(kind) or {}):
+        if key == "net" or now - store_list_time(kind) > self.STORE_CARD_AGE or (
+                kind in self.STORE_PICS and "avatar" not in (store_account(kind) or {})):
             self.store_card_fetch(kind)
 
 
@@ -133,6 +136,7 @@ def store_card_fetch(self, kind, asked=False):
 
 def store_card_menu(self, kind, at=None):
     name = (store_account(kind) or {}).get("name")
-    page = ("صفحتي في " + STORE_NAMES[kind], "https://www.gog.com/u/" + urllib.parse.quote(name)) if kind == "gog" and name else None
+    page = ("حسابي في Epic Games", "https://www.epicgames.com/account/personal") if kind == "epic" else \
+        ("صفحتي في " + STORE_NAMES[kind], "https://www.gog.com/u/" + urllib.parse.quote(name)) if name else None
     first = ("ادخل من جديد", lambda: self.store_link_dialog(kind)) if (self.acct_info.get(kind) or ("",))[0] == "bad" else None
     self.platform_account_menu(self.store_cards[kind], page, at, ("إعدادات " + STORE_NAMES[kind], kind), first)

@@ -2194,6 +2194,44 @@ def drive():
             w.steam_card_sync()
             w.store_cards_sync()
             yield 200
+            _acc["epic"], _n = {"name": "Moayad E", "id": "e1"}, len(_got)  # بطاقة Epic: بلا صورة، ولا تُجلب بلا توقف بسببها
+            w.store_counts_soon()
+            w.store_cards_sync()
+            e_ = w.store_cards["epic"]
+            yield from until(lambda: e_.isVisible() and "1,086" in e_.nums["games"].text())
+            assert e_.isVisible() and e_.nm.text() == "Moayad E" and e_.pic.letter == "M" and e_.y() > c_.y(), e_.nm.text()
+            w._store_try["epic"] = 0
+            w.store_cards_tick()
+            assert not e_.fetching and "epic" not in _got[_n:], _got
+            shot(w, "epic-card")
+            w.acct_info["epic"] = ("bad", None)
+            w.store_cards_sync()
+            assert e_.again.isVisible() and "قائمة ألعابك" in e_.note.text()
+            for t_ in w.STORE_CARD_STATE.values():
+                e_.state.setText(t_[0])
+                yield 50
+                assert e_.state.width() >= e_.state.sizeHint().width(), "حالة مقصوصة في بطاقة Epic: " + t_[0]
+            w.store_cards_sync()
+            w.acct_info["epic"] = ("ok", "Moayad E")
+            _eh = QtWidgets.QWidget()
+            _ev, _e0 = QtWidgets.QVBoxLayout(_eh), w.store_set["epic"]
+            for x_ in w.store_section("epic"):
+                _ev.addWidget(x_)
+            _ev.addStretch(1)
+            _eh.resize(640, 420)
+            _eh.show()
+            yield 100
+            _es = w.store_set["epic"]
+            assert "Moayad E" in _es.acc.text() and _es.swap.isVisible() and _es.fix.isVisible(), _es.acc.text()
+            assert not hasattr(_es, "lang") and not hasattr(_es, "cloud"), "خيار من GOG في قسم Epic"
+            shot(_eh, "epic-settings")
+            w.store_set["epic"] = _e0
+            _eh.close()
+            _eh.deleteLater()
+            del _acc["epic"]
+            w.store_cards_sync()
+            yield 100
+            assert e_.isHidden() and c_.isVisible()
             w.platform_account_swap("gog")
             assert _opened[-1] == ("swap", "gog") and "gog" in _acc, "تبديل الحساب أخرج الحالي قبل الدخول بالآخر"
             _host = QtWidgets.QWidget()
@@ -2252,7 +2290,7 @@ def drive():
             w.resize(_sz)
             w.steam_card_sync()
             w.store_cards_sync()
-        ok("✔ بطاقة GOG وقسمه في الإعدادات: الحالات الثلاث، والطي، وتبديل الحساب، والإصلاح، والخروج")
+        ok("✔ بطاقتا GOG وEpic Games وقسماهما في الإعدادات: الحالات الثلاث، والطي، وتبديل الحساب، والإصلاح، والخروج")
 
         state["step"] = "store login"  # نافذة الدخول إلى GOG وEpic بكل حالاتها، بصفحة منصة وهمية
         _sp = []  # ما يصل لعملية الصفحة: الرأس وأيقوناته، وانهيار أول مرة يعيدها بالوضع الآمن

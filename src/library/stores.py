@@ -553,6 +553,29 @@ def _epic_token():
     return _store_token("epic")
 
 
+EPIC_CATALOG = os.path.join(CACHE_DIR, "epic_catalog.json")
+EPIC_CATALOG_AGE = 14 * 86400  # Epic يُسأل عن كل لعبة بطلب: ما عُرف اسمه وصورته لا يُسأل عنه مع كل تحديث للقائمة
+
+
+def _epic_catalog_load():
+    """{رقم العنصر: {t, g: بيانات اللعبة، أو None لمحتوى إضافي}} كما عُرفت آخر مرة."""
+    try:
+        with open(EPIC_CATALOG, encoding="utf-8") as f:
+            d = json.load(f)
+        return {k: v for k, v in d.items() if "t" in v and "g" in v}
+    except (OSError, ValueError, AttributeError, TypeError):
+        return {}
+
+
+def _epic_catalog_save(d):
+    try:
+        with open(EPIC_CATALOG + ".tmp", "w", encoding="utf-8") as f:
+            json.dump(d, f, ensure_ascii=False)
+        os.replace(EPIC_CATALOG + ".tmp", EPIC_CATALOG)
+    except OSError:
+        pass
+
+
 def _epic_owned(acc, progress=None):
     tok = _epic_token()
     hd = {"Authorization": "bearer " + tok}
@@ -567,7 +590,12 @@ def _epic_owned(acc, progress=None):
     recs = [r for r in recs if r.get("appName") and r.get("namespace") not in ("ue", None)
             and r.get("sandboxType") != "PRIVATE"]
 
+    known, now = _epic_catalog_load(), time.time()
+
     def one(r):
+        was = known.get(r["catalogItemId"])
+        if was and now - was["t"] < EPIC_CATALOG_AGE and (was["g"] or {"id": r["appName"]})["id"] == r["appName"]:
+            return was["g"]
         try:
             d = _sreq("https://catalog-public-service-prod06.ol.epicgames.com/catalog/api/shared/namespace/%s/bulk/items?"
                       "id=%s&includeDLCDetails=true&includeMainGameDetails=true&country=US&locale=en"
@@ -575,6 +603,14 @@ def _epic_owned(acc, progress=None):
             it = d.get(r["catalogItemId"]) or {}
         except Exception:  # noqa
             it = {}
+        if not it and was:  # تعذر الآن: ما عرفناه من قبل أصدق من اسم داخلي
+            return was["g"]
+        g = game(r, it)
+        if it:
+            known[r["catalogItemId"]] = {"t": now, "g": g}
+        return g
+
+    def game(r, it):
         if it.get("mainGameItem") or any((c.get("path") or "").startswith("addons") for c in it.get("categories") or []):
             return None  # محتوى إضافي (DLC) لا لعبة
         imgs = {k.get("type"): k.get("url") for k in it.get("keyImages") or []}
@@ -592,6 +628,8 @@ def _epic_owned(acc, progress=None):
                 out.append(g)
             if progress and (i % 10 == 0 or i == len(recs)):
                 progress(i, len(recs))
+    here = {r["catalogItemId"] for r in recs}
+    _epic_catalog_save({k: v for k, v in known.items() if k in here})
     return out
 
 

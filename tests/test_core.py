@@ -9057,6 +9057,31 @@ class StoreCard(unittest.TestCase):
         self._patch("lib_load", lambda: [{"path": a, "name": "G0", "done": 5}])
         self.assertEqual(APP.store_counts(["gog"]), {"gog": {"games": 5, "here": 2, "ar": 1}})
 
+    def test_epic_asks_about_each_game_once(self):
+        """قائمة Epic تُجلب كل ساعة والبطاقة ظاهرة، ولكل لعبة طلب: ما عُرف لا يُسأل عنه ثانية، ولا يضيع اسمه إن انقطع."""
+        asked, down = [], []
+
+        def req(url, **k):
+            if "library-service" in url:
+                return {"records": [{"appName": "Fig", "namespace": "n", "catalogItemId": "c1"},
+                                    {"appName": "Dlc", "namespace": "n", "catalogItemId": "c2"},
+                                    {"appName": "UE", "namespace": "ue", "catalogItemId": "c3"}]}
+            i = "c1" if "id=c1" in url else "c2"
+            asked.append(i)
+            if down:
+                raise APP.StoreError("timeout")
+            return {i: {"title": "Fig Game", "keyImages": [{"type": "DieselGameBox", "url": "https://x/1.jpg"}],
+                        "releaseInfo": [{"platform": ["Windows", "Mac"]}], "mainGameItem": {"id": "c1"} if i == "c2" else None}}
+        self._patch("_epic_token", lambda: "T")
+        self._patch("_sreq", req)
+        self._patch("EPIC_CATALOG", os.path.join(self.tmp, "cat.json"))
+        first = APP._epic_owned({})
+        self.assertEqual([(g["key"], g["title"], g["works"]) for g in first], [("epic:Fig", "Fig Game", ["windows", "mac"])])
+        self.assertEqual((sorted(asked), APP._epic_owned({}), sorted(asked)), (["c1", "c2"], first, ["c1", "c2"]))
+        APP._epic_catalog_save({k: dict(v, t=0) for k, v in APP._epic_catalog_load().items()})  # «إصلاح»: يُسأل من جديد
+        down.append(1)
+        self.assertEqual((APP._epic_owned({}), len(asked)), (first, 4))
+
     def test_repair_keeps_old_list_when_offline(self):
         old = [{"key": "gog:1", "store": "gog", "id": "1", "title": "Old", "image": "https://i/1.jpg"}]
         self._list(old)
