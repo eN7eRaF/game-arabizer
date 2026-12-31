@@ -318,8 +318,32 @@ def match_lines(src, tr):
     return sep.join(lines)
 
 
+_PCT_VAR = re.compile(r"%\([A-Za-z_]\w*\)[-+0#]*\d*(?:\.\d+)?[sdifr]")
+_PCT_ANY = re.compile(r"%\s?\([^()\n]*\)(?:[-+0#]*\d*(?:\.\d+)?[sdifr])?")
+
+
+def _repair_pct(src, tr):
+    """متغيرات Ren'Py القديم ‎%(pname)s: المترجم يغيّر الاسم داخلها («%(هو)») فتتوقف اللعبة (تقرير Loren). التالف يعود
+    إن عُرف أيها هو (الناقص متغير واحد)، وإلا تُرفض الترجمة."""
+    left = _PCT_VAR.findall(src or "")
+    if not left:
+        return tr
+    bad = []
+    for m in _PCT_ANY.finditer(tr):
+        if m.group(0) in left:
+            left.remove(m.group(0))
+        else:
+            bad.append(m.span())
+    if len(bad) != len(left) or len(set(left)) > 1:
+        return None
+    for a, b in reversed(bad):
+        tr = tr[:a] + left[0] + tr[b:]
+    return tr
+
+
 def repair_interp(src, tr):
     """Ren'Py: ما بين [ ] كود يُنفَّذ و{ } وسوم؛ إن غيّرها المترجم نعيدها كما في الأصل، أو نرفض الترجمة."""
+    tr = _repair_pct(src, tr) if tr else tr
     if not tr:
         return tr
     for rx in (_RPY_INTERP, _RPY_TAG):
@@ -469,6 +493,7 @@ def renpy_load_memory(info, extra_dirs=()):
             pass
     # الترجمات القديمة قد تكون مُعالجة (حروف متصلة معكوسة)؛ Ren'Py يحتاج النص الطبيعي
     mem = {k: _drop_stray_tokens(k, v) for k, v in mem.items()}
+    mem = {k: _repair_pct(k, v) for k, v in mem.items() if v}  # تلفت متغيراتها: تُترجم من جديد
     return {k: v for k, v in mem.items() if v and not re.search(r"[\uFB50-\uFDFF\uFE70-\uFEFF]", v)}
 
 
@@ -610,7 +635,8 @@ class LiveServer:
                 self.memory[text] = known_ui(text) or name_translit(text)
         with self.lock:
             t = self.memory.get(text)
-            if t and names_wrong(text, t):  # ترجمة قديمة كُتب فيها الاسم خطأً: نعيد ترجمتها بالاسم الصحيح
+            # ترجمة قديمة كُتب فيها الاسم خطأً، أو تلفت متغيراتها: نعيد ترجمتها
+            if t and (names_wrong(text, t) or not _repair_pct(text, t)):
                 self.memory.pop(text, None)
                 t = None
             if not t:

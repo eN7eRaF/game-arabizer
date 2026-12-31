@@ -34,7 +34,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.197.1"
+VERSION = "5.197.5"
 
 PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل عند الفتح، ويُغلق البرنامج بعد انتهائها (اختصار Steam)
 # ---------------- ملاحظات التحديث (قسم «ملاحظات التحديث» في الإعدادات) ----------------
@@ -43,6 +43,22 @@ PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل ع
 # النوع من رقم الإصدار: آخر رقم 0 ← «تحديث كبير»، وغيره ← «إصلاح سريع» (يُغيَّر بـ "kind" عند الحاجة).
 
 PATCH_NOTES = [
+    {"v": "5.197.5", "date": "2026-12-31", "rearabize": True, "items": [
+        "ألعاب Ren'Py القديمة مثل Loren The Amazon Princess: اسم الشخصية داخل الحوار يظهر بالعربية لا «Elenor»",
+        "الجملة التي يتغير ضميرها حسب الشخصية تُترجم بصيغة المذكر وصيغة المؤنث، وتظهر الصحيحة منهما أثناء اللعب",
+        "ترجمة أفسدت متغيراً من متغيرات لعبة Ren'Py لا توقف اللعبة: تُصحَّح أو يظهر الأصل",
+        "الحوار في ألعاب Ren'Py القديمة يبدأ من اليمين، والجملة الطويلة تُقسم على سطرين داخل الصندوق",
+        "«Will» بجانب «Strength» و«Skill» في ألعاب Ren'Py هي «الإرادة» لا «سوف»"]},
+    {"v": "5.197.4", "date": "2026-12-31", "items": [
+        "ترجمة الشاشة في المتاجر: الكمية لا تُكتب فوق السعر، وكل حقل يبقى في مكانه",
+        "ما يظهر باهتاً من خلف النافذة لا يدخل في الترجمة، فلا تظهر كلمات غريبة مثل «جرد قلم»",
+        "رقم لم يُقرأ بوضوح يبقى كما هو في اللعبة بدل أن يُترجم كلمة، وقيمة الخصم بلونها",
+        "الترجمة تُكتب مكان النص بلا صندوق حين تكون حافة لوحة بجانبه، ولا يبقى طرف حرف تحتها",
+        "أسماء العتاد بمعناها: «خوذة زردية» و«خوذة صفائحية» بدل «خوذة السلسلة» و«خوذة اللوحة»"]},
+    {"v": "5.197.3", "date": "2026-12-31", "items": [
+        "macOS: فيديو المقدمة والمشاهد في ألعاب Unity التي تعمل عبر Steam، مثل Koumajou Remilia، يظهر بدل مساحة فارغة. "
+        "يجهّز البرنامج ما يلزم وحده أول مرة (نحو 19 ميغابايت). نافذة Steam ‏(Shift+Tab) لا تعمل داخل هذه الألعاب",
+        "macOS: الضغط على «العب» مرتين والبرنامج يشغّل لعبة Steam لا يرسل أمرين، فلا تبدأ اللعبة بإعداد رسوميات خاطئ"]},
     {"v": "5.197.1", "date": "2026-12-31", "rearabize": True, "items": [
         "ألعاب Ren'Py القديمة مثل Loren The Amazon Princess: القوائم والمتاجر وشاشات القدرات تظهر بالعربية، لا الحوار وحده",
         "أسماء الأسلحة والقدرات وأوصافها المكتوبة داخل كود ألعاب Ren'Py تُترجم مع بقية نصوص اللعبة",
@@ -1666,6 +1682,7 @@ TOKEN_RE = re.compile(r"""(
   | \{[^{}\n]{0,80}\}                  # {0} {name} {b} (Ren'Py, C#, Godot)
   | \[/?[A-Za-z_](?:[\w!:\#=\-]|\.(?=\w))*(?:\([^\[\]\n]*\)[\w.!:]*)?\]   # [var] [b] [p.name] [gender('he','she')]
   | [\[\]]                           # أقواس مفردة حول جمل الحوار: [النص] تبقى في مكانها
+  | %\([A-Za-z_]\w*\)[-+0\#]*\d*(?:\.\d+)?[sdifr]      # Ren'Py القديم وبايثون: %(name)s
   | %(?:\d+\$)?[-+ 0\#]*\d*(?:\.\d+)?[sdifuxXeEgGcp@%]   # printf
   | \$\{?[A-Za-z_]\w*\}?               # $var ${var}
   | &[a-zA-Z]+;|&\#\d+;                # كيانات HTML
@@ -20876,6 +20893,7 @@ def renpy_extract(game_dir, log=None, names=None):
                 stats["fail"] += 1
     if names is not None:
         names += who.names()
+    out = list(dict.fromkeys(f for s in out for f in (renpy_gender_forms(s, who.values) or [s])))
     if log:
         log("Ren'Py: قُرئ %(rpy)d سكربت نصي و %(rpyc)d سكربت مُجهّز و %(rpa)d أرشيف (تعذر %(fail)d)" % stats)
     return out
@@ -21078,12 +21096,44 @@ class RenpySpeakers:
                 var = re.fullmatch(r"\[(\w+)\]", v)
                 if var:
                     used.append(var.group(1))
+                elif v in self.values and v[:1].islower():  # DynamicCharacter("pname"): اسم المتغير لا الاسم
+                    used.append(v)
                 elif "[" not in v and "{" not in v:
                     out.append(v)
             used += [w for w in re.findall(r"\b[A-Za-z_]\w*", self._STR.sub(" ", arg)) if w not in params]
             for w in used:
                 out += self.values.get(w, [])
         return list(dict.fromkeys(n.strip() for n in out if n.strip()))
+
+
+# كلمات تتبع جنس الشخصية: (مذكر، مؤنث، جمع). «‎%(He)s ran» لا تُترجم صحيحة والضمير متغير، فالعربية تغيّر الفعل معه
+_GENDER = (("he", "she", "they"), ("him", "her", "them"), ("his", "her", "their"), ("his", "hers", "theirs"),
+           ("himself", "herself", "themself"), ("he's", "she's", "they're"), ("man", "woman"), ("boy", "girl"),
+           ("guy", "girl"), ("sir", "madam"), ("mister", "miss"), ("lord", "lady"))
+_GENDER_WORDS = frozenset(w for row in _GENDER for w in row)
+_GENDER_VAR = re.compile(r"(?<!\[)\[(\w+)\]|(?<!%)%\((\w+)\)s")
+
+
+def renpy_gender_forms(text, values):
+    """الجملة بصيغة كل جنس مكان متغيرات الضمائر: «‎%(He)s hit %(him)s» ← «He hit him» و«She hit her». values قيم المتغيرات
+    كما في كود اللعبة. [] إن لم يكن فيها ضمير متغير، أو لم تُعرف صيغتاه."""
+    def words(name):
+        vals = [v for v in values.get(name, ()) if v.lower() in _GENDER_WORDS]
+        if values.get(name) and not vals:
+            return None  # المتغير لشيء آخر
+        low = name.rsplit("_", 1)[-1].lower()
+        for row in _GENDER:
+            if vals and {v.lower() for v in vals} <= set(row) and (len(set(vals)) > 1 or low in row) or not vals and low == row[0] and row in _GENDER[:5]:
+                cap = (vals or [name.rsplit("_", 1)[-1]])[0]
+                put = str.upper if cap.isupper() and len(cap) > 1 else str.capitalize if cap[:1].isupper() else str
+                return tuple(put(w) for w in row)
+        return None
+    found = {m.group(0): words(m.group(1) or m.group(2)) for m in _GENDER_VAR.finditer(text)}
+    found = {k: v for k, v in found.items() if v}
+    out = []
+    for g in range(2 if found else 0):
+        out.append(_GENDER_VAR.sub(lambda m: found[m.group(0)][g] if m.group(0) in found else m.group(0), text))
+    return out
 
 
 def rpyc_strings(tree, add, code_seen=None):
@@ -21352,7 +21402,7 @@ init 999 python:
         line = _AR_TAG.sub(u"", line)
         out = []
         for tok in line.split(u" "):
-            if u"[" in tok or not tok:
+            if u"[" in tok or u"%(" in tok or not tok:
                 m = _ar_re.match(r"^(.*\])([^\w\[\]]+)$", tok, _ar_re.S | _ar_re.U)
                 out.append(m.group(2)[::-1] + m.group(1) if m else tok)
                 continue
@@ -21447,7 +21497,10 @@ init 999 python:
     # <names>
     # الجملة تُترجم وفيها [ava] كما هو، ثم يضع Ren'Py قيمة المتغير («Ava»، أو ما كتبه اللاعب) بحروفها اللاتينية
     # وسط العربية (تقرير Best Mom: «أسماء الشخصيات لا تتعرب بالحوار»). نضع نحن ترجمة القيمة مكان المتغير.
-    _AR_VAR = _ar_re.compile(u"(?<!\\[)\\[([A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)*)\\]")
+    # والقديم %(pname)s: يضع قيمته Ren'Py حتى مع النمط الجديد [ava] (config.old_substitutions)
+    _AR_VAR = _ar_re.compile(u"(?<!\\[)\\[([A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)*)\\]"
+                             u"|(?<!%)%\\(([A-Za-z_][A-Za-z0-9_]*)\\)s")
+    _AR_GENDER = frozenset(u"@GENDER@".split(u"|"))
 
     def _ar_var_text(path):
         try:
@@ -21468,8 +21521,8 @@ init 999 python:
         # الاسم من خدمة الأسماء في البرنامج فقط، ويُحفظ بمفتاح خاص (\x02 + الاسم). لا نأخذه من الترجمات العامة:
         # فيها «ترجمات» للأسماء ليست أسماء (Jasper ← «أمي»)، وبها صارت كل الشخصيات «أمي» في 5.150.2
         def _one(m):
-            v = _ar_var_text(m.group(1))
-            if v is None:
+            v = _ar_var_text(m.group(1) or m.group(2))
+            if v is None or v.lower() in _AR_GENDER:
                 return m.group(0)
             t = _ar_map.get(u"\x02" + v)
             if t is None and v not in _ar_name_no:
@@ -21485,16 +21538,46 @@ init 999 python:
             if not t or not _ar_is_ar(t) or u"[" in t or u"{" in t:
                 return m.group(0)
             return _ar_re.sub(u"[\u064B-\u0652\u0670]", u"", t)
-        return _AR_VAR.sub(_one, r) if u"[" in r else r
+        return _AR_VAR.sub(_one, r) if u"[" in r or u"%(" in r else r
+
+    def _ar_gender(s):
+        # الضمير المتغير (%(he)s، [his]) يُكتب بقيمته قبل البحث: «She hit her» لها ترجمتها بصيغة المؤنث
+        def _one(m):
+            v = _ar_var_text(m.group(1) or m.group(2))
+            return v if v is not None and v.lower() in _AR_GENDER else m.group(0)
+        return _AR_VAR.sub(_one, s) if u"[" in s or u"%(" in s else s
+
+    _AR_PCT = _ar_re.compile(u"%%|%\\([A-Za-z_][A-Za-z0-9_]*\\)[-+0#]*[0-9]*(?:\\.[0-9]+)?[sdifr]")
+
+    def _ar_percent(src, r):
+        # Ren'Py يحسب «النص % المتغيرات» بعدنا، فترجمة فيها %(هو) أو % مفردة توقف اللعبة (تقرير Loren). المفردة تُضاعف،
+        # وما فيه متغير ليس في الأصل يُرفض (None) ويبقى الأصل
+        if u"%" not in r or not getattr(config, "old_substitutions", False):
+            return r
+        known = _AR_PCT.findall(src)
+        if u"%(" in _AR_PCT.sub(u"", r) or any(x != u"%%" and x not in known for x in _AR_PCT.findall(r)):
+            return None
+        out, at = u"", 0
+        for m in _AR_PCT.finditer(r):
+            out += r[at:m.start()].replace(u"%", u"%%") + m.group(0)
+            at = m.end()
+        return out + r[at:].replace(u"%", u"%%")
     # </names>
 
     def _ar_say(s):
         if _ar_old_say is not None:
             s = _ar_old_say(s)
         try:
-            r = _ar_tr(s, True)
+            q = _ar_gender(s)
+            r = _ar_tr(q, True)
+            if r is q:  # بلا ترجمة بصيغتها: القديمة إن وُجدت، وإلا الأصل
+                r = _ar_tr(s, False)
             if r is not s:
-                r = _ar_names(r)
+                r = _ar_percent(s, _ar_names(r))
+                if r is None:
+                    _ar_map.pop(s, None)
+                    _ar_map.pop(q, None)
+                    r = s
             if r is not s and _ar_old_bidi and _AR_STYLE.search(r):
                 # Ren'Py 7: كل مقطع بنمط مختلف ({i}…{/i}) يُرتَّب وحده، فتنقلب الجملة حوله وتضيع المسافات (Summertime Saga)
                 r = _AR_STYLE.sub(u"", r)
@@ -21967,7 +22050,11 @@ init 1000 python:
         if isinstance(_nx, int) and 0 <= _nx < _sw and not _ar_plate and "namebox" in (getattr(config, "character_id_prefixes", None) or []):
             _extra["namebox_xpos"] = _sw - _nx
             _extra["namebox_xanchor"] = 1.0 - float(getattr(_gui, "name_xalign", 0.0) or 0.0)
-        _prev = config.say_arguments_callback
+        _by_call, _prev = True, None
+        try:
+            _prev = config.say_arguments_callback
+        except Exception:  # Ren'Py القديم (6.99.10) بلا هذا المتغير: كان الخطأ يوقف بقية الإعداد فتخرج الجملة عن الشاشة
+            _by_call = False
 
         def _ar_say_args(who, *args, **kwargs):
             if _prev is not None:
@@ -21991,7 +22078,8 @@ init 1000 python:
                     continue
                 kwargs.setdefault(_kk, _vv)
             return args, kwargs
-        config.say_arguments_callback = _ar_say_args
+        if _by_call:
+            config.say_arguments_callback = _ar_say_args
         try:
             _sz = None
             try:
@@ -22013,6 +22101,17 @@ init 1000 python:
             if isinstance(_sz, int) and _sz > 0:
                 _ar_wrap_n[0] = int(_ww / (_sz * 0.6))
             _ar_wrap_w[0] = _ww
+            if not _by_call:  # المحاذاة من النمط نفسه، بعرض ما نقسم به الأسطر
+                try:  # ولا تخرج عن صندوق الحوار إن كان أضيق
+                    _w = style.window
+                    _ww = min(_ww, _sw - sum(int(getattr(_w, _k) or 0) for _k in (
+                        "left_margin", "right_margin", "left_padding", "right_padding")))
+                    _ar_wrap_w[0] = _ww
+                    _ar_wrap_n[0] = int(_ww / (_sz * 0.6))
+                except Exception:
+                    pass
+                style.say_dialogue.min_width = int(_ww)
+                style.say_dialogue.text_align = 1.0
         except Exception:
             pass
         _ar_diag("rtl say callback: %r wrap=%d w=%d m=%r" % (_extra, _ar_wrap_n[0], _ar_wrap_w[0], _ar_measure(u"\u0645\u0631\u062d\u0628\u0627 test")))
@@ -22035,7 +22134,7 @@ init 1000 python:
 
 def renpy_script_text(font="DejaVuSans.ttf", bold="DejaVuSans-Bold.ttf"):
     return (RENPY_SCRIPT.replace("@PORT@", str(LIVE_PORT)).replace("@FONTB@", bold).replace("@FONT@", font)
-            .replace("@VER@", VERSION).replace("@FONTS@", ""))
+            .replace("@GENDER@", "|".join(sorted(_GENDER_WORDS))).replace("@VER@", VERSION).replace("@FONTS@", ""))
 
 
 def live_tr_on(root):
@@ -22703,8 +22802,32 @@ def match_lines(src, tr):
     return sep.join(lines)
 
 
+_PCT_VAR = re.compile(r"%\([A-Za-z_]\w*\)[-+0#]*\d*(?:\.\d+)?[sdifr]")
+_PCT_ANY = re.compile(r"%\s?\([^()\n]*\)(?:[-+0#]*\d*(?:\.\d+)?[sdifr])?")
+
+
+def _repair_pct(src, tr):
+    """متغيرات Ren'Py القديم ‎%(pname)s: المترجم يغيّر الاسم داخلها («%(هو)») فتتوقف اللعبة (تقرير Loren). التالف يعود
+    إن عُرف أيها هو (الناقص متغير واحد)، وإلا تُرفض الترجمة."""
+    left = _PCT_VAR.findall(src or "")
+    if not left:
+        return tr
+    bad = []
+    for m in _PCT_ANY.finditer(tr):
+        if m.group(0) in left:
+            left.remove(m.group(0))
+        else:
+            bad.append(m.span())
+    if len(bad) != len(left) or len(set(left)) > 1:
+        return None
+    for a, b in reversed(bad):
+        tr = tr[:a] + left[0] + tr[b:]
+    return tr
+
+
 def repair_interp(src, tr):
     """Ren'Py: ما بين [ ] كود يُنفَّذ و{ } وسوم؛ إن غيّرها المترجم نعيدها كما في الأصل، أو نرفض الترجمة."""
+    tr = _repair_pct(src, tr) if tr else tr
     if not tr:
         return tr
     for rx in (_RPY_INTERP, _RPY_TAG):
@@ -22854,6 +22977,7 @@ def renpy_load_memory(info, extra_dirs=()):
             pass
     # الترجمات القديمة قد تكون مُعالجة (حروف متصلة معكوسة)؛ Ren'Py يحتاج النص الطبيعي
     mem = {k: _drop_stray_tokens(k, v) for k, v in mem.items()}
+    mem = {k: _repair_pct(k, v) for k, v in mem.items() if v}  # تلفت متغيراتها: تُترجم من جديد
     return {k: v for k, v in mem.items() if v and not re.search(r"[\uFB50-\uFDFF\uFE70-\uFEFF]", v)}
 
 
@@ -22995,7 +23119,8 @@ class LiveServer:
                 self.memory[text] = known_ui(text) or name_translit(text)
         with self.lock:
             t = self.memory.get(text)
-            if t and names_wrong(text, t):  # ترجمة قديمة كُتب فيها الاسم خطأً: نعيد ترجمتها بالاسم الصحيح
+            # ترجمة قديمة كُتب فيها الاسم خطأً، أو تلفت متغيراتها: نعيد ترجمتها
+            if t and (names_wrong(text, t) or not _repair_pct(text, t)):
                 self.memory.pop(text, None)
                 t = None
             if not t:
@@ -23772,7 +23897,7 @@ def translate_project(proj, cfg, cb, todo=None, draft_root=None):
         if live:
             for _s in proj.missing():
                 _t = live.get(_s)
-                if _t and has_arabic(_t) and code_intact(_s, _t) and not tag_word_left(_s, _t):
+                if _t and has_arabic(_t) and code_intact(_s, _t) and not tag_word_left(_s, _t) and _repair_pct(_s, _t):
                     proj.memory[_s] = _t
     todo = proj.missing() if todo is None else list(todo)
     if not todo:
@@ -23951,6 +24076,8 @@ def speakers_apply(info, proj, cfg, pairs):
     for n in speakers:  # ولو لم يكن من النصوص المستخرجة: قد يُترجم أثناء اللعب
         if fixed.get(n) and n not in mine:
             proj.memory[n] = fixed[n]
+        if name_tr_plausible(n, proj.memory.get(n)):  # والاسم داخل الحوار (‎%(pname)s) من نفس الكتابة، والبرنامج مغلق أيضاً
+            proj.memory["\x02" + n] = proj.memory[n]
 
 
 def find_names(info, proj=None):
@@ -35340,6 +35467,12 @@ GRAPHICS_STACKS = {
              "sha256": "476e59eccd974c3dc74510ea8a9d8d923684414ff1a67c3c76d919cc05eccbe3", "ver": "0.81",
              "layout": {"x64": "x86_64-windows", "x32": "i386-windows", "unix": "x86_64-unix"},
              "hud": {"MTL_HUD_ENABLED": "1"}, "import": False},
+    # لألعاب Unity ذات الفيديو في Wine ستيم وحده (steamwin_pick). لا تُستبدل بـ 0.81 للجميع: DRAGON QUEST عليها.
+    "dxmt_video": {"title": "DXMT 0.71 (Metal، لفيديو Unity)", "dx": {"11"}, "dlls": ("dxgi", "d3d11", "d3d10core"),
+                   "url": "https://github.com/3Shain/dxmt/releases/download/v0.71/dxmt-v0.71-builtin.tar.gz",
+                   "sha256": "72e00ce7bc28ff3980b7ad8efa7209e66fe2cfbba8aa4eb6c263d5c88ec16e3e", "ver": "0.71",
+                   "layout": {"x64": "x86_64-windows", "x32": "i386-windows", "unix": "x86_64-unix"},
+                   "hud": {"MTL_HUD_ENABLED": "1"}, "import": False, "steam_only": True},
     "dxvk": {"title": "DXVK (Vulkan)", "dx": {"11"}, "dlls": DXVK_DLLS, "url": None, "sha256": None, "ver": DXVK_TAG,
              "env": {"DXVK_ASYNC": "1"}, "hud": {"DXVK_HUD": "fps"}, "fps": "DXVK_FRAME_RATE", "import": False},
     "vkd3d": {"title": "VKD3D-Proton (DirectX 12، تجريبي)", "dx": {"12"}, "dlls": ("d3d12", "d3d12core"),
@@ -36218,18 +36351,103 @@ def steamwin_eula_html(url):
 
 
 STEAMWIN_DXMT_DLLS = ("dxgi", "d3d11", "d3d10core")
+STEAMWIN_DXMT = ("dxmt", "dxmt_video")
+STEAM_OVERLAY_DLLS = ("gameoverlayrenderer", "gameoverlayrenderer64")
+
+# فيديو ألعاب Unity (تقرير Koumajou، 2026-12-31): Unity يفك MP4 في جهاز D3D11 ويشارك صورته مع جهاز الرسم.
+# DXVK على الماك لا يدعم المشاركة، وDXMT منذ 0.72 يحتاج لها Wine 10.18 (وWine ستيم 10.0). DXMT 0.71 يشاركها داخل
+# العملية نفسها بأي Wine. جُرّب داخل اللعبة: اكتملت المقدمة. حين يصير Wine ستيم 10.18 أو أحدث يُعاد النظر فيه.
+SHARED_VIDEO_ERRORS = ("Failed to create shared resource", "Failed getting shared handle", "DeviceTexture: Invalid device handle")
 
 
-def steamwin_stack(profile, dx):
-    """طريقة رسوميات لعبة في ستيم لويندوز: DXMT إن اختيرت وهي جاهزة، وإلا DXVK الموجود في بيئة ستيم (كما كان)."""
-    return "dxmt" if graphics_pick(profile, dx) == "dxmt" and graphics_ready("dxmt") else "dxvk"
+def _unity_data_dirs(root):
+    try:
+        return [os.path.join(root, n) for n in os.listdir(root)
+                if n.endswith("_Data") and os.path.isdir(os.path.join(root, n))
+                and (os.path.isfile(os.path.join(root, "UnityPlayer.dll"))
+                     or os.path.isfile(os.path.join(root, n, "globalgamemanagers")))]
+    except OSError:
+        return []
 
 
-def _steamwin_dxmt_builtin():
+def _file_has(path, needle):
+    """هل في الملف هذا النص؟ قطعة قطعة، فلا يُحمَّل ملف كبير كله في الذاكرة."""
+    tail = b""
+    try:
+        with open(path, "rb") as f:
+            for blk in iter(lambda: f.read(1 << 20), b""):
+                if needle in tail + blk:
+                    return True
+                tail = blk[-(len(needle) - 1):]
+    except OSError:
+        pass
+    return False
+
+
+def unity_has_video(root):
+    """لعبة Unity فيها فيديو MP4: اسمه في كائن VideoClip داخل ملفات ‎.assets، أو ملف ‎.mp4 في StreamingAssets."""
+    for d in _unity_data_dirs(root):
+        for _r, _d, fs in os.walk(os.path.join(d, "StreamingAssets")):
+            if any(n.lower().endswith(".mp4") for n in fs):
+                return True
+        if any(n.endswith(".assets") and _file_has(os.path.join(d, n), b".mp4") for n in sorted(os.listdir(d))):
+            return True
+    return False
+
+
+def shared_video_failed(log_text, appid):
+    """هل ظهر خطأ مشاركة صورة الفيديو في آخر تشغيل لهذه اللعبة؟ (سجل ستيم مشترك بين ألعابه)"""
+    parts = re.split(r"(?m)^\[arabizer\] (\d+) graphics ", log_text or "")
+    last = next((parts[i + 1] for i in range(len(parts) - 2, 0, -2) if parts[i] == str(appid)), "")
+    return any(x in last for x in SHARED_VIDEO_ERRORS)
+
+
+def steamwin_video_check(root, appid):
+    """يسجّل في المكتبة أن فيديو اللعبة يحتاج المشاركة إن قاله سجل آخر تشغيل (فيديو داخل حزم لا يظهر اسمه في الملفات)."""
+    if (lib_get(root) or {}).get("unity_video") or not _unity_data_dirs(root):
+        return
+    try:
+        with open(os.path.join(CACHE_DIR, "logs", "steamwin.log"), "rb") as f:
+            f.seek(0, 2)
+            f.seek(max(0, f.tell() - (4 << 20)))
+            text = f.read().decode("utf-8", "replace")
+    except OSError:
+        return
+    if shared_video_failed(text, appid):
+        lib_set(root, unity_video=True)
+
+
+def steamwin_pick(profile, dx, root=None):
+    """طريقة رسوميات لعبة في ستيم لويندوز، ولو لم تُنزَّل بعد: لعبة Unity فيها فيديو ← DXMT 0.71، وغيرها كبقية الألعاب.
+    اختيار اللاعب يغلب."""
+    if root and dx == "11" and "graphics" not in (profile or {}).get("_user", ()) and graphics_installable("dxmt_video") \
+            and ((lib_get(root) or {}).get("unity_video") or unity_has_video(root)):
+        return "dxmt_video"
+    return graphics_pick(profile, dx)
+
+
+def steamwin_stack(profile, dx, root=None):
+    """الطريقة التي تُطبَّق الآن: DXMT إن اختيرت وهي جاهزة، وإلا DXVK الموجود في بيئة ستيم (كما كان)."""
+    st = steamwin_pick(profile, dx, root)
+    return st if st in STEAMWIN_DXMT and graphics_ready(st) else "dxvk"
+
+
+def _replace_if_changed(src, dst):
+    """ينسخ إلى ملف جديد ثم يضعه مكان القديم: لعبة DXMT تعمل بالنسخة الأخرى تبقى على ملفاتها المفتوحة."""
+    import filecmp
+    import shutil
+    if os.path.isfile(dst) and filecmp.cmp(src, dst, shallow=False):
+        return
+    tmp = "%s.%d.tmp" % (dst, os.getpid())
+    shutil.copy2(src, tmp)
+    os.replace(tmp, dst)
+
+
+def _steamwin_dxmt_builtin(stack):
     """DXMT مكتبات builtin في Wine ستيم (تحل محل d3d11 الخاص بـ Wine؛ النسخة الأصلية تُحفظ مرة بلاحقة ‎.wine-orig‎).
     لا تغيّر الألعاب الأخرى: كل ألعاب ستيم تحمّل DXVK native من البيئة (DllOverrides العامة)، إلا التي تختار builtin."""
     import shutil
-    d = graphics_ready("dxmt")
+    d = graphics_ready(stack)
     libw = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(steamwin_wine()))), "lib", "wine")
     for arch, sub in (("x64", "x86_64-windows"), ("x32", "i386-windows")):
         for n in STEAMWIN_DXMT_DLLS + ("winemetal",):
@@ -36238,29 +36456,49 @@ def _steamwin_dxmt_builtin():
                 continue
             if os.path.isfile(dst) and not os.path.isfile(dst + ".wine-orig"):
                 shutil.copy2(dst, dst + ".wine-orig")
-            shutil.copy2(src, dst)
+            _replace_if_changed(src, dst)
     so = os.path.join(d, "unix", "winemetal.so")
     if os.path.isfile(so) and os.path.isdir(os.path.join(libw, "x86_64-unix")):
-        shutil.copy2(so, os.path.join(libw, "x86_64-unix", "winemetal.so"))
+        _replace_if_changed(so, os.path.join(libw, "x86_64-unix", "winemetal.so"))
+
+
+def _wine_reg_values(wine, key, env):
+    """{اسم القيمة: نصها} لمفتاح في سجل Wine، أو {} إن لم يوجد."""
+    code, out = _run([wine, "reg", "query", key], 60, env)
+    if code:
+        return {}
+    return {m.group(1): m.group(2).strip() for m in re.finditer(r"(?m)^[ \t]+(\S+)[ \t]+REG_SZ\b[ \t]*([^\r\n]*)", out)}
 
 
 def steamwin_apply_graphics(exe_names, stack):
     """قبل تشغيل لعبة من ستيم: DXMT ← مكتباته builtin وإعداد AppDefaults لكل عملية من عملياتها (game_process_names:
-    المشغّل وملف المحرك)؛ DXVK ← يُمسح إعدادها. إعداد DXMT لم يُكتب ← RuntimeError بنص Wine، لا صمت."""
+    المشغّل وملف المحرك)؛ DXVK ← يُمسح إعدادها. ‏DXMT 0.71 ← يُمنع عنها Steam Overlay أيضاً: يطلب أمراً ناقصاً فيها
+    (SwapDeviceContextState) فتُغلق اللعبة بعد ثوانٍ. إعداد DXMT لم يُكتب ← RuntimeError بنص Wine، لا صمت."""
     wine = steamwin_wine()
     if not wine:
         return
     names = [exe_names] if isinstance(exe_names, str) else list(exe_names)
     env = steamwin_env()
-    if stack == "dxmt":
-        _steamwin_dxmt_builtin()
+    values = []
+    if stack in STEAMWIN_DXMT:
+        _steamwin_dxmt_builtin(stack)
+        values = [(n, "builtin") for n in STEAMWIN_DXMT_DLLS]
+    if stack == "dxmt_video":  # بالنجمة: ستيم يحمّلها بمسارها الكامل
+        values += [(star + n, "") for n in STEAM_OVERLAY_DLLS for star in ("", "*")]
     for name in names:
         key = "HKCU\\Software\\Wine\\AppDefaults\\%s\\DllOverrides" % name
-        if stack != "dxmt":
+        if not values:
             _run([wine, "reg", "delete", key, "/f"], 60, env)  # لا إعداد لها أصلاً: يفشل الأمر وهو المطلوب
             continue
-        for n in STEAMWIN_DXMT_DLLS:
-            code, out = _run([wine, "reg", "add", key, "/v", n, "/d", "builtin", "/f"], 60, env)
+        # يُكتب الناقص فقط: مسح الإعداد ثم كتابته ترك لعبة تبدأ في تلك اللحظة بلا إعداد (Koumajou، أول تشغيل 5.197.2)
+        now = _wine_reg_values(wine, key, env)
+        for n in [star + d for d in STEAM_OVERLAY_DLLS for star in ("", "*")]:
+            if n in now and n not in dict(values):
+                _run([wine, "reg", "delete", key, "/v", n, "/f"], 60, env)
+        for n, v in values:
+            if now.get(n) == v:
+                continue
+            code, out = _run([wine, "reg", "add", key, "/v", n, "/d", v, "/f"], 60, env)
             if code:
                 raise RuntimeError("لم يُكتب إعداد DXMT لـ %s (%s): %s" % (name, code, out.strip()[-300:]))
 
@@ -41074,7 +41312,7 @@ LAUNCH_NEEDS = {
     "NEED_NWJS": {"title": "NW.js", "ui": "install_nwjs_ui"},
     "NEED_GRAPHICS": {"title": "طريقة الرسوميات", "window": "المشغّل المدمج", "optional": True,
                       "installer": lambda pr, st, a: graphics_install(a, pr, st),
-                      "msg": "⏳ تجهيز طريقة رسوميات أسرع لهذه اللعبة: %s (مرة واحدة)..."},
+                      "msg": "⏳ تجهيز طريقة رسوميات تناسب هذه اللعبة: %s (مرة واحدة)..."},
     "NEED_JAVA": {"title": "Java", "window": "تشغيل بدون Wine",
                   "installer": lambda pr, st, a: java_install(st or (lambda m: None), pr),
                   "msg": "⏳ تجهيز Java لتشغيل اللعبة بدون Wine (مرة واحدة، حوالي 50 ميغابايت)..."},
@@ -41911,6 +42149,8 @@ def arabize_game(folder, cfg, cb):
         proj.memory = mem
         cb.stage(2)
         ensure_names(info, proj, cfg, cb)
+        mine = manual_load(info["root"])
+        proj.memory.update({k: v for k, v in stat_labels(texts).items() if k not in mine and k not in info["speakers"]})
         translate_project(proj, cfg, cb, draft_root=info["root"])
         cb.stage(3)
         renpy_install(info, proj.memory, cb.log)
@@ -43547,10 +43787,24 @@ def _number_like(t):
 _FIELD_RX = re.compile(r"(?:^|\s)([A-Z][\w'’]*(?: [A-Za-z][\w'’]*){0,2}):(?=\s*\S)")
 
 
+# حقول قيمتها عدد: ما قُرئ حروفاً بعدها رقم أخطأه القارئ («Price: no» هي 10)
+_COUNT_RX = r"(Price|Cost|Quantity|Amount|Qty|Discount)"
+
+
+def fix_fields(text):
+    """نقطتا الحقل كما كُتبتا في اللعبة: «Quantitya: 3» و«Discount; 49» و«Discount:/33» ← «Quantity: 3» و«Discount: 49» و«Discount: 33»."""
+    return re.sub(r"\b%s(?:a?:|a|;)[\s/|\\]*(?=\d)" % _COUNT_RX, r"\1: ", text)
+
+
+def _lost_count(t):
+    """عدد لم يُقرأ: «Quantity: az». الأصل على الشاشة أصدق من ترجمة رقم خاطئ."""
+    return bool(re.fullmatch(_COUNT_RX + r"(?:[ad]{1,2}|:\s*(?:/\s*\S*|[^\W\d]{1,2}))", t))
+
+
 def ocr_worth(s):
     """نص يستحق الترجمة؟ (لا أرقام ولا رموز ولا نص عربي أصلاً ولا معرّفات/تواريخ)."""
     t = (s or "").strip()
-    if not t or has_arabic(t):
+    if not t or has_arabic(t) or _lost_count(t):
         return False
     if _CJK_RX.search(t):  # 「はい。」: أكثرها علامات، وهي جواب كامل
         t = re.sub(r"[\u3000-\u303f\uff01-\uff0f\uff1a-\uff1f\u30fb]", "", t)
@@ -43919,10 +44173,12 @@ def field_ink(px, w, h, text, k):
     full = float(sum(map(_advance, text)))
     at = int(w * sum(map(_advance, text[:m.end()])) / full)
     far = [sorted(_dist(px[(y * w + x) * 3:(y * w + x) * 3 + 3], k["base"]) for y in range(h // 5, h * 4 // 5))[-2] for x in range(w)]
-    inked = [x for x in range(w) if far[x] > 50]
+    inked = [x for x in range(w) if far[x] > max(50, 0.4 * max(far))]  # لا ما يظهر باهتاً بجانبه من خلف النافذة
     words = inked and _word_gaps(far[inked[0]:inked[-1] + 1], max(far), text, 1)
-    a, b = words[m.group(0).count(" ")] if words else (at - max(1, h // 6), at + max(1, h // 6))
-    a, b = (a + inked[0], b + inked[0]) if words else (a, b)
+    a, b = words[m.group(0).count(" ")] if words else (0, 0)
+    a, b = a + inked[0] if words else 0, b + inked[0] if words else 0
+    if abs((a + b) / 2.0 - at) > 0.2 * w:  # جوف حرف واسع (D) لا المسافة: الباهت من خلف النافذة ملأها
+        a, b = at - max(1, h // 6), at + max(1, h // 6)
     out = []
     for a, b in ((0, a), (b, w)):
         part = [tuple(px[i:i + 3]) for y in range(h // 5, h * 4 // 5) for i in range((y * w + max(0, a)) * 3, (y * w + b) * 3, 3)]
@@ -44143,6 +44399,8 @@ def screen_groups(items):
         for i in left:  # اسم المتكلم: سطر قصير واحد فوق الجملة، لا قائمة ولا لوحة بلون آخر
             x, y, _w, h, lh = items[i][:5]
             a, b = items[i][7], first[7]
+            if re.match(r"[^:]{1,40}:\s*\S", items[i][6]):  # «الكمية: 5» حقل لا متكلم
+                continue
             if -0.3 * lh <= first[1] - (y + h) < 1.5 * lh and abs(x - first[0]) < 2 * lh and \
                     (not a or not b or _dist(a["base"], b["base"]) < 30) and not wall(i, g[0]):
                 name = i
@@ -44244,29 +44502,41 @@ def _word_gaps(far, peak, text, least):
     return None
 
 
+def line_tone(px, w, h):
+    """كم يبعد حبر السطر عن خلفيته: نص خلف نافذة شبه شفافة أبهت بكثير من نص النافذة."""
+    a, b = h // 5, h - h // 5  # بلا أعلاه وأسفله: قد يمسهما إطار أو سطر مجاور
+    far = _columns(px[a * w * 3:b * w * 3], w, b - a)
+    return sorted(far)[len(far) * 9 // 10]
+
+
+def _columns(px, w, h):
+    """أوضح ما في كل عمود من السطر."""
+    at = [(px[i], px[i + 1], px[i + 2]) for i in range(0, w * h * 3, 3)]
+    base = _dominant(at)[0]
+    return [sorted(_dist(at[y * w + x], base) for y in range(h))[-2] for x in range(w)]
+
+
 def cut_line(ln, px, w, h):
     """سطر واحد عند القارئ وهو في اللعبة أكثر من نص: «Quantity: 2 Price: 13 Discount: 3» حقول متجاورة، و«3medium» رقم التصق
     به ما يظهر باهتاً من خلف النافذة. يُقطع عند الفراغ الحقيقي في الصورة. px: بكسلات مربعه بمقاس w×h."""
     text = " ".join(ln["text"].split())
     if len(px) < w * h * 3 or w < 32:
         return [ln]
-    at = [(px[i], px[i + 1], px[i + 2]) for i in range(0, w * h * 3, 3)]
-    base = _dominant(at)[0]
-    far = [sorted(_dist(at[y * w + x], base) for y in range(h))[-2] for x in range(w)]  # أوضح ما في كل عمود
+    far = _columns(px, w, h)
     peak = sorted(far)[len(far) * 9 // 10]
     if peak < 90:
         return [ln]
     strong = [i for i, v in enumerate(far) if v > 0.4 * peak]
     x0, x1, end = strong[0], strong[-1] + 1, len(text)
     if w - x1 > 0.8 * h and sum(v > 0.12 * peak for v in far[x1:]) > 0.3 * (w - x1):  # ما بعده باهت كله
-        spots = [m.start() for m in re.finditer(r"(?<=[\d.!?)\s])(?=[A-Za-z])", text)]
+        spots = [m.start() for m in re.finditer(r"(?<=[\d.!?)\s/,])(?=[A-Za-z])", text)]
         full = float(sum(map(_advance, text)))
         want = [(abs(sum(map(_advance, text[:i])) / full - x1 / float(w)) * w, i) for i in spots]
         if want and min(want)[0] < 2.0 * h:
             end = min(want)[1]
     if end == len(text):
-        x1 = w
-    body = text[:end].rstrip()
+        x1 = min(w, int(x1 + 0.2 * h))
+    body = re.sub(r"(?<=\d)[\s/,|]+$", "", text[:end]).rstrip()
     marks = field_starts(body)
     if end == len(text) and not marks:
         return [ln]
@@ -44291,6 +44561,8 @@ def cut_line(ln, px, w, h):
         m = re.match(r"([A-Z][A-Za-z' ]+) (\d+)$", t)
         if marks and m and known_ui(m.group(1)):  # نقطتان لم تُقرآ: «Quantity 2»
             t = "%s: %s" % m.groups()
+        if marks and t.endswith(":"):  # قيمته على الشاشة ولم تُقرأ: يبقى الحقل كما هو
+            continue
         out.append(dict(ln, text=t, x=ln["x"] + a * k, w=(b - a) * k, cut=True))
     rest = text[end:].strip()
     if " " in rest:  # كلمة وحدها بقية جملة تغطيها النافذة: لا معنى لترجمتها
@@ -44301,6 +44573,7 @@ def cut_line(ln, px, w, h):
 def field_starts(text):
     """أماكن بداية الحقل الثاني وما بعده في «Quantity: 2 Price: 13 Discount: 3»، أو [] إن كان جملة عادية."""
     at = []
+    text += " 0" if text.endswith(":") else ""
     for m in _FIELD_RX.finditer(text):
         i, name = m.start(1), m.group(1)
         words = name.split(" ")
@@ -44318,14 +44591,14 @@ def field_starts(text):
 
 def may_cut(text):
     """هل يستحق السطر النظر في صورته؟ (سطر حقول، أو رقم ملتصق بكلمة)."""
-    return bool(field_starts(" ".join(text.split())) or re.search(r"\d[A-Za-z]{3,}", text))
+    return bool(field_starts(" ".join(text.split())) or re.search(r"\d(?:\s?[/,]\s?)?[A-Za-z]{3,}|\d [A-Za-z]{3,}$", text))
 
 
 def merge_lines(lines, cut=None):
     """يجمع أسطر OCR المتتالية في فقرات (جملة الحوار على سطرين تُترجم كجملة واحدة).
     lines: [{"text","x","y","w","h"}] بإحداثيات الصورة. يعيد الفقرات بالشكل نفسه مع lh (ارتفاع السطر) وn.
-    cut(سطر) ← أسطر: يقطع سطراً فيه أكثر من نص بالنظر في الصورة (cut_line)."""
-    ls = _join_row(l for l in lines if (l.get("text") or "").strip())
+    cut(سطر) ← أسطر: يقطع سطراً فيه أكثر من نص بالنظر في الصورة (cut_line)، وcut(سطر، ما فوقه) ← نسبة وضوحه إليه."""
+    ls = _join_row(dict(l, text=fix_fields(l["text"])) for l in lines if (l.get("text") or "").strip())
     if cut:
         ls = [q for l in ls for q in (cut(l) if may_cut(l["text"]) else [l])]
     ls.sort(key=lambda l: (l["y"], l["x"]))
@@ -44348,8 +44621,14 @@ def merge_lines(lines, cut=None):
             left = abs(ln["x"] - last["x"]) < 1.5 * lh
             mid = abs((ln["x"] + ln["w"] / 2.0) - (last["x"] + last["w"] / 2.0)) < 1.5 * lh
             if ov >= 0.3 * min(p["w"], ln["w"]) or left or mid:
-                best = p
+                tone = cut(ln, last) if cut else 1.0
+                if 0.5 < tone < 2.0:
+                    best = p
+                elif tone <= 0.5 and ln["text"].strip()[0].islower():
+                    ln = None  # بقية كلمات خلف النافذة تحت سطرها («pen Inventory»): لا معنى لترجمتها
                 break
+        if ln is None:
+            continue
         if best is None:
             paras.append({"x": ln["x"], "y": ln["y"], "w": ln["w"], "h": ln["h"], "lines": [ln], "_last": ln})
             continue
@@ -47320,8 +47599,29 @@ def known_field(text):
     a, val = known_ui(name.strip()), val.strip()
     if not sep or not a or not val:
         return None
-    b = val if not re.search(r"[^\W\d_]", val) else known_ui(val)
+    b = val if not re.search(r"[^\W\d_]", val) else known_ui(val) or known_item(val, True)
     return "%s: %s" % (a, b) if b else None
+
+
+# عتاد الألعاب: المترجم الآلي يأخذ المادة اسماً (Plate Helm «خوذة اللوحة»)، وهي صفة تتبع القطعة في التذكير والتأنيث
+_GEAR = {"helm": "خوذة", "helmet": "خوذة", "cap": "قبعة", "hood": "قلنسوة", "armor": "درع", "armour": "درع", "shield": "ترس",
+         "sword": "سيف", "dagger": "خنجر", "axe": "فأس", "mace": "هراوة", "bow": "قوس", "spear": "رمح", "staff": "عصا",
+         "ring": "خاتم", "boots": "حذاء", "gloves": "قفازات", "gauntlets": "قفازات", "belt": "حزام", "robe": "رداء",
+         "vest": "سترة", "cloak": "عباءة"}
+_GEAR_SHE = ("فأس", "عصا", "قفازات", "دروع")  # مؤنثة بلا تاء
+_MADE_OF = {"plate": "صفائحي", "chain": "زردي", "leather": "جلدي", "iron": "حديدي", "steel": "فولاذي", "silver": "فضي",
+            "golden": "ذهبي", "bronze": "برونزي", "wooden": "خشبي", "cloth": "قماشي", "padded": "مبطّن", "light": "خفيف",
+            "medium": "متوسط", "heavy": "ثقيل", "short": "قصير", "long": "طويل"}
+
+
+def known_item(text, kind=False):
+    """«Chain Helm» ← «خوذة زردية». kind: فئة لا قطعة («Heavy armor» ← «دروع ثقيلة»). أو None."""
+    made, _sp, gear = text.strip().rstrip(".").lower().partition(" ")
+    a, b = _GEAR.get(gear), _MADE_OF.get(made)
+    if not a or not b:
+        return None
+    a = "دروع" if kind and a == "درع" else a
+    return "%s %s%s" % (a, b, "ة" if a.endswith("ة") or a in _GEAR_SHE else "")
 
 
 class ScreenTranslator:
@@ -47375,7 +47675,7 @@ class ScreenTranslator:
             try:
                 if looks_like_name(text):
                     learn_name(text.strip())  # الاسم وحده على الشاشة (اسم المتكلم) يثبت كتابته داخل الجمل
-                tr = known_field(text) or self.live.peek(text, "none")
+                tr = known_field(text) or known_item(text) or self.live.peek(text, "none")
             except Exception:  # noqa
                 tr = None
             if tr:
@@ -47492,6 +47792,16 @@ def screen_stats(srcs):
     if len({w for w in words.values() if w in _STAT_SURE}) < 2:
         return {}
     return {s: _STAT_AR[w] + (m[s].group(2) or "").rstrip() for s, w in words.items() if w in _STAT_AR}
+
+
+def stat_labels(texts, near=8):
+    """كذلك لنصوص ملفات اللعبة بترتيبها: «Will» بجانب «Strength» و«Skill» في الكود خاصية، لا «سوف» (تقرير Loren)."""
+    out = {}
+    for i, s in enumerate(texts):
+        m = _STAT_RX.match(s)
+        if m and m.group(1).lower() in _STAT_AR:
+            out.update({k: v for k, v in screen_stats(texts[max(0, i - near):i + near + 1]).items() if k == s})
+    return out
 
 
 _OPEN_END = re.compile(r"(?:^|[\s,;.])(I|l|1|\||[Ww]e|[Yy]ou|[Hh]e|[Ss]he|[Tt]hey|[Ii]t)\s*(?:\.{2,}|…|-{1,2}|—)[\s\"'”’]*$")
@@ -54603,10 +54913,10 @@ def qt_gui():
                     not self.roll or all(self._flat(k) for k in looks))
                 if self.blend and calm:
                     done = self._lay(items, g, kind, "erase", cap)
-                    if done is None and kind != "talk" and len(g) > 1:  # خيار لا يتسع زره: هو وحده في صندوق، لا القائمة كلها
-                        for i in g:
-                            self._show(items, [i], "one", out, cap)
-                        return
+                if done is None and self.blend and kind != "talk" and len(g) > 1:  # خيار لا يتسع زره أو خلفه رسم: هو وحده في صندوق، لا القائمة كلها
+                    for i in g:
+                        self._show(items, [i], "one", out, cap)
+                    return
             if done is None:  # خلفية متحركة أو مزخرفة، أو نص لا يتسع مكانه
                 done = self._lay(items, g, kind, "box" if self.adapt and all(looks) else "dark", cap)
             for i, it in zip(g, done):
@@ -54684,6 +54994,16 @@ def qt_gui():
                 else:
                     m = max(0.0, min(l, r, 0.5 * w + 3 * lh) - 0.3 * lh)
                     spots.append((x - m, x + w + m, 0))
+            if mode == "erase":  # ما بجانبه في الصف مكانه له: لا تُكتب العربية فوقه
+                for k, (it, (l, r, side)) in enumerate(zip(its, spots)):
+                    for o in items:
+                        if o is it or min(it[1] + it[3], o[1] + o[3]) - max(it[1], o[1]) < 0.4 * min(it[4], o[4]):
+                            continue
+                        if o[0] >= it[0] + it[2] - 0.2 * lh:
+                            r = max(it[0] + it[2], min(r, o[0]))
+                        elif o[0] + o[2] <= it[0] + 0.2 * lh:
+                            l = min(it[0], max(l, o[0] + o[2]))
+                    spots[k] = (l, r, side)
             if mode != "erase":  # الصندوق: هامش داخله، ويمتد إلى الجانبين داخل النافذة ما لم يغطِّ ترجمة أخرى
                 spots = [self._widen(items, g, it, sp, kind, lh, x0, x1) for it, sp in zip(its, spots)]
             big = max(11, min(int(round(lh * 0.84)), cap or 80, 80))
@@ -54796,7 +55116,7 @@ def qt_gui():
             if mode == "erase":
                 room = [min(pad, v) for v in look.get("room") or (pad,) * 4]  # المحو لا يمس إطار الزر
                 rect = cover.adjusted(-room[0], -room[2], room[1], room[3])
-                patch, fg = self._patch(look["bg"], rect, pad, look.get("cut")), QtGui.QColor(*look["fg"])
+                patch, fg = self._patch(look["bg"], rect, pad, room, look.get("cut")), QtGui.QColor(*look["fg"])
                 fill = None
             else:
                 rect = cover.united(ink).adjusted(-0.45 * lh, -0.2 * lh, 0.45 * lh, 0.2 * lh)
@@ -54833,9 +55153,9 @@ def qt_gui():
             return its
 
         @staticmethod
-        def _patch(bg, rect, pad, cut=False):
-            """خلفية النص بلا حروفه، ممدودة بنعومة، وحوافها تذوب في اللعبة فلا يظهر لها إطار. cut: بجانبه حقل
-        ملاصق في السطر نفسه، فلا تذوب حافتاه الجانبيتان وإلا ظهر بينهما طرف حرف."""
+        def _patch(bg, rect, pad, room=None, cut=False):
+            """خلفية النص بلا حروفه، ممدودة بنعومة، وحوافها تذوب في اللعبة فلا يظهر لها إطار. room: ما زاد عن النص من كل
+        جهة، ولا تذوب الحافة إلا فيه وقليل بعده: ما ذاب فوق الحروف ظهر منها طرف (ذيل p، وآخر حرف من حقل ملاصق)."""
             w, h = max(1, int(round(rect.width()))), max(1, int(round(rect.height())))
             small = QtGui.QImage(len(bg[0]), len(bg), QtGui.QImage.Format.Format_RGB32)
             for j, line in enumerate(bg):
@@ -54847,11 +55167,11 @@ def qt_gui():
             p.setRenderHint(QtGui.QPainter.RenderHint.SmoothPixmapTransform)
             p.drawImage(QtCore.QRectF(0, 0, w, h), small)
             p.setCompositionMode(QtGui.QPainter.CompositionMode.CompositionMode_DestinationIn)
-            soft = 0.6 * pad
-            for x1, y1, size in ((0, h, h),) if cut else ((w, 0, w), (0, h, h)):
+            room, side = room or (pad,) * 4, 0 if cut else 0.3 * pad
+            for x1, y1, size, ends, more in ((w, 0, w, room[:2], side), (0, h, h, room[2:], 0.2 * pad)):
                 gr = QtGui.QLinearGradient(0, 0, x1, y1)
-                e = min(0.45, soft / size)
-                for at, al in ((0, 0), (e, 255), (1 - e, 255), (1, 0)):
+                a, b = [min(0.45, min(0.6 * pad, v + more) / size) for v in ends]
+                for at, al in ((0, 0 if a else 255), (a, 255), (1 - b, 255), (1, 0 if b else 255)):
                     gr.setColorAt(at, QtGui.QColor(0, 0, 0, al))
                 p.fillRect(QtCore.QRectF(0, 0, w, h), gr)
             p.end()
@@ -55311,15 +55631,22 @@ def qt_gui():
             bpl, raw = s.bytesPerLine(), bytes(s.constBits())
             return b"".join(raw[y * bpl:y * bpl + w * 3] for y in range(h))
 
-        def _cut(self, img, ln):
-            """سطر واحد فيه أكثر من نص: يُقطع كما هو في الصورة."""
+        def _cut(self, img, ln, above=None):
+            """سطر واحد فيه أكثر من نص: يُقطع كما هو في الصورة. above: السطر الذي فوقه ← نسبة وضوح السطر إليه."""
             try:
+                if above:
+                    tone = []
+                    for q in (ln, above):
+                        r = QtCore.QRectF(q["x"], q["y"], q["w"], q["h"]).toAlignedRect().intersected(img.rect())
+                        w, h = min(200, r.width()), min(24, r.height())
+                        tone.append(line_tone(self._pixels(img, r, w, h), w, h))
+                    return tone[0] / float(max(1, tone[1]))
                 r = QtCore.QRectF(ln["x"], ln["y"], ln["w"], ln["h"]).toAlignedRect().intersected(img.rect())
                 h = min(32, r.height())
                 w = min(900, r.width() * h // max(1, r.height()))
                 return cut_line(ln, self._pixels(img, r, w, h), w, h)
             except Exception:  # noqa — تحسين فقط
-                return [ln]
+                return 1.0 if above else [ln]
 
         def _no_icon(self, img, p):
             """يفصل يد المؤشر عن نص القائمة: تبقى ظاهرة ولا تدخل الترجمة."""
@@ -55365,10 +55692,10 @@ def qt_gui():
             except Exception:  # noqa — تحسين فقط
                 return p
 
-        def _look(self, img, p, kx, ky):
+        def _look(self, img, p, kx, ky, near=0.2):
             """لون الخلفية حول الفقرة ولون نصها من الصورة نفسها (عينات قليلة: أجزاء من الألف من الثانية)."""
             try:
-                m = max(2.0, min(p["lh"] * ky * 0.2, p.get("edge", 1e9) * 0.8))
+                m = max(2.0, min(p["lh"] * ky * near, p.get("edge", 1e9) * 0.8))
                 up, down = [min(m, max(0.0, v - 1)) for v in p.get("walls", (1e9, 1e9))]  # الإطار خارج ما يُقاس
                 mx = 0 if p.get("cut") or (p.get("look") or {}).get("cut") else m  # حقل ملاصق: هامشه آخر حرف من جاره
                 r = QtCore.QRectF(p["x"] * kx - mx, p["y"] * ky - up, p["w"] * kx + 2 * mx, p["h"] * ky + up + down)
@@ -55393,6 +55720,9 @@ def qt_gui():
                     if "walls" in p:  # عُرفت لوحته بين إطارين: خلفيته هادئة ولو مسّ القياس الإطار، والمحو يقف عنده
                         k["busy"] = min(k["busy"], 8)
                         k["room"][2:] = [max(0.0, min(v, u)) for v, u in zip(k["room"][2:], p["walls"])]
+                    if k["busy"] > SCREEN_BUSY and near > 0.1:  # قد يكون ما حوله حافة لوحة قريبة لا رسماً خلفه
+                        q = ScreenSession._look(self, img, p, kx, ky, 0.07)
+                        k = q if q and q["busy"] <= SCREEN_BUSY else k
                 return k
             except Exception:  # noqa — التلوين تحسين فقط: يبقى الصندوق الداكن
                 return None
@@ -55539,7 +55869,7 @@ def qt_gui():
                                           Qt.TransformationMode.SmoothTransformation)
                     if not (saved and whole and f == 1.0) or zone:
                         src.save(self.tmp, "PNG", 80)  # ضغط خفيف: المعتاد يأخذ نصف ثانية بملء الشاشة
-                    paras = self.lang.read(self.tmp, self.backend, lambda ln: self._cut(src, ln))
+                    paras = self.lang.read(self.tmp, self.backend, lambda ln, above=None: self._cut(src, ln, above))
                     if self.mac and whole:
                         paras = [p for p in paras if not in_title_bar(
                             dict(p, x=p["x"] * sx, y=p["y"] * sy, w=p["w"] * sx, h=p["h"] * sy), geom["w"], geom["h"], shown)]
@@ -55711,7 +56041,7 @@ def qt_gui():
             if fixed:
                 return fixed
             ask = self.ctx.ask(src)
-            tr = self.memory.from_game(src) or self.memory.get(ask)  # الخيار كما كتبته اللعبة، قبل صيغة السؤال عنه
+            tr = self.memory.from_game(src) or known_field(src) or known_item(src) or self.memory.get(ask)  # الخيار كما كتبته اللعبة، قبل صيغة السؤال عنه
             if tr and self.ctx.named(src, tr):
                 return self.ctx.names[src]
             if tr and self.ctx.person(src) and not self._skipped(screen_norm(src)):
@@ -62486,6 +62816,9 @@ def qt_gui():
         def steamwin_play(self, p):
             """لعبة ستيم محمية: ستيم لويندوز (يُثبَّت مرة، والدخول فيه مرة)، ومكونات ويندوز في بيئته، ثم ‎-applaunch‎."""
             e = lib_get(p) or {}
+            if p in getattr(self, "launching", ()) or p in self.ext_running:  # ضغطة ثانية: أمران لستيم على اللعبة نفسها
+                self.statusBar().showMessage("«%s» تبدأ أو تعمل الآن" % (e.get("name") or game_name(p)), 6000)
+                return
             if not steamwin_installed() or not steamwin_logged_in():  # معالج الدخول على صفحة «تشغيل الألعاب المحمية»
                 self.steam_unified_login(lambda: self.steamwin_play(p), page=2)
                 return
@@ -62510,8 +62843,10 @@ def qt_gui():
             exe = (find_launch(dict(e, launch="direct")) or {}).get("target") or ""
             prof = launch_profile(e)
             dx = game_dx_api(p, exe) if exe else ""
-            if graphics_pick(prof, dx) == "dxmt" and graphics_ready("dxmt") is None:  # أسرع طريقة لم تُنزَّل بعد: مرة واحدة
-                self.resolve_need(p, "NEED_GRAPHICS:dxmt")
+            steamwin_video_check(p, e["appid"])
+            pick = steamwin_pick(prof, dx, p)
+            if pick in STEAMWIN_DXMT and graphics_ready(pick) is None:  # طريقة لم تُنزَّل بعد: مرة واحدة
+                self.resolve_need(p, "NEED_GRAPHICS:" + pick)
                 return
             self.statusBar().showMessage("⏳ تشغيل «%s» من Steam لنظام Windows..." % (e.get("name") or game_name(p)), 15000)
             self.launching = getattr(self, "launching", set()) | {p}  # حتى تبدأ عملية اللعبة أو يفشل التشغيل
@@ -62528,7 +62863,7 @@ def qt_gui():
                 err, clash = None, False
                 try:
                     if exe:  # طريقة الرسوميات لهذه اللعبة (DXMT أو DXVK) قبل أن يشغّلها ستيم؛ فشلها لا يمنع اللعب
-                        stack = steamwin_stack(prof, dx)
+                        stack = steamwin_stack(prof, dx, p)
                         try:
                             steamwin_apply_graphics(game_process_names(p, exe), stack)
                             note = "graphics %s" % stack
@@ -62536,7 +62871,7 @@ def qt_gui():
                             note = "graphics %s failed: %s" % (stack, ex)
                         try:  # في سجل ستيم نفسه: بأي طريقة رسوميات بدأت هذه اللعبة، أو لماذا لم تُطبَّق
                             with open(slog, "a", encoding="utf-8") as f:
-                                f.write("[arabizer] %s %s\n" % (e["appid"], note))
+                                f.write("[arabizer] %s %s @%d\n" % (e["appid"], note, time.time()))
                         except OSError:
                             pass
                     steamwin_launch(p, e["appid"], slog, step, cancelled=stop.is_set)
@@ -64761,11 +65096,13 @@ def qt_gui():
             user = (e.get("launch_props") or {}).get("user") or {}
             how = find_launch(e) or {}
             dx = game_dx_api(e.get("path") or p, how.get("target") or "") if how.get("kind") == "win" else ""
-            picked = graphics_pick(dict(prof, _user=[]) if "graphics" not in user else prof, dx)
+            in_steam = bool(e.get("steamcmd") and e.get("appid")) and uses_steamworks(e.get("path") or p)
+            auto = dict(prof, _user=[]) if "graphics" not in user else prof
+            picked = steamwin_pick(auto, dx, e.get("path") or p) if in_steam else graphics_pick(auto, dx)
             gcb = QtWidgets.QComboBox()
             gcb.addItem("تلقائي (المختار الآن: %s)" % GRAPHICS_STACKS[picked]["title"], "auto")
             for sid, st in GRAPHICS_STACKS.items():
-                if st["import"] and graphics_ready(sid) is None:
+                if st.get("steam_only") or st["import"] and graphics_ready(sid) is None:
                     continue  # D3DMetal: الاستيراد من Game Porting Toolkit قادم بعد التحقق من محتوى الحزمة
                 state = "" if graphics_ready(sid) is not None else "  — يُنزَّل عند التشغيل"
                 gcb.addItem(st["title"] + state, sid)
@@ -76655,7 +76992,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 40), ('core/startup_guard.py', 840), ('core/telemetry.py', 1123), ('core/safe_archive.py', 1397), ('core/arabic_text.py', 1544), ('engines/formats_basic.py', 2029), ('engines/renpy_qsp_formats.py', 2660), ('engines/rgss_formats.py', 3400), ('engines/twine_tyrano_godot_formats.py', 4615), ('engines/more_engines.py', 5004), ('engines/web_story.py', 5809), ('engines/gamemaker.py', 6034), ('engines/system4.py', 6614), ('engines/electron_js.py', 7053), ('engines/pgmmv.py', 7539), ('translation/translator.py', 7879), ('engines/presets_detect.py', 9115), ('engines/html_unreal_wolf.py', 9640), ('engines/wolf_archive3.py', 11402), ('engines/godot_kirikiri.py', 11542), ('engines/artemis.py', 12400), ('engines/libgdx_java.py', 12726), ('platform/install_patches.py', 13413), ('engines/unity_infile.py', 14658), ('engines/fonts_live_hooks.py', 16649), ('engines/ue4ss_vtable_427.py', 19277), ('engines/ue4ss_compat.py', 19919), ('engines/ue_live_fonts.py', 20167), ('engines/ue_live_edit.py', 20425), ('engines/renpy_runtime.py', 20684), ('engines/renpy_web.py', 22104), ('translation/original_mode.py', 22208), ('translation/names_live_server.py', 22387), ('translation/controller.py', 23189), ('library/library.py', 24387), ('library/covers_sgdb.py', 25417), ('library/youtube.py', 26572), ('library/versions_discovery.py', 26714), ('library/store_secret.py', 27320), ('library/stores.py', 27401), ('library/settings_map.py', 28774), ('library/steam_agent.py', 28812), ('library/storage.py', 29042), ('library/downloads.py', 29234), ('library/steam_app.py', 29908), ('library/steamcmd.py', 29949), ('library/dl_engine.py', 30269), ('library/gog_files.py', 30704), ('library/epic_files.py', 31435), ('library/cloud_sync.py', 31954), ('library/gog_cloud.py', 32374), ('library/epic_cloud.py', 32560), ('library/gog_play.py', 32774), ('library/game_versions.py', 32852), ('library/shops.py', 33030), ('library/shop_front.py', 33611), ('runners/wine_nwjs.py', 33727), ('runners/rpgm_plugin_names.py', 34737), ('runners/wine_packages.py', 34844), ('runners/graphics.py', 35332), ('runners/wine_base.py', 35501), ('runners/steam_windows.py', 35619), ('runners/steam_library.py', 36369), ('runners/steam_verify.py', 36484), ('runners/steam_session.py', 36560), ('runners/steam_quiet.py', 36842), ('runners/steam_exit.py', 36887), ('runners/steam_offline.py', 36969), ('runners/steam_cloud.py', 37045), ('runners/steam_settings.py', 37139), ('library/steam_profile.py', 37367), ('library/store_card.py', 37548), ('library/steam_local.py', 37626), ('library/install_options.py', 37782), ('library/steam_uninstall.py', 38002), ('runners/qsp_mkxp.py', 38094), ('runners/godot_runner.py', 39441), ('runners/love_nw_runner.py', 39583), ('runners/electron_runner.py', 39764), ('support/reports.py', 39930), ('support/fd_watch.py', 40745), ('launch/plan.py', 40833), ('launch/needs.py', 41059), ('launch/session.py', 41117), ('launch/profile.py', 41191), ('launch/fallback.py', 41304), ('engines/renpy_sdk_xunity.py', 41342), ('translation/arabize_game.py', 41794), ('translation/chat_refine.py', 42442), ('translation/faithful_lines.py', 42600), ('translation/game_card.py', 42836), ('translation/game_world.py', 42914), ('translation/game_glossary.py', 42996), ('screen/screen_core.py', 43491), ('screen/screen_lang.py', 47044), ('screen/anti_cheat.py', 47252), ('screen/screen_translate.py', 47312), ('screen/screen_context.py', 47470), ('screen/screen_scroll.py', 47733), ('ui/cli.py', 47887), ('ui/tk_gui.py', 47957), ('ui/design_tokens.py', 48522), ('ui/nav_map.py', 48571), ('ui/qt_config.py', 48601), ('ui/qt_start.py', 49149), ('ui/widgets_basic.py', 49335), ('ui/widgets_pages.py', 51469), ('ui/widgets_shop.py', 53428), ('ui/widgets_dl.py', 53837), ('ui/widgets_platform.py', 53929), ('bigscreen/big_shelf.py', 54088), ('ui/screen_overlay.py', 54406), ('ui/web_portal.py', 55922), ('ui/main_window.py', 55973), ('bigscreen/main_bigscreen.py', 56346), ('ui/main_library.py', 56490), ('ui/main_lib_owned.py', 57307), ('ui/main_game_page.py', 57466), ('ui/main_game_sections.py', 58158), ('ui/main_game_layouts.py', 58424), ('ui/main_game_settings.py', 58639), ('ui/main_game_quality.py', 58750), ('ui/main_operations.py', 58917), ('ui/main_downloads.py', 60340), ('ui/main_dl_library.py', 61070), ('ui/main_dl_app.py', 61253), ('ui/main_game_update.py', 61340), ('ui/main_play.py', 61593), ('ui/main_steam.py', 62575), ('ui/main_platform.py', 62725), ('ui/main_steam_settings.py', 63069), ('ui/main_steam_card.py', 63250), ('ui/main_store_card.py', 63480), ('ui/main_store_game.py', 63619), ('ui/main_store_cloud.py', 63786), ('ui/main_epic.py', 64014), ('ui/main_store_play.py', 64064), ('ui/main_platform_settings.py', 64093), ('ui/main_store_settings.py', 64196), ('ui/main_steam_chat.py', 64256), ('ui/main_steam_exit.py', 64341), ('ui/main_steam_game.py', 64378), ('ui/launch_panel.py', 64749), ('ui/main_screen.py', 64838), ('update/main_update.py', 65541), ('ui/main_accounts_media.py', 65669), ('ui/main_stores.py', 66371), ('ui/main_shops.py', 67307), ('ui/main_shop_front.py', 67839), ('ui/main_shop_game.py', 67973), ('ui/install_dialog.py', 68154), ('ui/main_web.py', 68427), ('ui/main_store_login.py', 68670), ('ui/main_pages.py', 68909), ('ui/main_settings.py', 69425), ('ui/main_dialogs.py', 70090), ('ui/main_settings_extra.py', 70136), ('ui/main_nav.py', 70680), ('ui/main_jobs.py', 70966), ('ui/main_chat_refine.py', 71796), ('ui/main_glossary.py', 71969), ('ui/main_editor.py', 72259), ('ui/main_shared.py', 72655), ('bigscreen/gamepad.py', 72970), ('ui/qt_run.py', 74199), ('update/runtime_update.py', 74374), ('update/web_login_head.py', 74692), ('update/web_helper.py', 74804), ('update/steam_chat.py', 75363), ('update/sync.py', 75551), ('library/shared_library.py', 75781), ('update/icons.py', 76197), ('update/launch.py', 76659)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 40), ('core/startup_guard.py', 856), ('core/telemetry.py', 1139), ('core/safe_archive.py', 1413), ('core/arabic_text.py', 1560), ('engines/formats_basic.py', 2046), ('engines/renpy_qsp_formats.py', 2677), ('engines/rgss_formats.py', 3417), ('engines/twine_tyrano_godot_formats.py', 4632), ('engines/more_engines.py', 5021), ('engines/web_story.py', 5826), ('engines/gamemaker.py', 6051), ('engines/system4.py', 6631), ('engines/electron_js.py', 7070), ('engines/pgmmv.py', 7556), ('translation/translator.py', 7896), ('engines/presets_detect.py', 9132), ('engines/html_unreal_wolf.py', 9657), ('engines/wolf_archive3.py', 11419), ('engines/godot_kirikiri.py', 11559), ('engines/artemis.py', 12417), ('engines/libgdx_java.py', 12743), ('platform/install_patches.py', 13430), ('engines/unity_infile.py', 14675), ('engines/fonts_live_hooks.py', 16666), ('engines/ue4ss_vtable_427.py', 19294), ('engines/ue4ss_compat.py', 19936), ('engines/ue_live_fonts.py', 20184), ('engines/ue_live_edit.py', 20442), ('engines/renpy_runtime.py', 20701), ('engines/renpy_web.py', 22203), ('translation/original_mode.py', 22307), ('translation/names_live_server.py', 22486), ('translation/controller.py', 23314), ('library/library.py', 24514), ('library/covers_sgdb.py', 25544), ('library/youtube.py', 26699), ('library/versions_discovery.py', 26841), ('library/store_secret.py', 27447), ('library/stores.py', 27528), ('library/settings_map.py', 28901), ('library/steam_agent.py', 28939), ('library/storage.py', 29169), ('library/downloads.py', 29361), ('library/steam_app.py', 30035), ('library/steamcmd.py', 30076), ('library/dl_engine.py', 30396), ('library/gog_files.py', 30831), ('library/epic_files.py', 31562), ('library/cloud_sync.py', 32081), ('library/gog_cloud.py', 32501), ('library/epic_cloud.py', 32687), ('library/gog_play.py', 32901), ('library/game_versions.py', 32979), ('library/shops.py', 33157), ('library/shop_front.py', 33738), ('runners/wine_nwjs.py', 33854), ('runners/rpgm_plugin_names.py', 34864), ('runners/wine_packages.py', 34971), ('runners/graphics.py', 35459), ('runners/wine_base.py', 35634), ('runners/steam_windows.py', 35752), ('runners/steam_library.py', 36607), ('runners/steam_verify.py', 36722), ('runners/steam_session.py', 36798), ('runners/steam_quiet.py', 37080), ('runners/steam_exit.py', 37125), ('runners/steam_offline.py', 37207), ('runners/steam_cloud.py', 37283), ('runners/steam_settings.py', 37377), ('library/steam_profile.py', 37605), ('library/store_card.py', 37786), ('library/steam_local.py', 37864), ('library/install_options.py', 38020), ('library/steam_uninstall.py', 38240), ('runners/qsp_mkxp.py', 38332), ('runners/godot_runner.py', 39679), ('runners/love_nw_runner.py', 39821), ('runners/electron_runner.py', 40002), ('support/reports.py', 40168), ('support/fd_watch.py', 40983), ('launch/plan.py', 41071), ('launch/needs.py', 41297), ('launch/session.py', 41355), ('launch/profile.py', 41429), ('launch/fallback.py', 41542), ('engines/renpy_sdk_xunity.py', 41580), ('translation/arabize_game.py', 42032), ('translation/chat_refine.py', 42682), ('translation/faithful_lines.py', 42840), ('translation/game_card.py', 43076), ('translation/game_world.py', 43154), ('translation/game_glossary.py', 43236), ('screen/screen_core.py', 43731), ('screen/screen_lang.py', 47323), ('screen/anti_cheat.py', 47531), ('screen/screen_translate.py', 47591), ('screen/screen_context.py', 47770), ('screen/screen_scroll.py', 48043), ('ui/cli.py', 48197), ('ui/tk_gui.py', 48267), ('ui/design_tokens.py', 48832), ('ui/nav_map.py', 48881), ('ui/qt_config.py', 48911), ('ui/qt_start.py', 49459), ('ui/widgets_basic.py', 49645), ('ui/widgets_pages.py', 51779), ('ui/widgets_shop.py', 53738), ('ui/widgets_dl.py', 54147), ('ui/widgets_platform.py', 54239), ('bigscreen/big_shelf.py', 54398), ('ui/screen_overlay.py', 54716), ('ui/web_portal.py', 56252), ('ui/main_window.py', 56303), ('bigscreen/main_bigscreen.py', 56676), ('ui/main_library.py', 56820), ('ui/main_lib_owned.py', 57637), ('ui/main_game_page.py', 57796), ('ui/main_game_sections.py', 58488), ('ui/main_game_layouts.py', 58754), ('ui/main_game_settings.py', 58969), ('ui/main_game_quality.py', 59080), ('ui/main_operations.py', 59247), ('ui/main_downloads.py', 60670), ('ui/main_dl_library.py', 61400), ('ui/main_dl_app.py', 61583), ('ui/main_game_update.py', 61670), ('ui/main_play.py', 61923), ('ui/main_steam.py', 62910), ('ui/main_platform.py', 63060), ('ui/main_steam_settings.py', 63404), ('ui/main_steam_card.py', 63585), ('ui/main_store_card.py', 63815), ('ui/main_store_game.py', 63954), ('ui/main_store_cloud.py', 64121), ('ui/main_epic.py', 64349), ('ui/main_store_play.py', 64399), ('ui/main_platform_settings.py', 64428), ('ui/main_store_settings.py', 64531), ('ui/main_steam_chat.py', 64591), ('ui/main_steam_exit.py', 64676), ('ui/main_steam_game.py', 64713), ('ui/launch_panel.py', 65084), ('ui/main_screen.py', 65175), ('update/main_update.py', 65878), ('ui/main_accounts_media.py', 66006), ('ui/main_stores.py', 66708), ('ui/main_shops.py', 67644), ('ui/main_shop_front.py', 68176), ('ui/main_shop_game.py', 68310), ('ui/install_dialog.py', 68491), ('ui/main_web.py', 68764), ('ui/main_store_login.py', 69007), ('ui/main_pages.py', 69246), ('ui/main_settings.py', 69762), ('ui/main_dialogs.py', 70427), ('ui/main_settings_extra.py', 70473), ('ui/main_nav.py', 71017), ('ui/main_jobs.py', 71303), ('ui/main_chat_refine.py', 72133), ('ui/main_glossary.py', 72306), ('ui/main_editor.py', 72596), ('ui/main_shared.py', 72992), ('bigscreen/gamepad.py', 73307), ('ui/qt_run.py', 74536), ('update/runtime_update.py', 74711), ('update/web_login_head.py', 75029), ('update/web_helper.py', 75141), ('update/steam_chat.py', 75700), ('update/sync.py', 75888), ('library/shared_library.py', 76118), ('update/icons.py', 76534), ('update/launch.py', 76996)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)

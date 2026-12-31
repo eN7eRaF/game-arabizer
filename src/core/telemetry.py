@@ -25,8 +25,19 @@ def telemetry_enabled():
 
 
 def _tel_scrub(s):
+    """نص أو قائمة أو قاموس بلا بيانات شخصية: منظّف التقارير نفسه، وما تحته لخطأ وقع قبل اكتمال تحميل البرنامج."""
+    if isinstance(s, dict):
+        return {k: _tel_scrub(v) for k, v in s.items()}
+    if isinstance(s, (list, tuple)):
+        return [_tel_scrub(v) for v in s]
     if not isinstance(s, str):
         return s
+    try:
+        if time.monotonic() - _TEL.get("clean_at", -1e9) > 600:  # الحسابات والمفاتيح قد تتغير أثناء الجلسة
+            _TEL["clean"], _TEL["clean_at"] = ReportCleaner(), time.monotonic()
+        s = _TEL["clean"].text(s)
+    except Exception:  # noqa
+        pass
     home = os.path.expanduser("~")
     if home and len(home) > 3:
         s = s.replace(home, "~")
@@ -136,13 +147,13 @@ def _tel_base(level, tags, extra):
     osname = {"darwin": "macOS", "win32": "Windows"}.get(sys.platform, platform.system() or sys.platform)
     osver = platform.mac_ver()[0] if sys.platform == "darwin" else platform.release()
     t = {"os": osname, "arch": platform.machine(), "python": sys.version.split()[0]}
-    t.update({k: str(v)[:190] for k, v in (tags or {}).items() if v is not None})
+    t.update({k: _tel_scrub(str(v))[:190] for k, v in (tags or {}).items() if v is not None})
     return {"platform": "python", "level": level, "timestamp": time.time(), "logger": "arabizer",
             "release": "game-arabizer@%s" % VERSION, "environment": "production",
             "user": {"id": _tel_install_id()}, "tags": t,
             "contexts": {"os": {"name": osname, "version": osver},
                          "runtime": {"name": "CPython", "version": sys.version.split()[0]}},
-            "extra": {k: _tel_scrub(v) if isinstance(v, str) else v for k, v in (extra or {}).items()},
+            "extra": _tel_scrub(extra or {}),
             "breadcrumbs": {"values": _tel_log_tail()}}
 
 

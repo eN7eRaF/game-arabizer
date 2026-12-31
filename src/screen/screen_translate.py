@@ -10,8 +10,29 @@ def known_field(text):
     a, val = known_ui(name.strip()), val.strip()
     if not sep or not a or not val:
         return None
-    b = val if not re.search(r"[^\W\d_]", val) else known_ui(val)
+    b = val if not re.search(r"[^\W\d_]", val) else known_ui(val) or known_item(val, True)
     return "%s: %s" % (a, b) if b else None
+
+
+# عتاد الألعاب: المترجم الآلي يأخذ المادة اسماً (Plate Helm «خوذة اللوحة»)، وهي صفة تتبع القطعة في التذكير والتأنيث
+_GEAR = {"helm": "خوذة", "helmet": "خوذة", "cap": "قبعة", "hood": "قلنسوة", "armor": "درع", "armour": "درع", "shield": "ترس",
+         "sword": "سيف", "dagger": "خنجر", "axe": "فأس", "mace": "هراوة", "bow": "قوس", "spear": "رمح", "staff": "عصا",
+         "ring": "خاتم", "boots": "حذاء", "gloves": "قفازات", "gauntlets": "قفازات", "belt": "حزام", "robe": "رداء",
+         "vest": "سترة", "cloak": "عباءة"}
+_GEAR_SHE = ("فأس", "عصا", "قفازات", "دروع")  # مؤنثة بلا تاء
+_MADE_OF = {"plate": "صفائحي", "chain": "زردي", "leather": "جلدي", "iron": "حديدي", "steel": "فولاذي", "silver": "فضي",
+            "golden": "ذهبي", "bronze": "برونزي", "wooden": "خشبي", "cloth": "قماشي", "padded": "مبطّن", "light": "خفيف",
+            "medium": "متوسط", "heavy": "ثقيل", "short": "قصير", "long": "طويل"}
+
+
+def known_item(text, kind=False):
+    """«Chain Helm» ← «خوذة زردية». kind: فئة لا قطعة («Heavy armor» ← «دروع ثقيلة»). أو None."""
+    made, _sp, gear = text.strip().rstrip(".").lower().partition(" ")
+    a, b = _GEAR.get(gear), _MADE_OF.get(made)
+    if not a or not b:
+        return None
+    a = "دروع" if kind and a == "درع" else a
+    return "%s %s%s" % (a, b, "ة" if a.endswith("ة") or a in _GEAR_SHE else "")
 
 
 class ScreenTranslator:
@@ -65,7 +86,7 @@ class ScreenTranslator:
             try:
                 if looks_like_name(text):
                     learn_name(text.strip())  # الاسم وحده على الشاشة (اسم المتكلم) يثبت كتابته داخل الجمل
-                tr = known_field(text) or self.live.peek(text, "none")
+                tr = known_field(text) or known_item(text) or self.live.peek(text, "none")
             except Exception:  # noqa
                 tr = None
             if tr:

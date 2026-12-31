@@ -3433,6 +3433,157 @@ label = u"Price: %d gold" % price
             self.assertEqual(APP.renpy_load_memory({"game_dir": root}), {"weak": "ضعيف", "Attack": "هجوم", "⟦x⟧ a": "⟦x⟧ أ"})
 
 
+class RenpyOldVariables(unittest.TestCase):
+    """تقرير Loren الثاني (2026-12-31): ‎%(pname)s و‎%(he)s لم تُحمَ عند الترجمة، فصارت ‎%(هو)s و‎%(هو) وتوقفت اللعبة
+    (ValueError: unsupported format character)، وبقي الاسم والضمير بالإنجليزية، و«Will» صارت «سوف»."""
+
+    def test_the_variable_is_one_protected_token(self):
+        for s in ("%(pname)s hit %(him)s.", "It took %(n)d days, 100%% sure."):
+            left = APP.TOKEN_RE.sub("", s)
+            self.assertNotIn("%", left)
+            self.assertNotIn("(", left)
+        self.assertEqual(APP.TOKEN_RE.findall("Luck +50%(max) today"), [])  # ليست متغيراً
+
+    def test_damaged_variable_is_restored_or_refused(self):
+        fix = APP.repair_interp
+        self.assertEqual(fix("%(He)s ran.", "%(هو) ركض."), "%(He)s ركض.")
+        self.assertEqual(fix("%(pname)s saw %(him)s.", "رأى %(pname)s %(هي)s."), "رأى %(pname)s %(him)s.")
+        self.assertEqual(fix("%(a)s, %(b)s", "%(b)s و%(a)s"), "%(b)s و%(a)s")  # الترتيب يتغير في العربية
+        self.assertIsNone(fix("%(pname)s saw %(him)s.", "رأى %(هو)s %(هي)s."))
+        self.assertIsNone(fix("%(He)s ran.", "ركض."))
+        self.assertEqual(fix("Luck +50% (max)", "الحظ +50% (أقصى)"), "الحظ +50% (أقصى)")
+
+    def test_saved_damage_is_translated_again(self):
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "arabizer_ar.json"), "w", encoding="utf-8") as f:
+                json.dump({"%(a)s saw %(b)s.": "رأى %(هو)s %(هي)s.", "Hi": "أهلاً"}, f)
+            with mock.patch.object(APP, "_game_cache_path", lambda g: os.path.join(d, "none.json")):
+                self.assertEqual(APP.renpy_load_memory({"game_dir": d}), {"Hi": "أهلاً"})
+
+    SCRIPT = """
+define e = DynamicCharacter("pname")
+label start:
+    $ pname = "Elenor"
+    if male:
+        $ he = "he"
+        $ He = "He"
+        $ his = "his"
+    else:
+        $ he = "she"
+        $ He = "She"
+        $ his = "her"
+    e "%(pname)s knows [his] name, and %(he)s ran."
+    e "%(He)s is [mood]."
+    e "[king] is here."
+    e "Nothing to change."
+"""
+
+    def test_both_genders_are_extracted(self):
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "script.rpy"), "w", encoding="utf-8") as f:
+                f.write(self.SCRIPT)
+            names = []
+            got = APP.renpy_extract(d, names=names)
+        for s in ("%(pname)s knows his name, and he ran.", "%(pname)s knows her name, and she ran.", "He is [mood].",
+                  "She is [mood].", "[king] is here.", "Nothing to change."):
+            self.assertIn(s, got)
+        self.assertFalse([s for s in got if "%(he)s" in s or "[his]" in s])
+        self.assertEqual(names, ["Elenor"])
+
+    def _say(self, store, known, old=True, live=None):
+        """من مرشّح الحوار إلى ما تعرضه اللعبة: Ren'Py القديم يحسب «النص % المتغيرات» بعدنا."""
+        import textwrap
+        src = APP.renpy_script_text()
+        cut = lambda a, b: textwrap.dedent(src[src.rindex("\n", 0, src.index(a)) + 1:src.index(b)])  # noqa: E731
+        amap, asked = dict(known), []
+        is_ar = lambda t: any("\u0600" <= ch <= "\u06ff" for ch in t)  # noqa: E731
+
+        def _tr(s, lv):
+            if s not in amap and lv:
+                asked.append(s)
+                if (live or {}).get(s):
+                    amap[s] = live[s]
+            return amap.get(s) or s
+        ns = {"_ar_re": re, "_ar_text": str, "_ar_map": amap, "_ar_name_live": lambda v: None, "_ar_lock": threading.Lock(),
+              "_ar_save": lambda: None, "_ar_is_ar": is_ar, "_ar_ui_ok": lambda t: len(t) > 1 and not is_ar(t),
+              "renpy": types.SimpleNamespace(store=types.SimpleNamespace(**store)), "_ar_old_say": None, "_ar_tr": _tr,
+              "config": types.SimpleNamespace(old_substitutions=old), "_ar_old_bidi": False, "_ar_in_menu": lambda: True,
+              "_ar_wrap_w": [0], "_ar_wrap_n": [0], "_ar_fail": lambda w, e: self.fail("%s: %r" % (w, e))}
+        exec(cut("# <names>", "    config.say_menu_text_filter = _ar_say"), ns)
+
+        class Store(dict):
+            def __missing__(self, k):
+                return "<%s unbound>" % k
+        return lambda s: ns["_ar_say"](s) % Store(store) if old else ns["_ar_say"](s), asked, amap
+
+    def test_the_game_shows_the_sentence_of_the_right_gender(self):
+        known = {"He hit %(pname)s.": "ضرب %(pname)s.", "She hit %(pname)s.": "ضربت %(pname)s.", "\x02Elenor": "إلينور"}
+        for he, want in (("He", "ضرب إلينور."), ("She", "ضربت إلينور.")):
+            say, asked, _m = self._say({"He": he, "pname": "Elenor"}, known)
+            self.assertEqual(say("%(He)s hit %(pname)s."), want)
+            self.assertEqual(asked, [])
+        say, asked, _m = self._say({"He": "She", "pname": "Elenor"}, known, old=False)
+        self.assertEqual(say("[He] hit %(pname)s."), "ضربت إلينور.")
+
+    def test_old_saved_translation_is_used_until_a_new_one(self):
+        old = {"%(He)s ran.": "%(He)s ركض."}
+        say, asked, _m = self._say({"He": "She"}, old)
+        self.assertEqual(say("%(He)s ran."), "She ركض.")
+        self.assertEqual(asked, ["She ran."])
+        say, _a, _m = self._say({"He": "She"}, old, live={"She ran.": "ركضت."})
+        self.assertEqual(say("%(He)s ran."), "ركضت.")
+
+    def test_a_bad_translation_never_stops_the_game(self):
+        bad = {"A %(x)s": "%(هو) ذهب", "B %(x)s": "%(هو)s", "C %(x)s": "%(y)s", "100%% sure": "متأكد 100%", "All": "100% كله",
+               "D %(x)s": "%(x)s بنسبة 5% فقط"}
+        say, _a, amap = self._say({"x": "Zed"}, bad)
+        self.assertEqual([say(s) for s in bad], ["A Zed", "B Zed", "C Zed", "متأكد 100%", "100% كله", "Zed بنسبة 5% فقط"])
+        self.assertNotIn("A %(x)s", amap)
+        say, _a, _m = self._say({}, {"All": "100% كله"}, old=False)
+        self.assertEqual(say("All"), "100% كله")
+
+    def test_word_order_code_keeps_the_variable(self):
+        import textwrap
+        src = APP.RENPY_SCRIPT
+        g = {"_ar_re": re}
+        exec(textwrap.dedent(src[src.index("    _AR_AR ="):src.index("    _ar_need_rev =")]), g)
+        self.assertEqual(g["_ar_vis"]("ضرب %(pname)s اللص"), "اللص %(pname)s ضرب")
+
+    def test_name_is_ready_without_the_program(self):
+        proj = types.SimpleNamespace(memory={"Mark": "علامة"})
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(APP, "manual_load", lambda r: {}):
+            APP.speakers_apply({"engine": "renpy", "root": d, "speakers": ["Elenor", "Guard"]}, proj, {},
+                               [["Elenor", "إلينور"], ["Guard", "حارس"]])
+        self.assertEqual(proj.memory["\x02Elenor"], "إلينور")
+        self.assertNotIn("\x02Guard", proj.memory)  # ترجمة بالمعنى لا اسم
+
+    def test_will_beside_strength_is_a_stat(self):
+        far = ["line %d" % i for i in range(20)]
+        self.assertEqual(APP.stat_labels(["Strength", "Skill", "Will"] + far), {"Will": "الإرادة"})
+        self.assertEqual(APP.stat_labels(["Strength", "Skill"] + far + ["Will"]), {})
+
+    def test_dialogue_starts_at_the_right_without_the_say_callback(self):
+        """6.99.10 بلا config.say_arguments_callback: الخطأ أوقف الإعداد، فبدأ الحوار من اليسار ولم تُقسم الجملة الطويلة."""
+        import textwrap
+
+        class Config(object):
+            screen_width = 1000
+
+            def __getattr__(self, k):
+                raise Exception("config.%s is not a known configuration variable." % k)
+        ns = types.SimpleNamespace
+        src = APP.RENPY_SCRIPT
+        block = textwrap.dedent(src[src.index("    def _ar_install_say_cb("):src.index("    try:\n        _ar_install_say_cb()")])
+        for pad, want in ((10, 800), (150, 700)):
+            style = ns(default=ns(textalign=0), say_dialogue=ns(size=20, xmaximum=None),
+                       window=ns(left_margin=0, right_margin=0, left_padding=pad, right_padding=pad))
+            g = {"config": Config(), "style": style, "_ar_box_w": None, "_ar_box_x": None, "_ar_plate": False,
+                 "_ar_wrap_n": [0], "_ar_wrap_w": [0], "_ar_diag": lambda m: None, "_ar_measure": lambda t: None}
+            exec(block, g)
+            g["_ar_install_say_cb"]()
+            self.assertEqual((style.say_dialogue.min_width, style.say_dialogue.text_align, g["_ar_wrap_w"][0]), (want, 1.0, want))
+
+
 class RenpyWordOrder(unittest.TestCase):
     """Unveiling the Unknown (Ren'Py 8.2.2): «الكلمات معكوسة تبدأ من اليسار» — فحص الترتيب فشل (لا render_to_surface)
     فعكسنا الكلمات فوق ترتيب Ren'Py نفسه. بلا فحص: نتبع config.rtl."""
@@ -3701,16 +3852,16 @@ class ReportGameShots(unittest.TestCase):
         got = APP.game_shots(e)
         self.assertEqual(got, [own, new])  # الأحدث أولاً
         self.assertNotIn(old, got)
-        out = APP.make_report(e)  # بلا وصف (الشاشة الكبيرة): الصور تصل وحدها
         import zipfile
-        names = zipfile.ZipFile(out).namelist()
-        self.assertEqual(len([n for n in names if n.startswith("user/")]), 2, names)
+        for note in (None, {"kind": "boxes", "text": "مربعات"}):  # لا صورة إلا ما أرفقه اللاعب بنفسه
+            names = zipfile.ZipFile(APP.make_report(e, note)).namelist()
+            self.assertEqual([n for n in names if n.startswith("user/")], [])
         mine = os.path.join(HOME, "mine.png")
         with open(mine, "wb") as fh:
             fh.write(b"\x89PNG\r\n\x1a\nm")
         out = APP.make_report(e, {"kind": "boxes", "text": "مربعات", "images": [mine]})
         names = [n for n in zipfile.ZipFile(out).namelist() if n.startswith("user/")]
-        self.assertEqual(len(names), 1, names)  # اختار صوره بنفسه: لا نضيف غيرها
+        self.assertEqual(len(names), 1, names)
 
     def test_shortcut_game_shots(self):
         """لعبة خارجية أضافها البرنامج لستيم: لقطاتها تحت رقم الاختصار (32 أو 64 بت)."""
@@ -6419,6 +6570,172 @@ class ReportSecrets(unittest.TestCase):
         self.assertEqual(out["screen_hotkey"], "F9")
         self.assertEqual(out["models"]["deepseek"], "deepseek-flash")
         self.assertNotIn("sk-abc", json.dumps(out))
+
+
+class ReportClean(unittest.TestCase):
+    """التقرير كله بلا بيانات شخصية: كل ما يُكتب فيه يُنظَّف ثم يُفحص، لا الإعدادات وحدها."""
+    KNOWN = ({"/Users/alsample"}, {"alsample", "Alis-MacBook", "Shadow", "ali_plays"}, {"76561198012345678", "52079950"},
+             {"Zq8vN3kLm2Rt", "abcdef0123456789abcdef0123456789"})
+
+    def cleaner(self, *keep):
+        return APP.ReportCleaner(keep, self.KNOWN)
+
+    def test_known_and_unknown_values(self):
+        c = self.cleaner()
+        for raw, gone in (
+                ("/Users/alsample/Games/x", "alsample"), ("Z:\\Users\\alsample\\Games", "alsample"),
+                ('{"p": "C:\\\\Users\\\\Other Person\\\\AppData"}', "Other Person"), ("/home/someone/.steam", "someone"),
+                ("file:///Users/old.name/a.log", "old.name"), ("/run/media/someone/SD", "someone"),
+                ("host=Alis-MacBook.local up", "Alis-MacBook"), ("user ALI_PLAYS joined", "ALI_PLAYS"),
+                ("mail to some.one+x@gmail.com now", "some.one"), ("SteamID 76561198999999999", "76561198999999999"),
+                ("[U:1:52079950] userdata/52079950/760", "52079950"), ("key Zq8vN3kLm2Rt used", "Zq8vN3kLm2Rt"),
+                ("id=abcdef0123456789abcdef0123456789", "abcdef0123456789"), ("Authorization: Bearer abcDEF123456789xyz", "abcDEF123"),
+                ("Cookie: xf_user=123%2Cabc; xf_session=q1w2e3r4", "q1w2e3r4"), ('"refresh_token": "opaque-Value_991"', "opaque-Value"),
+                ("GET /x?a=1&token=abcdef99887766 HTTP", "abcdef99887766"), ("https://me:pa55word@host/x", "pa55word"),
+                ("sk-proj-abcdefghijklmnopqrstuv", "abcdefghijkl"), ("AIza" + "b" * 35, "bbbbbb"),
+                ("peer 192.168.1.23:8080 and 85.12.44.7", "192.168.1.23"), ("peer 85.12.44.7 ok", "85.12.44.7"),
+                ("en0 a4:83:e7:12:34:56", "a4:83:e7"), ("addr fe80::1c2b:3d4e:5f60:7a8b", "1c2b")):
+            got = c.text(raw)
+            self.assertNotIn(gone, got, raw)
+            self.assertEqual(c.leaks(got), [], (raw, got))
+            self.assertEqual(c.text(got), got, "التنظيف مرتين يغيّر الناتج")
+
+    def test_diagnosis_survives(self):
+        """ما يحتاجه التشخيص يبقى: أرقام الإصدارات والأوقات والمسارات بعد مجلد البيت والرموز البرمجية."""
+        c = self.cleaner("Shadow of the Crypt", "ShadowCrypt")
+        for keep in ("BepInEx 5.4.23.2 - 6.0.0.0", "XUnity.AutoTranslator 5.4.5.0", "Version=1.2.3.4", "127.0.0.1:7860", "12:34:56 done",
+                     "File src/ui/main.py, line 12, in key_press", "hotkey: F9", "icon@2x.png", "tokens: 5120", "session=True node=(78)",
+                     "Shadow of the Crypt/ShadowCrypt_Data/level0", "0x00007FFA12345678", "/Users/Shared/x", "img/home/room.png"):
+            self.assertEqual(c.text(keep), keep)
+        self.assertEqual(c.text("/Users/alsample/Games/Shadow of the Crypt by Shadow"), "~/Games/Shadow of the Crypt by <user>")
+
+    def test_json_stays_valid(self):
+        d = {"path": "/Users/alsample/g", "sid": 76561198012345678, "acc": 52079950, "w": "C:\\Users\\bob\\x", "api_key": "k" * 20}
+        got = json.loads(self.cleaner().text(json.dumps(d)))
+        self.assertEqual((got["path"], got["w"], got["api_key"]), ("~/g", "C:\\Users\\<user>\\x", "<secret>"))
+
+    def test_whatever_is_written_is_cleaned(self):
+        import zipfile
+        p = os.path.join(HOME, "clean-any.zip")
+        src = os.path.join(HOME, "raw-any.log")
+        _write(src, "at /Users/alsample/x")
+        with APP.CleanZip(p, self.cleaner()) as z:
+            z.write(src, "logs/alsample.log")
+            z.writestr("utf16.log", "\ufeffC:\\Users\\alsample\\x".encode("utf-16-le"))
+            z.writestr("bad.log", b"\xff\xd8 cut /Users/alsample/y \x00 z")
+            z.writestr("game/samples/a.bin", b"\x00\x01/Users/alsample/z")  # ثنائي فيه أثر: يُحجب ولا يُغيَّر
+            z.writestr("game/samples/b.bin", b"\x00\x01\x02")
+            self.assertEqual(z.withheld, ["game/samples/a.bin: binary"])
+        with zipfile.ZipFile(p) as z:
+            self.assertEqual(sorted(z.namelist()), ["bad.log", "game/samples/b.bin", "logs/<user>.log", "utf16.log"])
+            self.assertEqual(z.read("logs/<user>.log"), b"at ~/x")
+            self.assertTrue(z.read("bad.log").startswith(b"\xff\xd8 cut ~/y"))
+            self.assertNotIn("alsample", z.read("utf16.log").decode("utf-16"))
+
+    def test_second_check_withholds(self):
+        """قاعدة تنظيف ناقصة: الفحص الثاني يحجب الملف بدل أن يخرج."""
+        with mock.patch.object(APP, "_CLEAN_RULES", []):
+            with APP.CleanZip(os.path.join(HOME, "clean-2.zip"), self.cleaner()) as z:
+                z.writestr("a.log", "write to one.two@gmail.com")
+                z.writestr("b.log", "steam 76561198999999999")
+                self.assertEqual(z.withheld, ["a.log: email", "b.log: steam"])
+                self.assertEqual(z.namelist(), [])
+
+    def test_full_report(self):
+        """تقرير كامل بأسرار في السجلات ومجلد اللعبة، من حسابات محفوظة في البرنامج نفسه."""
+        import zipfile
+        g = os.path.join(HOME, "clean-game")
+        os.makedirs(os.path.join(g, "BepInEx"), exist_ok=True)
+        os.makedirs(os.path.join(APP.CACHE_DIR, "logs"), exist_ok=True)
+        _write(os.path.join(g, "BepInEx", "LogOutput.log"), "Player joined: gog_nick_77\nException: boom at x\n")
+        logs = os.path.join(APP.CACHE_DIR, "logs")
+        page, log = os.path.join(logs, "last_page.html"), os.path.join(logs, "accounts.log")
+        _write(page, "<b>private</b>")
+        _write(log, "2026-12-31 login key=itchKEY_998877 opaque itchKEY_998877 for itch_nick_5\n" + "x" * 250000 +
+               " tail someone@example.com end")
+        cfg_old = APP.load_cfg()
+        APP.save_cfg(dict(cfg_old, itch_key="itchKEY_998877", itch_user="itch_nick_5", search_hist=["private words"]))
+        st_old = APP.stores_load()
+        APP.stores_save({"gog": {"name": "gog_nick_77", "id": "48628349971017"}})
+        try:
+            out = APP.make_report({"name": "Clean Game", "path": g, "engine": "unity"}, {"kind": "crash", "text": "راسلني me@mail.com"})
+            self.assertEqual(APP.report_check(out), [])
+            with zipfile.ZipFile(out) as z:
+                self.assertNotIn("logs/last_page.html", z.namelist())
+                self.assertNotIn("withheld.txt", z.namelist())
+                body = "\n".join(z.read(n).decode("utf-8", "replace") for n in z.namelist())
+                dg = json.loads(z.read("digest.json"))
+            for bad in ("itchKEY_998877", "itch_nick_5", "gog_nick_77", "private words", "me@mail.com", "someone@example.com", HOME):
+                self.assertNotIn(bad, body)
+            self.assertIn("Exception: boom at x", body)
+            self.assertIn("Exception: boom at x", "\n".join(dg["logs"].values()))
+            # ملف كُتب بلا تنظيف لا يُرفع
+            with zipfile.ZipFile(out, "a") as z:
+                z.writestr("late.txt", "itchKEY_998877")
+            with mock.patch.object(APP.urllib.request, "urlopen", side_effect=AssertionError("رُفع")):
+                self.assertRaisesRegex(RuntimeError, "late.txt", APP.github_upload_report, out, "t")
+        finally:
+            APP.save_cfg(cfg_old)
+            APP.stores_save(st_old)
+            os.remove(page)
+            os.remove(log)
+
+    def test_device_folder_has_no_host_name(self):
+        import socket
+        d = APP.report_device()
+        self.assertRegex(d, r"^(macos|windows|linux|steamdeck)-[0-9a-f]{6}$")
+        self.assertEqual(d, APP.report_device())
+        self.assertNotIn(APP._tel_install_id()[:6], d)  # الرقم الكامل سيكون سر حذف التقارير: لا يظهر جزء منه
+        self.assertNotIn(socket.gethostname().lower() + "-", d)
+
+    def test_image_hidden_data(self):
+        def ch(k, b):
+            return struct.pack(">I", len(b)) + k + b + b"CRC!"
+        png = b"\x89PNG\r\n\x1a\n" + ch(b"IHDR", b"x" * 13) + ch(b"eXIf", b"GPS-here") + ch(b"tEXt", b"Author Ali") + ch(b"IDAT", b"px") + ch(b"IEND", b"")
+        got = APP.image_strip_meta(png)
+        self.assertEqual(got, b"\x89PNG\r\n\x1a\n" + ch(b"IHDR", b"x" * 13) + ch(b"IDAT", b"px") + ch(b"IEND", b""))
+        jpg = b"\xff\xd8" + b"\xff\xe0\x00\x04JF" + b"\xff\xe1\x00\x0aExifGPS!" + b"\xff\xda\x00\x02scan\xff\xd9"
+        self.assertEqual(APP.image_strip_meta(jpg), b"\xff\xd8" + b"\xff\xe0\x00\x04JF" + b"\xff\xda\x00\x02scan\xff\xd9")
+        for broken in (b"", b"\x89PNG\r\n\x1a\nshort", b"\xff\xd8\xff", b"GIF89a"):
+            self.assertEqual(APP.image_strip_meta(broken), broken)
+
+
+class ReportDigest(unittest.TestCase):
+    """الملخص الصغير: فيه سبب المشكلة، وليس فيه نص من شاشة اللاعب ولا ألعاب أخرى، ولا يتجاوز حده."""
+
+    def digest(self, files, kind=""):
+        f = {k: (v if isinstance(v, bytes) else (v if isinstance(v, str) else json.dumps(v)).encode()) for k, v in files.items()}
+        return APP.report_digest(f.__getitem__, set(f), kind)
+
+    def test_content_and_limit(self):
+        log = "start\n" + "".join("line %s of %s\n" % ("abcdefghij"[i % 10] * (i % 90 + 1), chr(97 + i % 26) * (i // 26 % 60 + 1)) for i in range(20000))
+        d = self.digest({
+            "system.txt": "Game Arabizer 9", "settings.json": {"provider": "google", "notes": "سري"},
+            "game/library_entry.json": {"name": "My Game", "path": "~/Games/MyGame v1", "engine": "unreal", "img": "x"},
+            "game/tree.txt": "\n".join("Data/%d/%s.uasset\t%d" % (i, "n" * 60, i) for i in range(5000)) + "\nGame.exe\t5",
+            "logs/builtin_MyGame_v1.log": log + "err: Unhandled exception 0xc0000005\n" + log, "logs/session.log": log,
+            "logs/builtin_Other.log": "Other secret game", "logs/steamwin.log": log,
+            "logs/restore.log": "t restore ~/Games/Other\n  a <- b\nt restore ~/Games/MyGame v1\n  c <- d\n",
+            "game/samples/story.txt": "نص اللعبة", "user/1_x.png": b"png"})
+        raw = json.dumps(d, ensure_ascii=False)
+        self.assertLessEqual(len(raw.encode()), APP.DIGEST_MAX)
+        self.assertIn("Unhandled exception 0xc0000005", d["logs"]["logs/builtin_MyGame_v1.log"])
+        self.assertIn("c <- d", d["logs"]["logs/restore.log"])
+        self.assertEqual(d["files"]["count"], 5001)
+        self.assertIn("Game.exe\t5", d["files"]["list"])
+        self.assertEqual(d["game"]["folder"], "MyGame v1")
+        for bad in ("Other", "نص اللعبة", "سري", "~/Games/MyGame v1\"", "png"):
+            self.assertNotIn(bad, raw)
+
+    def test_screen_log_without_screen_text(self):
+        d = self.digest({"logs/screen.log": "10:00:01 قراءة 0.37ث: 6 نص\n10:00:02 ترجمة 0.64ث: Private chat: hello\n"
+                         "10:00:03 شعار تُرك كما هو: My Name\n10:00:04 لم تُترجم (google: timed out): Secret words\n",
+                         "game/library_entry.json": {"name": "G Game"}}, "screen")
+        t = d["logs"]["logs/screen.log"]
+        self.assertIn("google: timed out", t)
+        self.assertIn("ترجمة 0.64ث", t)
+        for bad in ("hello", "My Name", "Secret"):
+            self.assertNotIn(bad, t)
 
 
 class MachineTranslated(unittest.TestCase):
@@ -11703,6 +12020,36 @@ class LorenNotices(unittest.TestCase):
         self.assertEqual(APP.known_field("Type: One-Handed"), "النوع: بيد واحدة")
         self.assertIsNone(APP.known_field("Elenor: Follow me"))
         self.assertIsNone(APP.known_field("Price: a kiss"))
+
+    def test_faint_words_behind_the_window(self):
+        """لقطتا مؤيد من متجر Loren: «Open Inventory» الباهتة خلف النافذة دخلت في الفئة («جرد قلم»)، فصارت الكمية متكلماً فوقها."""
+        ls = [{"text": "Category: Heavy armor", "x": 100, "y": 100, "w": 300, "h": 30},
+              {"text": "pen Inventory", "x": 140, "y": 140, "w": 200, "h": 30}]
+        tone = lambda v: lambda ln, *above: v if above else [ln]  # noqa: E731
+        self.assertEqual([p["text"] for p in APP.merge_lines(ls, tone(0.3))], ["Category: Heavy armor"])
+        self.assertEqual(len(APP.merge_lines(ls, tone(0.9))), 1)
+        w, h = 60, 20
+        px = lambda c: b"".join(bytes(c if 5 < y < 14 and x % 6 < 3 else (18, 16, 15)) for y in range(h) for x in range(w))  # noqa: E731
+        self.assertLess(APP.line_tone(px((70, 70, 70)), w, h), 0.5 * APP.line_tone(px((250, 250, 250)), w, h))
+        look = {"base": (18, 16, 15), "room": (0, 0, 0, 0)}
+        its = [(100, 60, 120, 30, 30, 1, "الكمية: 5", look), (230, 60, 120, 30, 30, 1, "السعر: 176", look),
+               (100, 100, 300, 70, 30, 2, "الفئة: دروع ثقيلة", look)]
+        self.assertFalse([g for kind, g in APP.screen_groups(its) if kind == "talk" and len(g) > 1])
+
+    def test_misread_counts_and_gear(self):
+        """من سجل المتجر: «Discount:/33» ظهرت «الخصم: /33»، و«Price: no» (10) تُرجمت كلمة."""
+        for a, b in (("Discount:/33", "Discount: 33"), ("Discount; 49", "Discount: 49"), ("Quantitya: 3", "Quantity: 3"),
+                     ("Quantitya3", "Quantity: 3"), ("Discounta 27", "Discount: 27"), ("Price: free", "Price: free")):
+            self.assertEqual(APP.fix_fields(a), b)
+        for t in ("Price: no", "Quantity: az", "Quantity: a", "Quantityad", "Discount: /nedium"):
+            self.assertFalse(APP.ocr_worth(t), t)
+        for t in ("Price: free", "Quantity:", "Price", "Discount: 33", "Category: Potion"):
+            self.assertTrue(APP.ocr_worth(t), t)
+        self.assertEqual(APP.field_starts("Price: 24 Discount:"), [10])
+        for a, b in (("Plate Helm", "خوذة صفائحية"), ("Chain Helm", "خوذة زردية"), ("Leather Boots", "حذاء جلدي"), ("Iron Axe", "فأس حديدية"),
+                     ("Light armor", "درع خفيف"), ("Chain Letter", None), ("Helm", None), ("Heavy Rain", None)):
+            self.assertEqual(APP.known_item(a), b)
+        self.assertEqual(APP.known_field("Category: Heavy armor"), "الفئة: دروع ثقيلة")
 
     def test_numbers_drawn_like_letters(self):
         """خط Loren يرسم 0 و1 كالحرفين o وI: ظهرت 0(0) «س (س)» و1(0) «أنا (س)»."""

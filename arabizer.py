@@ -34,7 +34,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.197.3"
+VERSION = "5.198.0"
 
 PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل عند الفتح، ويُغلق البرنامج بعد انتهائها (اختصار Steam)
 # ---------------- ملاحظات التحديث (قسم «ملاحظات التحديث» في الإعدادات) ----------------
@@ -43,6 +43,23 @@ PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل ع
 # النوع من رقم الإصدار: آخر رقم 0 ← «تحديث كبير»، وغيره ← «إصلاح سريع» (يُغيَّر بـ "kind" عند الحاجة).
 
 PATCH_NOTES = [
+    {"v": "5.198.0", "date": "2026-12-31", "items": [
+        "تقرير المشكلة يُنظَّف كله قبل حفظه وإرساله: اسمك واسم جهازك ومسارات مجلداتك وبريدك وحساباتك ومفاتيحك، ثم يُفحص مرة ثانية",
+        "الصور لا تُرفق بالتقرير وحدها أبداً. لقطات اللعب تُرفق بضغطة منك، وتُحذف من صورك بيانات المكان والجهاز المخفية",
+        "تجهيز التقرير لا يوقف البرنامج، ولو كانت اللعبة كبيرة",
+        "تقارير الأخطاء التلقائية تمر من التنظيف نفسه"]},
+    {"v": "5.197.5", "date": "2026-12-31", "rearabize": True, "items": [
+        "ألعاب Ren'Py القديمة مثل Loren The Amazon Princess: اسم الشخصية داخل الحوار يظهر بالعربية لا «Elenor»",
+        "الجملة التي يتغير ضميرها حسب الشخصية تُترجم بصيغة المذكر وصيغة المؤنث، وتظهر الصحيحة منهما أثناء اللعب",
+        "ترجمة أفسدت متغيراً من متغيرات لعبة Ren'Py لا توقف اللعبة: تُصحَّح أو يظهر الأصل",
+        "الحوار في ألعاب Ren'Py القديمة يبدأ من اليمين، والجملة الطويلة تُقسم على سطرين داخل الصندوق",
+        "«Will» بجانب «Strength» و«Skill» في ألعاب Ren'Py هي «الإرادة» لا «سوف»"]},
+    {"v": "5.197.4", "date": "2026-12-31", "items": [
+        "ترجمة الشاشة في المتاجر: الكمية لا تُكتب فوق السعر، وكل حقل يبقى في مكانه",
+        "ما يظهر باهتاً من خلف النافذة لا يدخل في الترجمة، فلا تظهر كلمات غريبة مثل «جرد قلم»",
+        "رقم لم يُقرأ بوضوح يبقى كما هو في اللعبة بدل أن يُترجم كلمة، وقيمة الخصم بلونها",
+        "الترجمة تُكتب مكان النص بلا صندوق حين تكون حافة لوحة بجانبه، ولا يبقى طرف حرف تحتها",
+        "أسماء العتاد بمعناها: «خوذة زردية» و«خوذة صفائحية» بدل «خوذة السلسلة» و«خوذة اللوحة»"]},
     {"v": "5.197.3", "date": "2026-12-31", "items": [
         "macOS: فيديو المقدمة والمشاهد في ألعاب Unity التي تعمل عبر Steam، مثل Koumajou Remilia، يظهر بدل مساحة فارغة. "
         "يجهّز البرنامج ما يلزم وحده أول مرة (نحو 19 ميغابايت). نافذة Steam ‏(Shift+Tab) لا تعمل داخل هذه الألعاب",
@@ -1150,8 +1167,19 @@ def telemetry_enabled():
 
 
 def _tel_scrub(s):
+    """نص أو قائمة أو قاموس بلا بيانات شخصية: منظّف التقارير نفسه، وما تحته لخطأ وقع قبل اكتمال تحميل البرنامج."""
+    if isinstance(s, dict):
+        return {k: _tel_scrub(v) for k, v in s.items()}
+    if isinstance(s, (list, tuple)):
+        return [_tel_scrub(v) for v in s]
     if not isinstance(s, str):
         return s
+    try:
+        if time.monotonic() - _TEL.get("clean_at", -1e9) > 600:  # الحسابات والمفاتيح قد تتغير أثناء الجلسة
+            _TEL["clean"], _TEL["clean_at"] = ReportCleaner(), time.monotonic()
+        s = _TEL["clean"].text(s)
+    except Exception:  # noqa
+        pass
     home = os.path.expanduser("~")
     if home and len(home) > 3:
         s = s.replace(home, "~")
@@ -1261,13 +1289,13 @@ def _tel_base(level, tags, extra):
     osname = {"darwin": "macOS", "win32": "Windows"}.get(sys.platform, platform.system() or sys.platform)
     osver = platform.mac_ver()[0] if sys.platform == "darwin" else platform.release()
     t = {"os": osname, "arch": platform.machine(), "python": sys.version.split()[0]}
-    t.update({k: str(v)[:190] for k, v in (tags or {}).items() if v is not None})
+    t.update({k: _tel_scrub(str(v))[:190] for k, v in (tags or {}).items() if v is not None})
     return {"platform": "python", "level": level, "timestamp": time.time(), "logger": "arabizer",
             "release": "game-arabizer@%s" % VERSION, "environment": "production",
             "user": {"id": _tel_install_id()}, "tags": t,
             "contexts": {"os": {"name": osname, "version": osver},
                          "runtime": {"name": "CPython", "version": sys.version.split()[0]}},
-            "extra": {k: _tel_scrub(v) if isinstance(v, str) else v for k, v in (extra or {}).items()},
+            "extra": _tel_scrub(extra or {}),
             "breadcrumbs": {"values": _tel_log_tail()}}
 
 
@@ -1670,6 +1698,7 @@ TOKEN_RE = re.compile(r"""(
   | \{[^{}\n]{0,80}\}                  # {0} {name} {b} (Ren'Py, C#, Godot)
   | \[/?[A-Za-z_](?:[\w!:\#=\-]|\.(?=\w))*(?:\([^\[\]\n]*\)[\w.!:]*)?\]   # [var] [b] [p.name] [gender('he','she')]
   | [\[\]]                           # أقواس مفردة حول جمل الحوار: [النص] تبقى في مكانها
+  | %\([A-Za-z_]\w*\)[-+0\#]*\d*(?:\.\d+)?[sdifr]      # Ren'Py القديم وبايثون: %(name)s
   | %(?:\d+\$)?[-+ 0\#]*\d*(?:\.\d+)?[sdifuxXeEgGcp@%]   # printf
   | \$\{?[A-Za-z_]\w*\}?               # $var ${var}
   | &[a-zA-Z]+;|&\#\d+;                # كيانات HTML
@@ -20880,6 +20909,7 @@ def renpy_extract(game_dir, log=None, names=None):
                 stats["fail"] += 1
     if names is not None:
         names += who.names()
+    out = list(dict.fromkeys(f for s in out for f in (renpy_gender_forms(s, who.values) or [s])))
     if log:
         log("Ren'Py: قُرئ %(rpy)d سكربت نصي و %(rpyc)d سكربت مُجهّز و %(rpa)d أرشيف (تعذر %(fail)d)" % stats)
     return out
@@ -21082,12 +21112,44 @@ class RenpySpeakers:
                 var = re.fullmatch(r"\[(\w+)\]", v)
                 if var:
                     used.append(var.group(1))
+                elif v in self.values and v[:1].islower():  # DynamicCharacter("pname"): اسم المتغير لا الاسم
+                    used.append(v)
                 elif "[" not in v and "{" not in v:
                     out.append(v)
             used += [w for w in re.findall(r"\b[A-Za-z_]\w*", self._STR.sub(" ", arg)) if w not in params]
             for w in used:
                 out += self.values.get(w, [])
         return list(dict.fromkeys(n.strip() for n in out if n.strip()))
+
+
+# كلمات تتبع جنس الشخصية: (مذكر، مؤنث، جمع). «‎%(He)s ran» لا تُترجم صحيحة والضمير متغير، فالعربية تغيّر الفعل معه
+_GENDER = (("he", "she", "they"), ("him", "her", "them"), ("his", "her", "their"), ("his", "hers", "theirs"),
+           ("himself", "herself", "themself"), ("he's", "she's", "they're"), ("man", "woman"), ("boy", "girl"),
+           ("guy", "girl"), ("sir", "madam"), ("mister", "miss"), ("lord", "lady"))
+_GENDER_WORDS = frozenset(w for row in _GENDER for w in row)
+_GENDER_VAR = re.compile(r"(?<!\[)\[(\w+)\]|(?<!%)%\((\w+)\)s")
+
+
+def renpy_gender_forms(text, values):
+    """الجملة بصيغة كل جنس مكان متغيرات الضمائر: «‎%(He)s hit %(him)s» ← «He hit him» و«She hit her». values قيم المتغيرات
+    كما في كود اللعبة. [] إن لم يكن فيها ضمير متغير، أو لم تُعرف صيغتاه."""
+    def words(name):
+        vals = [v for v in values.get(name, ()) if v.lower() in _GENDER_WORDS]
+        if values.get(name) and not vals:
+            return None  # المتغير لشيء آخر
+        low = name.rsplit("_", 1)[-1].lower()
+        for row in _GENDER:
+            if vals and {v.lower() for v in vals} <= set(row) and (len(set(vals)) > 1 or low in row) or not vals and low == row[0] and row in _GENDER[:5]:
+                cap = (vals or [name.rsplit("_", 1)[-1]])[0]
+                put = str.upper if cap.isupper() and len(cap) > 1 else str.capitalize if cap[:1].isupper() else str
+                return tuple(put(w) for w in row)
+        return None
+    found = {m.group(0): words(m.group(1) or m.group(2)) for m in _GENDER_VAR.finditer(text)}
+    found = {k: v for k, v in found.items() if v}
+    out = []
+    for g in range(2 if found else 0):
+        out.append(_GENDER_VAR.sub(lambda m: found[m.group(0)][g] if m.group(0) in found else m.group(0), text))
+    return out
 
 
 def rpyc_strings(tree, add, code_seen=None):
@@ -21356,7 +21418,7 @@ init 999 python:
         line = _AR_TAG.sub(u"", line)
         out = []
         for tok in line.split(u" "):
-            if u"[" in tok or not tok:
+            if u"[" in tok or u"%(" in tok or not tok:
                 m = _ar_re.match(r"^(.*\])([^\w\[\]]+)$", tok, _ar_re.S | _ar_re.U)
                 out.append(m.group(2)[::-1] + m.group(1) if m else tok)
                 continue
@@ -21451,7 +21513,10 @@ init 999 python:
     # <names>
     # الجملة تُترجم وفيها [ava] كما هو، ثم يضع Ren'Py قيمة المتغير («Ava»، أو ما كتبه اللاعب) بحروفها اللاتينية
     # وسط العربية (تقرير Best Mom: «أسماء الشخصيات لا تتعرب بالحوار»). نضع نحن ترجمة القيمة مكان المتغير.
-    _AR_VAR = _ar_re.compile(u"(?<!\\[)\\[([A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)*)\\]")
+    # والقديم %(pname)s: يضع قيمته Ren'Py حتى مع النمط الجديد [ava] (config.old_substitutions)
+    _AR_VAR = _ar_re.compile(u"(?<!\\[)\\[([A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)*)\\]"
+                             u"|(?<!%)%\\(([A-Za-z_][A-Za-z0-9_]*)\\)s")
+    _AR_GENDER = frozenset(u"@GENDER@".split(u"|"))
 
     def _ar_var_text(path):
         try:
@@ -21472,8 +21537,8 @@ init 999 python:
         # الاسم من خدمة الأسماء في البرنامج فقط، ويُحفظ بمفتاح خاص (\x02 + الاسم). لا نأخذه من الترجمات العامة:
         # فيها «ترجمات» للأسماء ليست أسماء (Jasper ← «أمي»)، وبها صارت كل الشخصيات «أمي» في 5.150.2
         def _one(m):
-            v = _ar_var_text(m.group(1))
-            if v is None:
+            v = _ar_var_text(m.group(1) or m.group(2))
+            if v is None or v.lower() in _AR_GENDER:
                 return m.group(0)
             t = _ar_map.get(u"\x02" + v)
             if t is None and v not in _ar_name_no:
@@ -21489,16 +21554,46 @@ init 999 python:
             if not t or not _ar_is_ar(t) or u"[" in t or u"{" in t:
                 return m.group(0)
             return _ar_re.sub(u"[\u064B-\u0652\u0670]", u"", t)
-        return _AR_VAR.sub(_one, r) if u"[" in r else r
+        return _AR_VAR.sub(_one, r) if u"[" in r or u"%(" in r else r
+
+    def _ar_gender(s):
+        # الضمير المتغير (%(he)s، [his]) يُكتب بقيمته قبل البحث: «She hit her» لها ترجمتها بصيغة المؤنث
+        def _one(m):
+            v = _ar_var_text(m.group(1) or m.group(2))
+            return v if v is not None and v.lower() in _AR_GENDER else m.group(0)
+        return _AR_VAR.sub(_one, s) if u"[" in s or u"%(" in s else s
+
+    _AR_PCT = _ar_re.compile(u"%%|%\\([A-Za-z_][A-Za-z0-9_]*\\)[-+0#]*[0-9]*(?:\\.[0-9]+)?[sdifr]")
+
+    def _ar_percent(src, r):
+        # Ren'Py يحسب «النص % المتغيرات» بعدنا، فترجمة فيها %(هو) أو % مفردة توقف اللعبة (تقرير Loren). المفردة تُضاعف،
+        # وما فيه متغير ليس في الأصل يُرفض (None) ويبقى الأصل
+        if u"%" not in r or not getattr(config, "old_substitutions", False):
+            return r
+        known = _AR_PCT.findall(src)
+        if u"%(" in _AR_PCT.sub(u"", r) or any(x != u"%%" and x not in known for x in _AR_PCT.findall(r)):
+            return None
+        out, at = u"", 0
+        for m in _AR_PCT.finditer(r):
+            out += r[at:m.start()].replace(u"%", u"%%") + m.group(0)
+            at = m.end()
+        return out + r[at:].replace(u"%", u"%%")
     # </names>
 
     def _ar_say(s):
         if _ar_old_say is not None:
             s = _ar_old_say(s)
         try:
-            r = _ar_tr(s, True)
+            q = _ar_gender(s)
+            r = _ar_tr(q, True)
+            if r is q:  # بلا ترجمة بصيغتها: القديمة إن وُجدت، وإلا الأصل
+                r = _ar_tr(s, False)
             if r is not s:
-                r = _ar_names(r)
+                r = _ar_percent(s, _ar_names(r))
+                if r is None:
+                    _ar_map.pop(s, None)
+                    _ar_map.pop(q, None)
+                    r = s
             if r is not s and _ar_old_bidi and _AR_STYLE.search(r):
                 # Ren'Py 7: كل مقطع بنمط مختلف ({i}…{/i}) يُرتَّب وحده، فتنقلب الجملة حوله وتضيع المسافات (Summertime Saga)
                 r = _AR_STYLE.sub(u"", r)
@@ -21971,7 +22066,11 @@ init 1000 python:
         if isinstance(_nx, int) and 0 <= _nx < _sw and not _ar_plate and "namebox" in (getattr(config, "character_id_prefixes", None) or []):
             _extra["namebox_xpos"] = _sw - _nx
             _extra["namebox_xanchor"] = 1.0 - float(getattr(_gui, "name_xalign", 0.0) or 0.0)
-        _prev = config.say_arguments_callback
+        _by_call, _prev = True, None
+        try:
+            _prev = config.say_arguments_callback
+        except Exception:  # Ren'Py القديم (6.99.10) بلا هذا المتغير: كان الخطأ يوقف بقية الإعداد فتخرج الجملة عن الشاشة
+            _by_call = False
 
         def _ar_say_args(who, *args, **kwargs):
             if _prev is not None:
@@ -21995,7 +22094,8 @@ init 1000 python:
                     continue
                 kwargs.setdefault(_kk, _vv)
             return args, kwargs
-        config.say_arguments_callback = _ar_say_args
+        if _by_call:
+            config.say_arguments_callback = _ar_say_args
         try:
             _sz = None
             try:
@@ -22017,6 +22117,17 @@ init 1000 python:
             if isinstance(_sz, int) and _sz > 0:
                 _ar_wrap_n[0] = int(_ww / (_sz * 0.6))
             _ar_wrap_w[0] = _ww
+            if not _by_call:  # المحاذاة من النمط نفسه، بعرض ما نقسم به الأسطر
+                try:  # ولا تخرج عن صندوق الحوار إن كان أضيق
+                    _w = style.window
+                    _ww = min(_ww, _sw - sum(int(getattr(_w, _k) or 0) for _k in (
+                        "left_margin", "right_margin", "left_padding", "right_padding")))
+                    _ar_wrap_w[0] = _ww
+                    _ar_wrap_n[0] = int(_ww / (_sz * 0.6))
+                except Exception:
+                    pass
+                style.say_dialogue.min_width = int(_ww)
+                style.say_dialogue.text_align = 1.0
         except Exception:
             pass
         _ar_diag("rtl say callback: %r wrap=%d w=%d m=%r" % (_extra, _ar_wrap_n[0], _ar_wrap_w[0], _ar_measure(u"\u0645\u0631\u062d\u0628\u0627 test")))
@@ -22039,7 +22150,7 @@ init 1000 python:
 
 def renpy_script_text(font="DejaVuSans.ttf", bold="DejaVuSans-Bold.ttf"):
     return (RENPY_SCRIPT.replace("@PORT@", str(LIVE_PORT)).replace("@FONTB@", bold).replace("@FONT@", font)
-            .replace("@VER@", VERSION).replace("@FONTS@", ""))
+            .replace("@GENDER@", "|".join(sorted(_GENDER_WORDS))).replace("@VER@", VERSION).replace("@FONTS@", ""))
 
 
 def live_tr_on(root):
@@ -22707,8 +22818,32 @@ def match_lines(src, tr):
     return sep.join(lines)
 
 
+_PCT_VAR = re.compile(r"%\([A-Za-z_]\w*\)[-+0#]*\d*(?:\.\d+)?[sdifr]")
+_PCT_ANY = re.compile(r"%\s?\([^()\n]*\)(?:[-+0#]*\d*(?:\.\d+)?[sdifr])?")
+
+
+def _repair_pct(src, tr):
+    """متغيرات Ren'Py القديم ‎%(pname)s: المترجم يغيّر الاسم داخلها («%(هو)») فتتوقف اللعبة (تقرير Loren). التالف يعود
+    إن عُرف أيها هو (الناقص متغير واحد)، وإلا تُرفض الترجمة."""
+    left = _PCT_VAR.findall(src or "")
+    if not left:
+        return tr
+    bad = []
+    for m in _PCT_ANY.finditer(tr):
+        if m.group(0) in left:
+            left.remove(m.group(0))
+        else:
+            bad.append(m.span())
+    if len(bad) != len(left) or len(set(left)) > 1:
+        return None
+    for a, b in reversed(bad):
+        tr = tr[:a] + left[0] + tr[b:]
+    return tr
+
+
 def repair_interp(src, tr):
     """Ren'Py: ما بين [ ] كود يُنفَّذ و{ } وسوم؛ إن غيّرها المترجم نعيدها كما في الأصل، أو نرفض الترجمة."""
+    tr = _repair_pct(src, tr) if tr else tr
     if not tr:
         return tr
     for rx in (_RPY_INTERP, _RPY_TAG):
@@ -22858,6 +22993,7 @@ def renpy_load_memory(info, extra_dirs=()):
             pass
     # الترجمات القديمة قد تكون مُعالجة (حروف متصلة معكوسة)؛ Ren'Py يحتاج النص الطبيعي
     mem = {k: _drop_stray_tokens(k, v) for k, v in mem.items()}
+    mem = {k: _repair_pct(k, v) for k, v in mem.items() if v}  # تلفت متغيراتها: تُترجم من جديد
     return {k: v for k, v in mem.items() if v and not re.search(r"[\uFB50-\uFDFF\uFE70-\uFEFF]", v)}
 
 
@@ -22999,7 +23135,8 @@ class LiveServer:
                 self.memory[text] = known_ui(text) or name_translit(text)
         with self.lock:
             t = self.memory.get(text)
-            if t and names_wrong(text, t):  # ترجمة قديمة كُتب فيها الاسم خطأً: نعيد ترجمتها بالاسم الصحيح
+            # ترجمة قديمة كُتب فيها الاسم خطأً، أو تلفت متغيراتها: نعيد ترجمتها
+            if t and (names_wrong(text, t) or not _repair_pct(text, t)):
                 self.memory.pop(text, None)
                 t = None
             if not t:
@@ -23776,7 +23913,7 @@ def translate_project(proj, cfg, cb, todo=None, draft_root=None):
         if live:
             for _s in proj.missing():
                 _t = live.get(_s)
-                if _t and has_arabic(_t) and code_intact(_s, _t) and not tag_word_left(_s, _t):
+                if _t and has_arabic(_t) and code_intact(_s, _t) and not tag_word_left(_s, _t) and _repair_pct(_s, _t):
                     proj.memory[_s] = _t
     todo = proj.missing() if todo is None else list(todo)
     if not todo:
@@ -23955,6 +24092,8 @@ def speakers_apply(info, proj, cfg, pairs):
     for n in speakers:  # ولو لم يكن من النصوص المستخرجة: قد يُترجم أثناء اللعب
         if fixed.get(n) and n not in mine:
             proj.memory[n] = fixed[n]
+        if name_tr_plausible(n, proj.memory.get(n)):  # والاسم داخل الحوار (‎%(pname)s) من نفس الكتابة، والبرنامج مغلق أيضاً
+            proj.memory["\x02" + n] = proj.memory[n]
 
 
 def find_names(info, proj=None):
@@ -40042,15 +40181,78 @@ def run_electron(app, exe):
     p.arabizer_log = logp
     p.arabizer_native = True
     return p
-# ---------------- تقارير المشاكل واكتشاف أخطاء الألعاب ----------------
+# =====================================================================
+# تنظيف التقرير من البيانات الشخصية: كل ما يدخل ملف التقرير يمر من هنا (CleanZip)، ثم فحص ثانٍ مستقل
+# =====================================================================
+# ما يعرفه البرنامج عن صاحب الجهاز (اسم المستخدم والجهاز والحسابات والمفاتيح المحفوظة) يُحذف حرفياً أينما ظهر، وما لا
+# يعرفه يُحذف بشكله (مسار مستخدم، بريد، رقم Steam، مفتاح، كوكي، عنوان شبكة). ما بقي فيه شيء بعد ذلك لا يُكتب أصلاً.
+import zipfile
+
+_CFG_SECRET = re.compile(r"key|token|secret|password|auth|cookie", re.I)
+_CFG_NOT_SECRET = ("screen_hotkey", "shot_hotkey")
+_CFG_PERSONAL = ("itch_user", "f95_user", "shared_gh_login", "search_hist")  # حسابات اللاعب وما بحث عنه
+_CLEAN_GENERIC = {"user", "users", "admin", "administrator", "root", "deck", "steamdeck", "steamos", "runner", "home",
+                  "owner", "guest", "player", "gamer", "game", "games", "steam", "epic", "itch", "windows", "linux",
+                  "macos", "apple", "localhost", "local", "default", "public", "shared", "test", "tester", "none",
+                  "null", "true", "false", "desktop", "macbook", "arabizer", "python", "wine", "crossover", "nobody"}
+_CLEAN_SID = "76561190000000000"  # أرقام مكان الرقم: يبقى JSON سليماً ولو كُتب بلا علامات تنصيص
+_CLEAN_KEY_NAMES = (r"token|secret|password|passwd|cookies?|api[_-]?key|authorization|credentials?|session_?id|"
+                    r"access[_-]?key|private[_-]?key|csrf|xf_user|xf_session|steamloginsecure")
+_CLEAN_TOKEN = (r"(?<![A-Za-z0-9])(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,}|(?:sk|csk|xai|pk)-[\w-]{16,}|"
+                r"(?:gsk|hf|r8)_[A-Za-z0-9]{16,}|AIza[\w-]{30,}|AKIA[A-Z0-9]{16}|xox[abpr]-[\w-]{10,}|glpat-[\w-]{16,}|"
+                r"eyJ[\w-]{8,}\.[\w-]{8,}(?:\.[\w-]*)?)")
+_CLEAN_NOT_MAIL = r"(?!png|jpe?g|gif|webp|svg|js|mjs|css|json|html?|dll|exe|so|py|cs|ttf|otf|woff2?|ogg|mp[34]|webm|txt|xml)"
+_CLEAN_MAIL = r"(?<![\w.%+-])[\w.%+-]{1,64}@(?:[A-Za-z0-9-]{1,63}\.){1,4}" + _CLEAN_NOT_MAIL + r"[A-Za-z]{2,12}(?![\w-])"
+
+
+def _clean_ip(m):
+    """عنوان شبكة لا رقم إصدار: 5.4.5.0 و«version 1.2.3.4» و127.0.0.1 تبقى، فالإصدارات أهم ما في السجل."""
+    n = [int(x) for x in m.group(0).split(".")]
+    if max(n) > 255 or n[0] in (0, 127, 255) or n[3] == 0:
+        return m.group(0)
+    if n[0] < 10 and n[1] < 10 and m.string[m.end():m.end() + 1] != ":":  # «BepInEx 5.4.23.2»
+        return m.group(0)
+    private = n[0] == 10 or n[:2] == [192, 168] or n[:2] == [169, 254] or (n[0] == 172 and 16 <= n[1] <= 31)
+    if not private and re.search(r"(?i)(?:\bv|ver(?:sion)?|build|release)[\"'\s:=]*$",
+                                 m.string[max(0, m.start() - 24):m.start()]):
+        return m.group(0)
+    return "<ip>"
+
+
+_CLEAN_RULES = [(re.compile(a), b) for a, b in (
+    # الكوكي كلها إلى آخر السطر، ثم «اسم سري = قيمة»، ثم المفاتيح المعروفة بشكلها
+    (r"(?i)\b((?:set-)?cookies?\\?[\"']?\s{0,3}[:=]\s{0,3}\\?[\"']?)[^\r\n\"'=]{1,200}=[^\r\n\"']{4,}", r"\1<secret>"),
+    (r"(?i)(?<![A-Za-z0-9])([\w-]{0,40}(?:" + _CLEAN_KEY_NAMES + r")\\?[\"']?\s{0,3}[:=]\s{0,3}\\?[\"']?"
+     r"(?:(?:bearer|basic)\s+)?)(?!<|\*\*\*|(?:bearer|basic)\s|true\b|false\b|null\b|none\b|undefined\b)[^\s\"',;&<>\\]{6,}", r"\1<secret>"),
+    (r"(?i)\b(bearer\s+)[\w.~+/=-]{12,}", r"\1<secret>"),
+    (r"(?i)([?&](?:key|code|sig|signature|auth|ticket|t|password)=)[^&\s\"'<>\\]{6,}", r"\1<secret>"),
+    (r"(://)[^/\s:@\"'<>]{1,64}:[^/\s@\"'<>]{1,128}@", r"\1<secret>@"),
+    (_CLEAN_TOKEN, "<secret>"),
+    # مسار بيت أي مستخدم (سجل قديم، أو جهاز آخر)، بالشرطتين وبشرطة JSON المضاعفة
+    (r"(?i)([a-z]:(?:\\{1,4}|/)users(?:\\{1,4}|/))(?!public\b|default\b|all users\b|<|crossover\b|steamuser\b)"
+     r"[^\\/\"'<>|:*?\r\n]{1,64}(?=[\\/\"'\s]|$)", r"\1<user>"),
+    (r"(/Users/)(?!Shared\b|Guest\b|<)[^/\\\s\"'<>:|,;)]{1,64}", r"\1<user>"),
+    (r"((?<![\w.])/home/|/run/media/)(?!<)[^/\\\s\"'<>:|,;)]{1,64}", r"\1<user>"),
+    (_CLEAN_MAIL, "<email>"),
+    # أرقام حسابات Steam: الطويل، والقصير بصيغه
+    (r"(?<!\d)7656119\d{10}(?!\d)", _CLEAN_SID),
+    (r"(\[U:1:)\d+", r"\g<1>0"),
+    (r"(?i)(STEAM_[01]:[01]:)\d+", r"\g<1>0"),
+    (r"(?i)(userdata(?:\\{1,4}|/))\d{3,}", r"\g<1>0"),
+    (r"(?<![\d.])\d{1,3}(?:\.\d{1,3}){3}(?![\d.])", _clean_ip),
+    (r"(?i)(?<![0-9a-f:.-])(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}(?![0-9a-f:-])", "<mac>"),
+    (r"(?i)(?<![\w:.])(?:fe80|f[cd][0-9a-f]{2}|2[0-9a-f]{3}):(?:[0-9a-f]{0,4}:){2,6}[0-9a-f]{1,4}(?![\w:])", "<ip>"),
+)]
+
+
 def _scrub_cfg(c):
-    """يحذف المفاتيح السرية من الإعدادات قبل وضعها في التقرير."""
+    """الإعدادات بلا مفاتيح سرية ولا حسابات: نذكر وجودها فقط."""
     if isinstance(c, dict):
         out = {}
         for k, v in c.items():
-            if str(k) == "keys" and isinstance(v, dict):  # مفاتيح الخدمات: نذكر وجودها فقط
+            if str(k) == "keys" and isinstance(v, dict):  # مفاتيح الخدمات
                 out[k] = {p: ("***" if x else x) for p, x in v.items()}
-            elif re.search(r"key|token|secret|password|auth|cookie", str(k), re.I) and k != "screen_hotkey":
+            elif k in _CFG_PERSONAL or _CFG_SECRET.search(str(k)) and k not in _CFG_NOT_SECRET:
                 out[k] = "***" if v else v
             else:
                 out[k] = _scrub_cfg(v)
@@ -40060,6 +40262,393 @@ def _scrub_cfg(c):
     return c
 
 
+def _clean_secret_values(o, inside=False):
+    """قيم الحقول السرية في الإعدادات (وكل قيمة داخل كوكي)، لتُحذف حرفياً أينما كُتبت."""
+    if isinstance(o, dict):
+        for k, v in o.items():
+            yield from _clean_secret_values(v, inside or str(k) == "keys" or bool(_CFG_SECRET.search(str(k)))
+                                            and k not in _CFG_NOT_SECRET)
+    elif isinstance(o, list):
+        for x in o:
+            yield from _clean_secret_values(x, inside)
+    elif inside and isinstance(o, str):
+        yield o.strip()
+        if "=" in o:
+            yield from (p.split("=", 1)[1].strip() for p in o.split(";") if "=" in p)
+
+
+def _clean_known():
+    """ما يعرفه البرنامج عن صاحب الجهاز: (مسارات البيت، الأسماء، أرقام الحسابات، الأسرار). فشل مصدر لا يوقف غيره."""
+    import socket
+    homes, names, ids, secrets = set(), set(), set(), set()
+
+    def add(fn):
+        try:
+            fn()
+        except Exception:  # noqa — مصدر غير موجود على هذا النظام
+            pass
+
+    def account():
+        import getpass
+        names.add(getpass.getuser())
+
+    def full_name():
+        import pwd
+        names.add(pwd.getpwuid(os.getuid()).pw_gecos.split(",")[0])
+
+    def machine():
+        h = socket.gethostname()
+        names.update((h, h.split(".")[0], os.environ.get("COMPUTERNAME") or ""))
+        if sys.platform == "darwin":  # الاسم كما كتبه صاحبه: «Ali's MacBook Pro»
+            import subprocess
+            names.add(subprocess.run(["/usr/sbin/scutil", "--get", "ComputerName"], capture_output=True, text=True,
+                                     timeout=5).stdout.strip())
+
+    def config():
+        c = load_cfg()
+        secrets.update(_clean_secret_values(c))
+        names.update(str(c.get(k) or "") for k in ("itch_user", "f95_user", "shared_gh_login"))
+
+    def stores():
+        for kind, a in stores_load().items():
+            if kind != "installs" and isinstance(a, dict):
+                secrets.update(_clean_secret_values(a))
+                for k, v in a.items():
+                    if isinstance(v, (str, int)) and re.search(r"(?i)name|user|email|(^|_)id$|sid", str(k)):
+                        (ids if str(v).isdigit() else names).add(str(v))
+
+    def steam():
+        for sr in steam_roots():
+            with open(os.path.join(sr, "config", "loginusers.vdf"), encoding="utf-8", errors="replace") as f:
+                for sid, v in _vdf_blocks(f.read()).items():
+                    ids.add(sid)
+                    names.update((v.get("AccountName") or "", v.get("PersonaName") or ""))
+
+    def token_files():
+        for f in glob.glob(os.path.join(glob.escape(CACHE_DIR), "*.token")):
+            with open(f, encoding="utf-8", errors="replace") as fh:
+                secrets.add(fh.read().strip())
+    home = os.path.expanduser("~")
+    homes.update((home, os.path.realpath(home)))
+    for fn in (account, full_name, machine, config, stores, steam, token_files):
+        add(fn)
+    names.add(os.path.basename(home.rstrip("/\\")))
+    ids.update(str(int(x) & 0xFFFFFFFF) for x in list(ids) if re.fullmatch(r"7656119\d{10}", x))
+    return ({h for h in homes if len(h) > 3},
+            {n.strip() for n in names if len(n.strip()) >= 3 and n.strip().lower() not in _CLEAN_GENERIC},
+            {i for i in ids if len(i) >= 6 and i != _CLEAN_SID}, {s for s in secrets if len(s) >= 6})
+
+
+class ReportCleaner:
+    """ينظف نصاً أو ملفاً. keep: اسم اللعبة، يبقى كما هو ولو كان فيه كلمة تشبه اسم المستخدم."""
+
+    def __init__(self, keep=(), known=None):
+        homes, names, ids, self.secrets = known or _clean_known()
+        self.homes = {v for h in homes for v in (h, h.replace("\\", "\\\\"), h.replace("\\", "/"), h.replace("/", "\\"),
+                                                 h.replace("/", "\\\\"), urllib.parse.quote(h))}
+        self.names, self.ids = names, ids
+        self.keep = [k for k in keep if k and len(k) >= 3 and k.lower() not in {n.lower() for n in names}]
+        self.home_rx = self._any(self.homes, r"(?![\w-])")
+        self.secret_rx = self._any(self.secrets, "")
+        words = self._words(names)
+        self.name_rx = re.compile("(%s)|%s" % ("|".join(re.escape(k) for k in self.keep) or r"(?!)", words), re.I) if words else None
+        self.id_rx = re.compile(r"(?<!\d)(?:%s)(?!\d)" % "|".join(sorted(ids, key=len, reverse=True))) if ids else None
+
+    @staticmethod
+    def _any(items, end):
+        return re.compile("(?:%s)%s" % ("|".join(re.escape(x) for x in sorted(items, key=len, reverse=True)), end)) \
+            if items else None
+
+    @staticmethod
+    def _words(names):
+        return r"(?<![^\W_])(?:%s)(?![^\W_])" % "|".join(
+            re.escape(n) for n in sorted(names, key=len, reverse=True)) if names else ""
+
+    def text(self, s):
+        if self.secret_rx:
+            s = self.secret_rx.sub("<secret>", s)
+        if self.home_rx:
+            s = self.home_rx.sub("~", s)
+        for rx, to in _CLEAN_RULES:
+            s = rx.sub(to, s)
+        if self.id_rx:
+            s = self.id_rx.sub(lambda m: "1".ljust(len(m.group(0)), "0") if len(m.group(0)) != 17 else _CLEAN_SID, s)
+        if self.name_rx:
+            s = self.name_rx.sub(lambda m: m.group(1) or "<user>", s)
+        return s
+
+    def leaks(self, s):
+        """الفحص الثاني: يبحث في الناتج بطريقة أبسط لا تعتمد على قواعد التنظيف. يعيد أنواع ما وجده."""
+        low = s.lower()
+        out = {"home"} if any(h.lower() in low and self.home_rx.search(s) for h in self.homes) else set()
+        out |= {"secret"} if any(x in s for x in self.secrets) else set()
+        out |= {"account"} if any(x in s and re.search(r"(?<!\d)%s(?!\d)" % x, s) for x in self.ids) else set()
+        for k in self.keep:
+            low = low.replace(k.lower(), " ")
+        for n in self.names:
+            i = low.find(n.lower())
+            while i >= 0:
+                j = i + len(n)
+                if not (i and low[i - 1].isalnum()) and not (j < len(low) and low[j].isalnum()):
+                    out.add("name")
+                    break
+                i = low.find(n.lower(), j)
+        for kind, rx in _CLEAN_CHECKS:
+            if rx.search(s):
+                out.add(kind)
+        return sorted(out)
+
+    def data(self, name, b):
+        """(بايتات نظيفة، ما بقي فيها). ملف لعبة ثنائي يبقى كما هو ويُفحص حرفياً: تغييره يفسد صيغته."""
+        if name.startswith("user/"):
+            return image_strip_meta(b), []
+        if b[:2] in (b"\xff\xfe", b"\xfe\xff"):
+            enc, err = "utf-16", "replace"
+        elif b"\0" in b and name.startswith("game/"):
+            return b, sorted({"binary"} if any(x.encode(e) in b for x in self.homes | self.secrets
+                                               for e in ("utf-8", "utf-16-le")) else ())
+        else:
+            enc, err = "utf-8", "surrogateescape"
+        s = self.text(b.decode(enc, err))
+        return s.encode(enc, err), self.leaks(s)
+
+    def check(self, name, b):
+        """ما في ملف جاهز من أثر، بلا تنظيف."""
+        if name.startswith("user/"):
+            return self.leaks(name)
+        if b"\0" in b and name.startswith("game/"):
+            return self.data(name, b)[1]
+        return self.leaks(name) + self.leaks(b.decode("utf-16" if b[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8", "replace"))
+
+
+_CLEAN_CHECKS = [(k, re.compile(rx)) for k, rx in (
+    ("steam", r"7656119(?!0000000000)\d{10}(?!\d)"),
+    ("token", r"\b(?:gh[pousr]_|github_pat_|AIza)\w{20,}|(?<![A-Za-z0-9])sk-[A-Za-z0-9]{20,}|eyJ[\w-]{10,}\.eyJ"),
+    ("cookie", r"(?i)\b(?:xf_user|xf_session|steamLoginSecure|refresh_token|access_token)[\"']?\s?[:=]\s?[\"']?[A-Za-z0-9%]{8,}"),
+    ("path", r"/Users/(?!Shared\b|Guest\b|<)\w|[A-Za-z]:\\{1,2}[Uu]sers\\{1,2}(?![Pp]ublic|[Dd]efault|[Aa]ll |<|crossover|steamuser)\w"),
+    ("email", r"(?i)[a-z0-9]@(?:gmail|hotmail|outlook|yahoo|icloud|live|proton|protonmail)\.[a-z]"),
+)]
+
+
+def image_strip_meta(b):
+    """صورة أرفقها اللاعب بلا بياناتها المخفية (المكان، الجهاز، الاسم). الصورة نفسها لا تُعاد كتابتها."""
+    try:
+        if b[:8] == b"\x89PNG\r\n\x1a\n":
+            out, i = [b[:8]], 8
+            while i + 12 <= len(b):
+                n = struct.unpack(">I", b[i:i + 4])[0] + 12
+                if b[i + 4:i + 8] not in (b"tEXt", b"zTXt", b"iTXt", b"eXIf", b"tIME"):
+                    out.append(b[i:i + n])
+                i += n
+            return b"".join(out) + b[i:] if i < len(b) else b"".join(out)
+        if b[:2] == b"\xff\xd8":
+            out, i = [b[:2]], 2
+            while i + 4 <= len(b) and b[i] == 0xFF and b[i + 1] != 0xDA:
+                n = struct.unpack(">H", b[i + 2:i + 4])[0] + 2
+                if b[i + 1] not in (0xE1, 0xED, 0xFE):  # EXIF/XMP وIPTC والتعليق
+                    out.append(b[i:i + n])
+                i += n
+            return b"".join(out) + b[i:]
+        if b[:4] == b"RIFF" and b[8:12] == b"WEBP":
+            d, i = bytearray(b), 12
+            while i + 8 <= len(d):
+                n = struct.unpack("<I", d[i + 4:i + 8])[0]
+                if bytes(d[i:i + 4]) in (b"EXIF", b"XMP "):
+                    d[i + 8:i + 8 + n] = bytes(len(d[i + 8:i + 8 + n]))
+                i += 8 + n + (n & 1)
+            return bytes(d)
+    except (struct.error, IndexError):
+        pass
+    return b
+
+
+class CleanZip(zipfile.ZipFile):
+    """ملف التقرير: كل كتابة فيه تُنظَّف ثم تُفحص، فلا يعتمد التنظيف على أن يتذكره كاتب كل قسم. ما بقي فيه أثر يُحجب."""
+
+    def __init__(self, path, cleaner):
+        super().__init__(path, "w", zipfile.ZIP_DEFLATED)
+        self.cleaner, self.withheld = cleaner, []
+
+    def writestr(self, name, data, *a, **k):
+        name = self.cleaner.text(name)
+        try:
+            data, left = self.cleaner.data(name, data.encode("utf-8", "surrogateescape") if isinstance(data, str) else data)
+        except Exception as ex:  # noqa — لم يُنظَّف = لا يُكتب
+            left = ["error %s" % type(ex).__name__]
+        if left or self.cleaner.leaks(name):
+            self.withheld.append("%s: %s" % ("?" if self.cleaner.leaks(name) else name, ", ".join(left) or "name"))
+            return
+        super().writestr(name, data, *a, **k)
+
+    def write(self, path, arcname=None, *a, **k):
+        with open(path, "rb") as f:
+            self.writestr(arcname or os.path.basename(path), f.read())
+
+
+def report_keep(entry):
+    """اسم اللعبة ومجلدها: لا يُحذف منهما جزء يشبه اسم المستخدم."""
+    e = entry or {}
+    return tuple(x for x in (e.get("name"), os.path.basename((e.get("path") or "").rstrip("/\\"))) if x)
+
+
+def report_check(path):
+    """آخر فحص قبل أن يخرج الملف من الجهاز: يفتح التقرير الجاهز نفسه. يعيد [(الملف، ما وُجد)]، وفارغة = نظيف."""
+    with zipfile.ZipFile(path) as z:
+        try:
+            entry = json.loads(z.read("game/library_entry.json"))
+        except (KeyError, ValueError):
+            entry = None
+        c = ReportCleaner(report_keep(entry))
+        found = [(n, c.check(n, z.read(n))) for n in z.namelist()]
+    return [(n, left) for n, left in found if left]
+# =====================================================================
+# الملخص الصغير: ما يكفي غالباً لمعرفة سبب المشكلة، في 60 كيلوبايت بدل ميغابايتات
+# =====================================================================
+# يُبنى من التقرير بعد تنظيفه، من قائمة بما يُسمح به: ما لم يُذكر هنا لا يدخله. بلا صور ولا ملفات لعبة ولا نصوصها ولا
+# مسارات. الشكل: {"v", "app", "kind", "system", "game", "detect", "launch", "settings", "files", "logs"}.
+DIGEST_MAX = 60000
+_DIGEST_GAME = ("name", "engine", "label", "appid", "source", "version", "total", "done", "tr_provider", "native", "runner",
+                "screen_tr", "original", "ue4ss_crash", "ue4ss_off", "playtime", "last_played", "updated", "date")
+_DIGEST_CFG = ("provider", "engine", "mode", "source_lang", "wrap", "strip", "win_runner", "live_fast", "fast_first",
+               "screen_interval", "game_layout", "big_mode", "auto_update", "auto_refine", "screen_global")
+_DIGEST_BAD = re.compile(r"(?i)\b(?:error|exception|traceback|fatal|failed|failure|crash|panic|abort|assert|segmentation|denied|"
+                         r"cannot|could not|unable|unhandled|not found|missing|err:)|(?:Error|Exception)\b|خطأ|تعذر|فشل|توقف|انهيار")
+_DIGEST_NOISE = re.compile(r"\] Opening '|^\s+(?:Metadata:|Program \d|Duration:|Stream #|(?:variant_bitrate|handler_name|comment|"
+                           r"major_brand|minor_version|compatible_brands|encoder|vendor_id|creation_time)\s*:)|^Input #\d|\[mvk-|GStreamer-|^objc\[|loaddll:build_module (?!.*(?i:winhttp|dwmapi|version|coreclr|"
+                           r"doorstop))|INFO:CONSOLE.*(?:CanvasTextAlign|_arabizer_qnav)|Ignoring flags|unsupported swap effect")
+
+
+def digest_log(text, size):
+    """أهم ما في سجل: سطره الأول، والأسطر التي فيها خطأ مع ما حولها، وآخره. المتكرر يُكتب مرة ومعه عدده."""
+    rows, seen = [], {}
+    for ln in text.splitlines():
+        ln = ln.rstrip()[:300]
+        if not ln.strip() or _DIGEST_NOISE.search(ln):
+            continue
+        # سجل ترجمة الشاشة: الوقت والسبب وحدهما، لا ما قُرئ من شاشة اللاعب
+        ln = re.sub(r"((?:ترجمة [\d.]+ث|كما هو|لم تُترجم \(.*\)):).*", r"\1 …", ln)
+        key = re.sub(r"0x[0-9a-fA-F]+|\d+", "#", ln)
+        if key in seen:
+            seen[key][1] += 1
+        else:
+            seen[key] = row = [ln, 1]
+            rows.append(row)
+    bad = [i for i, r in enumerate(rows) if _DIGEST_BAD.search(r[0])]
+    near = {j for i in bad[:4] + bad[-8:] for j in range(i - 3, i + 4)}  # أول الأخطاء سببها غالباً، وآخرها ما رآه اللاعب
+    order = [0, 1] + sorted(near) + bad[4:-8][::-1] + list(range(len(rows) - 1, -1, -1))
+    take, left = set(), size
+    for i in order:
+        if 0 <= i < len(rows) and i not in take:
+            left -= len(rows[i][0].encode("utf-8", "replace")) + 8
+            if left < 0:
+                break
+            take.add(i)
+    out, prev = [], -1
+    for i in sorted(take):
+        out += ["…"] if i != prev + 1 else []
+        out.append(rows[i][0] + (" ×%d" % rows[i][1] if rows[i][1] > 1 else ""))
+        prev = i
+    return "\n".join(out)
+
+
+def _digest_files(tree, size):
+    """شكل مجلد اللعبة: الامتدادات وعددها، وما يدل على المحرك أو التعريب، ثم أكبر الملفات. أسماء وأحجام فقط."""
+    rows = []
+    for ln in tree.splitlines():
+        rel, _, n = ln.rpartition("\t")
+        if rel and n.lstrip("-").isdigit():
+            rows.append((rel.replace("\\", "/"), int(n)))
+    exts = collections.Counter(os.path.splitext(r)[1].lower()[:12] or "-" for r, _n in rows)
+    key = re.compile(r"(?i)arabizer|ue4ss|bepinex/[^/]*$|dwmapi|winhttp|_p\.(?:pak|ucas|utoc)$|^[^/]*$|\.(?:exe|pck|asar|wolf|win|rpa|ks|xp3)$")
+    first = [r for r in rows if key.search(r[0])]
+    rest = sorted((r for r in rows if not key.search(r[0])), key=lambda r: -r[1])
+    out = []
+    for rel, n in first + rest:
+        ln = "%s\t%d" % (rel, n)
+        size -= len(ln.encode("utf-8", "replace")) + 4
+        if size < 0:
+            break
+        out.append(ln)
+    return {"count": len(rows), "exts": dict(exts.most_common(20)), "list": out}
+
+
+def _digest_mine(text, game):
+    """من سجل تشترك فيه الألعاب: مقاطع هذه اللعبة وحدها (المقطع سطر بلا إزاحة وما تحته)."""
+    parts = re.split(r"(?m)^(?=\S)", text)
+    return "".join(p for p in parts if any(g and g.lower() in p.split("\n", 1)[0].lower() for g in game))
+
+
+def _digest_logs(names, game, kind, engine):
+    """سجلات هذه المشكلة بترتيب أهميتها: اللعبة نفسها أولاً ثم البرنامج. سجلات الألعاب الأخرى لا تدخل."""
+    norm = lambda s: re.sub(r"[\W_]+", "", s.lower())  # noqa: E731
+    mine = [norm(g)[:24] for g in game if len(norm(g)) >= 3]
+    app = kind in ("app", "") and not mine
+    out = []
+    for n in names:
+        b = n.rsplit("/", 1)[-1].lower()
+        if n in ("game/traceback.txt", "game/errors.txt", "logs/last_crash.log"):
+            p = 0
+        elif n.startswith("logs/") and any(g in norm(b) for g in mine):
+            p = 1
+        elif n.startswith("game/") and (b.endswith(".log") or b in ("log.txt", "arabizer_debug.txt", "error.txt", "headers.txt") or
+                                        b.endswith((".status.txt", "assets_summary.txt", "_error.txt"))) and "/samples/" not in n:
+            p = 2
+        elif b == "session.log" or b.startswith("rollback-"):
+            p = 3
+        elif b in ("screen.log", "screen.log.old") and kind == "screen" or \
+                b in ("ui_freeze.log", "accounts.log", "steam_exit.log") and (app or kind == "app") or \
+                b == "unreal_fonts.log" and engine == "unreal" or b.startswith("rgss_") and engine == "rgss":
+            p = 4
+        elif b == "restore.log" or b == "steamwin.log" and not app:
+            p = 5
+        else:
+            continue
+        out.append((p, n))
+    return [n for _p, n in sorted(out)]
+
+
+def report_digest(read, names, kind=""):
+    """الملخص من ملفات التقرير النظيف. read: دالة تقرأ ملفاً باسمه (ZipFile.read). لا يتجاوز DIGEST_MAX بايت."""
+    def text(n):
+        return read(n).decode("utf-8", "replace") if n in names else ""
+
+    def js(n):
+        try:
+            v = json.loads(text(n))
+            return v if isinstance(v, dict) else {}
+        except ValueError:
+            return {}
+    e, cfg_, det, how = js("game/library_entry.json"), js("settings.json"), js("game/detect.txt"), js("game/launch.txt")
+    folder = os.path.basename(str(e.get("path") or "").replace("\\", "/").rstrip("/"))
+    out = {"v": 1, "app": VERSION, "made": int(time.time()), "kind": kind or "",
+           "system": [ln[:300] for ln in text("system.txt").splitlines()[:14]],
+           "game": {k: e[k] for k in _DIGEST_GAME if e.get(k) not in (None, "")},
+           "detect": {k: str(det[k])[:300] for k in ("engine", "label", "note", "n_files") if det.get(k)},
+           "launch": {k: str(how[k])[:120] for k in ("kind", "runner") if how.get(k)},
+           "settings": {k: cfg_[k] for k in _DIGEST_CFG if cfg_.get(k) not in (None, "")}, "files": {}, "logs": {}}
+    if folder:
+        out["game"]["folder"] = folder
+    if "game/tree.txt" in names:
+        out["files"] = _digest_files(text("game/tree.txt"), 9000)
+    for n, size in (("game/file_heads.txt", 5000), ("game/pak/summary.txt", 2000), ("withheld.txt", 1000)):
+        if n in names:
+            out["logs"][n] = text(n)[:size]
+    logs = _digest_logs(names, (e.get("name") or "", folder), kind, str(e.get("engine") or ""))
+    size = lambda: len(json.dumps(out, ensure_ascii=False).encode("utf-8", "replace"))  # noqa: E731
+    for i, n in enumerate(logs):
+        left = DIGEST_MAX - 1500 - size()
+        if left < 600:
+            break
+        body = text(n)
+        if n in ("logs/restore.log", "logs/unreal_fonts.log"):
+            body = _digest_mine(body, (e.get("name"), folder))
+        # الأهم أولاً بنصيب أكبر، ويبقى شيء لما بعده. الربع احتياط لما يزيده JSON (\\ و\")
+        out["logs"][n] = digest_log(body, min(14000, max(500, left * 3 // 4 // min(3, len(logs) - i))))
+    out["logs"] = {n: t for n, t in out["logs"].items() if t}
+    while size() > DIGEST_MAX and out["logs"]:
+        out["logs"].popitem()
+    return out
+# ---------------- تقارير المشاكل واكتشاف أخطاء الألعاب ----------------
 _UE_TEXT_FILE = re.compile(r"(?i)(\.gxt\d?$|\.locres$|\.ufont$|/text/|/texts?/|localization/|subtitle|dialog|"
                            r"/fonts?/.*\.(uasset|uexp|ttf|otf)$|stringtable|\.csv$|\.json$)")
 
@@ -40342,11 +40931,14 @@ def game_shots(entry, since=None, limit=4):
     return [f for _t, f in sorted(found.values(), reverse=True)][:limit]
 
 
+REPORT_SKIP_LOGS = ("last_page.html",)  # صفحة من متصفح اللاعب بحسابه: لا تدخل تقريراً أبداً
+
+
 def make_report(entry=None, note=None):
-    """ينشئ ملف zip واحداً فيه كل ما يلزم لتشخيص المشكلة (بدون مفاتيح API). يعيد مساره.
-    note (اختياري): {"kind", "text", "images": [مسارات]} — وصف المستخدم وصوره، تُحفظ في user_note.txt و user/."""
+    """ينشئ ملف zip واحداً فيه كل ما يلزم لتشخيص المشكلة، بلا بيانات شخصية (CleanZip ينظف كل ما يُكتب فيه). يعيد مساره.
+    note (اختياري): {"kind", "text", "images": [مسارات]} — وصف المستخدم وصوره، تُحفظ في user_note.txt و user/.
+    الصور هي ما أرفقه اللاعب بنفسه فقط."""
     import platform
-    import zipfile
     os.makedirs(os.path.join(CACHE_DIR, "reports"), exist_ok=True)
     name = re.sub(r"[^\w.-]+", "_", (entry or {}).get("name") or "general")[:40]
     out = os.path.join(CACHE_DIR, "reports", "GameArabizer-report-%s-%s.zip" % (name, time.strftime("%Y%m%d-%H%M%S")))
@@ -40364,7 +40956,11 @@ def make_report(entry=None, note=None):
                 f.seek(0)
                 first = f.read(keep_head)
                 f.seek(size - n)
-                return first + b"\n\n...[%d bytes cut]...\n\n" % (size - n - keep_head) + f.read()
+                last = f.read()
+                # القص عند فاصل: نصف مفتاح أو نصف بريد لا يعرفه التنظيف
+                first = first[:max(first.rfind(x) for x in b"\n \",;") + 1] or first
+                cut = re.search(rb"[\s\",;]", last)
+                return first + b"\n\n...[%d bytes cut]...\n\n" % (size - n - keep_head) + last[cut.start() if cut else 0:]
         except OSError:
             return None
     sysinfo = ["Game Arabizer %s" % VERSION, "Platform: %s %s" % (platform.platform(), platform.machine()),
@@ -40398,20 +40994,14 @@ def make_report(entry=None, note=None):
                 sysinfo.append("Gamescope displays: error %s" % e_)
     except Exception as e:  # noqa
         sysinfo.append("screen check failed: %s" % e)
-    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+    with CleanZip(out, ReportCleaner(report_keep(entry))) as z:
         z.writestr("system.txt", "\n".join(sysinfo))
         if note:
             kinds = dict(REPORT_KINDS)
             z.writestr("user_note.txt", "النوع: %s\nاللعبة: %s\nالوقت: %s\n\n%s\n" % (
                 kinds.get(note.get("kind"), note.get("kind") or "—"), (entry or {}).get("name") or "عام",
                 time.strftime("%Y-%m-%d %H:%M"), (note.get("text") or "").strip()))
-        imgs = list((note or {}).get("images") or [])
-        if not imgs and entry:  # لم يختر صوراً (أو بلا وصف من الشاشة الكبيرة): لقطات اللعبة الأخيرة تُرفق وحدها
-            try:
-                imgs = game_shots(entry)
-            except Exception:  # noqa
-                imgs = []
-        for i, img in enumerate(imgs[:4]):
+        for i, img in enumerate(list((note or {}).get("images") or [])[:4]):
             try:
                 if os.path.isfile(img) and os.path.getsize(img) < 12 * 1024 * 1024:
                     z.write(img, "user/%d_%s" % (i + 1, re.sub(r"[^\w.-]+", "_", os.path.basename(img))[-60:]))
@@ -40425,6 +41015,8 @@ def make_report(entry=None, note=None):
         try:
             for n in sorted(os.listdir(logs)):
                 p = os.path.join(logs, n)
+                if n in REPORT_SKIP_LOGS:
+                    continue
                 if n == "last_crash.log":  # سجل انهيار إصدار أقدم يشوّش التشخيص
                     try:
                         if VERSION not in open(p, encoding="utf-8", errors="replace").readline():
@@ -40646,6 +41238,13 @@ def make_report(entry=None, note=None):
                 z.writestr("game/folder_listing.txt", "\n".join(listing))
             except OSError:
                 pass
+        if z.withheld:  # ملفات بقي فيها أثر بعد التنظيف: نذكر أسماءها فقط
+            z.writestr("withheld.txt", "\n".join(z.withheld))
+        try:
+            z.writestr("digest.json", json.dumps(report_digest(z.read, set(z.namelist()), (note or {}).get("kind")),
+                                                 ensure_ascii=False))
+        except Exception as ex:  # noqa — الملخص زيادة: خطأ فيه لا يمنع التقرير
+            z.writestr("digest_error.txt", str(ex))
     return out
 
 
@@ -42026,6 +42625,8 @@ def arabize_game(folder, cfg, cb):
         proj.memory = mem
         cb.stage(2)
         ensure_names(info, proj, cfg, cb)
+        mine = manual_load(info["root"])
+        proj.memory.update({k: v for k, v in stat_labels(texts).items() if k not in mine and k not in info["speakers"]})
         translate_project(proj, cfg, cb, draft_root=info["root"])
         cb.stage(3)
         renpy_install(info, proj.memory, cb.log)
@@ -43662,10 +44263,24 @@ def _number_like(t):
 _FIELD_RX = re.compile(r"(?:^|\s)([A-Z][\w'’]*(?: [A-Za-z][\w'’]*){0,2}):(?=\s*\S)")
 
 
+# حقول قيمتها عدد: ما قُرئ حروفاً بعدها رقم أخطأه القارئ («Price: no» هي 10)
+_COUNT_RX = r"(Price|Cost|Quantity|Amount|Qty|Discount)"
+
+
+def fix_fields(text):
+    """نقطتا الحقل كما كُتبتا في اللعبة: «Quantitya: 3» و«Discount; 49» و«Discount:/33» ← «Quantity: 3» و«Discount: 49» و«Discount: 33»."""
+    return re.sub(r"\b%s(?:a?:|a|;)[\s/|\\]*(?=\d)" % _COUNT_RX, r"\1: ", text)
+
+
+def _lost_count(t):
+    """عدد لم يُقرأ: «Quantity: az». الأصل على الشاشة أصدق من ترجمة رقم خاطئ."""
+    return bool(re.fullmatch(_COUNT_RX + r"(?:[ad]{1,2}|:\s*(?:/\s*\S*|[^\W\d]{1,2}))", t))
+
+
 def ocr_worth(s):
     """نص يستحق الترجمة؟ (لا أرقام ولا رموز ولا نص عربي أصلاً ولا معرّفات/تواريخ)."""
     t = (s or "").strip()
-    if not t or has_arabic(t):
+    if not t or has_arabic(t) or _lost_count(t):
         return False
     if _CJK_RX.search(t):  # 「はい。」: أكثرها علامات، وهي جواب كامل
         t = re.sub(r"[\u3000-\u303f\uff01-\uff0f\uff1a-\uff1f\u30fb]", "", t)
@@ -44034,10 +44649,12 @@ def field_ink(px, w, h, text, k):
     full = float(sum(map(_advance, text)))
     at = int(w * sum(map(_advance, text[:m.end()])) / full)
     far = [sorted(_dist(px[(y * w + x) * 3:(y * w + x) * 3 + 3], k["base"]) for y in range(h // 5, h * 4 // 5))[-2] for x in range(w)]
-    inked = [x for x in range(w) if far[x] > 50]
+    inked = [x for x in range(w) if far[x] > max(50, 0.4 * max(far))]  # لا ما يظهر باهتاً بجانبه من خلف النافذة
     words = inked and _word_gaps(far[inked[0]:inked[-1] + 1], max(far), text, 1)
-    a, b = words[m.group(0).count(" ")] if words else (at - max(1, h // 6), at + max(1, h // 6))
-    a, b = (a + inked[0], b + inked[0]) if words else (a, b)
+    a, b = words[m.group(0).count(" ")] if words else (0, 0)
+    a, b = a + inked[0] if words else 0, b + inked[0] if words else 0
+    if abs((a + b) / 2.0 - at) > 0.2 * w:  # جوف حرف واسع (D) لا المسافة: الباهت من خلف النافذة ملأها
+        a, b = at - max(1, h // 6), at + max(1, h // 6)
     out = []
     for a, b in ((0, a), (b, w)):
         part = [tuple(px[i:i + 3]) for y in range(h // 5, h * 4 // 5) for i in range((y * w + max(0, a)) * 3, (y * w + b) * 3, 3)]
@@ -44258,6 +44875,8 @@ def screen_groups(items):
         for i in left:  # اسم المتكلم: سطر قصير واحد فوق الجملة، لا قائمة ولا لوحة بلون آخر
             x, y, _w, h, lh = items[i][:5]
             a, b = items[i][7], first[7]
+            if re.match(r"[^:]{1,40}:\s*\S", items[i][6]):  # «الكمية: 5» حقل لا متكلم
+                continue
             if -0.3 * lh <= first[1] - (y + h) < 1.5 * lh and abs(x - first[0]) < 2 * lh and \
                     (not a or not b or _dist(a["base"], b["base"]) < 30) and not wall(i, g[0]):
                 name = i
@@ -44359,29 +44978,41 @@ def _word_gaps(far, peak, text, least):
     return None
 
 
+def line_tone(px, w, h):
+    """كم يبعد حبر السطر عن خلفيته: نص خلف نافذة شبه شفافة أبهت بكثير من نص النافذة."""
+    a, b = h // 5, h - h // 5  # بلا أعلاه وأسفله: قد يمسهما إطار أو سطر مجاور
+    far = _columns(px[a * w * 3:b * w * 3], w, b - a)
+    return sorted(far)[len(far) * 9 // 10]
+
+
+def _columns(px, w, h):
+    """أوضح ما في كل عمود من السطر."""
+    at = [(px[i], px[i + 1], px[i + 2]) for i in range(0, w * h * 3, 3)]
+    base = _dominant(at)[0]
+    return [sorted(_dist(at[y * w + x], base) for y in range(h))[-2] for x in range(w)]
+
+
 def cut_line(ln, px, w, h):
     """سطر واحد عند القارئ وهو في اللعبة أكثر من نص: «Quantity: 2 Price: 13 Discount: 3» حقول متجاورة، و«3medium» رقم التصق
     به ما يظهر باهتاً من خلف النافذة. يُقطع عند الفراغ الحقيقي في الصورة. px: بكسلات مربعه بمقاس w×h."""
     text = " ".join(ln["text"].split())
     if len(px) < w * h * 3 or w < 32:
         return [ln]
-    at = [(px[i], px[i + 1], px[i + 2]) for i in range(0, w * h * 3, 3)]
-    base = _dominant(at)[0]
-    far = [sorted(_dist(at[y * w + x], base) for y in range(h))[-2] for x in range(w)]  # أوضح ما في كل عمود
+    far = _columns(px, w, h)
     peak = sorted(far)[len(far) * 9 // 10]
     if peak < 90:
         return [ln]
     strong = [i for i, v in enumerate(far) if v > 0.4 * peak]
     x0, x1, end = strong[0], strong[-1] + 1, len(text)
     if w - x1 > 0.8 * h and sum(v > 0.12 * peak for v in far[x1:]) > 0.3 * (w - x1):  # ما بعده باهت كله
-        spots = [m.start() for m in re.finditer(r"(?<=[\d.!?)\s])(?=[A-Za-z])", text)]
+        spots = [m.start() for m in re.finditer(r"(?<=[\d.!?)\s/,])(?=[A-Za-z])", text)]
         full = float(sum(map(_advance, text)))
         want = [(abs(sum(map(_advance, text[:i])) / full - x1 / float(w)) * w, i) for i in spots]
         if want and min(want)[0] < 2.0 * h:
             end = min(want)[1]
     if end == len(text):
-        x1 = w
-    body = text[:end].rstrip()
+        x1 = min(w, int(x1 + 0.2 * h))
+    body = re.sub(r"(?<=\d)[\s/,|]+$", "", text[:end]).rstrip()
     marks = field_starts(body)
     if end == len(text) and not marks:
         return [ln]
@@ -44406,6 +45037,8 @@ def cut_line(ln, px, w, h):
         m = re.match(r"([A-Z][A-Za-z' ]+) (\d+)$", t)
         if marks and m and known_ui(m.group(1)):  # نقطتان لم تُقرآ: «Quantity 2»
             t = "%s: %s" % m.groups()
+        if marks and t.endswith(":"):  # قيمته على الشاشة ولم تُقرأ: يبقى الحقل كما هو
+            continue
         out.append(dict(ln, text=t, x=ln["x"] + a * k, w=(b - a) * k, cut=True))
     rest = text[end:].strip()
     if " " in rest:  # كلمة وحدها بقية جملة تغطيها النافذة: لا معنى لترجمتها
@@ -44416,6 +45049,7 @@ def cut_line(ln, px, w, h):
 def field_starts(text):
     """أماكن بداية الحقل الثاني وما بعده في «Quantity: 2 Price: 13 Discount: 3»، أو [] إن كان جملة عادية."""
     at = []
+    text += " 0" if text.endswith(":") else ""
     for m in _FIELD_RX.finditer(text):
         i, name = m.start(1), m.group(1)
         words = name.split(" ")
@@ -44433,14 +45067,14 @@ def field_starts(text):
 
 def may_cut(text):
     """هل يستحق السطر النظر في صورته؟ (سطر حقول، أو رقم ملتصق بكلمة)."""
-    return bool(field_starts(" ".join(text.split())) or re.search(r"\d[A-Za-z]{3,}", text))
+    return bool(field_starts(" ".join(text.split())) or re.search(r"\d(?:\s?[/,]\s?)?[A-Za-z]{3,}|\d [A-Za-z]{3,}$", text))
 
 
 def merge_lines(lines, cut=None):
     """يجمع أسطر OCR المتتالية في فقرات (جملة الحوار على سطرين تُترجم كجملة واحدة).
     lines: [{"text","x","y","w","h"}] بإحداثيات الصورة. يعيد الفقرات بالشكل نفسه مع lh (ارتفاع السطر) وn.
-    cut(سطر) ← أسطر: يقطع سطراً فيه أكثر من نص بالنظر في الصورة (cut_line)."""
-    ls = _join_row(l for l in lines if (l.get("text") or "").strip())
+    cut(سطر) ← أسطر: يقطع سطراً فيه أكثر من نص بالنظر في الصورة (cut_line)، وcut(سطر، ما فوقه) ← نسبة وضوحه إليه."""
+    ls = _join_row(dict(l, text=fix_fields(l["text"])) for l in lines if (l.get("text") or "").strip())
     if cut:
         ls = [q for l in ls for q in (cut(l) if may_cut(l["text"]) else [l])]
     ls.sort(key=lambda l: (l["y"], l["x"]))
@@ -44463,8 +45097,14 @@ def merge_lines(lines, cut=None):
             left = abs(ln["x"] - last["x"]) < 1.5 * lh
             mid = abs((ln["x"] + ln["w"] / 2.0) - (last["x"] + last["w"] / 2.0)) < 1.5 * lh
             if ov >= 0.3 * min(p["w"], ln["w"]) or left or mid:
-                best = p
+                tone = cut(ln, last) if cut else 1.0
+                if 0.5 < tone < 2.0:
+                    best = p
+                elif tone <= 0.5 and ln["text"].strip()[0].islower():
+                    ln = None  # بقية كلمات خلف النافذة تحت سطرها («pen Inventory»): لا معنى لترجمتها
                 break
+        if ln is None:
+            continue
         if best is None:
             paras.append({"x": ln["x"], "y": ln["y"], "w": ln["w"], "h": ln["h"], "lines": [ln], "_last": ln})
             continue
@@ -47435,8 +48075,29 @@ def known_field(text):
     a, val = known_ui(name.strip()), val.strip()
     if not sep or not a or not val:
         return None
-    b = val if not re.search(r"[^\W\d_]", val) else known_ui(val)
+    b = val if not re.search(r"[^\W\d_]", val) else known_ui(val) or known_item(val, True)
     return "%s: %s" % (a, b) if b else None
+
+
+# عتاد الألعاب: المترجم الآلي يأخذ المادة اسماً (Plate Helm «خوذة اللوحة»)، وهي صفة تتبع القطعة في التذكير والتأنيث
+_GEAR = {"helm": "خوذة", "helmet": "خوذة", "cap": "قبعة", "hood": "قلنسوة", "armor": "درع", "armour": "درع", "shield": "ترس",
+         "sword": "سيف", "dagger": "خنجر", "axe": "فأس", "mace": "هراوة", "bow": "قوس", "spear": "رمح", "staff": "عصا",
+         "ring": "خاتم", "boots": "حذاء", "gloves": "قفازات", "gauntlets": "قفازات", "belt": "حزام", "robe": "رداء",
+         "vest": "سترة", "cloak": "عباءة"}
+_GEAR_SHE = ("فأس", "عصا", "قفازات", "دروع")  # مؤنثة بلا تاء
+_MADE_OF = {"plate": "صفائحي", "chain": "زردي", "leather": "جلدي", "iron": "حديدي", "steel": "فولاذي", "silver": "فضي",
+            "golden": "ذهبي", "bronze": "برونزي", "wooden": "خشبي", "cloth": "قماشي", "padded": "مبطّن", "light": "خفيف",
+            "medium": "متوسط", "heavy": "ثقيل", "short": "قصير", "long": "طويل"}
+
+
+def known_item(text, kind=False):
+    """«Chain Helm» ← «خوذة زردية». kind: فئة لا قطعة («Heavy armor» ← «دروع ثقيلة»). أو None."""
+    made, _sp, gear = text.strip().rstrip(".").lower().partition(" ")
+    a, b = _GEAR.get(gear), _MADE_OF.get(made)
+    if not a or not b:
+        return None
+    a = "دروع" if kind and a == "درع" else a
+    return "%s %s%s" % (a, b, "ة" if a.endswith("ة") or a in _GEAR_SHE else "")
 
 
 class ScreenTranslator:
@@ -47490,7 +48151,7 @@ class ScreenTranslator:
             try:
                 if looks_like_name(text):
                     learn_name(text.strip())  # الاسم وحده على الشاشة (اسم المتكلم) يثبت كتابته داخل الجمل
-                tr = known_field(text) or self.live.peek(text, "none")
+                tr = known_field(text) or known_item(text) or self.live.peek(text, "none")
             except Exception:  # noqa
                 tr = None
             if tr:
@@ -47607,6 +48268,16 @@ def screen_stats(srcs):
     if len({w for w in words.values() if w in _STAT_SURE}) < 2:
         return {}
     return {s: _STAT_AR[w] + (m[s].group(2) or "").rstrip() for s, w in words.items() if w in _STAT_AR}
+
+
+def stat_labels(texts, near=8):
+    """كذلك لنصوص ملفات اللعبة بترتيبها: «Will» بجانب «Strength» و«Skill» في الكود خاصية، لا «سوف» (تقرير Loren)."""
+    out = {}
+    for i, s in enumerate(texts):
+        m = _STAT_RX.match(s)
+        if m and m.group(1).lower() in _STAT_AR:
+            out.update({k: v for k, v in screen_stats(texts[max(0, i - near):i + near + 1]).items() if k == s})
+    return out
 
 
 _OPEN_END = re.compile(r"(?:^|[\s,;.])(I|l|1|\||[Ww]e|[Yy]ou|[Hh]e|[Ss]he|[Tt]hey|[Ii]t)\s*(?:\.{2,}|…|-{1,2}|—)[\s\"'”’]*$")
@@ -54718,10 +55389,10 @@ def qt_gui():
                     not self.roll or all(self._flat(k) for k in looks))
                 if self.blend and calm:
                     done = self._lay(items, g, kind, "erase", cap)
-                    if done is None and kind != "talk" and len(g) > 1:  # خيار لا يتسع زره: هو وحده في صندوق، لا القائمة كلها
-                        for i in g:
-                            self._show(items, [i], "one", out, cap)
-                        return
+                if done is None and self.blend and kind != "talk" and len(g) > 1:  # خيار لا يتسع زره أو خلفه رسم: هو وحده في صندوق، لا القائمة كلها
+                    for i in g:
+                        self._show(items, [i], "one", out, cap)
+                    return
             if done is None:  # خلفية متحركة أو مزخرفة، أو نص لا يتسع مكانه
                 done = self._lay(items, g, kind, "box" if self.adapt and all(looks) else "dark", cap)
             for i, it in zip(g, done):
@@ -54799,6 +55470,16 @@ def qt_gui():
                 else:
                     m = max(0.0, min(l, r, 0.5 * w + 3 * lh) - 0.3 * lh)
                     spots.append((x - m, x + w + m, 0))
+            if mode == "erase":  # ما بجانبه في الصف مكانه له: لا تُكتب العربية فوقه
+                for k, (it, (l, r, side)) in enumerate(zip(its, spots)):
+                    for o in items:
+                        if o is it or min(it[1] + it[3], o[1] + o[3]) - max(it[1], o[1]) < 0.4 * min(it[4], o[4]):
+                            continue
+                        if o[0] >= it[0] + it[2] - 0.2 * lh:
+                            r = max(it[0] + it[2], min(r, o[0]))
+                        elif o[0] + o[2] <= it[0] + 0.2 * lh:
+                            l = min(it[0], max(l, o[0] + o[2]))
+                    spots[k] = (l, r, side)
             if mode != "erase":  # الصندوق: هامش داخله، ويمتد إلى الجانبين داخل النافذة ما لم يغطِّ ترجمة أخرى
                 spots = [self._widen(items, g, it, sp, kind, lh, x0, x1) for it, sp in zip(its, spots)]
             big = max(11, min(int(round(lh * 0.84)), cap or 80, 80))
@@ -54911,7 +55592,7 @@ def qt_gui():
             if mode == "erase":
                 room = [min(pad, v) for v in look.get("room") or (pad,) * 4]  # المحو لا يمس إطار الزر
                 rect = cover.adjusted(-room[0], -room[2], room[1], room[3])
-                patch, fg = self._patch(look["bg"], rect, pad, look.get("cut")), QtGui.QColor(*look["fg"])
+                patch, fg = self._patch(look["bg"], rect, pad, room, look.get("cut")), QtGui.QColor(*look["fg"])
                 fill = None
             else:
                 rect = cover.united(ink).adjusted(-0.45 * lh, -0.2 * lh, 0.45 * lh, 0.2 * lh)
@@ -54948,9 +55629,9 @@ def qt_gui():
             return its
 
         @staticmethod
-        def _patch(bg, rect, pad, cut=False):
-            """خلفية النص بلا حروفه، ممدودة بنعومة، وحوافها تذوب في اللعبة فلا يظهر لها إطار. cut: بجانبه حقل
-        ملاصق في السطر نفسه، فلا تذوب حافتاه الجانبيتان وإلا ظهر بينهما طرف حرف."""
+        def _patch(bg, rect, pad, room=None, cut=False):
+            """خلفية النص بلا حروفه، ممدودة بنعومة، وحوافها تذوب في اللعبة فلا يظهر لها إطار. room: ما زاد عن النص من كل
+        جهة، ولا تذوب الحافة إلا فيه وقليل بعده: ما ذاب فوق الحروف ظهر منها طرف (ذيل p، وآخر حرف من حقل ملاصق)."""
             w, h = max(1, int(round(rect.width()))), max(1, int(round(rect.height())))
             small = QtGui.QImage(len(bg[0]), len(bg), QtGui.QImage.Format.Format_RGB32)
             for j, line in enumerate(bg):
@@ -54962,11 +55643,11 @@ def qt_gui():
             p.setRenderHint(QtGui.QPainter.RenderHint.SmoothPixmapTransform)
             p.drawImage(QtCore.QRectF(0, 0, w, h), small)
             p.setCompositionMode(QtGui.QPainter.CompositionMode.CompositionMode_DestinationIn)
-            soft = 0.6 * pad
-            for x1, y1, size in ((0, h, h),) if cut else ((w, 0, w), (0, h, h)):
+            room, side = room or (pad,) * 4, 0 if cut else 0.3 * pad
+            for x1, y1, size, ends, more in ((w, 0, w, room[:2], side), (0, h, h, room[2:], 0.2 * pad)):
                 gr = QtGui.QLinearGradient(0, 0, x1, y1)
-                e = min(0.45, soft / size)
-                for at, al in ((0, 0), (e, 255), (1 - e, 255), (1, 0)):
+                a, b = [min(0.45, min(0.6 * pad, v + more) / size) for v in ends]
+                for at, al in ((0, 0 if a else 255), (a, 255), (1 - b, 255), (1, 0 if b else 255)):
                     gr.setColorAt(at, QtGui.QColor(0, 0, 0, al))
                 p.fillRect(QtCore.QRectF(0, 0, w, h), gr)
             p.end()
@@ -55426,15 +56107,22 @@ def qt_gui():
             bpl, raw = s.bytesPerLine(), bytes(s.constBits())
             return b"".join(raw[y * bpl:y * bpl + w * 3] for y in range(h))
 
-        def _cut(self, img, ln):
-            """سطر واحد فيه أكثر من نص: يُقطع كما هو في الصورة."""
+        def _cut(self, img, ln, above=None):
+            """سطر واحد فيه أكثر من نص: يُقطع كما هو في الصورة. above: السطر الذي فوقه ← نسبة وضوح السطر إليه."""
             try:
+                if above:
+                    tone = []
+                    for q in (ln, above):
+                        r = QtCore.QRectF(q["x"], q["y"], q["w"], q["h"]).toAlignedRect().intersected(img.rect())
+                        w, h = min(200, r.width()), min(24, r.height())
+                        tone.append(line_tone(self._pixels(img, r, w, h), w, h))
+                    return tone[0] / float(max(1, tone[1]))
                 r = QtCore.QRectF(ln["x"], ln["y"], ln["w"], ln["h"]).toAlignedRect().intersected(img.rect())
                 h = min(32, r.height())
                 w = min(900, r.width() * h // max(1, r.height()))
                 return cut_line(ln, self._pixels(img, r, w, h), w, h)
             except Exception:  # noqa — تحسين فقط
-                return [ln]
+                return 1.0 if above else [ln]
 
         def _no_icon(self, img, p):
             """يفصل يد المؤشر عن نص القائمة: تبقى ظاهرة ولا تدخل الترجمة."""
@@ -55480,10 +56168,10 @@ def qt_gui():
             except Exception:  # noqa — تحسين فقط
                 return p
 
-        def _look(self, img, p, kx, ky):
+        def _look(self, img, p, kx, ky, near=0.2):
             """لون الخلفية حول الفقرة ولون نصها من الصورة نفسها (عينات قليلة: أجزاء من الألف من الثانية)."""
             try:
-                m = max(2.0, min(p["lh"] * ky * 0.2, p.get("edge", 1e9) * 0.8))
+                m = max(2.0, min(p["lh"] * ky * near, p.get("edge", 1e9) * 0.8))
                 up, down = [min(m, max(0.0, v - 1)) for v in p.get("walls", (1e9, 1e9))]  # الإطار خارج ما يُقاس
                 mx = 0 if p.get("cut") or (p.get("look") or {}).get("cut") else m  # حقل ملاصق: هامشه آخر حرف من جاره
                 r = QtCore.QRectF(p["x"] * kx - mx, p["y"] * ky - up, p["w"] * kx + 2 * mx, p["h"] * ky + up + down)
@@ -55508,6 +56196,9 @@ def qt_gui():
                     if "walls" in p:  # عُرفت لوحته بين إطارين: خلفيته هادئة ولو مسّ القياس الإطار، والمحو يقف عنده
                         k["busy"] = min(k["busy"], 8)
                         k["room"][2:] = [max(0.0, min(v, u)) for v, u in zip(k["room"][2:], p["walls"])]
+                    if k["busy"] > SCREEN_BUSY and near > 0.1:  # قد يكون ما حوله حافة لوحة قريبة لا رسماً خلفه
+                        q = ScreenSession._look(self, img, p, kx, ky, 0.07)
+                        k = q if q and q["busy"] <= SCREEN_BUSY else k
                 return k
             except Exception:  # noqa — التلوين تحسين فقط: يبقى الصندوق الداكن
                 return None
@@ -55654,7 +56345,7 @@ def qt_gui():
                                           Qt.TransformationMode.SmoothTransformation)
                     if not (saved and whole and f == 1.0) or zone:
                         src.save(self.tmp, "PNG", 80)  # ضغط خفيف: المعتاد يأخذ نصف ثانية بملء الشاشة
-                    paras = self.lang.read(self.tmp, self.backend, lambda ln: self._cut(src, ln))
+                    paras = self.lang.read(self.tmp, self.backend, lambda ln, above=None: self._cut(src, ln, above))
                     if self.mac and whole:
                         paras = [p for p in paras if not in_title_bar(
                             dict(p, x=p["x"] * sx, y=p["y"] * sy, w=p["w"] * sx, h=p["h"] * sy), geom["w"], geom["h"], shown)]
@@ -55826,7 +56517,7 @@ def qt_gui():
             if fixed:
                 return fixed
             ask = self.ctx.ask(src)
-            tr = self.memory.from_game(src) or self.memory.get(ask)  # الخيار كما كتبته اللعبة، قبل صيغة السؤال عنه
+            tr = self.memory.from_game(src) or known_field(src) or known_item(src) or self.memory.get(ask)  # الخيار كما كتبته اللعبة، قبل صيغة السؤال عنه
             if tr and self.ctx.named(src, tr):
                 return self.ctx.names[src]
             if tr and self.ctx.person(src) and not self._skipped(screen_norm(src)):
@@ -62223,49 +62914,53 @@ def qt_gui():
                 self.show_settings("help")
                 self.report_form_game(p)
                 return
-            try:
-                out = make_report((lib_get(p) or {"path": p, "name": game_name(p)}) if p else None, note)
-            except Exception as ex:  # noqa
-                QtWidgets.QMessageBox.warning(self, "الإبلاغ عن مشكلة", "تعذر إنشاء التقرير: %s" % ex)
-                return
+            entry = (lib_get(p) or {"path": p, "name": game_name(p)}) if p else None
+            if note is None and entry:  # بلا نموذج (الشاشة الكبيرة): اللقطات لا تُرفق إلا إن وافق عليها الآن
+                shots = game_shots(entry)
+                if shots and QtWidgets.QMessageBox.question(
+                        self, "الإبلاغ عن مشكلة", "أرفق آخر لقطات اللعبة بالتقرير؟\nعددها %d، ويظهر فيها ما كان على شاشتك."
+                        % len(shots)) == QtWidgets.QMessageBox.StandardButton.Yes:
+                    note = {"kind": "other", "text": "بلا وصف (الشاشة الكبيرة)", "images": shots}
             tok = (cfg.get("gh_report_token") or "").strip()
-            if tok:  # رفع تلقائي إلى مستودع التقارير الخاص على GitHub
-                self.statusBar().showMessage("⏳ أرفع التقرير إلى GitHub…")
+            self.statusBar().showMessage("⏳ يُجهَّز التقرير…")
 
-                def job():
-                    try:
-                        url = github_upload_report(out, tok, cfg.get("gh_report_repo") or REPORT_REPO)
-                        res = (True, url)
-                    except Exception as ex:  # noqa
-                        res = (False, str(ex))
+            def job():  # التجهيز والتنظيف والرفع خارج الواجهة: تقرير لعبة كبيرة يأخذ ثواني
+                out = None
+                try:
+                    out = make_report(entry, note)
+                    if tok:  # رفع تلقائي إلى مستودع التقارير الخاص على GitHub
+                        github_upload_report(out, tok, cfg.get("gh_report_repo") or REPORT_REPO)
+                    res = (True, "")
+                except Exception as ex:  # noqa
+                    res = (False, str(ex))
+                self.bridge.ui.emit(lambda: self.report_done(out, bool(tok), res, after))
+            threading.Thread(target=job, daemon=True).start()
 
-                    def done():
-                        ok, info = res
-                        if after:
-                            after(ok)
-                        if ok:
-                            self.statusBar().showMessage("✔ رُفع التقرير إلى GitHub", 10000)
-                            QtWidgets.QMessageBox.information(
-                                self, "الإبلاغ عن مشكلة",
-                                "رفعت التقرير إلى مستودع التقارير الخاص على GitHub ✔\n\n%s\n\n"
-                                "قل في المحادثة «رفعت تقرير» وأطّلع عليه مباشرة." % os.path.basename(out))
-                        else:
-                            self.statusBar().clearMessage()
-                            reveal_file(out)
-                            QtWidgets.QMessageBox.warning(
-                                self, "الإبلاغ عن مشكلة",
-                                "تعذر الرفع إلى GitHub: %s\n\nفتحت لك مكان الملف، أرفقه في المحادثة يدوياً." % info)
-                    self.bridge.ui.emit(done)
-                threading.Thread(target=job, daemon=True).start()
-                return
+        def report_done(self, out, sent, res, after=None):
+            """نتيجة التقرير بعد تجهيزه: رُفع، أو تعذر رفعه، أو جاهز ليرفقه اللاعب بيده."""
+            ok, info = res
+            self.statusBar().clearMessage()
             if after:
-                after(True)
+                after(ok)
+            if out is None:
+                QtWidgets.QMessageBox.warning(self, "الإبلاغ عن مشكلة", "تعذر إنشاء التقرير: %s" % info)
+                return
+            if ok and sent:
+                self.statusBar().showMessage("✔ رُفع التقرير إلى GitHub", 10000)
+                QtWidgets.QMessageBox.information(
+                    self, "الإبلاغ عن مشكلة", "رفعت التقرير إلى مستودع التقارير الخاص على GitHub ✔\n\n%s\n\n"
+                    "قل في المحادثة «رفعت تقرير» وأطّلع عليه مباشرة." % os.path.basename(out))
+                return
             reveal_file(out)
+            if not ok:
+                QtWidgets.QMessageBox.warning(
+                    self, "الإبلاغ عن مشكلة", "تعذر الرفع إلى GitHub: %s\n\nفتحت لك مكان الملف، أرفقه في المحادثة يدوياً." % info)
+                return
             QtWidgets.QApplication.clipboard().setText(out)
             QtWidgets.QMessageBox.information(
                 self, "الإبلاغ عن مشكلة",
                 "جهّزت ملف التقرير وفتحت مكانه:\n%s\n\nأرفقه في المحادثة كما هو. "
-                "لا يحتوي مفاتيحك السرية (API).\n\n"
+                "حُذف منه اسمك واسم جهازك وحساباتك ومفاتيحك.\n\n"
                 "لترتفع تقاريرك إلى GitHub وحدها: %s ← رفع التقارير إلى GitHub." % (os.path.basename(out), settings_path("help")))
 
 
@@ -65002,10 +65697,10 @@ def qt_gui():
             self.shot_hk = shk if shk.start() else None
 
         def game_shot_now(self, p=None, from_hotkey=False, grab=None):
-            """يصوّر نافذة اللعبة الجارية ويحفظها مع لقطاتها، فتُرفق بتقريرها. يعيد مسار الصورة أو None.
+            """يصوّر نافذة اللعبة الجارية ويحفظها مع لقطاتها، ليرفقها اللاعب بتقريره إن أراد. يعيد مسار الصورة أو None.
     grab: دالة تصوير بديلة (للفحص بلا شاشة) تأخذ النافذة وتعيد بايتات PNG."""
             if gamescope_session() and grab is None:  # وضع الألعاب: نافذة واحدة ظاهرة؛ زر ستيم يصوّر اللعبة نفسها
-                self.toast("📸 صوّر بزر Steam", "داخل اللعبة اضغط Steam + R1، وتُرفق الصورة بتقرير اللعبة وحدها.", "info")
+                self.toast("📸 صوّر بزر Steam", "داخل اللعبة اضغط Steam + R1، ثم أرفق الصورة حين تبلغ عن مشكلة.", "info")
                 return None
             keys = screen_hotkey_text(cfg.get("shot_hotkey") or SHOT_HOTKEY_DEFAULT)
             games = [(0, p, None)] if p else self._screen_running_games()
@@ -65030,9 +65725,11 @@ def qt_gui():
                 return None
             e = lib_get(g) or {"path": g, "name": game_name(g)}
             f = save_game_shot(e, data)
-            self.shot_flash("📸 صُوّرت — تُرفق بتقرير «%s»" % (e.get("name") or game_name(g)))
+            self.shot_flash("📸 صُوّرت «%s». أرفقها حين تبلغ عن مشكلة" % (e.get("name") or game_name(g)))
             if getattr(self, "rep_ui", None) and self.rep_ui["game"].currentData() == g:
-                self.report_form_add_shot(f)
+                self.report_form_shots_btn()
+                if not from_hotkey:  # ضغط «صوّر اللعبة الآن» في النموذج نفسه: هذه إرفاق منه
+                    self.report_form_add([f])
             return f
 
         def _window_png(self, win):
@@ -65582,7 +66279,7 @@ def qt_gui():
                 srow("محرك القراءة", eng, eng_btn),
                 srow("اختصار التشغيل والإيقاف", "يعمل وأنت داخل اللعبة. في Steam Deck يمكنك ربطه بزر خلفي من إعدادات "
                      "التحكم في Steam", kw),
-                srow("اختصار تصوير اللعبة", "يصوّر اللعبة وأنت داخلها، فتُرفق الصورة بتقريرها وحدها. في Steam Deck: Steam + R1",
+                srow("اختصار تصوير اللعبة", "يصوّر اللعبة وأنت داخلها، ثم ترفق الصورة بتقريرها بضغطة. في Steam Deck: Steam + R1",
                      shot_key),
                 srow("الاختصار العام", "يلتقط الاختصارين حتى لو كانت اللعبة في المقدمة", glob_cb),
                 srow("زر يد التحكم", "View (Select) + R1 معاً يشغّل ويوقف ترجمة الشاشة", pad_cb),
@@ -69883,7 +70580,7 @@ def qt_gui():
             self.tel_cb = self.cfg_switch("telemetry", True)
             # الشاشة الكبيرة بيد التحكم: النموذج يحتاج لوحة مفاتيح، فيبقى الإرسال بضغطة
             self.report_now = group("إرسال سريع", [srow(
-                "إرسال تقرير بلا كتابة", "تقرير فيه السجلات ومعلومات الجهاز، بدون مفاتيحك السرية.",
+                "إرسال تقرير بلا كتابة", "تقرير فيه السجلات ومعلومات النظام، بلا اسمك ولا حساباتك ولا مفاتيحك.",
                 button("إرسال تقرير", "pillBtn", lambda: self.report_ui(None)))])
             set_off(self.report_now, "mode", True)
             return [self.report_now] + self.build_support_section() + [
@@ -70485,11 +71182,15 @@ def qt_gui():
             shot_btn.setToolTip("يصوّر نافذة اللعبة المفتوحة ولو كانت خلف البرنامج")
             shot_btn.setVisible(not gamescope_session())  # وضع الألعاب: نافذة واحدة ظاهرة؛ Steam + R1 يصوّر اللعبة
             irow.addWidget(shot_btn)
+            shots_btn = button("إرفاق لقطات اللعب", "pillBtn", lambda: self.report_form_add(self.report_form_shots()))
+            shots_btn.setToolTip("ما صوّرته من هذه اللعبة في آخر ساعة")
+            irow.addWidget(shots_btn)
             irow.addWidget(imgs_lbl, 1)
             irow.addWidget(button("إزالة", "link", lambda: self.report_form_clear_images()))
             fl.addLayout(irow)
             srow_ = QtWidgets.QHBoxLayout()
-            hint = label("يُرفق تلقائياً: سجلات البرنامج ومعلومات الجهاز واللعبة، بدون مفاتيحك السرية.", "setDesc", True)
+            hint = label("يُرفق تلقائياً: سجلات البرنامج ومعلومات النظام واللعبة. يُحذف منها اسمك واسم جهازك وحساباتك ومفاتيحك، "
+                         "ولا تُرفق صورة إلا بضغطتك.", "setDesc", True)
             srow_.addWidget(hint, 1)
             send = button("إرسال التقرير", "white", lambda: self.report_form_send())
             send.setEnabled(False)
@@ -70513,8 +71214,8 @@ def qt_gui():
             desc.textChanged.connect(_changed)
             kind_cb.currentIndexChanged.connect(lambda *_: _changed())
             self.rep_ui = dict(game=game_cb, kind=kind_cb, desc=desc, imgs=[], imgs_lbl=imgs_lbl, send=send, hist=hl,
-                               auto=False, shot=shot_btn)
-            game_cb.currentIndexChanged.connect(lambda *_: self.report_form_autoshots())
+                               shot=shot_btn, shots=shots_btn)
+            game_cb.currentIndexChanged.connect(lambda *_: self.report_form_new_game())
             self.report_form_games()
             self.report_history()
             return [self.set_group("الإبلاغ عن مشكلة", [card]),
@@ -70538,26 +71239,36 @@ def qt_gui():
             i = cb.findData(cur or "")
             cb.setCurrentIndex(max(0, i))
             cb.blockSignals(False)
-            self.report_form_autoshots()
+            self.report_form_new_game()
 
 
-        def report_form_autoshots(self):
-            """لقطات اللعبة الأخيرة (ستيم أو اختصار التصوير) تملأ صور التقرير، ما لم يختر المستخدم صوره بنفسه."""
+        def report_form_new_game(self):
+            """لعبة أخرى في النموذج: صور اللعبة السابقة لا تذهب مع تقريرها."""
             ui = getattr(self, "rep_ui", None)
-            if not ui or (ui["imgs"] and not ui.get("auto")):
-                return
-            p = ui["game"].currentData()
-            ui["imgs"] = game_shots(lib_get(p) or {"path": p, "name": game_name(p)}) if p else []
-            ui["auto"] = True
-            self.report_form_imgs_label()
+            if ui and ui.get("for") != ui["game"].currentData():
+                ui["for"] = ui["game"].currentData()
+                self.report_form_clear_images()
+            self.report_form_shots_btn()
 
 
-        def report_form_add_shot(self, f):
-            """لقطة جديدة من البرنامج: أول صور التقرير."""
+        def report_form_shots(self):
+            p = self.rep_ui["game"].currentData()
+            return game_shots(lib_get(p) or {"path": p, "name": game_name(p)}) if p else []
+
+
+        def report_form_shots_btn(self):
+            """زر «لقطات اللعب» يظهر حين توجد لقطات حديثة لهذه اللعبة. لا تُرفق إلا بضغطه."""
+            ui = getattr(self, "rep_ui", None)
+            if ui:
+                n = len(self.report_form_shots())
+                ui["shots"].setText("إرفاق لقطات اللعب (%d)" % n)
+                ui["shots"].setVisible(bool(n))
+
+
+        def report_form_add(self, files):
+            """صور اختارها اللاعب، حتى أربع."""
             ui = self.rep_ui
-            ui["auto"] = ui.get("auto") or not ui["imgs"]  # لم يختر صوراً بنفسه: تبقى «من اللعب» وتتجدد
-            if f not in ui["imgs"]:
-                ui["imgs"] = ([f] + ui["imgs"])[:4]
+            ui["imgs"] += [f for f in files if f not in ui["imgs"]][:max(0, 4 - len(ui["imgs"]))]
             self.report_form_imgs_label()
 
 
@@ -70575,26 +71286,21 @@ def qt_gui():
 
 
         def report_form_add_image(self):
-            ui = self.rep_ui
             fs, _ = QtWidgets.QFileDialog.getOpenFileNames(self, "صور من اللعبة", os.path.expanduser("~"),
                                                            "صور (*.png *.jpg *.jpeg *.webp *.gif *.bmp)")
-            for f in fs:
-                if f not in ui["imgs"] and len(ui["imgs"]) < 4:
-                    ui["imgs"].append(f)
-                    ui["auto"] = False
-            self.report_form_imgs_label()
+            self.report_form_add(fs)
 
 
         def report_form_clear_images(self):
             self.rep_ui["imgs"] = []
-            self.rep_ui["auto"] = False
             self.report_form_imgs_label()
 
 
         def report_form_imgs_label(self):
             ui = self.rep_ui
             names = "، ".join(os.path.basename(x) for x in ui["imgs"])
-            ui["imgs_lbl"].setText(("📸 من اللعب: " + names if ui.get("auto") else names) if names else "لا توجد صور")
+            ui["imgs_lbl"].setText("المرفق: %d" % len(ui["imgs"]) if names else "لا توجد صور")
+            ui["imgs_lbl"].setToolTip(names)
 
 
         def report_form_send(self):
@@ -74784,14 +75490,27 @@ def github_update_fetch(manual=False):
 REPORT_REPO = "eN7eRaF/game-arabizer-reports"  # مستودع خاص للتقارير (لا تُرفع للمستودع العام)
 
 
+def report_device():
+    """مجلد تقارير هذا الجهاز: نظامه ورقم قصير ثابت، بلا اسمه (اسم الجهاز فيه غالباً اسم صاحبه)."""
+    import hashlib
+    here = {"darwin": "macos", "win32": "windows"}.get(sys.platform, "linux")
+    try:
+        with open("/etc/os-release", encoding="utf-8") as f:
+            here = "steamdeck" if re.search(r'(?m)^ID="?steamos', f.read()) else here
+    except OSError:
+        pass
+    return "%s-%s" % (here, hashlib.sha256(("report:" + _tel_install_id()).encode()).hexdigest()[:6])
+
+
 def github_upload_report(path, token, repo=None):
-    """يرفع ملف التقرير إلى مستودع التقارير الخاص عبر GitHub API. يعيد رابط الملف هناك."""
+    """يرفع ملف التقرير إلى مستودع التقارير الخاص عبر GitHub API. يعيد رابط الملف هناك.
+    يُفحص الملف الجاهز قبل الرفع، وما فيه أثر شخصي لا يُرفع."""
     import base64
-    import platform
-    import socket
     repo = repo or REPORT_REPO
-    dev = re.sub(r"[^A-Za-z0-9._-]+", "-", "%s-%s" % (socket.gethostname().split(".")[0] or "pc",
-                                                      platform.system().lower()))[:60]
+    dev = report_device()
+    left = report_check(path)
+    if left:
+        raise RuntimeError("بقيت في التقرير بيانات شخصية (%s)" % "، ".join(sorted({n for n, _k in left})[:3]))
     name = re.sub(r"[^A-Za-z0-9._-]+", "_", os.path.basename(path))
     rel = "reports/%s/%s" % (dev, name)
     body = json.dumps({"message": "تقرير: %s (%s)" % (name, VERSION),
@@ -76777,7 +77496,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 40), ('core/startup_guard.py', 844), ('core/telemetry.py', 1127), ('core/safe_archive.py', 1401), ('core/arabic_text.py', 1548), ('engines/formats_basic.py', 2033), ('engines/renpy_qsp_formats.py', 2664), ('engines/rgss_formats.py', 3404), ('engines/twine_tyrano_godot_formats.py', 4619), ('engines/more_engines.py', 5008), ('engines/web_story.py', 5813), ('engines/gamemaker.py', 6038), ('engines/system4.py', 6618), ('engines/electron_js.py', 7057), ('engines/pgmmv.py', 7543), ('translation/translator.py', 7883), ('engines/presets_detect.py', 9119), ('engines/html_unreal_wolf.py', 9644), ('engines/wolf_archive3.py', 11406), ('engines/godot_kirikiri.py', 11546), ('engines/artemis.py', 12404), ('engines/libgdx_java.py', 12730), ('platform/install_patches.py', 13417), ('engines/unity_infile.py', 14662), ('engines/fonts_live_hooks.py', 16653), ('engines/ue4ss_vtable_427.py', 19281), ('engines/ue4ss_compat.py', 19923), ('engines/ue_live_fonts.py', 20171), ('engines/ue_live_edit.py', 20429), ('engines/renpy_runtime.py', 20688), ('engines/renpy_web.py', 22108), ('translation/original_mode.py', 22212), ('translation/names_live_server.py', 22391), ('translation/controller.py', 23193), ('library/library.py', 24391), ('library/covers_sgdb.py', 25421), ('library/youtube.py', 26576), ('library/versions_discovery.py', 26718), ('library/store_secret.py', 27324), ('library/stores.py', 27405), ('library/settings_map.py', 28778), ('library/steam_agent.py', 28816), ('library/storage.py', 29046), ('library/downloads.py', 29238), ('library/steam_app.py', 29912), ('library/steamcmd.py', 29953), ('library/dl_engine.py', 30273), ('library/gog_files.py', 30708), ('library/epic_files.py', 31439), ('library/cloud_sync.py', 31958), ('library/gog_cloud.py', 32378), ('library/epic_cloud.py', 32564), ('library/gog_play.py', 32778), ('library/game_versions.py', 32856), ('library/shops.py', 33034), ('library/shop_front.py', 33615), ('runners/wine_nwjs.py', 33731), ('runners/rpgm_plugin_names.py', 34741), ('runners/wine_packages.py', 34848), ('runners/graphics.py', 35336), ('runners/wine_base.py', 35511), ('runners/steam_windows.py', 35629), ('runners/steam_library.py', 36484), ('runners/steam_verify.py', 36599), ('runners/steam_session.py', 36675), ('runners/steam_quiet.py', 36957), ('runners/steam_exit.py', 37002), ('runners/steam_offline.py', 37084), ('runners/steam_cloud.py', 37160), ('runners/steam_settings.py', 37254), ('library/steam_profile.py', 37482), ('library/store_card.py', 37663), ('library/steam_local.py', 37741), ('library/install_options.py', 37897), ('library/steam_uninstall.py', 38117), ('runners/qsp_mkxp.py', 38209), ('runners/godot_runner.py', 39556), ('runners/love_nw_runner.py', 39698), ('runners/electron_runner.py', 39879), ('support/reports.py', 40045), ('support/fd_watch.py', 40860), ('launch/plan.py', 40948), ('launch/needs.py', 41174), ('launch/session.py', 41232), ('launch/profile.py', 41306), ('launch/fallback.py', 41419), ('engines/renpy_sdk_xunity.py', 41457), ('translation/arabize_game.py', 41909), ('translation/chat_refine.py', 42557), ('translation/faithful_lines.py', 42715), ('translation/game_card.py', 42951), ('translation/game_world.py', 43029), ('translation/game_glossary.py', 43111), ('screen/screen_core.py', 43606), ('screen/screen_lang.py', 47159), ('screen/anti_cheat.py', 47367), ('screen/screen_translate.py', 47427), ('screen/screen_context.py', 47585), ('screen/screen_scroll.py', 47848), ('ui/cli.py', 48002), ('ui/tk_gui.py', 48072), ('ui/design_tokens.py', 48637), ('ui/nav_map.py', 48686), ('ui/qt_config.py', 48716), ('ui/qt_start.py', 49264), ('ui/widgets_basic.py', 49450), ('ui/widgets_pages.py', 51584), ('ui/widgets_shop.py', 53543), ('ui/widgets_dl.py', 53952), ('ui/widgets_platform.py', 54044), ('bigscreen/big_shelf.py', 54203), ('ui/screen_overlay.py', 54521), ('ui/web_portal.py', 56037), ('ui/main_window.py', 56088), ('bigscreen/main_bigscreen.py', 56461), ('ui/main_library.py', 56605), ('ui/main_lib_owned.py', 57422), ('ui/main_game_page.py', 57581), ('ui/main_game_sections.py', 58273), ('ui/main_game_layouts.py', 58539), ('ui/main_game_settings.py', 58754), ('ui/main_game_quality.py', 58865), ('ui/main_operations.py', 59032), ('ui/main_downloads.py', 60455), ('ui/main_dl_library.py', 61185), ('ui/main_dl_app.py', 61368), ('ui/main_game_update.py', 61455), ('ui/main_play.py', 61708), ('ui/main_steam.py', 62695), ('ui/main_platform.py', 62845), ('ui/main_steam_settings.py', 63189), ('ui/main_steam_card.py', 63370), ('ui/main_store_card.py', 63600), ('ui/main_store_game.py', 63739), ('ui/main_store_cloud.py', 63906), ('ui/main_epic.py', 64134), ('ui/main_store_play.py', 64184), ('ui/main_platform_settings.py', 64213), ('ui/main_store_settings.py', 64316), ('ui/main_steam_chat.py', 64376), ('ui/main_steam_exit.py', 64461), ('ui/main_steam_game.py', 64498), ('ui/launch_panel.py', 64869), ('ui/main_screen.py', 64960), ('update/main_update.py', 65663), ('ui/main_accounts_media.py', 65791), ('ui/main_stores.py', 66493), ('ui/main_shops.py', 67429), ('ui/main_shop_front.py', 67961), ('ui/main_shop_game.py', 68095), ('ui/install_dialog.py', 68276), ('ui/main_web.py', 68549), ('ui/main_store_login.py', 68792), ('ui/main_pages.py', 69031), ('ui/main_settings.py', 69547), ('ui/main_dialogs.py', 70212), ('ui/main_settings_extra.py', 70258), ('ui/main_nav.py', 70802), ('ui/main_jobs.py', 71088), ('ui/main_chat_refine.py', 71918), ('ui/main_glossary.py', 72091), ('ui/main_editor.py', 72381), ('ui/main_shared.py', 72777), ('bigscreen/gamepad.py', 73092), ('ui/qt_run.py', 74321), ('update/runtime_update.py', 74496), ('update/web_login_head.py', 74814), ('update/web_helper.py', 74926), ('update/steam_chat.py', 75485), ('update/sync.py', 75673), ('library/shared_library.py', 75903), ('update/icons.py', 76319), ('update/launch.py', 76781)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 40), ('core/startup_guard.py', 861), ('core/telemetry.py', 1144), ('core/safe_archive.py', 1429), ('core/arabic_text.py', 1576), ('engines/formats_basic.py', 2062), ('engines/renpy_qsp_formats.py', 2693), ('engines/rgss_formats.py', 3433), ('engines/twine_tyrano_godot_formats.py', 4648), ('engines/more_engines.py', 5037), ('engines/web_story.py', 5842), ('engines/gamemaker.py', 6067), ('engines/system4.py', 6647), ('engines/electron_js.py', 7086), ('engines/pgmmv.py', 7572), ('translation/translator.py', 7912), ('engines/presets_detect.py', 9148), ('engines/html_unreal_wolf.py', 9673), ('engines/wolf_archive3.py', 11435), ('engines/godot_kirikiri.py', 11575), ('engines/artemis.py', 12433), ('engines/libgdx_java.py', 12759), ('platform/install_patches.py', 13446), ('engines/unity_infile.py', 14691), ('engines/fonts_live_hooks.py', 16682), ('engines/ue4ss_vtable_427.py', 19310), ('engines/ue4ss_compat.py', 19952), ('engines/ue_live_fonts.py', 20200), ('engines/ue_live_edit.py', 20458), ('engines/renpy_runtime.py', 20717), ('engines/renpy_web.py', 22219), ('translation/original_mode.py', 22323), ('translation/names_live_server.py', 22502), ('translation/controller.py', 23330), ('library/library.py', 24530), ('library/covers_sgdb.py', 25560), ('library/youtube.py', 26715), ('library/versions_discovery.py', 26857), ('library/store_secret.py', 27463), ('library/stores.py', 27544), ('library/settings_map.py', 28917), ('library/steam_agent.py', 28955), ('library/storage.py', 29185), ('library/downloads.py', 29377), ('library/steam_app.py', 30051), ('library/steamcmd.py', 30092), ('library/dl_engine.py', 30412), ('library/gog_files.py', 30847), ('library/epic_files.py', 31578), ('library/cloud_sync.py', 32097), ('library/gog_cloud.py', 32517), ('library/epic_cloud.py', 32703), ('library/gog_play.py', 32917), ('library/game_versions.py', 32995), ('library/shops.py', 33173), ('library/shop_front.py', 33754), ('runners/wine_nwjs.py', 33870), ('runners/rpgm_plugin_names.py', 34880), ('runners/wine_packages.py', 34987), ('runners/graphics.py', 35475), ('runners/wine_base.py', 35650), ('runners/steam_windows.py', 35768), ('runners/steam_library.py', 36623), ('runners/steam_verify.py', 36738), ('runners/steam_session.py', 36814), ('runners/steam_quiet.py', 37096), ('runners/steam_exit.py', 37141), ('runners/steam_offline.py', 37223), ('runners/steam_cloud.py', 37299), ('runners/steam_settings.py', 37393), ('library/steam_profile.py', 37621), ('library/store_card.py', 37802), ('library/steam_local.py', 37880), ('library/install_options.py', 38036), ('library/steam_uninstall.py', 38256), ('runners/qsp_mkxp.py', 38348), ('runners/godot_runner.py', 39695), ('runners/love_nw_runner.py', 39837), ('runners/electron_runner.py', 40018), ('support/report_clean.py', 40184), ('support/report_digest.py', 40504), ('support/reports.py', 40651), ('support/fd_watch.py', 41459), ('launch/plan.py', 41547), ('launch/needs.py', 41773), ('launch/session.py', 41831), ('launch/profile.py', 41905), ('launch/fallback.py', 42018), ('engines/renpy_sdk_xunity.py', 42056), ('translation/arabize_game.py', 42508), ('translation/chat_refine.py', 43158), ('translation/faithful_lines.py', 43316), ('translation/game_card.py', 43552), ('translation/game_world.py', 43630), ('translation/game_glossary.py', 43712), ('screen/screen_core.py', 44207), ('screen/screen_lang.py', 47799), ('screen/anti_cheat.py', 48007), ('screen/screen_translate.py', 48067), ('screen/screen_context.py', 48246), ('screen/screen_scroll.py', 48519), ('ui/cli.py', 48673), ('ui/tk_gui.py', 48743), ('ui/design_tokens.py', 49308), ('ui/nav_map.py', 49357), ('ui/qt_config.py', 49387), ('ui/qt_start.py', 49935), ('ui/widgets_basic.py', 50121), ('ui/widgets_pages.py', 52255), ('ui/widgets_shop.py', 54214), ('ui/widgets_dl.py', 54623), ('ui/widgets_platform.py', 54715), ('bigscreen/big_shelf.py', 54874), ('ui/screen_overlay.py', 55192), ('ui/web_portal.py', 56728), ('ui/main_window.py', 56779), ('bigscreen/main_bigscreen.py', 57152), ('ui/main_library.py', 57296), ('ui/main_lib_owned.py', 58113), ('ui/main_game_page.py', 58272), ('ui/main_game_sections.py', 58964), ('ui/main_game_layouts.py', 59230), ('ui/main_game_settings.py', 59445), ('ui/main_game_quality.py', 59556), ('ui/main_operations.py', 59723), ('ui/main_downloads.py', 61146), ('ui/main_dl_library.py', 61876), ('ui/main_dl_app.py', 62059), ('ui/main_game_update.py', 62146), ('ui/main_play.py', 62399), ('ui/main_steam.py', 63390), ('ui/main_platform.py', 63540), ('ui/main_steam_settings.py', 63884), ('ui/main_steam_card.py', 64065), ('ui/main_store_card.py', 64295), ('ui/main_store_game.py', 64434), ('ui/main_store_cloud.py', 64601), ('ui/main_epic.py', 64829), ('ui/main_store_play.py', 64879), ('ui/main_platform_settings.py', 64908), ('ui/main_store_settings.py', 65011), ('ui/main_steam_chat.py', 65071), ('ui/main_steam_exit.py', 65156), ('ui/main_steam_game.py', 65193), ('ui/launch_panel.py', 65564), ('ui/main_screen.py', 65655), ('update/main_update.py', 66360), ('ui/main_accounts_media.py', 66488), ('ui/main_stores.py', 67190), ('ui/main_shops.py', 68126), ('ui/main_shop_front.py', 68658), ('ui/main_shop_game.py', 68792), ('ui/install_dialog.py', 68973), ('ui/main_web.py', 69246), ('ui/main_store_login.py', 69489), ('ui/main_pages.py', 69728), ('ui/main_settings.py', 70244), ('ui/main_dialogs.py', 70909), ('ui/main_settings_extra.py', 70955), ('ui/main_nav.py', 71508), ('ui/main_jobs.py', 71794), ('ui/main_chat_refine.py', 72624), ('ui/main_glossary.py', 72797), ('ui/main_editor.py', 73087), ('ui/main_shared.py', 73483), ('bigscreen/gamepad.py', 73798), ('ui/qt_run.py', 75027), ('update/runtime_update.py', 75202), ('update/web_login_head.py', 75533), ('update/web_helper.py', 75645), ('update/steam_chat.py', 76204), ('update/sync.py', 76392), ('library/shared_library.py', 76622), ('update/icons.py', 77038), ('update/launch.py', 77500)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)

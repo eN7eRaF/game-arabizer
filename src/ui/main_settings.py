@@ -338,7 +338,7 @@ def settings_help(self):
     self.tel_cb = self.cfg_switch("telemetry", True)
     # الشاشة الكبيرة بيد التحكم: النموذج يحتاج لوحة مفاتيح، فيبقى الإرسال بضغطة
     self.report_now = group("إرسال سريع", [srow(
-        "إرسال تقرير بلا كتابة", "تقرير فيه السجلات ومعلومات الجهاز، بدون مفاتيحك السرية.",
+        "إرسال تقرير بلا كتابة", "تقرير فيه السجلات ومعلومات النظام، بلا اسمك ولا حساباتك ولا مفاتيحك.",
         button("إرسال تقرير", "pillBtn", lambda: self.report_ui(None)))])
     set_off(self.report_now, "mode", True)
     return [self.report_now] + self.build_support_section() + [

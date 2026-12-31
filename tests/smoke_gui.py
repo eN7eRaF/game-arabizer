@@ -4033,22 +4033,31 @@ def drive():
                     p_.drawText(QtCore.QPointF(x_, 200), s_t)
                     x_ += fm_.horizontalAdvance(s_t + " ")
                 ends_.append(x_)
+            p_.setPen(QtGui.QColor(255, 255, 255))
+            p_.drawText(QtCore.QPointF(100, 232), "Category: Heavy armor")
+            p_.setPen(QtGui.QColor(70, 75, 105))
+            p_.drawText(QtCore.QPointF(130, 262), "Open Inventory")  # زر باهت خلف النافذة
             p_.end()
             return img
         app_mod.ocr_image = lambda png, be, lang="auto", cut=None: app_mod.merge_lines([{
-            "text": "Quantity 2 Price: 13 Discount: 3", "x": 98, "y": 200 - fm_.ascent(), "w": ends_[-1] - 100, "h": fm_.height()}], cut)
+            "text": "Quantity 2 Price: 13 Discount: 3", "x": 98, "y": 200 - fm_.ascent(), "w": ends_[-1] - 100, "h": fm_.height()}, {
+            "text": "Category: Heavy armor", "x": 98, "y": 232 - fm_.ascent(), "w": fm_.horizontalAdvance("Category: Heavy armor") + 4, "h": fm_.height()}, {
+            "text": "pen Inventory", "x": 146, "y": 262 - fm_.ascent(), "w": fm_.horizontalAdvance("pen Inventory"), "h": fm_.height()}], cut)
         s_ = w.screen_start(renpy, win=fwin, grab=shop_grab)
         for _i in range(60):
             yield 100
-            if len([it for it in s_.overlay.items if it["text"]]) == 3:
+            if len([it for it in s_.overlay.items if it["text"]]) == 4:
                 break
         yield 300
         its_ = sorted(s_.overlay.items, key=lambda it: it["rect"].x())
+        under_ = [it for it in its_ if it["rect"].y() > 200 * s_.overlay.height() / 450.0]
+        its_ = [it for it in its_ if it not in under_]
         shot(s_.overlay, "screen_shop")
         w.screen_toggle()
         yield 200
         app_mod.ocr_image = ocr_
         assert [it["text"] for it in its_] == ["الكمية: 2", "السعر: 13", "الخصم: 3"], [it["text"] for it in its_]
+        assert [it["text"] for it in under_] == ["الفئة: دروع ثقيلة"], [it["text"] for it in under_]
         assert all(it["mode"] == "erase" and it["layout"].formats() for it in its_), "قيمة الحقل بلا لونها"
         assert all(a_["rect"].right() <= b_["rect"].left() + 2 for a_, b_ in zip(its_, its_[1:])), "حقول المتجر تتداخل"
         ok("✔ ترجمة الشاشة: حقول المتجر كل واحد في مكانه بلونيه")
@@ -4405,7 +4414,7 @@ def drive():
         note_ = _zf.ZipFile(last).read("user_note.txt").decode("utf-8")
         assert "معكوسة" in note_ and "الكلمات بترتيب" in note_, note_
         assert w.rep_ui["hist"].count() >= 1, "سجل التقارير فارغ"
-        # صور اللعبة: اختصار التصوير يحفظ لقطة، والنموذج يرفقها وحدها، و«مسح» ثم صورة المستخدم لا تُستبدل
+        # صور اللعبة: اختصار التصوير يحفظ لقطة ولا يرفقها، والزر يرفقها، ولعبة أخرى تبدأ بلا صور
         _sh = w.game_shot_now(rpgm, grab=lambda _w: b"\x89PNG\r\n\x1a\nshot")
         if _sh is None:  # بلا نوافذ في الفحص بلا شاشة: النافذة تُختار من القائمة
             app_mod.list_windows = lambda: [{"id": 1, "pid": 1, "owner": "Game", "title": "Game", "x": 0, "y": 0,
@@ -4415,12 +4424,18 @@ def drive():
         assert _sh and os.path.isfile(_sh), "التصوير لم يحفظ صورة"
         w.report_form_game(rpgm)
         yield 200
-        assert w.rep_ui["imgs"][:1] == [_sh] and "من اللعب" in w.rep_ui["imgs_lbl"].text(), w.rep_ui["imgs"]
         w.report_form_clear_images()
-        w.rep_ui["imgs"].append(_sh + ".mine")
-        w.rep_ui["auto"] = False
-        w.report_form_autoshots()
-        assert w.rep_ui["imgs"] == [_sh + ".mine"], "لقطات اللعب استبدلت صورة اختارها المستخدم"
+        w.game_shot_now(rpgm, from_hotkey=True, grab=lambda _w: b"\x89PNG\r\n\x1a\nshot")
+        w.report_form_game(rpgm)
+        assert w.rep_ui["imgs"] == [] and w.rep_ui["shots"].isVisible(), "لقطات اللعب أُرفقت وحدها أو زرها مخفي"
+        w.rep_ui["shots"].click()
+        assert _sh in w.rep_ui["imgs"] and os.path.basename(_sh) in w.rep_ui["imgs_lbl"].toolTip(), w.rep_ui["imgs"]
+        shot(w, "report_form")
+        w.report_form_game("")
+        assert w.rep_ui["imgs"] == [] and not w.rep_ui["shots"].isVisible(), "صور لعبة بقيت لتقرير غيرها"
+        w.report_form_game(rpgm)
+        w.report_form_shot()
+        assert len(w.rep_ui["imgs"]) == 1, "«صوّر اللعبة الآن» من النموذج لم يرفق الصورة"
         w.report_form_clear_images()
         w.go(0)
         yield 300

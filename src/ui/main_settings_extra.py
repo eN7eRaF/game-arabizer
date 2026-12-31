@@ -229,11 +229,15 @@ def build_support_section(self):
     shot_btn.setToolTip("يصوّر نافذة اللعبة المفتوحة ولو كانت خلف البرنامج")
     shot_btn.setVisible(not gamescope_session())  # وضع الألعاب: نافذة واحدة ظاهرة؛ Steam + R1 يصوّر اللعبة
     irow.addWidget(shot_btn)
+    shots_btn = button("إرفاق لقطات اللعب", "pillBtn", lambda: self.report_form_add(self.report_form_shots()))
+    shots_btn.setToolTip("ما صوّرته من هذه اللعبة في آخر ساعة")
+    irow.addWidget(shots_btn)
     irow.addWidget(imgs_lbl, 1)
     irow.addWidget(button("إزالة", "link", lambda: self.report_form_clear_images()))
     fl.addLayout(irow)
     srow_ = QtWidgets.QHBoxLayout()
-    hint = label("يُرفق تلقائياً: سجلات البرنامج ومعلومات الجهاز واللعبة، بدون مفاتيحك السرية.", "setDesc", True)
+    hint = label("يُرفق تلقائياً: سجلات البرنامج ومعلومات النظام واللعبة. يُحذف منها اسمك واسم جهازك وحساباتك ومفاتيحك، "
+                 "ولا تُرفق صورة إلا بضغطتك.", "setDesc", True)
     srow_.addWidget(hint, 1)
     send = button("إرسال التقرير", "white", lambda: self.report_form_send())
     send.setEnabled(False)
@@ -257,8 +261,8 @@ def build_support_section(self):
     desc.textChanged.connect(_changed)
     kind_cb.currentIndexChanged.connect(lambda *_: _changed())
     self.rep_ui = dict(game=game_cb, kind=kind_cb, desc=desc, imgs=[], imgs_lbl=imgs_lbl, send=send, hist=hl,
-                       auto=False, shot=shot_btn)
-    game_cb.currentIndexChanged.connect(lambda *_: self.report_form_autoshots())
+                       shot=shot_btn, shots=shots_btn)
+    game_cb.currentIndexChanged.connect(lambda *_: self.report_form_new_game())
     self.report_form_games()
     self.report_history()
     return [self.set_group("الإبلاغ عن مشكلة", [card]),
@@ -282,26 +286,36 @@ def report_form_games(self, select=None):
     i = cb.findData(cur or "")
     cb.setCurrentIndex(max(0, i))
     cb.blockSignals(False)
-    self.report_form_autoshots()
+    self.report_form_new_game()
 
 
-def report_form_autoshots(self):
-    """لقطات اللعبة الأخيرة (ستيم أو اختصار التصوير) تملأ صور التقرير، ما لم يختر المستخدم صوره بنفسه."""
+def report_form_new_game(self):
+    """لعبة أخرى في النموذج: صور اللعبة السابقة لا تذهب مع تقريرها."""
     ui = getattr(self, "rep_ui", None)
-    if not ui or (ui["imgs"] and not ui.get("auto")):
-        return
-    p = ui["game"].currentData()
-    ui["imgs"] = game_shots(lib_get(p) or {"path": p, "name": game_name(p)}) if p else []
-    ui["auto"] = True
-    self.report_form_imgs_label()
+    if ui and ui.get("for") != ui["game"].currentData():
+        ui["for"] = ui["game"].currentData()
+        self.report_form_clear_images()
+    self.report_form_shots_btn()
 
 
-def report_form_add_shot(self, f):
-    """لقطة جديدة من البرنامج: أول صور التقرير."""
+def report_form_shots(self):
+    p = self.rep_ui["game"].currentData()
+    return game_shots(lib_get(p) or {"path": p, "name": game_name(p)}) if p else []
+
+
+def report_form_shots_btn(self):
+    """زر «لقطات اللعب» يظهر حين توجد لقطات حديثة لهذه اللعبة. لا تُرفق إلا بضغطه."""
+    ui = getattr(self, "rep_ui", None)
+    if ui:
+        n = len(self.report_form_shots())
+        ui["shots"].setText("إرفاق لقطات اللعب (%d)" % n)
+        ui["shots"].setVisible(bool(n))
+
+
+def report_form_add(self, files):
+    """صور اختارها اللاعب، حتى أربع."""
     ui = self.rep_ui
-    ui["auto"] = ui.get("auto") or not ui["imgs"]  # لم يختر صوراً بنفسه: تبقى «من اللعب» وتتجدد
-    if f not in ui["imgs"]:
-        ui["imgs"] = ([f] + ui["imgs"])[:4]
+    ui["imgs"] += [f for f in files if f not in ui["imgs"]][:max(0, 4 - len(ui["imgs"]))]
     self.report_form_imgs_label()
 
 
@@ -319,26 +333,21 @@ def report_form_game(self, p):
 
 
 def report_form_add_image(self):
-    ui = self.rep_ui
     fs, _ = QtWidgets.QFileDialog.getOpenFileNames(self, "صور من اللعبة", os.path.expanduser("~"),
                                                    "صور (*.png *.jpg *.jpeg *.webp *.gif *.bmp)")
-    for f in fs:
-        if f not in ui["imgs"] and len(ui["imgs"]) < 4:
-            ui["imgs"].append(f)
-            ui["auto"] = False
-    self.report_form_imgs_label()
+    self.report_form_add(fs)
 
 
 def report_form_clear_images(self):
     self.rep_ui["imgs"] = []
-    self.rep_ui["auto"] = False
     self.report_form_imgs_label()
 
 
 def report_form_imgs_label(self):
     ui = self.rep_ui
     names = "، ".join(os.path.basename(x) for x in ui["imgs"])
-    ui["imgs_lbl"].setText(("📸 من اللعب: " + names if ui.get("auto") else names) if names else "لا توجد صور")
+    ui["imgs_lbl"].setText("المرفق: %d" % len(ui["imgs"]) if names else "لا توجد صور")
+    ui["imgs_lbl"].setToolTip(names)
 
 
 def report_form_send(self):

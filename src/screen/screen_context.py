@@ -26,6 +26,16 @@ def screen_stats(srcs):
     return {s: _STAT_AR[w] + (m[s].group(2) or "").rstrip() for s, w in words.items() if w in _STAT_AR}
 
 
+def stat_labels(texts, near=8):
+    """كذلك لنصوص ملفات اللعبة بترتيبها: «Will» بجانب «Strength» و«Skill» في الكود خاصية، لا «سوف» (تقرير Loren)."""
+    out = {}
+    for i, s in enumerate(texts):
+        m = _STAT_RX.match(s)
+        if m and m.group(1).lower() in _STAT_AR:
+            out.update({k: v for k, v in screen_stats(texts[max(0, i - near):i + near + 1]).items() if k == s})
+    return out
+
+
 _OPEN_END = re.compile(r"(?:^|[\s,;.])(I|l|1|\||[Ww]e|[Yy]ou|[Hh]e|[Ss]he|[Tt]hey|[Ii]t)\s*(?:\.{2,}|…|-{1,2}|—)[\s\"'”’]*$")
 _NO_SUBJECT = set("""i you he she it we they and but or so because that if when while then to with without in on at for from of by
 as than not no yes who what why how where which my your his her our their its the a an this these those there here is me him them us

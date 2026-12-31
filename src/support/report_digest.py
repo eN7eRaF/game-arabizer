@@ -11,7 +11,8 @@ _DIGEST_CFG = ("provider", "engine", "mode", "source_lang", "wrap", "strip", "wi
                "screen_interval", "game_layout", "big_mode", "auto_update", "auto_refine", "screen_global")
 _DIGEST_BAD = re.compile(r"(?i)\b(?:error|exception|traceback|fatal|failed|failure|crash|panic|abort|assert|segmentation|denied|"
                          r"cannot|could not|unable|unhandled|not found|missing|err:)|(?:Error|Exception)\b|خطأ|تعذر|فشل|توقف|انهيار")
-_DIGEST_NOISE = re.compile(r"\] Opening '|\[mvk-|GStreamer-|^objc\[|loaddll:build_module (?!.*(?i:winhttp|dwmapi|version|coreclr|"
+_DIGEST_NOISE = re.compile(r"\] Opening '|^\s+(?:Metadata:|Program \d|Duration:|Stream #|(?:variant_bitrate|handler_name|comment|"
+                           r"major_brand|minor_version|compatible_brands|encoder|vendor_id|creation_time)\s*:)|^Input #\d|\[mvk-|GStreamer-|^objc\[|loaddll:build_module (?!.*(?i:winhttp|dwmapi|version|coreclr|"
                            r"doorstop))|INFO:CONSOLE.*(?:CanvasTextAlign|_arabizer_qnav)|Ignoring flags|unsupported swap effect")
 
 
@@ -22,7 +23,8 @@ def digest_log(text, size):
         ln = ln.rstrip()[:300]
         if not ln.strip() or _DIGEST_NOISE.search(ln):
             continue
-        ln = re.sub(r"(ترجمة [\d.]+ث:).*", r"\1 …", ln)  # سجل ترجمة الشاشة: الوقت وحده، لا ما قُرئ من الشاشة
+        # سجل ترجمة الشاشة: الوقت والسبب وحدهما، لا ما قُرئ من شاشة اللاعب
+        ln = re.sub(r"((?:ترجمة [\d.]+ث|كما هو|لم تُترجم \(.*\)):).*", r"\1 …", ln)
         key = re.sub(r"0x[0-9a-fA-F]+|\d+", "#", ln)
         if key in seen:
             seen[key][1] += 1
@@ -66,6 +68,12 @@ def _digest_files(tree, size):
             break
         out.append(ln)
     return {"count": len(rows), "exts": dict(exts.most_common(20)), "list": out}
+
+
+def _digest_mine(text, game):
+    """من سجل تشترك فيه الألعاب: مقاطع هذه اللعبة وحدها (المقطع سطر بلا إزاحة وما تحته)."""
+    parts = re.split(r"(?m)^(?=\S)", text)
+    return "".join(p for p in parts if any(g and g.lower() in p.split("\n", 1)[0].lower() for g in game))
 
 
 def _digest_logs(names, game, kind, engine):
@@ -129,8 +137,12 @@ def report_digest(read, names, kind=""):
         left = DIGEST_MAX - 1500 - size()
         if left < 600:
             break
+        body = text(n)
+        if n in ("logs/restore.log", "logs/unreal_fonts.log"):
+            body = _digest_mine(body, (e.get("name"), folder))
         # الأهم أولاً بنصيب أكبر، ويبقى شيء لما بعده. الربع احتياط لما يزيده JSON (\\ و\")
-        out["logs"][n] = digest_log(text(n), min(14000, max(500, left * 3 // 4 // min(3, len(logs) - i))))
+        out["logs"][n] = digest_log(body, min(14000, max(500, left * 3 // 4 // min(3, len(logs) - i))))
+    out["logs"] = {n: t for n, t in out["logs"].items() if t}
     while size() > DIGEST_MAX and out["logs"]:
         out["logs"].popitem()
     return out

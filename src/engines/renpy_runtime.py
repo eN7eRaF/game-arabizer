@@ -194,6 +194,7 @@ def renpy_extract(game_dir, log=None, names=None):
                 stats["fail"] += 1
     if names is not None:
         names += who.names()
+    out = list(dict.fromkeys(f for s in out for f in (renpy_gender_forms(s, who.values) or [s])))
     if log:
         log("Ren'Py: قُرئ %(rpy)d سكربت نصي و %(rpyc)d سكربت مُجهّز و %(rpa)d أرشيف (تعذر %(fail)d)" % stats)
     return out
@@ -396,12 +397,44 @@ class RenpySpeakers:
                 var = re.fullmatch(r"\[(\w+)\]", v)
                 if var:
                     used.append(var.group(1))
+                elif v in self.values and v[:1].islower():  # DynamicCharacter("pname"): اسم المتغير لا الاسم
+                    used.append(v)
                 elif "[" not in v and "{" not in v:
                     out.append(v)
             used += [w for w in re.findall(r"\b[A-Za-z_]\w*", self._STR.sub(" ", arg)) if w not in params]
             for w in used:
                 out += self.values.get(w, [])
         return list(dict.fromkeys(n.strip() for n in out if n.strip()))
+
+
+# كلمات تتبع جنس الشخصية: (مذكر، مؤنث، جمع). «‎%(He)s ran» لا تُترجم صحيحة والضمير متغير، فالعربية تغيّر الفعل معه
+_GENDER = (("he", "she", "they"), ("him", "her", "them"), ("his", "her", "their"), ("his", "hers", "theirs"),
+           ("himself", "herself", "themself"), ("he's", "she's", "they're"), ("man", "woman"), ("boy", "girl"),
+           ("guy", "girl"), ("sir", "madam"), ("mister", "miss"), ("lord", "lady"))
+_GENDER_WORDS = frozenset(w for row in _GENDER for w in row)
+_GENDER_VAR = re.compile(r"(?<!\[)\[(\w+)\]|(?<!%)%\((\w+)\)s")
+
+
+def renpy_gender_forms(text, values):
+    """الجملة بصيغة كل جنس مكان متغيرات الضمائر: «‎%(He)s hit %(him)s» ← «He hit him» و«She hit her». values قيم المتغيرات
+    كما في كود اللعبة. [] إن لم يكن فيها ضمير متغير، أو لم تُعرف صيغتاه."""
+    def words(name):
+        vals = [v for v in values.get(name, ()) if v.lower() in _GENDER_WORDS]
+        if values.get(name) and not vals:
+            return None  # المتغير لشيء آخر
+        low = name.rsplit("_", 1)[-1].lower()
+        for row in _GENDER:
+            if vals and {v.lower() for v in vals} <= set(row) and (len(set(vals)) > 1 or low in row) or not vals and low == row[0] and row in _GENDER[:5]:
+                cap = (vals or [name.rsplit("_", 1)[-1]])[0]
+                put = str.upper if cap.isupper() and len(cap) > 1 else str.capitalize if cap[:1].isupper() else str
+                return tuple(put(w) for w in row)
+        return None
+    found = {m.group(0): words(m.group(1) or m.group(2)) for m in _GENDER_VAR.finditer(text)}
+    found = {k: v for k, v in found.items() if v}
+    out = []
+    for g in range(2 if found else 0):
+        out.append(_GENDER_VAR.sub(lambda m: found[m.group(0)][g] if m.group(0) in found else m.group(0), text))
+    return out
 
 
 def rpyc_strings(tree, add, code_seen=None):
@@ -670,7 +703,7 @@ init 999 python:
         line = _AR_TAG.sub(u"", line)
         out = []
         for tok in line.split(u" "):
-            if u"[" in tok or not tok:
+            if u"[" in tok or u"%(" in tok or not tok:
                 m = _ar_re.match(r"^(.*\])([^\w\[\]]+)$", tok, _ar_re.S | _ar_re.U)
                 out.append(m.group(2)[::-1] + m.group(1) if m else tok)
                 continue
@@ -765,7 +798,10 @@ init 999 python:
     # <names>
     # الجملة تُترجم وفيها [ava] كما هو، ثم يضع Ren'Py قيمة المتغير («Ava»، أو ما كتبه اللاعب) بحروفها اللاتينية
     # وسط العربية (تقرير Best Mom: «أسماء الشخصيات لا تتعرب بالحوار»). نضع نحن ترجمة القيمة مكان المتغير.
-    _AR_VAR = _ar_re.compile(u"(?<!\\[)\\[([A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)*)\\]")
+    # والقديم %(pname)s: يضع قيمته Ren'Py حتى مع النمط الجديد [ava] (config.old_substitutions)
+    _AR_VAR = _ar_re.compile(u"(?<!\\[)\\[([A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)*)\\]"
+                             u"|(?<!%)%\\(([A-Za-z_][A-Za-z0-9_]*)\\)s")
+    _AR_GENDER = frozenset(u"@GENDER@".split(u"|"))
 
     def _ar_var_text(path):
         try:
@@ -786,8 +822,8 @@ init 999 python:
         # الاسم من خدمة الأسماء في البرنامج فقط، ويُحفظ بمفتاح خاص (\x02 + الاسم). لا نأخذه من الترجمات العامة:
         # فيها «ترجمات» للأسماء ليست أسماء (Jasper ← «أمي»)، وبها صارت كل الشخصيات «أمي» في 5.150.2
         def _one(m):
-            v = _ar_var_text(m.group(1))
-            if v is None:
+            v = _ar_var_text(m.group(1) or m.group(2))
+            if v is None or v.lower() in _AR_GENDER:
                 return m.group(0)
             t = _ar_map.get(u"\x02" + v)
             if t is None and v not in _ar_name_no:
@@ -803,16 +839,46 @@ init 999 python:
             if not t or not _ar_is_ar(t) or u"[" in t or u"{" in t:
                 return m.group(0)
             return _ar_re.sub(u"[\u064B-\u0652\u0670]", u"", t)
-        return _AR_VAR.sub(_one, r) if u"[" in r else r
+        return _AR_VAR.sub(_one, r) if u"[" in r or u"%(" in r else r
+
+    def _ar_gender(s):
+        # الضمير المتغير (%(he)s، [his]) يُكتب بقيمته قبل البحث: «She hit her» لها ترجمتها بصيغة المؤنث
+        def _one(m):
+            v = _ar_var_text(m.group(1) or m.group(2))
+            return v if v is not None and v.lower() in _AR_GENDER else m.group(0)
+        return _AR_VAR.sub(_one, s) if u"[" in s or u"%(" in s else s
+
+    _AR_PCT = _ar_re.compile(u"%%|%\\([A-Za-z_][A-Za-z0-9_]*\\)[-+0#]*[0-9]*(?:\\.[0-9]+)?[sdifr]")
+
+    def _ar_percent(src, r):
+        # Ren'Py يحسب «النص % المتغيرات» بعدنا، فترجمة فيها %(هو) أو % مفردة توقف اللعبة (تقرير Loren). المفردة تُضاعف،
+        # وما فيه متغير ليس في الأصل يُرفض (None) ويبقى الأصل
+        if u"%" not in r or not getattr(config, "old_substitutions", False):
+            return r
+        known = _AR_PCT.findall(src)
+        if u"%(" in _AR_PCT.sub(u"", r) or any(x != u"%%" and x not in known for x in _AR_PCT.findall(r)):
+            return None
+        out, at = u"", 0
+        for m in _AR_PCT.finditer(r):
+            out += r[at:m.start()].replace(u"%", u"%%") + m.group(0)
+            at = m.end()
+        return out + r[at:].replace(u"%", u"%%")
     # </names>
 
     def _ar_say(s):
         if _ar_old_say is not None:
             s = _ar_old_say(s)
         try:
-            r = _ar_tr(s, True)
+            q = _ar_gender(s)
+            r = _ar_tr(q, True)
+            if r is q:  # بلا ترجمة بصيغتها: القديمة إن وُجدت، وإلا الأصل
+                r = _ar_tr(s, False)
             if r is not s:
-                r = _ar_names(r)
+                r = _ar_percent(s, _ar_names(r))
+                if r is None:
+                    _ar_map.pop(s, None)
+                    _ar_map.pop(q, None)
+                    r = s
             if r is not s and _ar_old_bidi and _AR_STYLE.search(r):
                 # Ren'Py 7: كل مقطع بنمط مختلف ({i}…{/i}) يُرتَّب وحده، فتنقلب الجملة حوله وتضيع المسافات (Summertime Saga)
                 r = _AR_STYLE.sub(u"", r)
@@ -1285,7 +1351,11 @@ init 1000 python:
         if isinstance(_nx, int) and 0 <= _nx < _sw and not _ar_plate and "namebox" in (getattr(config, "character_id_prefixes", None) or []):
             _extra["namebox_xpos"] = _sw - _nx
             _extra["namebox_xanchor"] = 1.0 - float(getattr(_gui, "name_xalign", 0.0) or 0.0)
-        _prev = config.say_arguments_callback
+        _by_call, _prev = True, None
+        try:
+            _prev = config.say_arguments_callback
+        except Exception:  # Ren'Py القديم (6.99.10) بلا هذا المتغير: كان الخطأ يوقف بقية الإعداد فتخرج الجملة عن الشاشة
+            _by_call = False
 
         def _ar_say_args(who, *args, **kwargs):
             if _prev is not None:
@@ -1309,7 +1379,8 @@ init 1000 python:
                     continue
                 kwargs.setdefault(_kk, _vv)
             return args, kwargs
-        config.say_arguments_callback = _ar_say_args
+        if _by_call:
+            config.say_arguments_callback = _ar_say_args
         try:
             _sz = None
             try:
@@ -1331,6 +1402,17 @@ init 1000 python:
             if isinstance(_sz, int) and _sz > 0:
                 _ar_wrap_n[0] = int(_ww / (_sz * 0.6))
             _ar_wrap_w[0] = _ww
+            if not _by_call:  # المحاذاة من النمط نفسه، بعرض ما نقسم به الأسطر
+                try:  # ولا تخرج عن صندوق الحوار إن كان أضيق
+                    _w = style.window
+                    _ww = min(_ww, _sw - sum(int(getattr(_w, _k) or 0) for _k in (
+                        "left_margin", "right_margin", "left_padding", "right_padding")))
+                    _ar_wrap_w[0] = _ww
+                    _ar_wrap_n[0] = int(_ww / (_sz * 0.6))
+                except Exception:
+                    pass
+                style.say_dialogue.min_width = int(_ww)
+                style.say_dialogue.text_align = 1.0
         except Exception:
             pass
         _ar_diag("rtl say callback: %r wrap=%d w=%d m=%r" % (_extra, _ar_wrap_n[0], _ar_wrap_w[0], _ar_measure(u"\u0645\u0631\u062d\u0628\u0627 test")))
@@ -1353,7 +1435,7 @@ init 1000 python:
 
 def renpy_script_text(font="DejaVuSans.ttf", bold="DejaVuSans-Bold.ttf"):
     return (RENPY_SCRIPT.replace("@PORT@", str(LIVE_PORT)).replace("@FONTB@", bold).replace("@FONT@", font)
-            .replace("@VER@", VERSION).replace("@FONTS@", ""))
+            .replace("@GENDER@", "|".join(sorted(_GENDER_WORDS))).replace("@VER@", VERSION).replace("@FONTS@", ""))
 
 
 def live_tr_on(root):

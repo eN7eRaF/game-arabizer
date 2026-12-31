@@ -28,6 +28,8 @@ def _clean_ip(m):
     n = [int(x) for x in m.group(0).split(".")]
     if max(n) > 255 or n[0] in (0, 127, 255) or n[3] == 0:
         return m.group(0)
+    if n[0] < 10 and n[1] < 10 and m.string[m.end():m.end() + 1] != ":":  # «BepInEx 5.4.23.2»
+        return m.group(0)
     private = n[0] == 10 or n[:2] == [192, 168] or n[:2] == [169, 254] or (n[0] == 172 and 16 <= n[1] <= 31)
     if not private and re.search(r"(?i)(?:\bv|ver(?:sion)?|build|release)[\"'\s:=]*$",
                                  m.string[max(0, m.start() - 24):m.start()]):
@@ -39,7 +41,7 @@ _CLEAN_RULES = [(re.compile(a), b) for a, b in (
     # الكوكي كلها إلى آخر السطر، ثم «اسم سري = قيمة»، ثم المفاتيح المعروفة بشكلها
     (r"(?i)\b((?:set-)?cookies?\\?[\"']?\s{0,3}[:=]\s{0,3}\\?[\"']?)[^\r\n\"'=]{1,200}=[^\r\n\"']{4,}", r"\1<secret>"),
     (r"(?i)(?<![A-Za-z0-9])([\w-]{0,40}(?:" + _CLEAN_KEY_NAMES + r")\\?[\"']?\s{0,3}[:=]\s{0,3}\\?[\"']?"
-     r"(?:(?:bearer|basic)\s+)?)(?!<|\*\*\*|true\b|false\b|null\b|none\b|undefined\b)[^\s\"',;&<>\\]{6,}", r"\1<secret>"),
+     r"(?:(?:bearer|basic)\s+)?)(?!<|\*\*\*|(?:bearer|basic)\s|true\b|false\b|null\b|none\b|undefined\b)[^\s\"',;&<>\\]{6,}", r"\1<secret>"),
     (r"(?i)\b(bearer\s+)[\w.~+/=-]{12,}", r"\1<secret>"),
     (r"(?i)([?&](?:key|code|sig|signature|auth|ticket|t|password)=)[^&\s\"'<>\\]{6,}", r"\1<secret>"),
     (r"(://)[^/\s:@\"'<>]{1,64}:[^/\s@\"'<>]{1,128}@", r"\1<secret>@"),
@@ -188,7 +190,7 @@ class ReportCleaner:
         for rx, to in _CLEAN_RULES:
             s = rx.sub(to, s)
         if self.id_rx:
-            s = self.id_rx.sub(lambda m: "0" * len(m.group(0)) if len(m.group(0)) != 17 else _CLEAN_SID, s)
+            s = self.id_rx.sub(lambda m: "1".ljust(len(m.group(0)), "0") if len(m.group(0)) != 17 else _CLEAN_SID, s)
         if self.name_rx:
             s = self.name_rx.sub(lambda m: m.group(1) or "<user>", s)
         return s
