@@ -10348,6 +10348,141 @@ class StoreSecrets(unittest.TestCase):
             self.assertEqual(APP.secret_load(kind), "")
 
 
+class ItchAccount(unittest.TestCase):
+    """مفتاح itch.io كان في ملف الإعدادات: ينتقل إلى سلسلة المفاتيح بلا خروج، ولا يُكتب بعدها في ملف يُقرأ."""
+    KEY = "k" * 40
+    ME = {"id": 5, "username": "mo", "display_name": "Mo A", "cover_url": "https://img.itch.zone/a.gif",
+          "still_cover_url": "https://img.itch.zone/a.png", "url": "https://mo.itch.io", "email": "x@y.z"}
+    ACC = {"name": "Mo A", "username": "mo", "id": 5, "avatar": "https://img.itch.zone/a.png", "url": "https://mo.itch.io"}
+
+    _keychain = StoreSecrets._keychain
+
+    def setUp(self):
+        StoreSecrets.setUp(self)
+        p_ = mock.patch.object(APP, "CFG_PATH", os.path.join(self.tmp, "cfg.json"))
+        p_.start()
+        self.addCleanup(p_.stop)
+
+    def _api(self, user=None, err=None):
+        """itch.io وهمي. يعيد المفاتيح التي وصلته."""
+        keys = []
+
+        def http(url, headers=None, **k):
+            keys.append(headers["Authorization"].split()[1])
+            if err:
+                raise err
+            return {"user": user or self.ME} if url.endswith("/profile") else {"owned_keys": [], "collections": []}
+        p_ = mock.patch.object(APP, "_http", http)
+        p_.start()
+        self.addCleanup(p_.stop)
+        return keys
+
+    def _files(self):
+        return "".join(open(os.path.join(self.tmp, f), encoding="utf-8").read() for f in os.listdir(self.tmp))
+
+    def test_old_key_works_then_moves_without_logout(self):
+        vault = self._keychain()
+        APP.save_cfg({"theme": "dark", "itch_key": self.KEY, "itch_user": "Mo A"})
+        keys = self._api()
+        self.assertEqual(APP.store_account("itch")["name"], "Mo A")
+        APP.store_profile_fetch("itch")  # قبل النقل: المفتاح من مكانه، ولا يُنسخ إلى ملف آخر
+        self.assertNotIn("key", APP.store_account("itch"))
+        self.assertEqual((keys, vault), ([self.KEY], {}))
+        APP.store_secrets_move()
+        self.assertEqual((APP.load_cfg(), vault), ({"theme": "dark"}, {"app.gamearabizer.itch": self.KEY}))
+        self.assertEqual(APP.store_account("itch"), self.ACC)
+        self.assertNotIn(self.KEY, self._files())
+        APP._store_access.clear()  # تشغيل جديد
+        APP.itch_api("profile")
+        self.assertEqual(keys[-1], self.KEY)
+        APP.store_secrets_move()
+        self.assertEqual(APP.store_account("itch"), self.ACC)
+
+    def test_failed_itch_move_keeps_old_key(self):
+        old = {"itch_key": self.KEY, "itch_user": "mo"}
+        APP.save_cfg(old)
+        with mock.patch.object(APP, "secret_save", side_effect=OSError("disk full")):
+            APP.store_secrets_move()
+        with mock.patch.object(APP, "secret_load", lambda k: "غيره"):
+            APP.store_secrets_move()
+        self.assertEqual(APP.load_cfg(), old)
+
+    def test_login_keeps_only_what_the_card_shows(self):
+        APP.save_cfg({"itch_key": "old", "itch_user": "old one"})
+        self._api()
+        for f in (APP._owned_cache("itch"), os.path.join(self.tmp, "itch_owned.json")):
+            _write(f, "[]")
+        self.assertEqual(APP.itch_login(" %s " % self.KEY), self.ACC)
+        self.assertEqual((APP.load_cfg(), APP.stores_load(), APP.secret_load("itch")), ({}, {"itch": self.ACC}, self.KEY))
+        self.assertEqual(os.listdir(self.tmp).count("itch_owned.json"), 0)  # قائمة الحساب السابق لا تظهر له
+        _write(APP._owned_cache("itch"), "[]")
+        APP.itch_login(self.KEY)
+        self.assertTrue(os.path.exists(APP._owned_cache("itch")))  # الحساب نفسه: قائمته باقية
+
+    def test_refused_login_changes_nothing(self):
+        APP.save_cfg({"itch_key": "old", "itch_user": "mo"})
+        self._api(err=APP.urllib.error.HTTPError("u", 401, "Unauthorized", {}, None))
+        with self.assertRaises(APP.StoreError) as e:
+            APP.itch_login(self.KEY)
+        self.assertEqual((e.exception.http, APP.load_cfg()["itch_key"], APP.stores_load()), (401, "old", {}))
+        self.assertRaises(APP.StoreError, APP.itch_login, "")
+
+    def test_account_states(self):
+        APP.stores_save({"itch": self.ACC})
+        with self.assertRaises(APP.StoreError) as e:  # لا مفتاح في أي مكان
+            APP.store_owned("itch", True)
+        self.assertEqual(APP.store_check_state(e.exception), "bad")
+        APP.secret_save("itch", self.KEY)
+        for err, state in ((APP.urllib.error.HTTPError("u", 401, "Unauthorized", {}, None), "bad"),
+                           (APP.urllib.error.HTTPError("u", 503, "x", {}, None), "net"), (OSError("timed out"), "net")):
+            self._api(err=err)
+            with self.assertRaises(Exception) as e:
+                APP.store_owned("itch", True)
+            self.assertEqual(APP.store_check_state(e.exception), state, repr(err))
+        with mock.patch.object(APP, "_http", lambda *a, **k: {"errors": ["invalid key"]}), self.assertRaises(APP.StoreError) as e:
+            APP.store_owned("itch", True)  # كان يُحفظ قائمة فارغة ويقول «متصل»
+        self.assertEqual(APP.store_check_state(e.exception), "bad")
+
+    def test_locked_keychain_keeps_itch_account(self):
+        self._keychain(find=36)
+        APP.stores_save({"itch": self.ACC})
+        with self.assertRaises(APP.StoreError) as e:
+            APP.itch_api("profile")
+        self.assertEqual((APP.store_check_state(e.exception), APP.store_account("itch")), ("net", self.ACC))
+
+    def test_logout_forgets_both_places(self):
+        vault = self._keychain()
+        self._api()
+        APP.itch_login(self.KEY)
+        APP.save_cfg({"theme": "dark", "itch_key": "old", "itch_user": "mo"})
+        APP.store_logout("itch")
+        self.assertEqual((APP.load_cfg(), APP.stores_load(), vault, APP.store_account("itch"), APP._store_access),
+                         ({"theme": "dark"}, {}, {}, None, {}))
+
+    def test_settings_window_does_not_undo_login_or_logout(self):
+        """الواجهة تحمل الإعدادات في الذاكرة وتكتبها كلها مع كل خيار: كان ذلك يعيد حساباً خرجت منه، ويمحو دخولاً جديداً."""
+        APP.save_cfg({"theme": "dark", "itch_key": "old", "itch_user": "mo", "f95_cookie": "xf_user=1", "f95_user": "me"})
+        ui = APP.UiCfg(APP.load_cfg())
+        APP.store_logout("itch")
+        ui["theme"] = "light"
+        APP.save_cfg(ui)
+        self.assertEqual(APP.load_cfg(), {"theme": "light", "f95_cookie": "xf_user=1", "f95_user": "me"})
+        APP.f95_logout()
+        APP.f95_set_cookie("2")
+        ui.clear()  # «إعادة ضبط الإعدادات» لا تخرج من الحسابات
+        APP.save_cfg(ui)
+        self.assertEqual(APP.load_cfg(), {"f95_cookie": "xf_user=2"})
+
+    def test_report_hides_itch_account(self):
+        self._api()
+        APP.itch_login(self.KEY)
+        _h, names, _i, secrets = APP._clean_known()
+        self.assertTrue({"Mo A"} <= names)
+        self.assertIn(self.KEY, secrets)
+        os.remove(APP._secret_file("itch"))  # في سلسلة المفاتيح: يُعرف من الذاكرة
+        self.assertIn(self.KEY, APP._clean_known()[3])
+
+
 class F95StoreAndWebLogin(unittest.TestCase):
     """متجر F95zone داخل البرنامج والدخول من الصفحات الرسمية."""
 

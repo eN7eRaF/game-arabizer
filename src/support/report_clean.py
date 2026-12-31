@@ -142,13 +142,16 @@ def _clean_known():
                     ids.add(sid)
                     names.update((v.get("AccountName") or "", v.get("PersonaName") or ""))
 
+    def in_memory():  # رمز في سلسلة المفاتيح ليس له ملف
+        secrets.update(str(t[0]) for t in list(_store_access.values()) if t[0])
+
     def token_files():
         for f in glob.glob(os.path.join(glob.escape(CACHE_DIR), "*.token")):
             with open(f, encoding="utf-8", errors="replace") as fh:
                 secrets.add(fh.read().strip())
     home = os.path.expanduser("~")
     homes.update((home, os.path.realpath(home)))
-    for fn in (account, full_name, machine, config, stores, steam, token_files):
+    for fn in (account, full_name, machine, config, stores, steam, in_memory, token_files):
         add(fn)
     names.add(os.path.basename(home.rstrip("/\\")))
     ids.update(str(int(x) & 0xFFFFFFFF) for x in list(ids) if re.fullmatch(r"7656119\d{10}", x))

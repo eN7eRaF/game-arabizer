@@ -57,8 +57,10 @@ def addons_fill(self, host, data, last):
     if data != host.data:
         old = host.layout().takeAt(0)
         if old:
-            old.widget().hide()
-            old.widget().deleteLater()
+            gone = old.widget()
+            gone.hide()
+            gone.setParent(None)  # يخرج الآن لا حين يُحذف: بطاقتان معاً في الصفحة لحظة التحديث
+            gone.deleteLater()
         host.data = data
         if data:
             host.layout().addWidget(self.addons_card(host.root, data))

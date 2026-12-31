@@ -784,27 +784,36 @@ ITCH_KEYS_URL = "https://itch.io/user/settings/api-keys"
 
 
 def _itch_key():
-    try:
-        return (load_cfg().get("itch_key") or "").strip()
-    except Exception:  # noqa
-        return ""
+    """مفتاح حساب itch.io: من الإعدادات (دخول بإصدار سابق لم يُنقل بعد)، ثم الذاكرة، ثم سلسلة المفاتيح. "" = لا حساب.
+    لا يُسأل من خيط الواجهة (سلسلة المفاتيح قد تتأخر): وجود الحساب من store_account."""
+    old = (load_cfg().get("itch_key") or "").strip()
+    if old:
+        return old
+    with _STORE_LOCK["itch"]:
+        if not store_account("itch"):
+            return ""
+        key = (_store_access.get("itch") or ("",))[0] or secret_load("itch")
+        if not key:
+            raise StoreError("انتهت جلسة itch.io. ادخل من جديد.")
+        _store_access["itch"] = (key, float("inf"))
+        return key
 
 
 def itch_api(path, key=None):
     key = key or _itch_key()
     if not key:
         raise RuntimeError("لا يوجد مفتاح itch.io")
-    return _http("https://api.itch.io/" + path.lstrip("/"), headers={"Authorization": "Bearer " + key}, timeout=25)
-
-
-def itch_whoami(key=None):
-    u = (itch_api("profile", key) or {}).get("user") or {}
-    return u.get("display_name") or u.get("username")
+    try:
+        return _http("https://api.itch.io/" + path.lstrip("/"), headers={"Authorization": "Bearer " + key}, timeout=25)
+    except urllib.error.HTTPError as e:
+        if e.code == 401:
+            raise StoreError("انتهت جلسة itch.io. ادخل من جديد.", http=401)
+        raise
 
 
 def itch_owned(refresh=False):
     """ألعابك المشتراة/المملوكة في itch.io (تُحفظ يوماً كاملاً)."""
-    if not _itch_key():
+    if not store_account("itch"):
         return []
     cache = os.path.join(CACHE_DIR, "itch_owned.json")
     try:
@@ -1038,7 +1047,7 @@ def game_media(entry, allow_net=True):
             gid = gog_id(root)
             if gid:
                 info = _media_gog(gid)
-        if not info and entry.get("name") and _itch_key():
+        if not info and entry.get("name") and store_account("itch"):
             g = itch_owned_match(entry["name"])  # من مكتبتك في itch.io (يشمل الألعاب المخفية عن الزوار)
             if g:
                 info = _media_itch(g)

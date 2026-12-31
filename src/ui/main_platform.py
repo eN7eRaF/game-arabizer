@@ -291,8 +291,8 @@ def platform_account_menu(self, c, page=None, at=None, first=None):
 
 
 def platform_account_swap(self, kind):
-    """يبدّل الحساب. GOG وEpic: الحالي يبقى حتى ينجح الدخول بالآخر. ستيم: خروج من الحالي ثم نافذة الدخول."""
-    if kind in STORE_TOKENS:
+    """يبدّل الحساب. GOG وEpic Games وitch.io: الحالي يبقى حتى ينجح الدخول بالآخر. ستيم: خروج من الحالي ثم نافذة الدخول."""
+    if kind in STORE_LOGINS:
         self.store_login(kind, swap=True)
         return
     if QtWidgets.QMessageBox.question(

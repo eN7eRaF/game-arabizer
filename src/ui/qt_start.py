@@ -106,7 +106,7 @@ def qt_gui():
     base_font.setPixelSize(15)  # بالبكسل كبقية المقاييس: النقاط على الماك تصغّر النص (11 نقطة = 11 بكسل)
     app.setFont(base_font)
 
-    cfg = load_cfg()
+    cfg = UiCfg(load_cfg())
     cfg.setdefault("provider", "google")
     cfg.setdefault("theme", "dark")
     cfg.setdefault("glossary", [])
