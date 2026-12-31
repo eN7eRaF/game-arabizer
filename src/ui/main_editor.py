@@ -130,6 +130,7 @@ def load_into_editor(self, info, proj):
         self.flags = set()
     self.model.flagged = self.flags
     self.model.refused = refused_load(info["root"]) if info else set()
+    self.model.softened = softened_load(info["root"], proj.memory) if info and cfg.get("faithful", True) is not False else set()
     self._mem0 = dict(proj.memory)  # لنعرف ما عدّله المستخدم بيده (التصحيحات اليدوية تُحفظ وتُشارك)
     self.model.mem0 = self._mem0
     self.model.manual = manual_load(info["root"]) if info else {}
@@ -211,6 +212,10 @@ def _refused_drop(self, srcs):
     if seen and self.info:
         self.model.refused -= seen
         refused_mark(self.info["root"], drop=seen)
+    seen = self.model.softened & set(srcs)
+    if seen and self.info:
+        self.model.softened -= seen
+        softened_seen(self.info["root"], seen)
 
 def detail_auto(self):
     s = getattr(self, "_cur", None)

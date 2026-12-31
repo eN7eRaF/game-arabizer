@@ -7056,6 +7056,137 @@ class GameGlossaryRules(unittest.TestCase):
         self.assertEqual(self.fix("At Raze Keep.", "عند حصن رايز.", *r), ("عند حصن رايز.", False))
 
 
+class FaithfulLines(unittest.TestCase):
+    """لمن ليس عنده ذكاء اصطناعي (قرار المستخدم 2026-12-29): الشتيمة والتهديد يعودان إلى قوتهما في الأصل، وما لم يُصحَّح
+    يظهر في «مراجعة الترجمة». النصوص هنا من عندنا، لا من لعبة."""
+
+    def test_detects_only_what_was_softened(self):
+        soft = APP.line_softened
+        self.assertTrue(soft("You bastard!", "أيها الأحمق!"))
+        self.assertFalse(soft("You bastard!", "أيها الوغد!"))
+        self.assertTrue(soft("I'll kill you!", "سأؤذيك!"))
+        for ok in ("سأقتلك!", "سأقضي عليك!", "ستموت على يدي!"):
+            self.assertFalse(soft("I'll kill you!", ok), ok)
+        for en in ("Just killing time.", "This heat is killing me.", "Raise your skill.", "Kill the engine."):
+            self.assertFalse(soft(en, "كلام عادي"), en)
+        self.assertFalse(soft("Good morning.", "صباح الخير."))
+        self.assertFalse(soft("You bastard!", ""))
+
+    def fix(self, en, ar):
+        return APP.line_restore(en, ar)
+
+    def test_whole_line(self):
+        self.assertEqual(self.fix("You bastard!", "أيها الأحمق!"), "أيها الوغد!")
+        self.assertEqual(self.fix("Bastards...", "الأشرار..."), "أوغاد...")
+        self.assertEqual(self.fix("You fucking idiot!", "أيها الأحمق!"), "أيها الأحمق اللعين!")
+        self.assertEqual(self.fix("Go to hell.", "ارحل."), "اذهب إلى الجحيم.")
+        self.assertEqual(self.fix("What the fuck?!", "ما هذا؟!"), "ما هذه اللعنة؟!")
+        self.assertEqual(self.fix("{i}You bastard!{/i}", "{i}أيها الأحمق!{/i}"), "{i}أيها الوغد!{/i}")
+
+    def test_only_the_word_changes_in_the_sentence(self):
+        self.assertEqual(self.fix("That bastard took my sword.", "أخذ ذلك الأحمق سيفي."), "أخذ ذلك الوغد سيفي.")
+        self.assertEqual(self.fix("I hate those assholes.", "أكره هؤلاء الحمقى."), "أكره هؤلاء الحقراء.")
+        # «الأحمق» هنا ترجمة fool: لا يُعرف أيهما خُفّف
+        self.assertIsNone(self.fix("The fool followed that bastard.", "تبع الأحمق ذلك الرجل."))
+        self.assertIsNone(self.fix("That bastard took my sword.", "أخذ ذلك الرجل سيفي."))
+
+    def test_clause_is_split_from_the_rest(self):
+        rest, build = APP.line_split("Get out of here, you bastard!")
+        self.assertEqual(rest, "Get out of here")
+        self.assertEqual(build("اخرج من هنا"), "اخرج من هنا، أيها الوغد!")
+        rest, build = APP.line_split("You bastards! Give it back.")
+        self.assertEqual((rest, build("أعيدوه.")), ("Give it back.", "أيها الأوغاد! أعيدوه."))
+        self.assertIsNone(APP.line_split("That bastard took my sword."))
+
+    def test_unclear_scenes_are_left_alone(self):
+        """بلا ذكاء اصطناعي لا يُعرف هل يشمل استثناء القاصرين المشهد: يُترك كما هو ولا يُعلَّم."""
+        lines = ["Hello there.", "You bastard!", "They had sex.", "Fine."] + ["Line %d." % i for i in range(30)] + \
+                ["Go to hell."]
+        self.assertEqual(APP.unclear_lines([lines]), set(lines[:15]) | {"They had sex."})
+        # الجملة نفسها في مشهد آخر واضح: يكفي مشهد واحد غير واضح
+        self.assertIn("You bastard!", APP.unclear_lines([lines, ["You bastard!"]]))
+        self.assertEqual(APP.unclear_lines([["Shut up, boy, you bastard!", "Ok."]]), {"Shut up, boy, you bastard!"})
+        self.assertIn("You bitch!", APP.unclear_lines([["The students are here.", "You bitch!"]]))
+        self.assertEqual(APP.unclear_lines([["I don't fucking know.", "Fuck you!", "What the fuck?"]]), set())
+
+
+class FaithfulArabize(_RefineCase):
+    """بعد ترجمة Google مباشرة، داخل التعريب نفسه: بلا عمل في الخلفية ولا خطوة على اللاعب."""
+
+    def tr(self, texts, google, cfg=None, memory=None, rest=None):
+        proj = APP.Project()
+        proj.files = [{"path": self.root, "root": self.root, "handler": None,
+                       "entries": [(str(i), t) for i, t in enumerate(texts)]}]
+        proj.memory = dict(memory or {})
+        self.sent = []
+
+        def fake(_self, lines, progress=None, stop=None):
+            self.sent.append(list(lines))
+            return {t: google.get(t) or (rest or {}).get(t) for t in lines if google.get(t) or (rest or {}).get(t)}, []
+        cb = APP.Callbacks(log=lambda m: None, status=lambda m: None)
+        with mock.patch.object(APP.Translator, "translate", fake):
+            APP.translate_project(proj, dict(APP.load_cfg(), **(cfg or {"provider": "google"})), cb, draft_root=self.root)
+        return proj.memory
+
+    SOFT = {"You bastard!": "أيها الأحمق!", "Get out of here, you bastard!": "اخرج من هنا!",
+            "That bastard took my sword.": "أخذ ذلك الرجل سيفي.", "Good morning, sir.": "صباح الخير يا سيدي."}
+
+    def test_restored_and_the_rest_flagged(self):
+        m = self.tr(list(self.SOFT), self.SOFT, rest={"Get out of here": "اخرج من هنا"})
+        self.assertEqual(m["You bastard!"], "أيها الوغد!")
+        self.assertEqual(m["Get out of here, you bastard!"], "اخرج من هنا، أيها الوغد!")
+        self.assertEqual(m["That bastard took my sword."], self.SOFT["That bastard took my sword."])
+        self.assertEqual(m["Good morning, sir."], self.SOFT["Good morning, sir."])
+        self.assertEqual(APP.softened_load(self.root, m), {"That bastard took my sword."})
+        APP.softened_seen(self.root, ["That bastard took my sword."])  # راجعها اللاعب ورضي بها: لا تعود
+        self.assertEqual(APP.softened_load(self.root, m), set())
+        m = self.tr(list(self.SOFT), {}, memory=m)
+        self.assertEqual(APP.softened_load(self.root, m), set())
+
+    def test_corrected_line_leaves_the_list(self):
+        m = self.tr(list(self.SOFT), self.SOFT, rest={"Get out of here": "اخرج من هنا"})
+        m["That bastard took my sword."] = "أخذ ذلك الوغد سيفي."  # صحّحها اللاعب أو الذكاء الاصطناعي
+        self.assertEqual(APP.softened_load(self.root, m), set())
+
+    def test_switch_off_changes_nothing(self):
+        m = self.tr(list(self.SOFT), self.SOFT, cfg={"provider": "google", "faithful": False})
+        self.assertEqual(m, self.SOFT)
+        self.assertEqual((len(self.sent), APP.softened_load(self.root, m)), (1, set()))
+
+    def test_unclear_scene_is_not_touched_nor_flagged(self):
+        g = dict(self.SOFT, **{"They had sex.": "مارسا الجنس."})
+        m = self.tr(list(g), g)
+        self.assertEqual(m, g)
+        self.assertEqual((len(self.sent), APP.softened_load(self.root, m)), (1, set()))
+
+    def test_earlier_lines_of_this_game(self):
+        mem = {"You bastard!": "أيها الأحمق!", "You bastards!": "أيها الحمقى!", "You asshole!": "أيها الأحمق!",
+               "Go to hell.": "ارحل."}
+        APP.manual_mark(self.root, {"You bastards!": "أيها الحمقى!"})  # كتبها اللاعب
+        APP.refused_mark(self.root, add={"You asshole!"})  # رفضها النموذج
+        self.assertEqual(self.tr(list(mem), {}, memory=mem),
+                         dict(mem, **{"You bastard!": "أيها الوغد!", "Go to hell.": "اذهب إلى الجحيم."}))
+        # حسّنها الذكاء الاصطناعي، أو جاءت من تعريب مشترك: لا تُستبدل
+        for e in ({"refined_with": "deepseek"}, {"shared_pack": {"id": "x"}}):
+            APP.drafts_save(self.root, set())
+            APP.lib_set(self.root, **e)
+            self.assertEqual(self.tr(list(mem), {}, memory=mem), mem)
+            APP.lib_set(self.root, **{k: None for k in e})
+
+    def test_ai_translation_is_left_to_the_ai(self):
+        m = self.tr(["You bastard!"], self.SOFT, cfg={"provider": "deepseek", "api_key": "x", "fast_first": False})
+        self.assertEqual(m, {"You bastard!": "أيها الأحمق!"})
+
+    def test_failed_request_keeps_the_translation(self):
+        m = self.tr(list(self.SOFT), self.SOFT)  # بقية الجملة لم تصل
+        self.assertEqual(m["Get out of here, you bastard!"], "اخرج من هنا!")
+        self.assertIn("Get out of here, you bastard!", APP.softened_load(self.root, m))
+
+    def test_glossary_does_not_soften_it_again(self):
+        self.assertTrue(APP.softens_again("You bastard, Raze!", "أيها الوغد رايز!", "أيها الأحمق رايز!"))
+        self.assertFalse(APP.softens_again("You bastard, Raze!", "أيها الأحمق!", "أيها الأحمق رايز!"))
+
+
 class GameGlossaryRun(_RefineCase):
     """بناء القاموس وتطبيقه في الخلفية: الجمل المتأثرة وحدها، وفشل البحث لا يوقف شيئاً."""
     CHARS = {"query": {"pages": {"1": {"title": "Harold", "categories": [{"title": "Category:Tiny characters"}]}}}}
