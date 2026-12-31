@@ -34,7 +34,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.198.0"
+VERSION = "5.198.1"
 
 PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل عند الفتح، ويُغلق البرنامج بعد انتهائها (اختصار Steam)
 # ---------------- ملاحظات التحديث (قسم «ملاحظات التحديث» في الإعدادات) ----------------
@@ -43,6 +43,12 @@ PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل ع
 # النوع من رقم الإصدار: آخر رقم 0 ← «تحديث كبير»، وغيره ← «إصلاح سريع» (يُغيَّر بـ "kind" عند الحاجة).
 
 PATCH_NOTES = [
+    {"v": "5.198.1", "date": "2026-12-31", "items": [
+        "ألعاب Ren'Py كلها: النص الذي فيه جزء ملوّن أو مائل يُقرأ بترتيبه، مثل «الكمية: 2» بدل «2الكمية:»",
+        "بطاقات الأغراض والأوصاف في ألعاب Ren'Py: كل الأسطر تبدأ من اليمين",
+        "الحوار في ألعاب Ren'Py التي لها صندوق خاص، مثل Loren The Amazon Princess، يبدأ من طرف الصندوق الأيمن ويملأ عرضه",
+        "اسم المتحدث يظهر على اليمين فوق كلامه في ألعاب Ren'Py التي كان يبقى فيها يساراً",
+        "تصل ألعابك المعرّبة من قبل بفتح البرنامج بعد التحديث، بلا إعادة تعريب"]},
     {"v": "5.198.0", "date": "2026-12-31", "items": [
         "تقرير المشكلة يُنظَّف كله قبل حفظه وإرساله: اسمك واسم جهازك ومسارات مجلداتك وبريدك وحساباتك ومفاتيحك، ثم يُفحص مرة ثانية",
         "الصور لا تُرفق بالتقرير وحدها أبداً. لقطات اللعب تُرفق بضغطة منك، وتُحذف من صورك بيانات المكان والجهاز المخفية",
@@ -21366,6 +21372,7 @@ init 999 python:
         except Exception:
             pass
 
+    _ar_wrap_auto = [False]  # يقسم Ren'Py الأسطر بعرض الصندوق الحقيقي
     _ar_wrap_n = [0]  # عدد الأحرف في السطر (تقدير احتياطي)
     _ar_wrap_w = [0]  # عرض صندوق الحوار بالبكسل (للقياس الفعلي)
 
@@ -21599,7 +21606,8 @@ init 999 python:
                 r = _AR_STYLE.sub(u"", r)
             if r is not s and not _ar_in_menu():
                 _ar_last_src[0] = s
-            if r is not s and (_ar_wrap_w[0] > 0 or _ar_wrap_n[0] > 10) and len(r) > 20:
+            if r is not s and (_ar_wrap_w[0] > 0 or _ar_wrap_n[0] > 10) and len(r) > 20 \
+                    and (not _ar_wrap_auto[0] or _ar_need_reorder()):
                 r = _ar_wrap(r, _ar_wrap_n[0] or 9999)
             if r is not s and not _ar_in_menu() and _ar_need_reorder():
                 r = u"\n".join(_ar_vis(_l) for _l in r.split(u"\n"))
@@ -21778,6 +21786,59 @@ init 999 python:
     except Exception as _e:
         _ar_diag("log2vis: %r" % (_e,))
     # </laam_alef>
+
+    # <segments>
+    # Ren'Py يرتّب كل مقطع بين الوسوم وحده ثم يرصّ المقاطع من اليسار، ولا يعكسها في الفقرة العربية (وإن قال تعليقه ذلك):
+    # «الكمية: {color}2{/color}» ظهرت «2الكمية:» في متجر Loren. أُصلح في 7.8 و8.3، لكنهما يعكسان الإنجليزي أيضاً.
+    # نرتّب المقاطع نحن، وما ليس عربياً متجاوراً يبقى بترتيبه
+    def _ar_segments(p, log2vis, rtl, unmap=None):  # unmap: ما تفعله 7.8 بعد log2vis حين يشكّل harfbuzz الحروف
+        runs = []
+        for ts, s in p:
+            ar = _ar_is_ar(s)
+            if runs and not ar and not runs[-1][0]:
+                runs[-1][1].append((ts, s))
+            else:
+                runs.append((ar, [(ts, s)]))
+        out = []
+        for ar, segs in reversed(runs):
+            if len(segs) == 1:
+                ts, s = segs[0]
+                s = log2vis(s, rtl)[0]
+                if unmap and getattr(ts, "shaper", "") == "harfbuzz":
+                    s = unmap(s)
+                segs = [(ts, s)]
+            out.extend(segs)
+        return out
+
+    try:
+        _ar_old_par = _ar_tt.Layout.rtl_paragraph
+        _ar_unmap = getattr(getattr(renpy.text, "extras", None), "unmap_arabic_presentation_forms", None)
+
+        def _ar_par(self, p):
+            try:  # {w} و{p}: مكان التوقف يُحسب بترتيب المقاطع، فتبقى كما هي
+                if len(p) > 1 and any(_ar_is_ar(s) for _ts, s in p) and self.start_segment is None \
+                        and self.end_segment is None and all(isinstance(s, _ar_text) for _ts, s in p):
+                    return _ar_segments(p, _ar_tt.log2vis, _ar_tt.RTL, _ar_unmap), True
+            except Exception as _e:
+                _ar_diag("segments: %r" % (_e,))
+            return _ar_old_par(self, p)
+        _ar_tt.Layout.rtl_paragraph = _ar_par
+
+        # ونص عربي من أسطر (بطاقة سلاح، وصف) تبدأ أسطره كلها من يمينه، ومكانه على الشاشة لا يتغير
+        _ar_old_align = _ar_tt.textsupport.align_and_justify
+
+        def _ar_align(lines, width, text_align, justify):
+            try:
+                if text_align == 0.0 and len(lines) > 1 and any(
+                        _AR_AR.match(u"%c" % g.character) for _l in lines for g in _l.glyphs):
+                    text_align = 1.0
+            except Exception as _e:
+                _ar_diag("align: %r" % (_e,))
+            return _ar_old_align(lines, width, text_align, justify)
+        _ar_tt.textsupport.align_and_justify = _ar_align
+    except Exception as _e:
+        _ar_diag("segments: %r" % (_e,))
+    # </segments>
 
     # <fontgroup>
     # خط الحوار في بعض الألعاب «مجموعة خطوط» (FontGroup): خط للحروف اللاتينية والمسافة وخط لغيرها. Ren'Py يقطّع
@@ -21989,18 +22050,26 @@ init 1000 python:
                 _st.xminimum = _ar_box_w  # عرض الصندوق كاملاً ليظهر النص من اليمين دون أن يتحرك الصندوق
         except Exception:
             pass
-        try:
-            _nx = getattr(globals().get("gui"), "name_xpos", None)
-            if isinstance(_nx, int) and 0 <= _nx < _sw and not _ar_plate:
-                style.namebox.xpos = _sw - _nx
-                style.namebox.xanchor = 1.0 - float(getattr(globals().get("gui"), "name_xalign", 0.0) or 0.0)
-        except Exception:
-            pass
         for _n in ("nvl_dialogue", "history_text"):
             try:
                 getattr(style, _n).text_align = 1.0
             except Exception:
                 pass
+    def _ar_name_right():
+        # شاشة حوار بلا «id "namebox"» (كثير من ألعاب Ren'Py 7): مكان الاسم لا يُمرَّر مع الجملة، فنضعه في النمط
+        try:
+            _g = globals().get("gui")
+            _nx, _sw = getattr(_g, "name_xpos", None), config.screen_width
+            if isinstance(_nx, int) and 0 <= _nx < _sw and not _ar_plate \
+                    and "namebox" not in (getattr(config, "character_id_prefixes", None) or []):
+                style.namebox.xpos = _sw - _nx
+                style.namebox.xanchor = 1.0 - float(getattr(_g, "name_xalign", 0.0) or 0.0)
+        except Exception as _e:
+            _ar_diag("name right: %r" % (_e,))
+    try:  # جمل «style namebox:» في اللعبة تُطبَّق بعد كل init، فما نضعه الآن تمحوه. هذه تُستدعى بعدها
+        config.change_language_callbacks.append(_ar_name_right)
+    except Exception:
+        pass
     def _ar_rtl_chars():
         # خصائص النص تُمرَّر لكل شخصية مباشرة: تعمل حتى لو حدّدت شاشة الحوار موضع النص بنفسها
         _g = globals()
@@ -22039,6 +22108,37 @@ init 1000 python:
                 return inspect.getargspec(f).keywords is not None
         except Exception:
             return False
+    def _ar_fill_box():
+        # الحوار واسم المتحدث يملآن العرض المتاح لهما داخل صندوق اللعبة عند الرسم، فتبدأ العربية من حافته اليمنى مهما كان تصميمه
+        import renpy.text.text as _tt
+        _old = _tt.Text.render
+
+        def _render(self, width, height, st, at):
+            try:
+                _par = self.style.parent or ("",)
+                _x = self.style.xpos
+                _mid = _par[0] == "say_label" and (self.style.text_align or (type(_x) is float and _x))  # اسم وسّطته اللعبة في لوحته
+                if _par[0] in ("say_dialogue", "say_thought", "say_label") and (not _mid or hasattr(self, "_ar_w")):
+                    # نص بمكان ثابت: يبقى مثل بُعده عن اليسار فراغاً في اليمين
+                    _w = width - 2 * _x if type(_x) is int and _x > 0 else width
+                    _m = self.style.xmaximum
+                    _w = min(_w, _m) if type(_m) is int and _m > 0 else _w
+                    if 0 < _w <= config.screen_width and getattr(self, "_ar_w", None) != int(_w):
+                        self._ar_w = int(_w)
+                        _st = self.style.copy()  # النمط بعد أول قراءة لا يقبل قيمة جديدة
+                        _st.min_width = int(_w)
+                        _st.text_align = 1.0
+                        try:  # 8.1+
+                            _st.textalign = 1.0
+                        except Exception:
+                            pass
+                        _st.set_prefix(self.style.prefix)
+                        self.style = _st
+                        self.kill_layout()
+            except Exception as _e:
+                _ar_diag("fill box: %r" % (_e,))
+            return _old(self, width, height, st, at)
+        _tt.Text.render = _render
     def _ar_install_say_cb():
         # عند كل جملة حوار: نمرر خصائص الاتجاه مع الجملة نفسها (تعمل مهما كانت طريقة تعريف الشخصيات)
         _sw = config.screen_width
@@ -22117,17 +22217,11 @@ init 1000 python:
             if isinstance(_sz, int) and _sz > 0:
                 _ar_wrap_n[0] = int(_ww / (_sz * 0.6))
             _ar_wrap_w[0] = _ww
-            if not _by_call:  # المحاذاة من النمط نفسه، بعرض ما نقسم به الأسطر
-                try:  # ولا تخرج عن صندوق الحوار إن كان أضيق
-                    _w = style.window
-                    _ww = min(_ww, _sw - sum(int(getattr(_w, _k) or 0) for _k in (
-                        "left_margin", "right_margin", "left_padding", "right_padding")))
-                    _ar_wrap_w[0] = _ww
-                    _ar_wrap_n[0] = int(_ww / (_sz * 0.6))
-                except Exception:
-                    pass
-                style.say_dialogue.min_width = int(_ww)
-                style.say_dialogue.text_align = 1.0
+            if not _ar_box_w:
+                # لعبة بلا gui (Loren، وما بُني مثلها على نسخ أحدث): لا نعرف عرض صندوقها إلا عند الرسم. وRen'Py يقسم الأسطر
+                # العربية بذلك العرض وبترتيبها الصحيح (6.99 إلى 8.3)، فلا نقسمها بتقدير إلا إن كنا نحن من يعكس الحروف
+                _ar_fill_box()
+                _ar_wrap_auto[0] = True
         except Exception:
             pass
         _ar_diag("rtl say callback: %r wrap=%d w=%d m=%r" % (_extra, _ar_wrap_n[0], _ar_wrap_w[0], _ar_measure(u"\u0645\u0631\u062d\u0628\u0627 test")))
@@ -77496,7 +77590,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 40), ('core/startup_guard.py', 861), ('core/telemetry.py', 1144), ('core/safe_archive.py', 1429), ('core/arabic_text.py', 1576), ('engines/formats_basic.py', 2062), ('engines/renpy_qsp_formats.py', 2693), ('engines/rgss_formats.py', 3433), ('engines/twine_tyrano_godot_formats.py', 4648), ('engines/more_engines.py', 5037), ('engines/web_story.py', 5842), ('engines/gamemaker.py', 6067), ('engines/system4.py', 6647), ('engines/electron_js.py', 7086), ('engines/pgmmv.py', 7572), ('translation/translator.py', 7912), ('engines/presets_detect.py', 9148), ('engines/html_unreal_wolf.py', 9673), ('engines/wolf_archive3.py', 11435), ('engines/godot_kirikiri.py', 11575), ('engines/artemis.py', 12433), ('engines/libgdx_java.py', 12759), ('platform/install_patches.py', 13446), ('engines/unity_infile.py', 14691), ('engines/fonts_live_hooks.py', 16682), ('engines/ue4ss_vtable_427.py', 19310), ('engines/ue4ss_compat.py', 19952), ('engines/ue_live_fonts.py', 20200), ('engines/ue_live_edit.py', 20458), ('engines/renpy_runtime.py', 20717), ('engines/renpy_web.py', 22219), ('translation/original_mode.py', 22323), ('translation/names_live_server.py', 22502), ('translation/controller.py', 23330), ('library/library.py', 24530), ('library/covers_sgdb.py', 25560), ('library/youtube.py', 26715), ('library/versions_discovery.py', 26857), ('library/store_secret.py', 27463), ('library/stores.py', 27544), ('library/settings_map.py', 28917), ('library/steam_agent.py', 28955), ('library/storage.py', 29185), ('library/downloads.py', 29377), ('library/steam_app.py', 30051), ('library/steamcmd.py', 30092), ('library/dl_engine.py', 30412), ('library/gog_files.py', 30847), ('library/epic_files.py', 31578), ('library/cloud_sync.py', 32097), ('library/gog_cloud.py', 32517), ('library/epic_cloud.py', 32703), ('library/gog_play.py', 32917), ('library/game_versions.py', 32995), ('library/shops.py', 33173), ('library/shop_front.py', 33754), ('runners/wine_nwjs.py', 33870), ('runners/rpgm_plugin_names.py', 34880), ('runners/wine_packages.py', 34987), ('runners/graphics.py', 35475), ('runners/wine_base.py', 35650), ('runners/steam_windows.py', 35768), ('runners/steam_library.py', 36623), ('runners/steam_verify.py', 36738), ('runners/steam_session.py', 36814), ('runners/steam_quiet.py', 37096), ('runners/steam_exit.py', 37141), ('runners/steam_offline.py', 37223), ('runners/steam_cloud.py', 37299), ('runners/steam_settings.py', 37393), ('library/steam_profile.py', 37621), ('library/store_card.py', 37802), ('library/steam_local.py', 37880), ('library/install_options.py', 38036), ('library/steam_uninstall.py', 38256), ('runners/qsp_mkxp.py', 38348), ('runners/godot_runner.py', 39695), ('runners/love_nw_runner.py', 39837), ('runners/electron_runner.py', 40018), ('support/report_clean.py', 40184), ('support/report_digest.py', 40504), ('support/reports.py', 40651), ('support/fd_watch.py', 41459), ('launch/plan.py', 41547), ('launch/needs.py', 41773), ('launch/session.py', 41831), ('launch/profile.py', 41905), ('launch/fallback.py', 42018), ('engines/renpy_sdk_xunity.py', 42056), ('translation/arabize_game.py', 42508), ('translation/chat_refine.py', 43158), ('translation/faithful_lines.py', 43316), ('translation/game_card.py', 43552), ('translation/game_world.py', 43630), ('translation/game_glossary.py', 43712), ('screen/screen_core.py', 44207), ('screen/screen_lang.py', 47799), ('screen/anti_cheat.py', 48007), ('screen/screen_translate.py', 48067), ('screen/screen_context.py', 48246), ('screen/screen_scroll.py', 48519), ('ui/cli.py', 48673), ('ui/tk_gui.py', 48743), ('ui/design_tokens.py', 49308), ('ui/nav_map.py', 49357), ('ui/qt_config.py', 49387), ('ui/qt_start.py', 49935), ('ui/widgets_basic.py', 50121), ('ui/widgets_pages.py', 52255), ('ui/widgets_shop.py', 54214), ('ui/widgets_dl.py', 54623), ('ui/widgets_platform.py', 54715), ('bigscreen/big_shelf.py', 54874), ('ui/screen_overlay.py', 55192), ('ui/web_portal.py', 56728), ('ui/main_window.py', 56779), ('bigscreen/main_bigscreen.py', 57152), ('ui/main_library.py', 57296), ('ui/main_lib_owned.py', 58113), ('ui/main_game_page.py', 58272), ('ui/main_game_sections.py', 58964), ('ui/main_game_layouts.py', 59230), ('ui/main_game_settings.py', 59445), ('ui/main_game_quality.py', 59556), ('ui/main_operations.py', 59723), ('ui/main_downloads.py', 61146), ('ui/main_dl_library.py', 61876), ('ui/main_dl_app.py', 62059), ('ui/main_game_update.py', 62146), ('ui/main_play.py', 62399), ('ui/main_steam.py', 63390), ('ui/main_platform.py', 63540), ('ui/main_steam_settings.py', 63884), ('ui/main_steam_card.py', 64065), ('ui/main_store_card.py', 64295), ('ui/main_store_game.py', 64434), ('ui/main_store_cloud.py', 64601), ('ui/main_epic.py', 64829), ('ui/main_store_play.py', 64879), ('ui/main_platform_settings.py', 64908), ('ui/main_store_settings.py', 65011), ('ui/main_steam_chat.py', 65071), ('ui/main_steam_exit.py', 65156), ('ui/main_steam_game.py', 65193), ('ui/launch_panel.py', 65564), ('ui/main_screen.py', 65655), ('update/main_update.py', 66360), ('ui/main_accounts_media.py', 66488), ('ui/main_stores.py', 67190), ('ui/main_shops.py', 68126), ('ui/main_shop_front.py', 68658), ('ui/main_shop_game.py', 68792), ('ui/install_dialog.py', 68973), ('ui/main_web.py', 69246), ('ui/main_store_login.py', 69489), ('ui/main_pages.py', 69728), ('ui/main_settings.py', 70244), ('ui/main_dialogs.py', 70909), ('ui/main_settings_extra.py', 70955), ('ui/main_nav.py', 71508), ('ui/main_jobs.py', 71794), ('ui/main_chat_refine.py', 72624), ('ui/main_glossary.py', 72797), ('ui/main_editor.py', 73087), ('ui/main_shared.py', 73483), ('bigscreen/gamepad.py', 73798), ('ui/qt_run.py', 75027), ('update/runtime_update.py', 75202), ('update/web_login_head.py', 75533), ('update/web_helper.py', 75645), ('update/steam_chat.py', 76204), ('update/sync.py', 76392), ('library/shared_library.py', 76622), ('update/icons.py', 77038), ('update/launch.py', 77500)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 40), ('core/startup_guard.py', 867), ('core/telemetry.py', 1150), ('core/safe_archive.py', 1435), ('core/arabic_text.py', 1582), ('engines/formats_basic.py', 2068), ('engines/renpy_qsp_formats.py', 2699), ('engines/rgss_formats.py', 3439), ('engines/twine_tyrano_godot_formats.py', 4654), ('engines/more_engines.py', 5043), ('engines/web_story.py', 5848), ('engines/gamemaker.py', 6073), ('engines/system4.py', 6653), ('engines/electron_js.py', 7092), ('engines/pgmmv.py', 7578), ('translation/translator.py', 7918), ('engines/presets_detect.py', 9154), ('engines/html_unreal_wolf.py', 9679), ('engines/wolf_archive3.py', 11441), ('engines/godot_kirikiri.py', 11581), ('engines/artemis.py', 12439), ('engines/libgdx_java.py', 12765), ('platform/install_patches.py', 13452), ('engines/unity_infile.py', 14697), ('engines/fonts_live_hooks.py', 16688), ('engines/ue4ss_vtable_427.py', 19316), ('engines/ue4ss_compat.py', 19958), ('engines/ue_live_fonts.py', 20206), ('engines/ue_live_edit.py', 20464), ('engines/renpy_runtime.py', 20723), ('engines/renpy_web.py', 22313), ('translation/original_mode.py', 22417), ('translation/names_live_server.py', 22596), ('translation/controller.py', 23424), ('library/library.py', 24624), ('library/covers_sgdb.py', 25654), ('library/youtube.py', 26809), ('library/versions_discovery.py', 26951), ('library/store_secret.py', 27557), ('library/stores.py', 27638), ('library/settings_map.py', 29011), ('library/steam_agent.py', 29049), ('library/storage.py', 29279), ('library/downloads.py', 29471), ('library/steam_app.py', 30145), ('library/steamcmd.py', 30186), ('library/dl_engine.py', 30506), ('library/gog_files.py', 30941), ('library/epic_files.py', 31672), ('library/cloud_sync.py', 32191), ('library/gog_cloud.py', 32611), ('library/epic_cloud.py', 32797), ('library/gog_play.py', 33011), ('library/game_versions.py', 33089), ('library/shops.py', 33267), ('library/shop_front.py', 33848), ('runners/wine_nwjs.py', 33964), ('runners/rpgm_plugin_names.py', 34974), ('runners/wine_packages.py', 35081), ('runners/graphics.py', 35569), ('runners/wine_base.py', 35744), ('runners/steam_windows.py', 35862), ('runners/steam_library.py', 36717), ('runners/steam_verify.py', 36832), ('runners/steam_session.py', 36908), ('runners/steam_quiet.py', 37190), ('runners/steam_exit.py', 37235), ('runners/steam_offline.py', 37317), ('runners/steam_cloud.py', 37393), ('runners/steam_settings.py', 37487), ('library/steam_profile.py', 37715), ('library/store_card.py', 37896), ('library/steam_local.py', 37974), ('library/install_options.py', 38130), ('library/steam_uninstall.py', 38350), ('runners/qsp_mkxp.py', 38442), ('runners/godot_runner.py', 39789), ('runners/love_nw_runner.py', 39931), ('runners/electron_runner.py', 40112), ('support/report_clean.py', 40278), ('support/report_digest.py', 40598), ('support/reports.py', 40745), ('support/fd_watch.py', 41553), ('launch/plan.py', 41641), ('launch/needs.py', 41867), ('launch/session.py', 41925), ('launch/profile.py', 41999), ('launch/fallback.py', 42112), ('engines/renpy_sdk_xunity.py', 42150), ('translation/arabize_game.py', 42602), ('translation/chat_refine.py', 43252), ('translation/faithful_lines.py', 43410), ('translation/game_card.py', 43646), ('translation/game_world.py', 43724), ('translation/game_glossary.py', 43806), ('screen/screen_core.py', 44301), ('screen/screen_lang.py', 47893), ('screen/anti_cheat.py', 48101), ('screen/screen_translate.py', 48161), ('screen/screen_context.py', 48340), ('screen/screen_scroll.py', 48613), ('ui/cli.py', 48767), ('ui/tk_gui.py', 48837), ('ui/design_tokens.py', 49402), ('ui/nav_map.py', 49451), ('ui/qt_config.py', 49481), ('ui/qt_start.py', 50029), ('ui/widgets_basic.py', 50215), ('ui/widgets_pages.py', 52349), ('ui/widgets_shop.py', 54308), ('ui/widgets_dl.py', 54717), ('ui/widgets_platform.py', 54809), ('bigscreen/big_shelf.py', 54968), ('ui/screen_overlay.py', 55286), ('ui/web_portal.py', 56822), ('ui/main_window.py', 56873), ('bigscreen/main_bigscreen.py', 57246), ('ui/main_library.py', 57390), ('ui/main_lib_owned.py', 58207), ('ui/main_game_page.py', 58366), ('ui/main_game_sections.py', 59058), ('ui/main_game_layouts.py', 59324), ('ui/main_game_settings.py', 59539), ('ui/main_game_quality.py', 59650), ('ui/main_operations.py', 59817), ('ui/main_downloads.py', 61240), ('ui/main_dl_library.py', 61970), ('ui/main_dl_app.py', 62153), ('ui/main_game_update.py', 62240), ('ui/main_play.py', 62493), ('ui/main_steam.py', 63484), ('ui/main_platform.py', 63634), ('ui/main_steam_settings.py', 63978), ('ui/main_steam_card.py', 64159), ('ui/main_store_card.py', 64389), ('ui/main_store_game.py', 64528), ('ui/main_store_cloud.py', 64695), ('ui/main_epic.py', 64923), ('ui/main_store_play.py', 64973), ('ui/main_platform_settings.py', 65002), ('ui/main_store_settings.py', 65105), ('ui/main_steam_chat.py', 65165), ('ui/main_steam_exit.py', 65250), ('ui/main_steam_game.py', 65287), ('ui/launch_panel.py', 65658), ('ui/main_screen.py', 65749), ('update/main_update.py', 66454), ('ui/main_accounts_media.py', 66582), ('ui/main_stores.py', 67284), ('ui/main_shops.py', 68220), ('ui/main_shop_front.py', 68752), ('ui/main_shop_game.py', 68886), ('ui/install_dialog.py', 69067), ('ui/main_web.py', 69340), ('ui/main_store_login.py', 69583), ('ui/main_pages.py', 69822), ('ui/main_settings.py', 70338), ('ui/main_dialogs.py', 71003), ('ui/main_settings_extra.py', 71049), ('ui/main_nav.py', 71602), ('ui/main_jobs.py', 71888), ('ui/main_chat_refine.py', 72718), ('ui/main_glossary.py', 72891), ('ui/main_editor.py', 73181), ('ui/main_shared.py', 73577), ('bigscreen/gamepad.py', 73892), ('ui/qt_run.py', 75121), ('update/runtime_update.py', 75296), ('update/web_login_head.py', 75627), ('update/web_helper.py', 75739), ('update/steam_chat.py', 76298), ('update/sync.py', 76486), ('library/shared_library.py', 76716), ('update/icons.py', 77132), ('update/launch.py', 77594)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)
