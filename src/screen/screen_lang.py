@@ -162,7 +162,7 @@ class GameLang:
             return not self.sure and (self.n <= 3 or self.n % 4 == 0)
         return not self.sure or self.n % self.LOOK == 1
 
-    def read(self, png, backend):
+    def read(self, png, backend, cut=None):
         self.n += 1
         if self.n == 1 and not self.sure and self.root:
             self.lang = game_lang_hint(self.root) or "auto"
@@ -172,7 +172,7 @@ class GameLang:
         if self._due(backend):
             try:
                 lines, got, tried = screen_look(png, backend, self.lang, self.n >= self.other_at)
-                paras = [p for p in merge_lines(lines) if ocr_worth(p["text"])]
+                paras = [p for p in merge_lines(lines, cut) if ocr_worth(p["text"])]
                 if tried and got != "ko":
                     self.other_at, self.other_gap = self.n + self.other_gap, min(64, self.other_gap * 2)
                 self.bad = 0
@@ -181,7 +181,7 @@ class GameLang:
                 self.bad += 1
                 screen_log("معرفة لغة اللعبة: %s" % e)
         if paras is None:
-            paras = ocr_image(png, backend, self.lang)
+            paras = ocr_image(png, backend, self.lang, cut)
         self.empty = 0 if paras else self.empty + 1
         self.blank = backend == "rapidocr" and self.lang != "ko" and _RAPID.get("blank", 0) > 0
         return paras
