@@ -163,6 +163,10 @@ class ScreenOverlay(QtWidgets.QWidget):
             calm = busy[-1 if kind == "talk" else len(busy) // 2] <= SCREEN_BUSY and not any(k.get("moving") for k in looks)
             if self.blend and calm:
                 done = self._lay(items, g, kind, "erase", cap)
+                if done is None and kind != "talk" and len(g) > 1:  # خيار لا يتسع زره: هو وحده في صندوق، لا القائمة كلها
+                    for i in g:
+                        self._show(items, [i], "one", out, cap)
+                    return
         if done is None:  # خلفية متحركة أو مزخرفة، أو نص لا يتسع مكانه
             done = self._lay(items, g, kind, "box" if self.adapt and all(looks) else "dark", cap)
         for i, it in zip(g, done):

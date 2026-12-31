@@ -34,7 +34,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.180.3"
+VERSION = "5.180.4"
 
 PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل عند الفتح، ويُغلق البرنامج بعد انتهائها (اختصار Steam)
 # ---------------- ملاحظات التحديث (قسم «ملاحظات التحديث» في الإعدادات) ----------------
@@ -43,6 +43,9 @@ PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل ع
 # النوع من رقم الإصدار: آخر رقم 0 ← «تحديث كبير»، وغيره ← «إصلاح سريع» (يُغيَّر بـ "kind" عند الحاجة).
 
 PATCH_NOTES = [
+    {"v": "5.180.4", "date": "2026-12-31", "items": [
+        "ترجمة الشاشة: خيارات الحوار المتراصة تبقى كل واحدة داخل زرها، في وسطه وبحجم خط واحد، ولا يجمعها صندوق واحد يغطي الأزرار",
+        "ظل الحروف الأصلية لا يترك بقعاً داكنة تحت الترجمة"]},
     {"v": "5.180.3", "date": "2026-12-31", "items": [
         "أُصلح: ثقل الجهاز بعد فتح البرنامج. لم يعد يمر على كل ألعابك المعرّبة ليبني قاموسها",
         "قاموس اللعبة يُبنى مرة واحدة عند تعريبها أول مرة. لعبة عُرّبت من قبل تأخذ قاموسها إن أعدت تعريبها"]},
@@ -41373,6 +41376,9 @@ def text_look(px, w, h, pad, cols=16, rows=4):
                               if grid[y][x] is not None)
                 line = near and grid[near[0][1]][near[0][2]]
                 grid[j][k] = line or base
+    if min(busy) < 6:  # ظل حرف نازل في الهامش يلطّخ خلية أو اثنتين: وسيط جيرانها، والتدرّج يبقى
+        side = [sorted(side[r + max(0, k - 2):r + min(cols, k + 3)], key=sum)[(min(cols, k + 3) - max(0, k - 2)) // 2]
+                for r in (0, cols) for k in range(cols)]
     if min(busy) < 6:  # خلفية ناعمة: ما فوق النص وتحته أصدق من الفراغ الضيق بين حروف سميكة
         for j in range(rows):
             t = (j + 0.5) / rows
@@ -41382,6 +41388,13 @@ def text_look(px, w, h, pad, cols=16, rows=4):
                     grid[j][k] = tuple(int(x + (y - x) * t) for x, y in zip(a, b))
                 elif _dist(grid[j][k], base) > 60 and share > 0.45:
                     grid[j][k] = base
+    elif share > 0.35 and max(sum(_dist(c, base) < 12 for c in side[r:r + cols]) for r in (0, cols)) >= 0.7 * cols:
+        # لوحة بلون واحد يمس هامشها إطار: ظل الحروف داخلها ليس من الخلفية
+        for j in range(rows):
+            for k in range(cols):
+                ref = min(side[k], side[cols + k], key=lambda c: _dist(c, base))
+                if _dist(ref, base) < 30 and 12 < _dist(grid[j][k], ref) < 120:
+                    grid[j][k] = ref
     flat = sorted((c for line in grid for c in line), key=sum)
     mid = flat[len(flat) // 2]
     if fg is None or contrast(fg, mid) < 2.0:  # اللعبة نفسها تعرضه بهذا اللون: لا يُغيَّر إلا إن كان باهتاً حقاً
@@ -41510,6 +41523,21 @@ def _is_sentence(it):
     return it[5] > 1 or len(t) >= 40 or (len(t.split()) >= 3 and t.endswith((".", "!", "?", "؟", "…", "»", '"')))
 
 
+def _walled(a, b):
+    """بين a وb التي تحته إطار أو فراغ من لون آخر: زران أو لوحتان، لا نص واحد. الفراغان لا يصلان أحدهما بالآخر."""
+    p, q = a[7], b[7]
+    if not p or not q or "room" not in p or "room" not in q or max(p.get("busy", 0), q.get("busy", 0)) > 14:
+        return False
+    gap = b[1] - a[1] - a[3]
+    return gap > 0.5 * max(a[4], b[4]) and p["room"][3] + q["room"][2] < 0.75 * gap
+
+
+def _same_panel(a, b):
+    """لوحتاهما بالحافتين نفسيهما (أزرار متراصة)، لا اسم في لوحة صغيرة فوق لوحة الحوار."""
+    ends = [(it[0] - it[7]["room"][0], it[0] + it[2] + it[7]["room"][1]) for it in (a, b)]
+    return max(abs(ends[0][k] - ends[1][k]) for k in (0, 1)) < max(a[4], b[4])
+
+
 def screen_groups(items):
     """النصوص التي تُعرض كأنها قطعة واحدة: [(النوع، [أرقام العناصر من الأعلى])]، وكل عنصر في مجموعة واحدة.
       talk    جمل متتالية بحافة يسار واحدة، وفوقها اسم المتكلم إن كان على الخلفية نفسها
@@ -41526,11 +41554,13 @@ def screen_groups(items):
             return set()
         return {k for k, d in (("left", x - ax), ("center", x + w / 2.0 - ax - aw / 2.0)) if abs(d) < 0.5 * m}
 
-    def chains(idx, gap):
+    wall = lambda a, b: _walled(items[a], items[b])  # noqa: E731
+
+    def chains(idx, gap, ok):
         out = []
         for i in idx:
             for g in sorted(out, key=lambda g: -items[g[1][-1]][1] - items[g[1][-1]][3]):  # الأقرب فوقه أولاً
-                common = g[0] & rel(g[1][-1], i, gap)
+                common = g[0] & rel(g[1][-1], i, gap) if ok(g[1][-1], i) else set()
                 if common:
                     g[0] = common
                     g[1].append(i)
@@ -41539,9 +41569,13 @@ def screen_groups(items):
                 out.append([{"left", "center"}, [i]])
         return out
 
-    talk = [g[1] for g in chains([i for i in order if _is_sentence(items[i])], 1.5)]
-    short = [i for i in order if not _is_sentence(items[i])]
-    menus = [g for g in chains(short, 2.5) if len(g[1]) > 1]
+    lines = {i for i in order if _is_sentence(items[i])}
+    talk = [g[1] for g in chains([i for i in order if i in lines], 1.5, lambda a, b: not wall(a, b))]
+    alone = {g[0] for g in talk if len(g) == 1}  # جملة وحدها في لوحتها قد تكون زراً في قائمة خيارات
+    menus = [g for g in chains([i for i in order if i not in lines or i in alone], 2.5, lambda a, b: (
+        not lines & {a, b} or wall(a, b) and _same_panel(items[a], items[b]))) if len(g[1]) > 1]
+    talk = [g for g in talk if not any(g[0] in m[1] for m in menus)]
+    short = [i for i in order if i not in lines]
     left = [i for i in short if not any(i in g[1] for g in menus)]
     out = []
     for g in talk:
@@ -41550,14 +41584,16 @@ def screen_groups(items):
             x, y, _w, h, lh = items[i][:5]
             a, b = items[i][7], first[7]
             if -0.3 * lh <= first[1] - (y + h) < 1.5 * lh and abs(x - first[0]) < 2 * lh and \
-                    (not a or not b or _dist(a["base"], b["base"]) < 30):
+                    (not a or not b or _dist(a["base"], b["base"]) < 30) and not wall(i, g[0]):
                 name = i
         if name is not None:
             left.remove(name)
             g.insert(0, name)
         out.append(("talk", g))
     for kinds, g in menus:
-        out.append(("left" if "left" in kinds else "center", g))
+        looks = [items[i][7] for i in g]
+        mid = "center" in kinds and all(k and "room" in k and abs(k["room"][0] - k["room"][1]) < items[i][4] for i, k in zip(g, looks))
+        out.append(("center" if mid or "left" not in kinds else "left", g))  # في وسط أزرارها، ولو تساوت أطوالها
     while left:
         i = left.pop(0)
         x, y, w, h, lh = items[i][:5]
@@ -50533,6 +50569,10 @@ def qt_gui():
                 calm = busy[-1 if kind == "talk" else len(busy) // 2] <= SCREEN_BUSY and not any(k.get("moving") for k in looks)
                 if self.blend and calm:
                     done = self._lay(items, g, kind, "erase", cap)
+                    if done is None and kind != "talk" and len(g) > 1:  # خيار لا يتسع زره: هو وحده في صندوق، لا القائمة كلها
+                        for i in g:
+                            self._show(items, [i], "one", out, cap)
+                        return
             if done is None:  # خلفية متحركة أو مزخرفة، أو نص لا يتسع مكانه
                 done = self._lay(items, g, kind, "box" if self.adapt and all(looks) else "dark", cap)
             for i, it in zip(g, done):
@@ -71722,7 +71762,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 40), ('core/startup_guard.py', 740), ('core/telemetry.py', 1023), ('core/safe_archive.py', 1296), ('core/arabic_text.py', 1443), ('engines/formats_basic.py', 1924), ('engines/renpy_qsp_formats.py', 2552), ('engines/rgss_formats.py', 3292), ('engines/twine_tyrano_godot_formats.py', 4507), ('engines/more_engines.py', 4896), ('engines/web_story.py', 5701), ('engines/gamemaker.py', 5926), ('engines/system4.py', 6506), ('engines/electron_js.py', 6945), ('engines/pgmmv.py', 7431), ('translation/translator.py', 7771), ('engines/presets_detect.py', 8981), ('engines/html_unreal_wolf.py', 9506), ('engines/wolf_archive3.py', 11265), ('engines/godot_kirikiri.py', 11405), ('engines/artemis.py', 12263), ('engines/libgdx_java.py', 12589), ('platform/install_patches.py', 13276), ('engines/unity_infile.py', 14521), ('engines/fonts_live_hooks.py', 16512), ('engines/ue4ss_vtable_427.py', 19140), ('engines/ue4ss_compat.py', 19782), ('engines/ue_live_fonts.py', 20030), ('engines/ue_live_edit.py', 20288), ('engines/renpy_runtime.py', 20547), ('engines/renpy_web.py', 21791), ('translation/original_mode.py', 21895), ('translation/names_live_server.py', 22074), ('translation/controller.py', 22841), ('library/library.py', 24018), ('library/covers_sgdb.py', 25048), ('library/youtube.py', 26203), ('library/versions_discovery.py', 26345), ('library/store_secret.py', 26948), ('library/stores.py', 27029), ('library/steam_agent.py', 28379), ('library/storage.py', 28609), ('library/downloads.py', 28801), ('library/steam_app.py', 29469), ('library/steamcmd.py', 29510), ('library/dl_engine.py', 29830), ('library/gog_files.py', 30265), ('library/game_versions.py', 30996), ('library/shops.py', 31174), ('library/shop_front.py', 31755), ('runners/wine_nwjs.py', 31871), ('runners/rpgm_plugin_names.py', 32877), ('runners/wine_packages.py', 32984), ('runners/graphics.py', 33472), ('runners/wine_base.py', 33641), ('runners/steam_windows.py', 33759), ('runners/steam_library.py', 34509), ('runners/steam_verify.py', 34624), ('runners/steam_session.py', 34700), ('runners/steam_quiet.py', 34982), ('runners/steam_exit.py', 35027), ('runners/steam_offline.py', 35109), ('runners/steam_cloud.py', 35185), ('runners/steam_settings.py', 35279), ('library/steam_profile.py', 35507), ('library/store_card.py', 35688), ('library/steam_local.py', 35763), ('library/install_options.py', 35919), ('library/steam_uninstall.py', 36139), ('runners/qsp_mkxp.py', 36231), ('runners/godot_runner.py', 37578), ('runners/love_nw_runner.py', 37720), ('runners/electron_runner.py', 37901), ('support/reports.py', 38067), ('support/fd_watch.py', 38882), ('launch/plan.py', 38970), ('launch/needs.py', 39194), ('launch/session.py', 39252), ('launch/profile.py', 39326), ('launch/fallback.py', 39439), ('engines/renpy_sdk_xunity.py', 39477), ('translation/arabize_game.py', 39929), ('translation/chat_refine.py', 40576), ('translation/game_glossary.py', 40733), ('screen/screen_core.py', 41215), ('screen/screen_translate.py', 43742), ('ui/cli.py', 43889), ('ui/tk_gui.py', 43959), ('ui/design_tokens.py', 44524), ('ui/nav_map.py', 44573), ('ui/qt_config.py', 44603), ('ui/qt_start.py', 45151), ('ui/widgets_basic.py', 45337), ('ui/widgets_pages.py', 47439), ('ui/widgets_shop.py', 49395), ('ui/widgets_dl.py', 49804), ('ui/widgets_platform.py', 49896), ('bigscreen/big_shelf.py', 50054), ('ui/screen_overlay.py', 50372), ('ui/web_portal.py', 51521), ('ui/main_window.py', 51572), ('bigscreen/main_bigscreen.py', 51939), ('ui/main_library.py', 52083), ('ui/main_lib_owned.py', 52899), ('ui/main_game_page.py', 53058), ('ui/main_game_sections.py', 53741), ('ui/main_game_layouts.py', 54007), ('ui/main_game_settings.py', 54222), ('ui/main_game_quality.py', 54333), ('ui/main_operations.py', 54500), ('ui/main_downloads.py', 55921), ('ui/main_dl_library.py', 56651), ('ui/main_dl_app.py', 56834), ('ui/main_game_update.py', 56921), ('ui/main_play.py', 57174), ('ui/main_steam.py', 58150), ('ui/main_platform.py', 58300), ('ui/main_steam_settings.py', 58649), ('ui/main_steam_card.py', 58835), ('ui/main_store_card.py', 59065), ('ui/main_store_game.py', 59202), ('ui/main_store_settings.py', 59336), ('ui/main_steam_chat.py', 59423), ('ui/main_steam_exit.py', 59508), ('ui/main_steam_game.py', 59545), ('ui/launch_panel.py', 59865), ('ui/main_screen.py', 59954), ('update/main_update.py', 60634), ('ui/main_accounts_media.py', 60762), ('ui/main_stores.py', 61549), ('ui/main_shops.py', 62503), ('ui/main_shop_front.py', 63035), ('ui/main_shop_game.py', 63169), ('ui/install_dialog.py', 63350), ('ui/main_web.py', 63623), ('ui/main_store_login.py', 63866), ('ui/main_pages.py', 64105), ('ui/main_dialogs.py', 65236), ('ui/main_settings_extra.py', 65282), ('ui/main_nav.py', 65901), ('ui/main_jobs.py', 66186), ('ui/main_chat_refine.py', 67008), ('ui/main_glossary.py', 67181), ('ui/main_editor.py', 67339), ('ui/main_shared.py', 67730), ('bigscreen/gamepad.py', 68045), ('ui/qt_run.py', 69274), ('update/runtime_update.py', 69449), ('update/web_login_head.py', 69759), ('update/web_helper.py', 69871), ('update/steam_chat.py', 70430), ('update/sync.py', 70618), ('library/shared_library.py', 70848), ('update/icons.py', 71264), ('update/launch.py', 71726)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 40), ('core/startup_guard.py', 743), ('core/telemetry.py', 1026), ('core/safe_archive.py', 1299), ('core/arabic_text.py', 1446), ('engines/formats_basic.py', 1927), ('engines/renpy_qsp_formats.py', 2555), ('engines/rgss_formats.py', 3295), ('engines/twine_tyrano_godot_formats.py', 4510), ('engines/more_engines.py', 4899), ('engines/web_story.py', 5704), ('engines/gamemaker.py', 5929), ('engines/system4.py', 6509), ('engines/electron_js.py', 6948), ('engines/pgmmv.py', 7434), ('translation/translator.py', 7774), ('engines/presets_detect.py', 8984), ('engines/html_unreal_wolf.py', 9509), ('engines/wolf_archive3.py', 11268), ('engines/godot_kirikiri.py', 11408), ('engines/artemis.py', 12266), ('engines/libgdx_java.py', 12592), ('platform/install_patches.py', 13279), ('engines/unity_infile.py', 14524), ('engines/fonts_live_hooks.py', 16515), ('engines/ue4ss_vtable_427.py', 19143), ('engines/ue4ss_compat.py', 19785), ('engines/ue_live_fonts.py', 20033), ('engines/ue_live_edit.py', 20291), ('engines/renpy_runtime.py', 20550), ('engines/renpy_web.py', 21794), ('translation/original_mode.py', 21898), ('translation/names_live_server.py', 22077), ('translation/controller.py', 22844), ('library/library.py', 24021), ('library/covers_sgdb.py', 25051), ('library/youtube.py', 26206), ('library/versions_discovery.py', 26348), ('library/store_secret.py', 26951), ('library/stores.py', 27032), ('library/steam_agent.py', 28382), ('library/storage.py', 28612), ('library/downloads.py', 28804), ('library/steam_app.py', 29472), ('library/steamcmd.py', 29513), ('library/dl_engine.py', 29833), ('library/gog_files.py', 30268), ('library/game_versions.py', 30999), ('library/shops.py', 31177), ('library/shop_front.py', 31758), ('runners/wine_nwjs.py', 31874), ('runners/rpgm_plugin_names.py', 32880), ('runners/wine_packages.py', 32987), ('runners/graphics.py', 33475), ('runners/wine_base.py', 33644), ('runners/steam_windows.py', 33762), ('runners/steam_library.py', 34512), ('runners/steam_verify.py', 34627), ('runners/steam_session.py', 34703), ('runners/steam_quiet.py', 34985), ('runners/steam_exit.py', 35030), ('runners/steam_offline.py', 35112), ('runners/steam_cloud.py', 35188), ('runners/steam_settings.py', 35282), ('library/steam_profile.py', 35510), ('library/store_card.py', 35691), ('library/steam_local.py', 35766), ('library/install_options.py', 35922), ('library/steam_uninstall.py', 36142), ('runners/qsp_mkxp.py', 36234), ('runners/godot_runner.py', 37581), ('runners/love_nw_runner.py', 37723), ('runners/electron_runner.py', 37904), ('support/reports.py', 38070), ('support/fd_watch.py', 38885), ('launch/plan.py', 38973), ('launch/needs.py', 39197), ('launch/session.py', 39255), ('launch/profile.py', 39329), ('launch/fallback.py', 39442), ('engines/renpy_sdk_xunity.py', 39480), ('translation/arabize_game.py', 39932), ('translation/chat_refine.py', 40579), ('translation/game_glossary.py', 40736), ('screen/screen_core.py', 41218), ('screen/screen_translate.py', 43778), ('ui/cli.py', 43925), ('ui/tk_gui.py', 43995), ('ui/design_tokens.py', 44560), ('ui/nav_map.py', 44609), ('ui/qt_config.py', 44639), ('ui/qt_start.py', 45187), ('ui/widgets_basic.py', 45373), ('ui/widgets_pages.py', 47475), ('ui/widgets_shop.py', 49431), ('ui/widgets_dl.py', 49840), ('ui/widgets_platform.py', 49932), ('bigscreen/big_shelf.py', 50090), ('ui/screen_overlay.py', 50408), ('ui/web_portal.py', 51561), ('ui/main_window.py', 51612), ('bigscreen/main_bigscreen.py', 51979), ('ui/main_library.py', 52123), ('ui/main_lib_owned.py', 52939), ('ui/main_game_page.py', 53098), ('ui/main_game_sections.py', 53781), ('ui/main_game_layouts.py', 54047), ('ui/main_game_settings.py', 54262), ('ui/main_game_quality.py', 54373), ('ui/main_operations.py', 54540), ('ui/main_downloads.py', 55961), ('ui/main_dl_library.py', 56691), ('ui/main_dl_app.py', 56874), ('ui/main_game_update.py', 56961), ('ui/main_play.py', 57214), ('ui/main_steam.py', 58190), ('ui/main_platform.py', 58340), ('ui/main_steam_settings.py', 58689), ('ui/main_steam_card.py', 58875), ('ui/main_store_card.py', 59105), ('ui/main_store_game.py', 59242), ('ui/main_store_settings.py', 59376), ('ui/main_steam_chat.py', 59463), ('ui/main_steam_exit.py', 59548), ('ui/main_steam_game.py', 59585), ('ui/launch_panel.py', 59905), ('ui/main_screen.py', 59994), ('update/main_update.py', 60674), ('ui/main_accounts_media.py', 60802), ('ui/main_stores.py', 61589), ('ui/main_shops.py', 62543), ('ui/main_shop_front.py', 63075), ('ui/main_shop_game.py', 63209), ('ui/install_dialog.py', 63390), ('ui/main_web.py', 63663), ('ui/main_store_login.py', 63906), ('ui/main_pages.py', 64145), ('ui/main_dialogs.py', 65276), ('ui/main_settings_extra.py', 65322), ('ui/main_nav.py', 65941), ('ui/main_jobs.py', 66226), ('ui/main_chat_refine.py', 67048), ('ui/main_glossary.py', 67221), ('ui/main_editor.py', 67379), ('ui/main_shared.py', 67770), ('bigscreen/gamepad.py', 68085), ('ui/qt_run.py', 69314), ('update/runtime_update.py', 69489), ('update/web_login_head.py', 69799), ('update/web_helper.py', 69911), ('update/steam_chat.py', 70470), ('update/sync.py', 70658), ('library/shared_library.py', 70888), ('update/icons.py', 71304), ('update/launch.py', 71766)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)

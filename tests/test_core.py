@@ -10751,6 +10751,60 @@ class LorenColumns(unittest.TestCase):
         self.assertEqual(sorted(g for _k, g in APP.screen_groups(items)), [[0], [1, 2]])
 
 
+class OverlayButtons(unittest.TestCase):
+    """صورة مؤيد من Loren (5.180.2): خيارات حوار تنتهي بنقطة، كل منها في زر، جُمعت كلاماً واحداً في صندوق غطى الأزرار."""
+
+    def it(self, x, y, w, text, room, lh=39, busy=5):
+        return (x, y, w, lh, lh, 1, text, {"base": (58, 53, 50), "busy": busy, "room": room})
+
+    def btn(self, y, w, text, step=8, **k):  # زر عرضه 760 حول 500، نصه في وسطه
+        m = (760 - w) / 2.0
+        return self.it(500 - w / 2.0, y, w, text, (m, m, step, step), **k)
+
+    def kinds(self, items):
+        return sorted((k, sorted(g)) for k, g in APP.screen_groups(items))
+
+    def test_sentences_in_buttons_are_a_menu(self):
+        its = [self.btn(400 + 91 * i, w, t) for i, (w, t) in enumerate((
+            (420, "... أقنعه بعدم الهروب."), (440, "...أبلغ عنه السلطات."), (450, "رفض، لكنه ساعد في إطلاق سراحه.")))]
+        self.assertEqual(self.kinds(its), [("center", [0, 1, 2])])
+        its[1] = self.btn(491, 90, "نعم")  # خيار قصير بين طويلين
+        self.assertEqual(self.kinds(its), [("center", [0, 1, 2])])
+
+    def test_left_buttons_and_close_rows(self):
+        its = [self.it(140, 400 + 70 * i, w, t, (12, 700 - w, 6, 6)) for i, (w, t) in enumerate((
+            (300, "سأذهب معك إلى القلعة."), (420, "لن أذهب معك مهما حدث!"), (200, "أريد أن أفكر قليلاً.")))]
+        self.assertEqual(self.kinds(its), [("left", [0, 1, 2])])
+        two = [self.it(100 + 500 * i, 400, 300, "سأذهب معك إلى القلعة.", (40, 40, 8, 8)) for i in (0, 1)]
+        self.assertTrue(all(len(g) == 1 for _k, g in self.kinds(two)))  # زران متجاوران: كل واحد وحده
+
+    def test_one_panel_is_still_one_dialogue(self):
+        name = self.it(110, 690, 120, "إلينور", (35, 1100, 12, 18))
+        a = self.it(110, 740, 600, "لقد أراد أن آتي معه.", (35, 700, 18, 20))
+        b = self.it(110, 799, 500, "لكنني لم أوافق على ذلك.", (35, 800, 20, 60))
+        self.assertEqual(self.kinds([name, a, b]), [("talk", [0, 1, 2])])
+
+    def test_choices_above_dialogue_do_not_join_it(self):
+        its = [self.btn(500, 420, "...أبلغ عنه السلطات."), self.btn(591, 440, "رفض، لكنه ساعده."),
+               self.it(110, 690, 700, "لقد أراد أن آتي معه، وأنا...", (35, 700, 12, 60))]
+        self.assertEqual(self.kinds(its), [("center", [0, 1]), ("talk", [2])])
+
+    def test_letter_shadow_is_not_background(self):
+        w, h, pad, bg = 96, 40, 7, (58, 53, 50)
+        px = bytearray(bytes(bg) * (w * h))
+        for y in range(h):
+            for x in range(w):
+                c = (120, 90, 40) if y >= h - 2 or y < 2 else None  # إطار الزر يمس الهامش
+                if pad <= y < h - pad and x % 6 == 0:
+                    c = (190, 160, 130)
+                elif pad + 2 <= y < h - pad + 2 and x % 6 in (1, 2, 3, 4) and 40 <= x < 64:
+                    c = (10, 10, 10)  # ظل الحروف
+                if c:
+                    px[(y * w + x) * 3:(y * w + x) * 3 + 3] = bytes(c)
+        k = APP.text_look(bytes(px), w, h, pad)
+        self.assertLess(max(max(abs(i - j) for i, j in zip(c, bg)) for line in k["bg"] for c in line), 13)
+
+
 class LorenNotices(unittest.TestCase):
     """صورة مؤيد من Loren The Amazon Princess: رسالتان في شاشة البداية جُمعتا جملة واحدة وظهرتا مربعاً أسود."""
 
