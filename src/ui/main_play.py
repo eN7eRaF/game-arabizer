@@ -43,6 +43,8 @@ def play(self, p, skip_upd=False, part_ok=False):
                 self.start_job(p)
                 return
             self._upd_skip = skipped | {p}  # لا نسأل مرة ثانية في هذه الجلسة
+    if self.store_cloud_before(p, lambda: self.play(p, True, True)):
+        return
     try:  # تبديل «بلغتها الأصلية / بالعربية» من إصدار سابق ترك ملفات اللعبة ناقصة (ألعاب WOLF): تُكمَل قبل التشغيل
         for _br in find_backups(p):
             orig_left_recover(_br)
@@ -325,10 +327,11 @@ def poll_running(self):
             elif e.get("engine") == "unity":
                 QtCore.QTimer.singleShot(300, lambda pp=p: self.unity_letter_check(pp))
             self.statusBar().showMessage("⏹ أُغلقت %s" % e.get("name", ""), 6000)
+            self.store_cloud_after(p)
             if self.pages.currentIndex() == 0:
                 self.refresh_library()
             if getattr(self, "quit_after_game", None) and os.path.abspath(p) == self.quit_after_game:
-                QtCore.QTimer.singleShot(1500, self.close)  # من اختصار Steam: يعود اللاعب لمكتبة Steam
+                self.close_after_cloud(p, time.time() + 60)  # من اختصار Steam: يعود اللاعب لمكتبة Steam
     if not self.running:
         self.run_timer.stop()
 

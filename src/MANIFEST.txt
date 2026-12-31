@@ -47,6 +47,7 @@ library/steam_app.py
 library/steamcmd.py
 library/dl_engine.py
 library/gog_files.py
+library/gog_cloud.py
 library/game_versions.py
 library/shops.py
 library/shop_front.py
@@ -121,6 +122,7 @@ ui/main_steam_settings.py
 ui/main_steam_card.py
 ui/main_store_card.py
 ui/main_store_game.py
+ui/main_store_cloud.py
 ui/main_store_settings.py
 ui/main_steam_chat.py
 ui/main_steam_exit.py

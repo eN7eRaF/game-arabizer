@@ -27,7 +27,17 @@ def store_section(self, kind):
         rows.append(srow("لغة الألعاب", "اللغة التي تنزل بها اللعبة ثم تُعرّب، لما تثبّته من الآن. الإنجليزية أدق للترجمة، "
                          "وتنزل بها اللعبة إن لم تتوفر لغتك.", s.lang))
     s.fix = button("إصلاح", "pillBtn", lambda: self.store_repair_ui(kind))
-    s.more = [self.set_group("التثبيت", rows), self.set_group("إن واجهت مشكلة", [
+    keep = []
+    if kind == "gog":
+        s.cloud = Switch()
+        s.cloud.setObjectName("gogCloud")
+        s.cloud.setAccessibleName("الحفظ السحابي لألعاب GOG")
+        s.cloud.setChecked(gog_cloud_on())
+        s.cloud.toggled.connect(self.gog_cloud_toggle)
+        keep = [self.set_group("الحفظ", [srow(
+            "الحفظ السحابي", "ينقل حفظ ألعابك بين أجهزتك عبر حساب GOG، في الألعاب التي تدعمه: ينزل قبل اللعب ويُرفع بعده. "
+            "إن اختلف حفظ جهازين سألك أيهما يبقى، وما يُستبدل تُحفظ منه نسخة. هذا الخيار لهذا الجهاز وحده.", s.cloud)])]
+    s.more = [self.set_group("التثبيت", rows)] + keep + [self.set_group("إن واجهت مشكلة", [
         srow("إصلاح بيانات " + nm, "إن لم تظهر ألعابك أو صورها: يجلب القائمة والصور من جديد. لا يمس حسابك ولا ألعابك ولا حفظك.",
              s.fix)])]
     self.store_settings_load()

@@ -12682,6 +12682,345 @@ class DlEngine(unittest.TestCase):
             self.assertFalse(rx.search(n), n)
 
 
+class GogCloud(unittest.TestCase):
+    """الحفظ السحابي لألعاب GOG بخادم وهمي: لا يضيع حفظ، ولا استبدال بلا نسخة، ولا اختيار بين حفظين بلا اللاعب."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.root = os.path.join(self.tmp, "Games", "Hero")
+        self.home = os.path.join(self.tmp, "u")
+        self.docs = os.path.join(self.home, "Documents", "Hero")
+        self.saves = os.path.join(self.root, "saves")
+        os.makedirs(self.root)
+        self.cloud, self.log, self.fail, self.accounts = {}, [], {}, "U1"
+        self.locs = [{"name": "docs", "location": "<?DOCUMENTS?>\\Hero"}, {"name": "inst", "location": "<?INSTALL?>/saves"}]
+        self.config = {"content": {"Windows": {"cloudStorage": {"enabled": True, "locations": self.locs}}}}
+        for n, v in (("CACHE_DIR", self.tmp), ("_cloud_secret", {}), ("_gog_token", lambda: "MAIN"), ("_sreq", self._token),
+                     ("store_account", lambda k: {"name": "m", "id": "U1"}), ("secret_load", lambda k: "MAINREF"),
+                     ("gog_build", lambda pid, os_: {"link": "meta"}), ("gog_json", self._json), ("_cloud_http", self._http),
+                     ("gog_cloud_where", lambda e, r, make=False: ("windows", dict(APP._cloud_user_dirs(self.home), INSTALL=r)))):
+            p_ = mock.patch.object(APP, n, v)
+            p_.start()
+            self.addCleanup(p_.stop)
+
+    def _json(self, url, headers=None):
+        if url == "meta":
+            return {"clientId": "C9", "clientSecret": "SEC"}
+        self.assertIn("/clients/C9?", url)
+        return self.config
+
+    def _token(self, url, **k):
+        q = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(url).query))
+        self.assertEqual((q["client_id"], q["refresh_token"], q["without_new_session"]), ("C9", "MAINREF", "1"))
+        return {"access_token": "GAME", "user_id": self.accounts, "refresh_token": "OTHER"}
+
+    def _http(self, method, url, headers, data=None):
+        self.assertEqual(headers["Authorization"], "Bearer GAME")  # رمز الحساب لا يصل خادم الحفظ
+        base = APP.GOG_CLOUD + "/U%s/C9" % self.accounts[1:]
+        self.assertTrue(url.startswith(base), url)
+        name = urllib.parse.unquote(url[len(base):].lstrip("/"))
+        self.log.append((method, name))
+        bad = self.fail.pop((method, name), None)
+        if bad:
+            raise bad
+        if not name:
+            if not self.cloud:
+                raise APP.StoreError("404", http=404)
+            return json.dumps([{"name": n, "hash": self._md5(z), "last_modified": t, "bytes": len(z)}
+                               for n, (z, t) in self.cloud.items()]).encode(), {}
+        if method == "PUT":
+            self.assertEqual(headers["Etag"], self._md5(data))
+            self.cloud[name] = (data, headers["X-Object-Meta-LocalLastModified"])
+            return b"", {}
+        if name not in self.cloud:
+            raise APP.StoreError("404", http=404)
+        if method == "DELETE":
+            del self.cloud[name]
+            return b"", {}
+        z, t = self.cloud[name]
+        return z, {"X-Object-Meta-LocalLastModified": t}
+
+    @staticmethod
+    def _md5(b):
+        import hashlib
+        return hashlib.md5(b).hexdigest()
+
+    def _there(self, name, text, t="2026-12-20T10:00:00.000000+00:00", level=9):  # ضغط غير ضغطنا: البصمة تختلف والمحتوى واحد
+        import gzip
+        self.cloud[name] = (gzip.compress(text.encode(), level, mtime=77), t)
+
+    def _cloud(self):
+        import gzip
+        return {n: gzip.decompress(z).decode() for n, (z, _t) in self.cloud.items()}
+
+    def _put(self, d, rel, text, t=1_700_000_000):
+        p = os.path.join(d, *rel.split("/"))
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "w") as f:
+            f.write(text)
+        os.utime(p, (t, t))
+
+    def _files(self, d):
+        out = {}
+        for dp, _dn, fn in os.walk(d):
+            for n in fn:
+                with open(os.path.join(dp, n)) as f:
+                    out[os.path.relpath(os.path.join(dp, n), d).replace(os.sep, "/")] = f.read()
+        return out
+
+    def _sync(self, **kw):
+        self.log.clear()
+        return APP.gog_cloud_sync("7", {"path": self.root}, self.root, **kw)
+
+    def _writes(self):
+        return [x for x in self.log if x[0] in ("PUT", "DELETE")]
+
+    def test_first_upload_then_quiet_then_changes(self):
+        self._put(self.docs, "a b/حفظ.sav", "one")
+        self._put(self.docs, ".DS_Store", "junk")
+        self._put(self.saves, "s1.dat", "s1")
+        r = self._sync()
+        self.assertEqual((r["state"], r["n"], r["backup"]), ("up", 2, None))
+        self.assertEqual(self._cloud(), {"docs/a b/حفظ.sav": "one", "inst/s1.dat": "s1"})
+        self.assertEqual(APP._cloud_time(self.cloud["inst/s1.dat"][1]), 1_700_000_000)
+        self.assertEqual(self._sync()["state"], "ok")
+        self.assertEqual([x for x in self.log if x[1]], [])  # لا شيء جديد: القائمة وحدها
+        self._put(self.saves, "s1.dat", "s1 more", 1_700_000_500)
+        r = self._sync()
+        self.assertEqual((r["state"], self._writes()), ("up", [("PUT", "inst/s1.dat")]))
+        self.assertEqual(self._files(r["backup"]), {"cloud/inst/s1.dat": "s1"})  # نسخة السحابة السابقة محفوظة
+        self.assertNotIn("SEC", json.dumps(APP.gog_cloud_state("7")))
+
+    def test_download_to_new_device_and_newer_cloud(self):
+        self._there("docs/x/1.sav", "cloud one")
+        self._there("other/z", "مكان لا نعرفه")
+        r = self._sync()
+        self.assertEqual((r["state"], r["n"], r["backup"]), ("down", 1, None))
+        self.assertEqual(self._files(self.docs), {"x/1.sav": "cloud one"})
+        self.assertEqual(int(os.path.getmtime(os.path.join(self.docs, "x", "1.sav"))), APP._cloud_time("2026-12-20T10:00:00Z"))
+        self._there("docs/x/1.sav", "cloud two")
+        with self.assertRaisesRegex(APP.StoreError, "تعمل الآن"):  # لا يُستبدل حفظ لعبة تعمل
+            self._sync(busy=lambda: True)
+        self.assertEqual(self._files(self.docs), {"x/1.sav": "cloud one"})
+        self.assertEqual(APP.gog_cloud_state("7")["need"], "retry")
+        r = self._sync()
+        self.assertEqual((r["state"], self._files(self.docs)), ("down", {"x/1.sav": "cloud two"}))
+        self.assertEqual(self._files(r["backup"]), {"device/docs/x/1.sav": "cloud one"})
+        self.assertEqual((self._writes(), APP.gog_cloud_state("7")["need"]), ([], None))
+        self.assertIn("other/z", self.cloud)
+
+    def test_same_content_is_not_a_conflict(self):
+        self._put(self.docs, "1.sav", "same")
+        self._there("docs/1.sav", "same")
+        self.assertEqual(self._sync()["state"], "ok")
+        self.assertEqual(self._writes(), [])
+        self.assertEqual(self._sync()["state"], "ok")
+        self.assertNotIn(("GET", "docs/1.sav"), self.log)  # عُرف أنه متطابق فلا ينزل ثانية
+
+    def _conflict(self):
+        self._put(self.docs, "1.sav", "base")
+        self._put(self.docs, "keep.sav", "keep")
+        self._sync()
+        self._put(self.docs, "1.sav", "mine", 1_700_009_000)
+        self._put(self.docs, "new.sav", "mine new", 1_700_009_001)
+        self._there("docs/1.sav", "theirs")
+        self._there("docs/2.sav", "theirs new", "2026-12-21T10:00:00+00:00")
+
+    def test_conflict_touches_nothing_until_player_picks(self):
+        self._conflict()
+        before = dict(self.cloud), self._files(self.docs)
+        r = self._sync()
+        self.assertEqual((r["state"], r["here"], r["cloud"]), ("conflict", 1_700_009_001, APP._cloud_time("2026-12-21T10:00:00Z")))
+        self.assertEqual((dict(self.cloud), self._files(self.docs)), before)
+        self.assertEqual(APP.gog_cloud_state("7")["need"], "conflict")
+        self.fail[("GET", "")] = APP.StoreError("net")
+        with self.assertRaises(APP.StoreError):
+            self._sync()
+        self.assertEqual(APP.gog_cloud_state("7")["need"], "conflict")  # عطل لا ينسي الاختلاف
+
+    def test_keep_here(self):
+        self._conflict()
+        r = self._sync(keep="here")
+        want = {"1.sav": "mine", "keep.sav": "keep", "new.sav": "mine new"}
+        self.assertEqual(self._files(self.docs), want)
+        self.assertEqual(self._cloud(), {"docs/" + k: v for k, v in want.items()})
+        self.assertEqual(self._files(r["backup"]), {"cloud/docs/1.sav": "theirs", "cloud/docs/2.sav": "theirs new"})
+        self.assertEqual(self._sync()["state"], "ok")
+
+    def test_keep_cloud(self):
+        self._conflict()
+        r = self._sync(keep="cloud")
+        self.assertEqual(self._files(self.docs), {"1.sav": "theirs", "2.sav": "theirs new", "keep.sav": "keep"})
+        self.assertEqual(self._files(r["backup"]), {"device/docs/1.sav": "mine", "device/docs/keep.sav": "keep",
+                                                    "device/docs/new.sav": "mine new"})
+        self.assertEqual((self._writes(), self._sync()["state"]), ([], "ok"))
+
+    def test_player_choice_backups_are_never_pruned(self):
+        self._conflict()
+        kept = self._sync(keep="here")["backup"]
+        for i in range(APP.GOG_CLOUD_KEEP + 4):
+            self._put(self.docs, "1.sav", "v%d" % i, 1_700_010_000 + i)
+            last = self._sync()["backup"]
+        base = os.path.dirname(kept)
+        self.assertTrue(os.path.isdir(kept) and os.path.isdir(last))
+        self.assertEqual(len([n for n in os.listdir(base) if n.endswith(" auto")]), APP.GOG_CLOUD_KEEP)
+
+    def test_deleting_one_save_spreads_but_an_empty_folder_restores(self):
+        self._put(self.docs, "1.sav", "1")
+        self._put(self.docs, "2.sav", "2")
+        self._sync()
+        os.remove(os.path.join(self.docs, "2.sav"))
+        r = self._sync()
+        self.assertEqual((r["state"], self._cloud(), self._files(r["backup"])), ("up", {"docs/1.sav": "1"}, {"cloud/docs/2.sav": "2"}))
+        shutil.rmtree(self.docs)  # أُلغي تثبيت اللعبة أو تبدلت بيئتها: لا يُمحى ما في السحابة
+        self.assertEqual((self._sync()["state"], self._files(self.docs), self._cloud()), ("down", {"1.sav": "1"}, {"docs/1.sav": "1"}))
+        self.cloud.clear()
+        self.assertEqual((self._sync()["state"], self._cloud()), ("up", {"docs/1.sav": "1"}))
+        self._there("docs/2.sav", "2b")
+        self._sync()
+        del self.cloud["docs/2.sav"]  # حذفه جهاز آخر
+        r = self._sync()
+        self.assertEqual((r["state"], self._files(self.docs)), ("down", {"1.sav": "1"}))
+        self.assertEqual(self._files(r["backup"])["device/docs/2.sav"], "2b")
+
+    def test_interrupted_upload_and_download_resume(self):
+        for i in range(3):
+            self._put(self.docs, "%d.sav" % i, "a%d" % i)
+        self._sync()
+        for i in range(3):
+            self._put(self.docs, "%d.sav" % i, "b%d" % i, 1_700_000_900)
+        self.fail[("PUT", "docs/1.sav")] = APP.StoreError("net")
+        with self.assertRaises(APP.StoreError):
+            self._sync()
+        self.assertEqual(self._sync()["state"], "up")  # ليس اختلافاً: ما وصل يطابق ما هنا
+        self.assertEqual(self._cloud(), {"docs/%d.sav" % i: "b%d" % i for i in range(3)})
+        for i in range(3):
+            self._there("docs/%d.sav" % i, "c%d" % i)
+        self.fail[("GET", "docs/2.sav")] = APP.StoreError("net")
+        with self.assertRaises(APP.StoreError):
+            self._sync()
+        self.assertEqual(self._files(self.docs), {"%d.sav" % i: "b%d" % i for i in range(3)})  # لا شيء قبل أن يصل الكل
+        real, n = APP._cloud_write, []
+
+        def die(p, *a):
+            if p.startswith(self.docs):
+                n.append(1)
+                if len(n) == 2:
+                    raise OSError("انقطع")
+            return real(p, *a)
+        with mock.patch.object(APP, "_cloud_write", die), self.assertRaises(APP.StoreError):
+            self._sync()
+        self.assertEqual(self._sync()["state"], "down")
+        self.assertEqual(self._files(self.docs), {"%d.sav" % i: "c%d" % i for i in range(3)})
+
+    def test_damaged_cloud_file_is_refused(self):
+        self._put(self.docs, "1.sav", "mine")
+        self._sync()
+        self._there("docs/1.sav", "theirs")
+        real = self._http
+
+        def cut(method, url, headers, data=None):
+            b, h = real(method, url, headers, data)
+            return (b[:-6] if url.endswith("1.sav") and method == "GET" else b), h
+        with mock.patch.object(APP, "_cloud_http", cut), self.assertRaisesRegex(APP.StoreError, "ناقصاً"):
+            self._sync()
+        self.assertEqual(self._files(self.docs), {"1.sav": "mine"})
+        self.cloud["docs/../../evil"] = self.cloud["docs/1.sav"]
+        with self.assertRaisesRegex(APP.StoreError, "لا يصلح"):
+            self._sync()
+
+    def test_false_empty_list_does_not_overwrite(self):
+        self._put(self.docs, "1.sav", "mine")
+        self._there("docs/1.sav", "theirs")
+        self.fail[("GET", "")] = APP.StoreError("404", http=404)
+        with self.assertRaisesRegex(APP.StoreError, "كاملة"):
+            self._sync()
+        self.assertEqual(self._cloud(), {"docs/1.sav": "theirs"})
+
+    def test_other_account_starts_over(self):
+        self._put(self.docs, "1.sav", "mine")
+        self._sync()
+        self.accounts, self.cloud = "U2", {}
+        self._there("docs/1.sav", "حساب آخر")
+        self.assertEqual(self._sync()["state"], "conflict")  # لا يُرفع حفظ حساب فوق حفظ حساب آخر
+
+    def test_real_http(self):
+        """الطلبات نفسها عبر خادم حقيقي على الجهاز: الترويسات، والمسار، وإعادة العطل العابر، ورموز الرفض."""
+        import http.server
+        import threading
+        seen, codes = [], [503, 200, 404, 413]
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def do_PUT(self):
+                seen.append((self.path, self.headers["Content-Encoding"], self.headers["Etag"], self.headers["User-Agent"],
+                             self.rfile.read(int(self.headers["Content-Length"]))))
+                self.send_response(codes.pop(0))
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+            do_GET = do_PUT
+
+            def log_message(self, *a):
+                pass
+        srv = http.server.HTTPServer(("127.0.0.1", 0), H)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        with mock.patch.object(APP, "GOG_CLOUD", "http://127.0.0.1:%d/v1" % srv.server_port), \
+                mock.patch.object(APP, "_cloud_http", self._real_http), fake_sleep(lambda s_: None):
+            c = APP._GogCloud("GAME", "U1", "C9")
+            h = c.put("docs/a b/حفظ.sav", b"data", 1_700_000_000)
+            self.assertEqual(len(seen), 2)
+            self.assertEqual(seen[0][0], "/v1/U1/C9/docs/a%20b/" + urllib.parse.quote("حفظ.sav"))
+            self.assertEqual((seen[1][1], seen[1][2], self._md5(seen[1][4])), ("gzip", h, h))
+            self.assertIn("dont_sync_marker", seen[1][3])
+            for want in (404, 413):
+                with self.assertRaises(APP.StoreError) as ex:
+                    c.put("docs/x", b"", 1)
+                self.assertEqual(ex.exception.http, want)
+
+    def test_places(self):
+        w = {"DOCUMENTS": self.home, "INSTALL": self.root}
+        os.makedirs(os.path.join(self.home, "My Games", "HERO"))
+        got = APP.gog_cloud_dirs([["s", "<?DOCUMENTS?>\\my games\\hero/"]], w)["s"]
+        self.assertTrue(os.path.samefile(got, os.path.join(self.home, "My Games", "HERO")))
+        for bad in ("<?INSTALL?>", "<?INSTALL?>/", "<?DOCUMENTS?>/../x", "<?NEW_PLACE?>/x", "C:/x", "<?DOCUMENTS?>/*.sav", ""):
+            self.assertIsNone(APP.gog_cloud_dirs([["ok", "<?DOCUMENTS?>/fine"], ["s", bad]], w), bad)
+        self._put(self.docs, "1.sav", "x")
+        self.config["content"]["Windows"]["cloudStorage"]["enabled"] = False
+        self.assertEqual((self._sync()["state"], APP.gog_cloud_state("7")["ok"], self.log), ("none", False, []))
+        self.config["content"]["Windows"]["cloudStorage"] = {"enabled": True, "locations": []}
+        i = APP.gog_cloud_info("8", "windows")
+        self.assertEqual(i["locs"][0][0], "__default")
+        self.assertEqual(APP.gog_cloud_info("9", "osx")["locs"], [])  # لا إعداد للماك
+
+    def test_places_by_runner(self):
+        where = self.__class__._where
+        e = {"path": self.root}
+        plan = lambda k, **x: dict({"kind": k, "error": None, "needs": [], "runner": None, "tool": None, "how": {}}, **x)  # noqa: E731
+        with mock.patch.object(APP, "plan_launch", lambda _e: self.plan):
+            self.plan = plan("win", runner="builtin")
+            pfx = APP.builtin_game_prefix(self.root)
+            os.makedirs(os.path.join(pfx, "drive_c", "users", "Public"))
+            os.makedirs(os.path.join(pfx, "drive_c", "users", "someone"))
+            os_, d = where(e, self.root)
+            self.assertEqual((os_, d["SAVED_GAMES"]), ("windows", os.path.join(pfx, "drive_c", "users", "someone", "Saved Games")))
+            self.plan = plan("win", runner="proton")
+            self.assertIn(os.path.join("pfx", "drive_c", "users", "steamuser"), where(e, self.root)[1]["DOCUMENTS"])
+            self.plan = plan("app")
+            self.assertEqual(where(e, self.root)[0], "osx")
+            self.plan = plan("nwjs")
+            self.assertEqual(where(e, self.root), ("windows", {"INSTALL": self.root}))
+            for p_ in (plan("win", runner="gamehub"), plan("win", needs=["NEED_BUILTIN"]), plan("renpy_sdk"), plan("bin"),
+                       plan("nwjs", how={"nw_pack": True})):
+                self.plan = p_
+                self.assertIsNone(where(e, self.root), p_)
+
+
+GogCloud._where = staticmethod(APP.gog_cloud_where)
+GogCloud._real_http = staticmethod(APP._cloud_http)
+
+
 class GogFiles(unittest.TestCase):
     """ألعاب GOG بالملفات، بخادم وهمي بصيغة GOG: تثبيت، وإيقاف وإكمال، وتحديث ينزّل المتغيّر وحده، وتحقق، والتعريب باقٍ."""
 

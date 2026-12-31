@@ -1623,6 +1623,101 @@ def drive():
             w.dl_forget("gog:77")
         ok("✔ لعبة GOG بالملفات: تنبيه النسخة الأحدث، والتحديث، والفحص، وإعادة التعريب بعدهما")
 
+        state["step"] = "gog cloud saves"  # الحفظ السحابي لألعاب GOG: قبل اللعب وبعده، والاختيار عند الاختلاف. بلا إنترنت
+        _keep = {k: getattr(app_mod, k) for k in ("gog_cloud_sync", "gog_cloud_probe", "store_account", "launch_game", "plan_launch")}
+        _gd2 = os.path.join(app_mod.store_games_dir("gog"), "Smoke Cloud")
+        os.makedirs(_gd2, exist_ok=True)
+        with open(os.path.join(_gd2, "index.html"), "w") as _f:
+            _f.write("<html></html>")
+        _calls, _runs, _ans = [], [], []
+
+        class _Game:
+            pid, returncode = 1, None
+
+            def poll(self):
+                return self.returncode
+
+        def _sync(gid, e_, root_, keep=None, busy=None, stop=None, say=None):
+            _calls.append(keep)
+            time.sleep(0.15)
+            r_ = _ans.pop(0) if _ans else {"state": "ok", "n": 0, "backup": None}
+            if isinstance(r_, Exception):
+                app_mod._cloud_state_set(gid, need="retry")
+                raise r_
+            app_mod._cloud_state_set(gid, ok=True, t=time.time(), need="conflict" if r_["state"] == "conflict" else None)
+            return r_
+        app_mod.gog_cloud_sync = _sync
+        app_mod.gog_cloud_probe = lambda gid, e_, r_: app_mod._cloud_state_set(gid, ok=True)
+        app_mod.store_account = lambda k_: {"name": "moayad"} if k_ == "gog" else _keep["store_account"](k_)
+        app_mod.launch_game = lambda e_: (_runs.append(_Game()) or _runs[-1], None)
+        app_mod.plan_launch = lambda e_: {"needs": [], "error": None, "kind": "win"}
+        app_mod.dl_save({"gog:78": {"key": "gog:78", "store": "gog", "id": "78", "title": "Smoke Cloud", "dest": _gd2, "status": "done",
+                                    "files": [], "t": time.time(), "installed_ver": "build:1|", "gog_files": True, "ver_name": "1.1"}})
+        app_mod.lib_add_discovered({"name": "Smoke Cloud", "path": _gd2, "engine": "custom", "label": "", "source": "GOG"})
+        _clash = {"state": "conflict", "here": int(time.time()) - 7200, "cloud": int(time.time()) - 600}
+        _facts = lambda: " ".join(l_.text() for l_ in w.findChildren(QtWidgets.QLabel) if l_.isVisible())  # noqa: E731
+
+        def _open():
+            try:
+                return w.cloud_dlg.isVisible()
+            except (AttributeError, RuntimeError):  # أُغلقت وحُذفت
+                return False
+        try:
+            w.open_game(_gd2)
+            yield from until(lambda: "يُزامن حين تلعب" in _facts())
+            w.play_or_end(_gd2)
+            yield from until(lambda: _gd2 in w.launching)
+            assert not _runs and "يزامن حفظك" in w.game_play.text(), w.game_play.text()  # لا تبدأ اللعبة قبل أن ينزل الحفظ
+            yield from until(lambda: _runs)
+            assert _calls == [None] and _gd2 in w.sessions, _calls
+            _ans.append(dict(_clash))
+            _runs[-1].returncode = 0  # أُغلقت: يُرفع الحفظ، وهناك اختلاف
+            w.poll_running()
+            yield from until(lambda: len(_calls) == 2 and not w._cloud_busy)
+            w.open_game(_gd2)
+            yield 100
+            assert "ينتظر اختيارك" in _facts()
+            _ans.append(dict(_clash))
+            w.play(_gd2)
+            yield from until(lambda: _open())
+            _cd = w.cloud_dlg
+            shot(_cd, "gog-cloud-conflict")
+            assert len(_runs) == 1 and set(_cd.pick) == {"here", "cloud", "other"}
+            _cd.reject()  # «لاحقاً»: لا تبدأ اللعبة ولا يتغير شيء
+            yield 100
+            assert len(_runs) == 1 and len(_calls) == 3 and _gd2 not in w.launching
+            _ans.append(dict(_clash))
+            w.play(_gd2)
+            yield from until(lambda: _open())
+            w.cloud_dlg.pick["cloud"].click()
+            yield from until(lambda: len(_runs) == 2)
+            assert _calls[-1] == "cloud" and len(_calls) == 5, _calls  # بعد الاختيار تبدأ بلا مزامنة ثانية
+            _runs[-1].returncode = 0
+            w.poll_running()
+            yield from until(lambda: len(_calls) == 6 and not w._cloud_busy)
+            _ans.append(app_mod.StoreError("تعذر الوصول إلى سحابة GOG الآن."))
+            w.play(_gd2)
+            yield from until(lambda: len(_runs) == 3)  # عطل السحابة لا يمنع اللعب
+            _runs[-1].returncode = 0
+            w.poll_running()
+            yield from until(lambda: len(_calls) == 8 and not w._cloud_busy)
+            w.open_game_settings(_gd2, "run")
+            yield 300
+            _b = next(b_ for b_ in w.findChildren(QtWidgets.QPushButton) if b_.accessibleName() == "storeCloudNow" and b_.isVisible())
+            shot(w, "gog-cloud-settings")
+            _b.click()
+            yield from until(lambda: len(_calls) == 9 and not w._cloud_busy)
+            w.gog_cloud_toggle(False)  # أوقفه اللاعب: لا مزامنة ولا سطر
+            assert w.store_cloud_text(_gd2) == "" and not w.store_cloud_before(_gd2, lambda: None)
+            w.gog_cloud_toggle(True)
+        finally:
+            w.sessions.pop(_gd2, None)
+            for n_, f_ in _keep.items():
+                setattr(app_mod, n_, f_)
+            app_mod.lib_remove(_gd2)
+            w.dl_forget("gog:78")
+        ok("✔ الحفظ السحابي لألعاب GOG: قبل اللعب وبعده، والاختيار بين حفظين، والعطل لا يمنع اللعب")
+
         state["step"] = "downloads manager"  # قسم التنزيلات: إيقاف/استئناف/إعادة تثبيت من الملف المحمّل
         import zipfile as _zf
         _src = os.path.join(os.path.expanduser("~"), "dl_src.zip")

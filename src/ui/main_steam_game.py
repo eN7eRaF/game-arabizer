@@ -130,11 +130,28 @@ def dlc_ui(self, p):
 
 
 def cloud_conflict_ui(self, p, then):
-    """حفظ اللعبة تغيّر على هذا الجهاز وعلى جهاز آخر: يختار اللاعب أيهما يبقى، ثم then() (التشغيل من جديد)."""
+    """حفظ لعبة ستيم تغيّر على هذا الجهاز وعلى جهاز آخر: يختار اللاعب أيهما يبقى، ثم then() (التشغيل من جديد)."""
     e = lib_get(p) or {}
-    name, appid = e.get("name") or game_name(p), str(e.get("appid") or "")
+    appid = str(e.get("appid") or "")
     files = steam_cloud_conflicts(appid)
-    here, cloud = max([x[1] for x in files] or [0]), max([x[2] for x in files] or [0])
+
+    def choose(keep):
+        got = []
+
+        def ok():
+            self.toast("نُسخ حفظ هذا الجهاز احتياطياً", "إن احتجته: افتح المجلد.", tone="info",
+                       actions=[("افتح المجلد", lambda: self.open_folder(got[0]))])
+            then()
+        self.install_runtime_ui(lambda _pr, _st: got.append(steam_cloud_resolve(appid, p, keep)), "الحفظ السحابي",
+                                "⏳ أنسخ حفظك احتياطياً…", ok, title="الحفظ السحابي")
+    return self.save_pick_dialog(
+        e.get("name") or game_name(p), max([x[1] for x in files] or [0]), max([x[2] for x in files] or [0]), choose,
+        "ينسخ البرنامج حفظ هذا الجهاز احتياطياً قبل أي تغيير. أما حفظ السحابة فلا يُسترجع إن استبدلته.")
+
+
+def save_pick_dialog(self, name, here, cloud, pick, foot, other=None):
+    """نافذة «أي حفظ يبقى؟» لكل المنصات. here وcloud: وقت كل حفظ. pick("here" أو "cloud"): ما اختاره اللاعب.
+    other: زر ثالث (نصه، فعله، شرحه)."""
     d = self.cloud_dlg = QtWidgets.QDialog(self)
     d.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
     d.setWindowTitle("أي حفظ يبقى؟")
@@ -149,14 +166,7 @@ def cloud_conflict_ui(self, p, then):
 
     def choose(keep):
         d.accept()
-        got = []
-
-        def ok():
-            self.toast("نُسخ حفظ هذا الجهاز احتياطياً", "إن احتجته: افتح المجلد.", tone="info",
-                       actions=[("افتح المجلد", lambda: self.open_folder(got[0]))])
-            then()
-        self.install_runtime_ui(lambda _pr, _st: got.append(steam_cloud_resolve(appid, p, keep)), "الحفظ السحابي",
-                                "⏳ أنسخ حفظك احتياطياً…", ok, title="الحفظ السحابي")
+        pick(keep)
     for keep, title, t, note in (
             ("here", "حفظ هذا الجهاز", here, "يُرفع إلى السحابة ويستبدل ما فيها"),
             ("cloud", "حفظ السحابة", cloud, "ينزل إلى هذا الجهاز ويستبدل ما فيه")):
@@ -178,9 +188,12 @@ def cloud_conflict_ui(self, p, then):
         b.setAutoDefault(False)  # الاختيار يستبدل حفظاً: لا يقع بضغطة Enter
         h.addWidget(b, 0, Qt.AlignmentFlag.AlignVCenter)
         v.addWidget(c)
-    v.addWidget(ar_label("ينسخ البرنامج حفظ هذا الجهاز احتياطياً قبل أي تغيير. أما حفظ السحابة فلا يُسترجع إن استبدلته.",
-                         "muted", True))
+    v.addWidget(ar_label(foot, "muted", True))
     row = QtWidgets.QHBoxLayout()
+    if other:
+        o = d.pick["other"] = button(other[0], "pillBtn", lambda: (d.accept(), other[1]()), other[2])
+        o.setAutoDefault(False)
+        row.addWidget(o)
     row.addStretch(1)
     later = button("لاحقاً", "pillBtn", d.reject, "لا يتغير شيء، ولا تبدأ اللعبة")
     later.setDefault(True)
