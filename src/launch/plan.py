@@ -141,7 +141,10 @@ def start_plan(plan, entry):
     import subprocess
     more = list(entry.get("store_args") or [])
     how, k, t = plan["how"], plan["kind"], plan["target"]
-    cwd = os.path.dirname(t) if t else None
+    cwd, env = os.path.dirname(t) if t else None, {}
+    if k in ("exe", "win"):  # Amazon Games: وسائط اللعبة ومجلد عملها من fuel.json، وتعريف الملكية في البيئة
+        args, at, env = amazon_launch(entry, t)
+        more, cwd = args + more, at or cwd
     if k == "gamehub":
         gamehub_launch(t)
         return None
@@ -167,7 +170,7 @@ def start_plan(plan, entry):
         mac_unquarantine_app(t)
         return subprocess.Popen(["open", "-W", t] + (["--args"] + more if more else []))
     if k == "exe":
-        return subprocess.Popen([t] + more, cwd=cwd)
+        return subprocess.Popen([t] + more, cwd=cwd, env=dict(os.environ, **env) if env else None)
     if k == "renpy_sdk":
         return run_renpy_sdk(t, find_renpy_sdk(how.get("ver")))
     if k == "qnav":
@@ -196,7 +199,7 @@ def start_plan(plan, entry):
             _start_html_app(t)
         return run_nwjs(t, find_nwjs())
     if k == "win":
-        return run_windows_exe(t, plan["runner"], plan["tool"], entry.get("path"), more)
+        return run_windows_exe(t, plan["runner"], plan["tool"], entry.get("path"), more, cwd, env)
     if k in ("sh", "bin"):
         try:
             os.chmod(t, os.stat(t).st_mode | 0o111)

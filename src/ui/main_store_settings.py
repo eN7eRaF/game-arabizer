@@ -1,5 +1,5 @@
 # @arabizer-part indent=8
-# ================= الإعدادات ← المنصات ← GOG وEpic Games وitch.io: مكان التثبيت، ولغة الألعاب، والحفظ السحابي، والإصلاح =================
+# ================= الإعدادات ← المنصات ← GOG وEpic Games وitch.io وAmazon Games: مكان التثبيت، ولغة الألعاب، والحفظ السحابي، والإصلاح =================
 def store_groups(self, kind, s):
     """صفوف المنصة لقالب platform_section. تظهر بعد الدخول بالحساب."""
     srow, nm = self.set_srow, STORE_NAMES[kind]
@@ -22,7 +22,7 @@ def store_groups(self, kind, s):
         "install": rows,
         "fix": [srow("إصلاح بيانات " + nm, "إن لم تظهر ألعابك أو صورها: يجلب القائمة والصور من جديد. لا يمس حسابك ولا ألعابك "
                      "ولا حفظك.", s.fix)]}
-    if kind in STORE_TOKENS:  # itch.io بلا حفظ سحابي
+    if kind in STORE_CLOUDS:
         s.cloud = Switch()
         s.cloud.setObjectName(kind + "Cloud")
         s.cloud.setAccessibleName("الحفظ السحابي لألعاب " + nm)

@@ -1795,6 +1795,99 @@ def drive():
             w.go(0)
         ok("✔ لعبة Epic: التثبيت من زرها، وإضافتها إلى المكتبة، والتشغيل بدخول اللاعب وبلا إنترنت")
 
+        state["step"] = "amazon"  # Amazon Games من أوله: الدخول، وبطاقته وقسمه، والتثبيت، والتشغيل، والتحديث. بخادم وهمي على الجهاز
+        import amazon_fake
+        _az = amazon_fake.Amazon()
+        _ak = {n_: getattr(app_mod, n_) for n_ in ("AMAZON_API", "AMAZON_DIST", "AMAZON_KEY", "launch_game", "plan_launch")}
+        app_mod.AMAZON_API, app_mod.AMAZON_DIST, app_mod.AMAZON_KEY = _az.url, _az.url + "/dist", amazon_fake.KEY
+        _az.add("smoke", "Smoke Amazon")
+        _az.add("other", "Other Amazon")
+        _af = {"Game.exe": b"MZ", "index.html": b"<html></html>", "fuel.json": b'{"Main": {"Command": "Game.exe", "Args": ["-x"],}}'}
+        _az.build("smoke", "V1", _af)
+        _ap, _al = [], []
+        w.web_ready = lambda ask=True: True
+        w.web_send = lambda pr, **c_: None
+        w.web_login_page = lambda kind, res, end, ready=None, why="", fresh=False, url=None: _ap.append((kind, res, url)) or {"pr": None}
+        try:
+            w.go(0)
+            w.store_link_dialog("amazon")
+            assert _ap[-1][0] == "amazon" and _ap[-1][2].startswith("https://www.amazon.com/ap/signin?"), _ap
+            _ap[-1][1]({"kind": "amazon", "url": "https://www.amazon.com/?openid.oa2.authorization_code=ONE"})
+            yield from until(lambda: w._store_login["phase"] in ("done", "fail"))
+            assert w._store_login["phase"] == "done", [x_.text() for x_ in w._store_login["dlg"].findChildren(QtWidgets.QLabel)]
+            shot(w._store_login["dlg"], "login-amazon")
+            w._store_login["dlg"].reject()
+            assert app_mod.store_account("amazon")["name"] == "Mo"
+            w.store_counts_soon()
+            _ac = w.store_cards["amazon"]
+            yield from until(lambda: _ac.isVisible() and _ac.nums["games"].text().endswith("2") and _ac.state.text() == "متصل")
+            assert _ac.isVisible() and _ac.nm.text() == "Mo" and _ac.nums["games"].text().endswith("2"), (_ac.nm.text(), _ac.nums["games"].text())
+            assert _ac.state.width() >= _ac.state.sizeHint().width(), "حالة مقصوصة في بطاقة Amazon"
+            shot(w, "amazon-card")
+            w.show_settings("amazon")
+            yield 200
+            _as = w.store_set["amazon"]
+            assert "Mo" in _as.acc.text() and _as.swap.isVisible() and _as.fix.isVisible() and "Amazon" in _as.where.text(), _as.acc.text()
+            assert not hasattr(_as, "cloud") and not hasattr(_as, "lang"), "Amazon بلا حفظ سحابي ولا لغة: لا يظهر لهما خيار"
+            shot(w, "amazon-settings")
+            w.go(0)
+            _ag = next(g_ for g_ in app_mod.store_all(["amazon"]) if g_["id"] == "smoke")
+            assert w.stores_action_text(_ag) == "تنزيل وتثبيت"
+            w.store_action(_ag)
+            yield 200
+            shot(w.inst_dlg, "amazon-install-sheet")
+            w.inst_dlg.ok.click()
+            yield from until(lambda: (app_mod.dl_load().get("amazon:smoke") or {}).get("status") in ("done", "error") and not w.dl_active)
+            _aj = app_mod.dl_load()["amazon:smoke"]
+            assert _aj["status"] == "done" and os.path.basename(os.path.dirname(_aj["dest"])) == "Amazon", _aj
+            _aroot = _aj["dest"]
+            yield from until(lambda: app_mod.lib_get(_aroot))
+            assert app_mod.lib_get(_aroot)["source"] == "Amazon Games" and w.game_platform(app_mod.lib_get(_aroot)) == "amazon"
+            app_mod.plan_launch = lambda e_: {"needs": [], "error": None, "kind": "win"}
+            app_mod.launch_game = lambda e_: _al.append(app_mod.amazon_sdk_ready()) or (None, None)
+            os.remove(os.path.join(app_mod._amazon_sdk_dir(), "version"))  # تعذرت مكتبات Amazon عند التثبيت: تنزل قبل التشغيل
+            w.play(_aroot, True, True)
+            yield from until(lambda: _al)
+            assert _al == [True], _al
+            yield from until(lambda: _aroot not in getattr(w, "launching", ()))
+            _az.build("smoke", "V2", dict(_af, **{"new.txt": b"new"}))
+            assert app_mod.dl_check_updates(["amazon:smoke"]) == ["amazon:smoke"]
+            w.open_game(_aroot)
+            yield 200
+            _b = [b_ for b_ in w.findChildren(QtWidgets.QPushButton) if b_.accessibleName() == "storeUpdateBtn" and b_.isVisible()]
+            assert _b and _b[0].text() == "تحديث", _b
+            yield 400
+            shot(w, "amazon-game-update")
+            _b[0].click()
+            yield from until(lambda: app_mod.dl_load()["amazon:smoke"].get("installed_ver") == "V2" and not w.dl_active)
+            assert os.path.isfile(os.path.join(_aroot, "new.txt")), app_mod.dl_load()["amazon:smoke"]
+            w.open_game_settings(_aroot, "run")
+            yield 200
+            yield 400
+            shot(w, "amazon-game-settings")
+        finally:
+            for n_, f_ in _ak.items():
+                if n_ in ("launch_game", "plan_launch"):
+                    setattr(app_mod, n_, f_)
+            for n_ in ("web_ready", "web_send", "web_login_page"):
+                w.__dict__.pop(n_, None)
+            app_mod.store_logout("amazon")
+            for i_ in range(50):
+                if any(x_[1] == "/auth/deregister" for x_ in _az.log):
+                    break
+                yield 50
+            for n_, f_ in _ak.items():
+                setattr(app_mod, n_, f_)
+            _az.close()
+            if app_mod.dl_load().get("amazon:smoke"):
+                app_mod.lib_remove(app_mod.dl_load()["amazon:smoke"]["dest"])
+                w.dl_forget("amazon:smoke")
+            w.acct_info.pop("amazon", None)
+            w.accounts_after_link()
+            w.go(0)
+        assert any(x_[1] == "/auth/deregister" for x_ in _az.log), "الخروج ترك تسجيل الجهاز في الحساب"
+        ok("✔ Amazon Games: الدخول والبطاقة والقسم، والتثبيت والتشغيل والتحديث، والخروج")
+
         state["step"] = "gog cloud saves"  # الحفظ السحابي لألعاب GOG: قبل اللعب وبعده، والاختيار عند الاختلاف. بلا إنترنت
         _keep = {k: getattr(app_mod, k) for k in ("cloud_sync", "cloud_probe", "store_account", "launch_game", "plan_launch")}
         _gd2 = os.path.join(app_mod.store_games_dir("gog"), "Smoke Cloud")

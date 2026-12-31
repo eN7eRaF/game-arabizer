@@ -3,7 +3,7 @@
 قرارات المستخدم في 2026-12-31 (`DECISIONS.md`). يحرسها `UIText` و`SettingsMap` في `tests/test_core.py`.
 
 ## الأسماء
-- المنصات والشركات والخدمات والأنظمة باسمها الرسمي بالإنجليزية، والجملة عربية: Steam، Steam Deck، GOG، Epic Games، itch.io،
+- المنصات والشركات والخدمات والأنظمة باسمها الرسمي بالإنجليزية، والجملة عربية: Steam، Steam Deck، GOG، Epic Games، itch.io، Amazon Games،
   F95zone، GitHub، Google، Microsoft، YouTube، Windows، Linux. النظام macOS، والجهاز Mac.
 - ميزات البرنامج عربية: «ترجمة الشاشة»، «الشاشة الكبيرة»، «المشغّل المدمج».
 - اسم المنصة من `STORE_NAMES`، واسم النظام من `STORE_OS`: لا يُكتب جدول أسماء ثانٍ.

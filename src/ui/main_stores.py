@@ -1,5 +1,5 @@
 # @arabizer-part indent=8
-# ================= ألعاب حساباتك (Steam / Epic / GOG / itch.io) =================
+# ================= ألعاب حساباتك (Steam / Epic / GOG / itch.io / Amazon Games) =================
 # لا صفحة لها: تعرضها المكتبة (main_lib_owned.py)، والمتاجر والتنزيلات تقرأ منها.
 def build_stores_state(self):
     """قوائم الحسابات وما يتنزّل منها. تُجهَّز قبل الصفحات لأن المكتبة أول من يقرؤها."""
@@ -164,7 +164,7 @@ def stores_action_text(self, g):
         return "افتحها"
     if g.get("path"):
         return "أضفها إلى مكتبتك"
-    if g["store"] in ("gog", "epic", "itch"):
+    if g["store"] in STORE_LOGINS:
         return "تنزيل وتثبيت"
     if steam_needs_windows_copy(g):
         return "تنزيل نسخة Windows"
@@ -304,9 +304,12 @@ def store_link_dialog(self, kind, manual=False):
         lay.addLayout(kr)
         fields["key"] = ke
     else:
-        url = EPIC_LOGIN_URL if kind == "epic" else GOG_LOGIN_URL
+        au = AmazonAuth() if kind == "amazon" else None
+        url = au.url if au else EPIC_LOGIN_URL if kind == "epic" else GOG_LOGIN_URL
         what = ("ستظهر صفحة فيها نص يبدأ بـ { ويحتوي authorizationCode — انسخه كله والصقه هنا."
                 if kind == "epic" else
+                "بعد الدخول تصل لصفحة Amazon الرئيسية: انسخ رابطها كله من شريط العنوان (فيه authorization_code) والصقه هنا."
+                if au else
                 "بعد الدخول تصل لصفحة فارغة: انسخ رابطها من شريط العنوان (فيه code=) والصقه هنا.")
         lay.addWidget(label("1) افتح صفحة الدخول الرسمية وادخل هناك (البرنامج لا يرى كلمة المرور):", None, True))
         lay.addWidget(button("🌐 افتح صفحة دخول %s" % STORE_NAMES[kind], "accent", lambda: self.open_url(url)))
@@ -335,7 +338,7 @@ def store_link_dialog(self, kind, manual=False):
             acc, n = steam_link(sid or "", fields["key"].text())
             return "✔ دخلت إلى Steam%s: %d لعبة" % ((" «%s»" % acc["name"]) if acc.get("name") else "", n)
         txt = fields["paste"].toPlainText()
-        acc = epic_login(txt) if kind == "epic" else gog_login(txt)
+        acc = epic_login(txt) if kind == "epic" else au.login(txt) if au else gog_login(txt)
         games = store_owned(kind, refresh=True)
         return "✔ دخلت إلى %s%s: %d لعبة" % (STORE_NAMES[kind], (" باسم «%s»" % acc["name"]) if acc.get("name") else "",
                                            len(games))

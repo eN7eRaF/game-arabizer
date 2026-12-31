@@ -629,9 +629,10 @@ def fna_keyboard_env(env):
     return env
 
 
-def run_windows_exe(exe, kind, tool, root=None, more=()):
+def run_windows_exe(exe, kind, tool, root=None, more=(), at=None, store_env=None):
     """يشغّل ملف exe عبر أداة التوافق. يعيد Popen (أو None إن تعذّر تتبّع العملية).
-    more: وسائط فيها دخول اللاعب إلى متجره: تصل اللعبة ولا تُكتب في السجل (يذهب مع «تقرير مشكلة»)."""
+    more: وسائط فيها دخول اللاعب إلى متجره: تصل اللعبة ولا تُكتب في السجل (يذهب مع «تقرير مشكلة»).
+    at: مجلد العمل إن لم يكن مجلد الملف. store_env: متغيرات بيئة من المتجر."""
     more = list(more)
     import subprocess
     try:
@@ -640,6 +641,7 @@ def run_windows_exe(exe, kind, tool, root=None, more=()):
     except Exception as ex:  # noqa
         print("WOLF softmode:", ex)
     env = fna_keyboard_env(os.environ.copy())
+    env.update(store_env or {})
     overrides = []
     if root and os.path.exists(os.path.join(root, "winhttp.dll")):
         overrides.append("winhttp=n,b")  # ليعمل BepInEx / XUnity (تعريب Unity)
@@ -648,10 +650,13 @@ def run_windows_exe(exe, kind, tool, root=None, more=()):
     if overrides:
         env["WINEDLLOVERRIDES"] = ";".join(overrides + ([env["WINEDLLOVERRIDES"]] if env.get("WINEDLLOVERRIDES") else []))
     cwd = os.path.dirname(exe)
+    at = at or cwd
     if kind in ("gamehub", "custom"):
         cmd = ["open", "-a", tool, "--env", "FNA_KEYBOARD_USE_SCANCODES=" + env["FNA_KEYBOARD_USE_SCANCODES"]]
         if env.get("WINEDLLOVERRIDES"):
             cmd += ["--env", "WINEDLLOVERRIDES=" + env["WINEDLLOVERRIDES"]]
+        for k_, v_ in (store_env or {}).items():
+            cmd += ["--env", "%s=%s" % (k_, v_)]
         subprocess.Popen(cmd + [exe])
         return None
     if kind == "proton":  # من خارج Steam: مجلد Proton خاص باللعبة، والإضافات عبر WINEDLLOVERRIDES أعلاه
@@ -669,7 +674,7 @@ def run_windows_exe(exe, kind, tool, root=None, more=()):
         lf = open(logp, "w", encoding="utf-8", errors="replace")
         lf.write("$ %s\n" % " ".join(cmd))
         lf.flush()
-        p = subprocess.Popen(cmd + more, cwd=cwd, env=env, stdout=lf, stderr=subprocess.STDOUT)
+        p = subprocess.Popen(cmd + more, cwd=at, env=env, stdout=lf, stderr=subprocess.STDOUT)
         p.arabizer_log = logp
         return p
     if kind == "builtin":
@@ -710,7 +715,7 @@ def run_windows_exe(exe, kind, tool, root=None, more=()):
         lf.flush()
         if more:
             cmd = builtin_command(wine, dxvk, exe, prefix, dx, copies, prof.get("args") or "", more)
-        p = subprocess.Popen(cmd, cwd=cwd, env=env, stdout=lf, stderr=subprocess.STDOUT)
+        p = subprocess.Popen(cmd, cwd=at, env=env, stdout=lf, stderr=subprocess.STDOUT)
         p.arabizer_log = logp
         p.arabizer_graphics = stack  # لسلسلة البدائل (src/launch/fallback.py)
         return p
@@ -725,10 +730,10 @@ def run_windows_exe(exe, kind, tool, root=None, more=()):
             wine_kill_stale(tool)
             wine_copy_fonts(env["WINEPREFIX"])
             env.setdefault("WINEDEBUG", "err+all,fixme-all" + (",+loaddll" if overrides else ""))
-            p = subprocess.Popen([tool, exe] + more, cwd=cwd, env=env, stdout=lf, stderr=subprocess.STDOUT)
+            p = subprocess.Popen([tool, exe] + more, cwd=at, env=env, stdout=lf, stderr=subprocess.STDOUT)
         else:
             b = _crossover_bottle(tool)
-            p = subprocess.Popen([tool] + (["--bottle", b] if b else []) + ["--cx-app", exe] + more, cwd=cwd, env=env,
+            p = subprocess.Popen([tool] + (["--bottle", b] if b else []) + ["--cx-app", exe] + more, cwd=at, env=env,
                                  stdout=lf, stderr=subprocess.STDOUT)
         p.arabizer_log = logp
         return p

@@ -18,6 +18,7 @@ import time
 import types
 import unittest
 import urllib.error
+import urllib.parse
 from pathlib import Path
 from unittest import mock
 
@@ -26,6 +27,7 @@ import harness as H  # noqa: E402
 
 HOME = H.fresh_home()
 APP = H.load_app()
+_REAL_AMAZON_KEY = APP.AMAZON_KEY
 _REAL_MS_CALL = APP.Translator._ms_call
 H.patch_offline_translation(APP)
 
@@ -18731,6 +18733,281 @@ class EpicFiles(unittest.TestCase):
             self.assertNotIn("SECRET1", f.read())
         cmd = APP.builtin_command(wine, "", exe, self.tmp, 11, [], "-w", ["-AUTH_PASSWORD=SECRET1", "-name=a b"])[-1]
         self.assertTrue(cmd.endswith("'-w' '-AUTH_PASSWORD=SECRET1' '-name=a b'"), cmd[-200:])
+
+
+class AmazonBase(unittest.TestCase):
+    """خادم Amazon وهمي (tests/amazon_fake.py) بصيغته: الطلبات تمر بالشبكة فعلاً."""
+
+    def setUp(self):
+        StoreSecrets.setUp(self)
+        import amazon_fake
+        self.fake = amazon_fake
+        self.az = amazon_fake.Amazon()
+        self.addCleanup(self.az.close)
+        for n, v in (("AMAZON_API", self.az.url), ("AMAZON_DIST", self.az.url + "/dist"), ("AMAZON_KEY", amazon_fake.KEY),
+                     ("DL_STATE", os.path.join(self.tmp, "dl.json")), ("LIB_PATH", os.path.join(self.tmp, "lib.json")), ("DL_BACKOFF", (0.01,)), ("_keychain_on", lambda: False)):
+            p_ = mock.patch.object(APP, n, v)
+            p_.start()
+            self.addCleanup(p_.stop)
+
+    def login(self, code="ONE"):
+        au = APP.AmazonAuth()
+        return au, au.login("https://www.amazon.com/?openid.assoc_handle=x&openid.oa2.authorization_code=%s&x=1" % code)
+
+    def calls(self, what):
+        for _ in range(100):  # الإلغاء يصل من خيط في الخلفية
+            got = [x for x in self.az.log if x[1].endswith(what)]
+            if got:
+                return got
+            time.sleep(0.02)
+        return []
+
+
+class AmazonAccount(AmazonBase):
+    """دخول Amazon Games: PKCE، والرمز في سلسلة المفاتيح، وتسجيل الجهاز يُحذف عند الخروج."""
+
+    def test_login_secret_and_list(self):
+        import base64
+        import hashlib
+        for i in range(5):
+            self.az.add("p%d" % i, "Game %d" % i)
+        self.az.games.append(dict(self.az.games[0], id="ent-again"))  # ملكية ثانية للعبة نفسها
+        au, acc = self.login()
+        q = {k: v[0] for k, v in urllib.parse.parse_qs(urllib.parse.urlparse(au.url).query).items()}
+        self.assertEqual(q["openid.oa2.code_challenge"], base64.urlsafe_b64encode(
+            hashlib.sha256(au.verifier.encode()).digest()).rstrip(b"=").decode())
+        self.assertEqual(bytes.fromhex(q["openid.oa2.client_id"].split(":")[1]).decode(), au.serial + "#A2UMVHOX7UP4V7")
+        reg = self.calls("/auth/register")[0][3]
+        self.assertEqual((reg["auth_data"]["code_verifier"], reg["registration_data"]["device_serial"]), (au.verifier, au.serial))
+        self.assertEqual((acc["name"], acc["id"], APP.secret_load("amazon")), ("Mo", "amzn1.account.ONE", "Atnr|R-ONE"))
+        self.assertNotIn("R-ONE", json.dumps(APP.stores_load()))
+        self.assertNotIn("A-ONE", json.dumps(APP.stores_load()))
+        got = APP.store_owned("amazon", True)
+        self.assertEqual([g["title"] for g in got], ["Game %d" % i for i in range(5)])
+        self.assertEqual({k: got[0][k] for k in ("key", "dl_key", "works", "tall", "image")}, {
+            "key": "amazon:p0", "dl_key": "ent-p0", "works": ["windows"], "tall": "https://img.test/p0.png", "image": "https://img.test/p0-bg.jpg"})
+        self.assertEqual(self.calls("/entitlements")[0][3]["hardwareHash"], hashlib.sha256(au.serial.encode()).hexdigest().upper())
+
+    def test_only_amazon_page_gives_code(self):
+        good = "https://www.amazon.com/?openid.oa2.authorization_code=C"
+        self.assertEqual(APP.amazon_code(good), "C")
+        for bad in ("", "https://www.amazon.com/ap/signin?x=1", good.replace("www.amazon.com", "www.amazon.com.evil.io"),
+                    good.replace("https", "http"), "https://evil.io/?u=" + good):
+            self.assertEqual(APP.amazon_code(bad), "", bad)
+
+    def test_refused_login_keeps_current(self):
+        self.login()
+        with self.assertRaises(APP.StoreError) as e:
+            self.login("BAD")
+        self.assertEqual((e.exception.http, e.exception.code), (400, "InvalidValue"))
+        self.assertEqual((APP.store_account("amazon")["id"], APP.secret_load("amazon")), ("amzn1.account.ONE", "Atnr|R-ONE"))
+
+    def test_token_renews_and_session_end(self):
+        self.login()
+        self.az.expired = {"A-ONE"}  # رُفض قبل وقته: يُجدَّد مرة ويكمل
+        self.assertEqual(APP.store_owned("amazon", True), [])
+        self.assertEqual(self.calls("/auth/token")[0][3]["source_token"], "Atnr|R-ONE")
+        self.assertEqual(APP.secret_load("amazon"), "Atnr|R-ONE")
+        APP._store_access.clear()
+        self.az.expired = {"gone"}
+        with self.assertRaises(APP.StoreError) as e:
+            APP.store_owned("amazon", True)
+        self.assertEqual(APP.store_check_state(e.exception), "bad")
+        self.az.close()
+        with self.assertRaises(APP.StoreError) as e:
+            APP.store_owned("amazon", True)
+        self.assertEqual(APP.store_check_state(e.exception), "net")
+
+    def test_logout_and_swap_remove_the_device(self):
+        self.login()
+        self.login("TWO")  # حساب آخر: تسجيل الأول يُحذف
+        self.assertEqual(self.calls("/auth/deregister")[0][2]["Authorization"], "bearer A-ONE")
+        self.az.log.clear()
+        APP._store_access.clear()  # تشغيل جديد: رمز التجديد وحده
+        APP.store_logout("amazon")
+        self.assertIsNone(APP.store_account("amazon"))
+        self.assertEqual(APP.secret_load("amazon"), "")
+        self.assertEqual(self.calls("/auth/deregister")[0][2]["Authorization"], "bearer A-new1")
+
+
+class AmazonFiles(AmazonBase):
+    """ألعاب Amazon: تثبيت بملفات كبيرة أجزاءً، وإيقاف وإكمال، وتحديث ينزّل المتغيّر وحده، وتحقق، وتشغيل بـ fuel.json."""
+    FUEL = b"""// from the developer
+{ "SchemaVersion": "2", Main: { "Command": "bin\\\\hero.exe", 'Args': ["-a", "x, }",], "WorkingSubdirOverride": "Data", }, /* end */ }"""
+
+    def setUp(self):
+        super().setUp()
+        p_ = mock.patch.object(APP, "AMAZON_PIECE", 1000)
+        p_.start()
+        self.addCleanup(p_.stop)
+        self.login()
+        self.az.add("p1", "Hero")
+        APP.store_owned("amazon", True)
+        self.dest = os.path.join(self.tmp, "Games", "Hero")
+        APP.dl_enqueue(APP.store_owned_cached("amazon")[0], opts={"dest_root": os.path.dirname(self.dest)})
+        self.files = {"Bin\\Hero.exe": b"MZ" + b"e" * 50, "Data\\big.bin": bytes(range(256)) * 20, "data\\text.txt": b"Hello", "empty.dat": b"",
+                      "copy.txt": b"Hello", "fuel.json": self.FUEL, "..\\evil.txt": b"evil"}
+        self.az.build("p1", "V1", self.files)
+
+    def run_it(self, stop=lambda: False, **kw):
+        if kw:
+            APP.dl_update("amazon:p1", **kw)
+        self.az.log.clear()
+        r = APP.dl_run("amazon:p1", stop, lambda a, b: self.assertLessEqual(a, b))
+        self.job = APP.dl_load()["amazon:p1"]
+        return r
+
+    def read(self, rel):
+        with open(os.path.join(self.dest, *rel.split("/")), "rb") as f:
+            return f.read()
+
+    def test_install(self):
+        path, _msg = self.run_it()
+        self.assertEqual((path, self.job["status"], self.job["installed_ver"], self.job["did"], self.job["amazon_files"]),
+                         (self.dest, "done", "V1", "install", True), self.job)
+        d = "data/text.txt" if os.name == "nt" else "Data/text.txt"
+        self.assertEqual((self.read("Data/big.bin"), self.read(d), self.read("copy.txt"), self.read("empty.dat")),
+                         (self.files["Data\\big.bin"], b"Hello", b"Hello", b""))
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, "Games", "evil.txt")))
+        self.assertFalse(os.path.exists(os.path.join(self.dest, "_download")))
+        self.assertEqual(self.az.hits().count(self.fake.sha(b"Hello")), 1, "ملفان بمحتوى واحد: تنزيل واحد")
+        self.assertEqual(self.az.hits().count(self.fake.sha(self.files["Data\\big.bin"])), 6, "أجزاء")
+        for m, p, h, _b in self.az.log:
+            if "/cdn/" in p:
+                self.assertNotIn("x-amzn-token", h)
+        self.assertEqual(APP.dl_check_updates(["amazon:p1"]), [])
+        self.assertEqual(APP.files_job_for(self.dest)["key"], "amazon:p1")
+        self.assertIsNone(APP.gog_job_for(self.dest))
+
+    def test_server_without_range(self):
+        self.az.no_range = True
+        self.run_it()
+        self.assertEqual(self.read("Data/big.bin"), self.files["Data\\big.bin"])
+
+    def test_stop_resume_and_cancel(self):
+        with mock.patch.object(APP, "GOG_CONN", 1):
+            self.assertEqual(self.run_it(lambda: len(self.az.hits()) >= 3), (None, None))
+            self.assertEqual(self.job["status"], "paused")
+            self.assertFalse(os.path.exists(os.path.join(self.dest, "Bin")))
+            self.assertEqual(self.run_it()[0], self.dest)
+        self.assertLess(len(self.az.hits()), 9)
+        self.assertEqual(self.read("Data/big.bin"), self.files["Data\\big.bin"])
+        self.az.build("p1", "V2", dict(self.files, **{"new.txt": b"n" * 5000}))
+        self.assertEqual(self.run_it(lambda: len(self.az.hits()) >= 1), (None, None))
+        APP.dl_cancel("amazon:p1")
+        self.assertEqual(APP.dl_load()["amazon:p1"]["installed_ver"], "V1")
+        self.assertFalse(os.path.exists(os.path.join(self.dest, "_download")))
+
+    def test_update_keeps_arabic(self):
+        self.files.update({"story.txt": b"story one", "menu.txt": b"menu", "old.txt": b"bye", "cfg.ini": b"vol=1"})
+        self.az.build("p1", "V1", self.files)
+        self.run_it()
+        for n in ("story.txt", "menu.txt"):
+            os.makedirs(os.path.join(self.dest, APP.BACKUP_DIR), exist_ok=True)
+            _write(os.path.join(self.dest, APP.BACKUP_DIR, n), self.read(n).decode())
+            _write(os.path.join(self.dest, n), "عربي")
+        _write(os.path.join(self.dest, "cfg.ini"), "vol=9 mine")
+        self.files.update({"story.txt": b"story two"})
+        del self.files["old.txt"]
+        self.az.build("p1", "V2", self.files)
+        self.assertEqual(APP.dl_check_updates(["amazon:p1"]), ["amazon:p1"])
+        self.run_it()
+        self.assertEqual((self.job["did"], self.job["installed_ver"], self.job["update_ver"], self.job["changed"]), ("update", "V2", None, 2))
+        self.assertEqual(self.az.hits(), [self.fake.sha(b"story two")])
+        self.assertEqual((self.read("story.txt"), self.read(APP.BACKUP_DIR + "/story.txt")), (b"story two",) * 2)
+        self.assertEqual((self.read("menu.txt").decode(), self.read("cfg.ini")), ("عربي", b"vol=9 mine"))
+        self.assertFalse(os.path.exists(os.path.join(self.dest, "old.txt")))
+
+    def test_verify_repairs_only_damage(self):
+        self.run_it()
+        self.assertEqual(self.run_it(verify=True)[1], "كل ملفات اللعبة سليمة.")
+        self.assertEqual(self.az.hits(), [])
+        _write(os.path.join(self.dest, "copy.txt"), "Broke")
+        os.remove(os.path.join(self.dest, "Bin", "Hero.exe"))
+        self.assertEqual(self.run_it(verify=True)[1], "أُصلح ملفان.")
+        self.assertEqual((self.read("copy.txt"), self.read("Bin/Hero.exe")[:2]), (b"Hello", b"MZ"))
+        self.assertEqual(len(self.az.hits()), 2)
+
+    def test_damaged_and_expired(self):
+        big = self.fake.sha(self.files["Data\\big.bin"])
+        self.az.damage = {big: 1, self.fake.sha(b"Hello"): 1}  # جزء تالف من ملف كبير لا يُعرف إلا في آخره
+        self.az.expired = {"S1"}  # الرابط الموقّع انتهى بعد قراءة القائمة
+        self.assertEqual(self.run_it()[0], self.dest, self.job)
+        self.assertEqual(self.read("Data/big.bin"), self.files["Data\\big.bin"])
+        self.az.build("p1", "V2", dict(self.files, **{"n.txt": b"new"}))
+        self.az.damage = {self.fake.sha(b"new"): 99}
+        self.assertIsNone(self.run_it()[0])
+        self.assertIn("تالفاً", self.job["err"])
+        self.assertFalse(os.path.exists(os.path.join(self.dest, "n.txt")))
+
+    def test_only_amazon_signature(self):
+        self.assertEqual(APP.amazon_manifest(self.fake.manifest({"a": b"1"}, packed=False)), [("a", 1, self.fake.sha(b"1"))])
+        for bad in (self.fake.manifest({"a": b"1"}, sign=lambda b: b"\1" * 256), b"", b"junk" * 9, self.fake.manifest({"a": b"1"})[:-9]):
+            with self.assertRaises(APP.StoreError):
+                APP.amazon_manifest(bad)
+        with mock.patch.object(APP, "AMAZON_KEY", _REAL_AMAZON_KEY), self.assertRaises(APP.StoreError):
+            APP.amazon_manifest(self.fake.manifest({"a": b"1"}))
+        self.az.build("p1", "V1", self.files, sign=lambda b: b"\1" * 256)
+        self.assertIsNone(self.run_it()[0])
+        self.assertIn("قائمة ملفات", self.job["err"])
+
+    def test_launch(self):
+        self.run_it()
+        root = APP.store_add_to_library({"store": "amazon", "id": "p1", "key": "amazon:p1", "title": "Hero", "path": self.dest})
+        e = APP.lib_get(root)
+        exe = os.path.join(self.dest, "Bin", "Hero.exe")
+        self.assertEqual((e["source"], APP.amazon_launch_exe(e)), ("Amazon Games", exe))
+        self.assertEqual(APP.find_launch(e)["target"], exe)
+        args, cwd, env = APP.amazon_launch(e, exe)
+        self.assertEqual((args, cwd), (["-a", "x, }"], os.path.join(self.dest, "Data")))
+        self.assertEqual((env["AMAZON_GAMES_FUEL_ENTITLEMENT_ID"], env["AMAZON_GAMES_FUEL_PRODUCT_SKU"]), ("ent-p1", "sku-p1"))
+        self.assertTrue(env["FUEL_DIR"].replace("\\", "/").endswith("/Amazon Games Services/Legacy"), env)
+        self.assertEqual(sorted(f for _d, _s, fs in os.walk(APP._amazon_sdk_dir()) for f in fs),
+                         ["AmazonGamesSDK_x64.dll", "FuelSDK_x64.dll", "version"])
+        self.assertEqual(APP.amazon_launch(e, "/other.exe")[:2], ([], None))  # ملف اختاره اللاعب
+        self.assertEqual(APP.amazon_launch(dict(e, source="GOG"), exe), ([], None, {}))
+
+    def test_failed_sdk_does_not_fail_the_game(self):
+        self.az.build("sdk", "S1", self.fake.SDK, sign=lambda b: b"\1" * 256)
+        self.assertEqual(self.run_it()[0], self.dest)
+        self.assertFalse(APP.amazon_sdk_ready())
+        self.assertNotIn("FUEL_DIR", APP.amazon_launch({"source": "Amazon Games", "path": self.dest}, "")[2])
+
+    @unittest.skipIf(os.name == "nt", "تشغيل عبر Wine")
+    def test_name_as_on_disk(self):
+        """قرص الماك وويندوز لا يفرّق بين الحروف: المسار المخالف «موجود»، ويبقى الاسم كما هو على القرص."""
+        os.makedirs(os.path.join(self.tmp, "Bin"))
+        _write(os.path.join(self.tmp, "Bin", "Hero.exe"), "")
+        real = os.path.exists
+        with mock.patch.object(os.path, "exists", lambda p: str(p).startswith(self.tmp) or real(p)):
+            self.assertEqual(APP._path_any_case(self.tmp, "bin/hero.exe"), os.path.join(self.tmp, "Bin", "Hero.exe"))
+        self.assertEqual(APP._path_any_case(self.tmp, "no/x.exe"), os.path.join(self.tmp, "no", "x.exe"))
+
+    def test_env_and_folder_reach_the_game(self):
+        self.run_it()
+        exe, got, wine = os.path.join(self.dest, "Bin", "Hero.exe"), os.path.join(self.tmp, "got.txt"), os.path.join(self.tmp, "wine")
+        _write(wine, '#!/bin/sh\nprintf "%%s\\n" "$(pwd -P)" "$FUEL_DIR" "$2" "$3" > "%s"\n' % got)
+        os.chmod(wine, 0o755)
+        e = {"source": "Amazon Games", "path": self.dest, "name": "Hero"}
+        with mock.patch.object(APP, "wine_kill_stale", lambda *a: None), mock.patch.object(APP, "wine_copy_fonts", lambda *a: None):
+            APP.start_plan({"how": {}, "kind": "win", "target": exe, "runner": "wine", "tool": wine}, e).wait(20)
+        out = _read(got).split("\n")
+        self.assertEqual((out[0], out[2:4]), (os.path.realpath(os.path.join(self.dest, "Data")), ["-a", "x, }"]))
+        self.assertTrue(out[1].startswith("Z:\\") and out[1].endswith("\\Legacy"), out)
+
+    def test_installed_elsewhere(self):
+        with mock.patch.dict(os.environ, {"HOME": self.tmp, "USERPROFILE": self.tmp, "LOCALAPPDATA": self.tmp}):
+            os.makedirs(os.path.join(self.tmp, ".config", "nile"))
+            _write(os.path.join(self.tmp, ".config", "nile", "installed.json"), json.dumps([{"id": "p7", "path": self.tmp}, {"id": "p8", "path": "/no"}]))
+            import sqlite3
+            db = os.path.join(self.tmp, "Amazon Games", "Data", "Games", "Sql", "GameInstallInfo.sqlite")
+            os.makedirs(os.path.dirname(db))
+            c = sqlite3.connect(db)
+            c.execute("CREATE TABLE DbSet (Id TEXT, InstallDirectory TEXT, Installed INTEGER)")
+            c.executemany("INSERT INTO DbSet VALUES (?,?,?)", [("p9", self.tmp, 1), ("p6", self.tmp, 0)])
+            c.commit()
+            c.close()
+            self.assertEqual(APP._amazon_installed(), {"p7": self.tmp, "p9": self.tmp})
 
 
 class UIText(unittest.TestCase):

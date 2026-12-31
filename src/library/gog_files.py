@@ -4,6 +4,7 @@
 # الناقص والمختلف وحده في ‎_download/gog‎ داخل مجلد اللعبة، ولا تُمس اللعبة حتى يكتمل كله.
 # التعريب: الملف الذي عرّبناه تُقارن نسخته الأصلية المحفوظة (BACKUP_DIR) لا نسخته المعرّبة. إن بقي أصله كما هو لا يُلمس،
 # وإن تغيّر حلّ الجديد مكان الاثنين، ثم تعيد الواجهة تعريبه من الذاكرة.
+# التنزيل والنقل والسجل مشتركة مع Amazon Games (store_files_apply): لكل متجر صنف يعطي روابط أجزائه ويفحصها.
 # واجهة غير رسمية: إن تغيّرت بقي تنزيل المثبّت (dl_resolve) لما لم يُثبَّت بعد، وعملت الألعاب المثبتة كما هي.
 GOG_CONTENT = "https://content-system.gog.com"
 GOG_CONN = 6
@@ -13,21 +14,25 @@ GOG_LANG_ALT = {"br": "pt-br", "jp": "ja", "cn": "zh"}
 dl_game_busy = [None]  # الواجهة تضع هنا دالة: مجلد اللعبة ← سبب يمنع تبديل ملفاتها الآن أو None
 
 
-def gog_json(url, headers=None):
-    """وصف نسخة أو قائمة ملفات: JSON مضغوط بـ zlib، أو كما هو."""
-    import zlib
+def store_fetch(url, who, headers=None):
+    """ملف صغير من خادم المتجر (وصف نسخة أو قائمة ملفات)، ويعيد المحاولة عند الانقطاع."""
     hd = {"User-Agent": "GameArabizer/" + VERSION}
     hd.update(headers or {})
     for wait in (1, 4, None):
         try:
             with _dl_open(url, hd) as r:
-                b = r.read()
-            break
+                return r.read()
         except _DlRetry as e:
             if wait is None:
-                raise StoreError("تعذر الوصول إلى GOG الآن. تأكد من الإنترنت ثم أعد المحاولة.")
-            print("gog retry:", e)
+                raise StoreError("تعذر الوصول إلى %s الآن. تأكد من الإنترنت ثم أعد المحاولة." % who)
+            print("%s retry:" % who, e)
             time.sleep(wait)
+
+
+def gog_json(url, headers=None):
+    """وصف نسخة أو قائمة ملفات: JSON مضغوط بـ zlib، أو كما هو."""
+    import zlib
+    b = store_fetch(url, "GOG", headers)
     if b[:1] == b"\x78" or b[:2] == b"\x1f\x8b":
         b = zlib.decompress(b, 47)
     return json.loads(b.decode("utf-8"))
@@ -123,6 +128,17 @@ def gog_rel(path):
     return "/".join(parts)
 
 
+def _one_case(cases, rel):
+    """أسماء ويندوز لا تفرّق بين الحروف: ‎Data‎ و‎data‎ مجلد واحد. cases: ما مرّ من الأسماء (None = كما هي)."""
+    if cases is None:
+        return rel
+    done = ""
+    for x in rel.split("/"):
+        x = cases.setdefault(done.lower() + "/" + x.lower(), x)
+        done = done + "/" + x if done else x
+    return done
+
+
 def gog_read_depot(items, pid, out, prefix, cases):
     """يضيف ملفات قائمة واحدة إلى out: files وlinks وparts (بصمة الجزء ← أين يُنزَّل)."""
     d = items.get("depot") or {}
@@ -139,13 +155,7 @@ def gog_read_depot(items, pid, out, prefix, cases):
             if not rel.startswith("app/"):
                 continue
             rel = rel[4:]
-        if cases is not None:  # أسماء ويندوز لا تفرّق بين الحروف: ‎Data‎ و‎data‎ مجلد واحد
-            done = ""
-            for x in rel.split("/"):
-                k = done.lower() + "/" + x.lower()
-                x = cases.setdefault(k, x)
-                done = done + "/" + x if done else x
-            rel = done
+        rel = _one_case(cases, rel)
         rel = prefix + rel
         if kind == "DepotLink":
             tgt = str(it.get("target") or "").replace("\\", "/")
@@ -210,7 +220,7 @@ def gog_plan(j, picked=None):
 
 # ---------- ما على الجهاز ----------
 def _gog_record_path(j):
-    return os.path.join(CACHE_DIR, "gog_files", "%s.json" % j["id"])
+    return os.path.join(CACHE_DIR, j["store"] + "_files", "%s.json" % j["id"])
 
 
 def gog_record(j):
@@ -228,7 +238,7 @@ def gog_record_save(j, plan):
     os.makedirs(os.path.dirname(p), exist_ok=True)
     files = {r: {k: v for k, v in f.items() if k[0] != "_"} for r, f in plan["files"].items()}
     with open(p + ".tmp", "w", encoding="utf-8") as f:
-        json.dump({"dest": j["dest"], "ver": plan["ver"], "files": files, "links": plan["links"]}, f, ensure_ascii=False)
+        json.dump(dict(plan.get("keep") or {}, dest=j["dest"], ver=plan["ver"], files=files, links=plan["links"]), f, ensure_ascii=False)
     os.replace(p + ".tmp", p)
 
 
@@ -255,19 +265,30 @@ def gog_backup_of(dest, rel, roots):
     return None
 
 
+def _part_ok(f, h, size, stop=None, tick=None):
+    """هل الجزء التالي من الملف المفتوح سليم؟ بصمته MD5 (‏GOG) أو SHA-256 (‏Amazon) بحسب طولها، ويُقرأ على دفعات."""
+    import hashlib
+    m, left = hashlib.md5() if len(h) == 32 else hashlib.sha256(), size
+    while left:
+        if stop and stop():
+            raise DlStopped()
+        b = f.read(min(left, 1 << 22))
+        if not b:
+            break
+        m.update(b)
+        left -= len(b)
+        if tick:
+            tick(len(b))
+    return not left and m.hexdigest() == h
+
+
 def _gog_parts_ok(path, chunks, stop=None, tick=None):
     """بصمات أجزاء الملف السليمة في مكانها: [True/False لكل جزء]."""
-    import hashlib
     out = []
     try:
         with open(path, "rb") as f:
-            for md5, size in chunks:
-                if stop and stop():
-                    raise DlStopped()
-                b = f.read(size)
-                out.append(len(b) == size and hashlib.md5(b).hexdigest() == md5)
-                if tick:
-                    tick(size)
+            for h, size in chunks:
+                out.append(_part_ok(f, h, size, stop, tick))
             if f.read(1):  # أطول من الأصل
                 out = [False] * len(chunks) if not chunks else out[:-1] + [False]
     except OSError:
@@ -312,13 +333,34 @@ def gog_diff(j, plan, full, stop=None, say=None):
 
 # ---------- التنزيل ----------
 class _GogLinks:
-    """روابط التنزيل المؤقتة، لكل منتج (اللعبة وكل إضافة). تُجدَّد حين يرفضها الخادم."""
+    """أجزاء GOG: روابطها المؤقتة لكل منتج (اللعبة وكل إضافة) تُجدَّد حين يرفضها الخادم، وكل جزء مضغوط له بصمتان."""
+    kind, headers = "gog", None
 
     def __init__(self):
         self.lock, self.got = threading.Lock(), {}
 
-    def url(self, pid, h, turn=0, dead=None):
+    def jobs(self, plan, need):
+        return gog_jobs(plan, need)
+
+    def reuse(self, *a):
+        return _gog_reuse(*a)
+
+    def take(self, x, z):
+        """محتوى الجزء بعد فكه، أو None إن وصل تالفاً."""
+        import hashlib
+        import zlib
+        try:
+            raw = zlib.decompress(z) if hashlib.md5(z).hexdigest() == x["z"] else b""
+        except zlib.error:
+            raw = b""
+        return raw if hashlib.md5(raw).hexdigest() == x["md5"] else None
+
+    def recheck(self, plan, need, stage, jobs, stop):
+        return []  # كل جزء فُحص حين وصل
+
+    def url(self, x, turn=0, dead=None):
         """(رابط الجزء، رقم الدفعة). dead: رقم الدفعة التي رفضها الخادم، فتُطلب غيرها."""
+        pid, h = x["pid"], x["z"]
         with self.lock:
             n, urls = self.got.get(pid, (0, None))
             if urls is None or dead == n:
@@ -446,12 +488,10 @@ def _gog_reuse(j, plan, need, stage, jobs, done, stop):
     return left
 
 
-def gog_fetch(stage, jobs, done, save, progress, stop, say, links=None, sleep=None):
-    """ينزّل الأجزاء على عدة اتصالات، ويفحص بصمة كل جزء قبل كتابته. done: ما اكتمل، ويُحفظ أثناء العمل (save)."""
-    import hashlib
-    import zlib
+def store_files_get(src, stage, jobs, done, save, progress, stop, say, sleep=None):
+    """ينزّل الأجزاء على عدة اتصالات، ويفحصها المتجر (src.take) قبل كتابتها. done: ما اكتمل، ويُحفظ أثناء العمل (save).
+    x["range"]: جزء من ملف كبير (بدايته، نهايته)."""
     sleep = sleep or time.sleep
-    links = links or _GogLinks()
     lock, todo = threading.Lock(), collections.deque(sorted((x for x in jobs if x["id"] not in done), key=lambda x: -x["zsize"]))
     total = sum(x["zsize"] for x in jobs)
     sh = {"got": total - sum(x["zsize"] for x in todo), "err": None, "end": False, "t": time.time(), "wait": 0}
@@ -465,29 +505,30 @@ def gog_fetch(stage, jobs, done, save, progress, stop, say, links=None, sleep=No
         while not halt():
             part = 0
             try:
-                url, n = links.url(x["pid"], x["z"], turn, dead)
+                url, n = src.url(x, turn, dead)
                 dead, buf = None, []
-                with _dl_open(url) as r:
-                    while True:
+                a, b_ = x.get("range") or (None, None)
+                with _dl_open(url, src.headers, a, b_) as r:
+                    skip = a if a and getattr(r, "status", 206) == 200 else 0  # خادم أرسل الملف كله بدل الجزء
+                    while part < (x["zsize"] if a is not None else 1 << 62):
                         if halt():
                             return False
                         try:
-                            b = r.read(DL_CHUNK)
+                            b = r.read(min(DL_CHUNK, skip or DL_CHUNK, x["zsize"] - part if a is not None and not skip else DL_CHUNK))
                         except Exception as e:  # noqa — انقطاع في المنتصف
                             raise _DlRetry(str(e))
                         if not b:
                             break
+                        if skip:
+                            skip -= len(b)
+                            continue
                         buf.append(b)
                         part += len(b)
                         with lock:
                             sh["got"] += len(b)
                             sh["t"] = time.time()
-                z = b"".join(buf)
-                try:
-                    raw = zlib.decompress(z) if hashlib.md5(z).hexdigest() == x["z"] else b""
-                except zlib.error:
-                    raw = b""
-                if hashlib.md5(raw).hexdigest() != x["md5"]:
+                raw = src.take(x, b"".join(buf))
+                if raw is None:
                     bad, turn = bad + 1, turn + 1
                     if bad >= GOG_BAD_MAX:
                         raise StoreError("وصل جزء من اللعبة تالفاً أكثر من مرة. أعد المحاولة لاحقاً.")
@@ -505,7 +546,7 @@ def gog_fetch(stage, jobs, done, save, progress, stop, say, links=None, sleep=No
                     if isinstance(e, DlLinkExpired):
                         dead, bad = n, bad + 1
                         if bad >= GOG_BAD_MAX:
-                            raise StoreError("رفض GOG تنزيل ملفات اللعبة. أعد المحاولة لاحقاً.")
+                            raise StoreError("رفض %s تنزيل ملفات اللعبة. أعد المحاولة لاحقاً." % STORE_NAMES[src.kind])
                     else:
                         turn += 1
                         _dl_wait(DL_BACKOFF[min(tries, len(DL_BACKOFF) - 1)], halt, sleep)
@@ -628,21 +669,29 @@ def gog_launch_task(root):
 def gog_files_run(j, stop, progress=None, log=print, say=None):
     """يثبّت اللعبة أو يحدّثها أو يتحقق منها (j["verify"]). يعيد (المجلد، رسالة، تغييرات السجل)، أو None إن كان مثبّت GOG
     هو الطريق. الإيقاف يحفظ ما نُزّل، والاستئناف يكمله."""
-    import shutil
     say = say or (lambda t: None)
-    progress = progress or (lambda a, b: None)
     dest, verify = j["dest"], bool(j.get("verify"))
-    had = bool(j.get("installed_ver")) and os.path.isdir(dest)
     say("يقرأ قائمة الملفات")
     plan = gog_plan(j)
     if not plan:
         say(None)
         if verify:
             return dest, "لا يتيح GOG فحص ملفات هذه اللعبة. أعد تثبيتها إن لم تعمل.", {"verify": None, "did": "verify", "changed": 0}
-        if had:
+        if j.get("installed_ver") and os.path.isdir(dest):
             raise StoreError("لم أجد نسخة هذه اللعبة في GOG الآن. أعد المحاولة لاحقاً.")
         return None
-    stage = os.path.join(dest, "_download", "gog")
+    return store_files_apply(j, plan, _GogLinks(), stop, progress, say)
+
+
+def store_files_apply(j, plan, src, stop, progress=None, say=None):
+    """يجعل مجلد اللعبة كما في plan: ينزّل الناقص والمختلف جانباً، ثم ينقله ويحذف ما حُذف. src: أجزاء المتجر.
+    يعيد (المجلد، رسالة، تغييرات السجل)."""
+    import shutil
+    say = say or (lambda t: None)
+    progress = progress or (lambda a, b: None)
+    dest, verify = j["dest"], bool(j.get("verify"))
+    had = bool(j.get("installed_ver")) and os.path.isdir(dest)
+    stage = os.path.join(dest, "_download", src.kind)
     stp = os.path.join(stage, "state.json")
     try:
         with open(stp, encoding="utf-8") as f:
@@ -665,7 +714,7 @@ def gog_files_run(j, stop, progress=None, log=print, say=None):
     if (need or gone) and not st.get("commit"):
         size = sum(plan["files"][r]["size"] for r in need)
         free, have = disk_free(dest), 0
-        jobs = gog_jobs(plan, need)
+        jobs = src.jobs(plan, need)
         fresh = set()
         for rel in need:
             s = _gog_staged(stage, rel)
@@ -685,12 +734,21 @@ def gog_files_run(j, stop, progress=None, log=print, say=None):
         done -= {k for k in done if k.startswith("keep:") and k[5:].rsplit(":", 1)[0] in fresh}
         say("يستعمل ما على جهازك" if had else None)
         try:
-            left = _gog_reuse(j, plan, need, stage, jobs, done, stop)
+            left = src.reuse(j, plan, need, stage, jobs, done, stop)
         finally:
             save()
         say(None)
         ids = {x["id"] for x in left}
-        gog_fetch(stage, [x for x in jobs if x["id"] in ids or x["id"] in (st.get("done") or ())], done, save, progress, stop, say)
+        want = [x for x in jobs if x["id"] in ids or x["id"] in (st.get("done") or ())]
+        for last in (False, True):
+            store_files_get(src, stage, want, done, save, progress, stop, say)
+            bad = src.recheck(plan, need, stage, jobs, stop)
+            if not bad:
+                break
+            done -= set(bad)
+            save()
+            if last:
+                raise StoreError("وصل ملف من اللعبة تالفاً أكثر من مرة. أعد المحاولة لاحقاً.")
     if need or gone or not had:
         why = dl_game_busy[0](dest) if dl_game_busy[0] and had else None
         if why:
@@ -717,16 +775,20 @@ def gog_files_run(j, stop, progress=None, log=print, say=None):
         msg = "أُصلح %s." % ar_n(n, "ملف واحد", "ملفان", "ملفات", "ملفاً") if n else "كل ملفات اللعبة سليمة."
     else:
         msg = "✔ حُدّثت اللعبة."
-    return dest, msg, {"installed_ver": plan["ver"], "ver": plan["ver"], "gog_files": True, "os": plan["os"], "files": [],
+    return dest, msg, {"installed_ver": plan["ver"], "ver": plan["ver"], src.kind + "_files": True, "os": plan["os"], "files": [],
                        "ver_name": plan["name"], "verify": None, "update_ver": None,
                        "did": ("verify" if verify else "update") if had else "install", "changed": n if had else 0}
 
 
-def gog_job_for(path):
-    """سجل تنزيل لعبة GOG التي ثبّتها البرنامج في هذا المجلد، أو None."""
+def files_job_for(path, stores=("gog", "amazon")):
+    """سجل تنزيل لعبة ثبّتها البرنامج بالملفات في هذا المجلد، أو None."""
     p = os.path.abspath(path)
     for j in dl_load().values():
         d = os.path.abspath(j["dest"]) if j.get("dest") else None
-        if j.get("store") == "gog" and j.get("installed_ver") and d and (p == d or p.startswith(d + os.sep)):
+        if j.get("store") in stores and j.get("installed_ver") and d and (p == d or p.startswith(d + os.sep)):
             return j
     return None
+
+
+def gog_job_for(path):
+    return files_job_for(path, ("gog",))
