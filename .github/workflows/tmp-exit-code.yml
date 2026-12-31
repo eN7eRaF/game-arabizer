@@ -9,8 +9,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        v: [main, head, nodwm]
-        n: [1, 2, 3, 4, 5]
+        v: [main]
+        n: [1, 2, 3, 4, 5, 6]
     env:
       PYTHONUTF8: 1
       QT_QPA_PLATFORM: offscreen
@@ -19,7 +19,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          ref: ${{ matrix.v == 'main' && '7374f4e' || github.sha }}
+          ref: ${{ matrix.v == 'main' && '7374f4e505c90734173c7a90c1f9c737b290dc13' || github.sha }}
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
