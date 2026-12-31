@@ -3756,6 +3756,43 @@ class GameInSubfolder(unittest.TestCase):
             shutil.rmtree(tmp, ignore_errors=True)
 
 
+class RpgmEditorNames(unittest.TestCase):
+    """أسماء الأحداث المشتركة يكتبها المطوّر لنفسه في المحرر: ربع ما نسخه المستخدم إلى المحادثة كان منها."""
+
+    def test_common_event_names_not_extracted(self):
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, "www", "data"))
+            p = os.path.join(d, "www", "data", "CommonEvents.json")
+            data = [None, {"id": 1, "name": "Open the main menu", "switchId": 1, "trigger": 0,
+                           "list": [{"code": 401, "indent": 0, "parameters": ["The gate is open now."]},
+                                    {"code": 320, "indent": 0, "parameters": [1, "Harold the Brave"]},
+                                    {"code": 0, "indent": 0, "parameters": []}]}]
+            with open(p, "w", encoding="utf-8") as f:
+                json.dump(data, f)
+            h = APP.RpgMakerHandler()
+            rows = h.extract(p)
+            self.assertEqual([t for _i, t in rows], ["The gate is open now.", "Harold the Brave"])
+            h.write(p, p, {i: "نص عربي" for i, _t in rows})
+            out = json.loads(_read(p))[1]
+            self.assertEqual(out["name"], "Open the main menu")
+            self.assertEqual(out["list"][0]["parameters"], ["نص عربي"])
+            q = os.path.join(d, "www", "data", "Items.json")
+            with open(q, "w", encoding="utf-8") as f:
+                json.dump([None, {"id": 1, "name": "Healing herb", "description": "Restores some health."}], f)
+            self.assertEqual([t for _i, t in h.extract(q)], ["Healing herb", "Restores some health."])
+
+
+class HtmlEntitiesInReply(unittest.TestCase):
+    """رد المترجم أحياناً مهرّب كصفحة ويب (&gt; مكان >): يُفك، إلا ما كان في نص اللعبة نفسه."""
+
+    def test_entities(self):
+        fix = APP.repair_translation
+        self.assertEqual(fix("Level >= 10 & up", "المستوى &gt;= 10 &amp; أعلى"), "المستوى >= 10 & أعلى")
+        self.assertEqual(fix("\"Hi\", it's me", "&quot;مرحباً&quot;، أنا&#39;"), "\"مرحباً\"، أنا'")
+        self.assertEqual(fix("Salt &amp; stone", "ملح &amp; حجر"), "ملح &amp; حجر")
+        self.assertEqual(fix("A plain line", "سطر عادي"), "سطر عادي")
+
+
 class RpgmRewrapLro(unittest.TestCase):
     """تقرير Futa Concoction (VisuMZ MessageCore): السطر الثاني من رسالة ظهر بكلمات مقلوبة. العربي مجهّز بترتيب العرض
     وكل سطر يبدأ بـ LRO، والإضافة تعيد لفّ الأسطر فيبدأ سطر جديد بلا LRO ويقلبه المتصفح. كل جزء يُرسم يأخذ LRO."""

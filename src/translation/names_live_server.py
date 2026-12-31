@@ -218,13 +218,19 @@ _AR_L = "\u0621-\u0652"
 _HALF_WORD = re.compile(r"(?<![A-Za-z%s])(?:[%s]+[A-Za-z]+|[A-Za-z]+[%s]+)[A-Za-z%s]*" % ((_AR_L,) * 4))
 
 
+_HTML_ENT = re.compile(r"&(?:gt|lt|amp|quot|apos|nbsp|#39|#x27);")
+
+
 def repair_translation(src, tr):
     """يصلح ما يفسده المترجم في شكل النص لا في معناه:
     - كلمة نصفها عربي ونصفها لاتيني («فrizz» عن Frizz): تُكتب كلمة الأصل كاملة بحروف عربية. كلمة لاتينية كاملة
       كما في الأصل بعد سابقة عربية («الـGPU») مقصودة وتبقى.
+    - رموز صفحات الويب (&gt; مكان >) إن لم تكن في الأصل.
     - أرقام كتبتها اللعبة 0-9 وأعادها المترجم هندية: ترجع كما هي (رقم النسخة، و{0} في القوالب)."""
     if not tr or not isinstance(src, str):
         return tr
+    if "&" in tr:
+        tr = _HTML_ENT.sub(lambda m: m.group(0) if m.group(0) in src else html_unescape(m.group(0)).replace("\u00a0", " "), tr)
     if re.search("[0-9]", src) and not re.search("[٠-٩۰-۹]", src):
         tr = tr.translate(_AR_DIGITS)
     if not re.search("[A-Za-z]", tr) or not has_arabic(tr):
