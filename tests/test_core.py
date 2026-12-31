@@ -10719,6 +10719,38 @@ class OverlayMenus(unittest.TestCase):
         self.assertEqual(sorted(APP.screen_groups([plate, a, b])), [("one", [0]), ("talk", [1, 2])])
 
 
+class LorenColumns(unittest.TestCase):
+    """صورة مؤيد من Loren (5.180.1، اختيار أسلوب اللعب): عمودان، وترجمة الأيسر امتدت فوق الأيمن لأن خلفيتهما واحدة."""
+
+    def para(self, x, y, w, h, n=1, room=(140, 1000, 20, 20)):
+        return {"src": "x", "x": x, "y": y, "w": w, "h": h, "lh": h / n, "n": n, "look": {"room": room}}
+
+    def test_free_space_ends_at_the_other_column(self):
+        a = self.para(145, 560, 710, 100, 2, (145, 1140, 20, 60))
+        b = self.para(1145, 560, 710, 100, 2, (1140, 145, 20, 60))
+        far = self.para(300, 900, 1400, 40)
+        APP.clamp_rooms([a, b, far, dict(self.para(900, 580, 60, 30), look=None)])  # نص بلا ألوان يحدّ أيضاً
+        self.assertEqual(a["look"]["room"][0], 145)
+        self.assertLess(a["look"]["room"][1], 45 / 2.0 + 1)
+        self.assertLess(b["look"]["room"][0], 185 / 2.0 + 1)
+        self.assertEqual(far["look"]["room"], (140, 1000, 20, 20))
+        a, b = self.para(145, 560, 710, 100, 2, (145, 1140, 20, 60)), self.para(1145, 560, 710, 100, 2, (1140, 145, 20, 60))
+        APP.clamp_rooms([a, b])
+        self.assertLess(855 + a["look"]["room"][1], 1145 - b["look"]["room"][0])  # لا يلتقيان
+
+    def test_centred_paragraph_is_known(self):
+        ls = [{"text": "Characters gain a new skill point", "x": 200, "y": 560, "w": 600, "h": 40},
+              {"text": "every two levels", "x": 350, "y": 610, "w": 300, "h": 40}]
+        self.assertTrue(APP.merge_lines(ls)[0]["mid"])
+        ls[1]["x"] = 200
+        self.assertFalse(APP.merge_lines(ls)[0]["mid"])
+
+    def test_short_line_joins_the_line_above_it_not_the_button(self):
+        it = lambda t, y, lh, w=300: (1500 - w / 2.0, y, w, lh, lh, 1, t, None)  # noqa: E731
+        items = [it("التكتيكات", 300, 60, 260), it("الشخصيات تبدأ ب", 440, 34), it("خمس مهارات معروفة", 490, 38)]
+        self.assertEqual(sorted(g for _k, g in APP.screen_groups(items)), [[0], [1, 2]])
+
+
 class LorenNotices(unittest.TestCase):
     """صورة مؤيد من Loren The Amazon Princess: رسالتان في شاشة البداية جُمعتا جملة واحدة وظهرتا مربعاً أسود."""
 
@@ -10808,6 +10840,7 @@ class ScreenGameInFront(unittest.TestCase):
                 self.w(9, 9, x=1390, w=600), self.w(10, 9, x=1500, w=600)]
         self.assertEqual(self.see(*over, g), "front")
         self.assertEqual(self.see(*over), "absent")  # مساحة أخرى أو مصغّرة
+        self.assertEqual(self.see(self.w(2, 9)), "absent")  # أُغلقت وخلفها متصفح: لا تُحسب مغطاة فتبقى الجلسة إلى الأبد
         self.assertEqual(self.see(self.w(77, 7, 26, y=0, h=881)), "front")  # نافذة جديدة لملء الشاشة
 
     def test_fullscreen_shot_has_hidden_title_bar(self):

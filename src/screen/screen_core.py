@@ -194,6 +194,24 @@ def free_run(px, n, m, base, near=30):
     return n
 
 
+def clamp_rooms(paras):
+    """الفراغ حول كل نص ينتهي في منتصف ما بينه وبين النص الذي بجانبه، ولو كانت خلفيتهما واحدة (شاشة بعمودين)."""
+    for p in paras:
+        k = p.get("look")
+        if not k:
+            continue
+        left, right, up, down = k["room"]
+        for q in paras:
+            if q is p or q["y"] >= p["y"] + p["h"] + min(down, p["lh"]) or q["y"] + q["h"] <= p["y"] - 0.2 * p["lh"]:
+                continue
+            gap = 0.25 * min(p["lh"], q["lh"])
+            if q["x"] >= p["x"] + p["w"]:
+                right = min(right, max(0.0, (q["x"] - p["x"] - p["w"]) / 2.0 - gap))
+            elif q["x"] + q["w"] <= p["x"]:
+                left = min(left, max(0.0, (p["x"] - q["x"] - q["w"]) / 2.0 - gap))
+        k["room"] = (left, right, up, down)
+
+
 def look_moved(a, b, far=18):
     """الخلفية نفسها تغيّرت خلف نص ثابت؟ (لعبة تتحرك وراءه)."""
     if not a or not b:
@@ -298,7 +316,7 @@ def screen_groups(items):
     def chains(idx, gap):
         out = []
         for i in idx:
-            for g in out:
+            for g in sorted(out, key=lambda g: -items[g[1][-1]][1] - items[g[1][-1]][3]):  # الأقرب فوقه أولاً
                 common = g[0] & rel(g[1][-1], i, gap)
                 if common:
                     g[0] = common
@@ -418,8 +436,17 @@ def merge_lines(lines):
             else:
                 txt = (txt + " " + t) if txt else t
         out.append({"text": clean_ocr(txt), "x": p["x"], "y": p["y"], "w": p["w"], "h": p["h"],
-                    "lh": sum(l["h"] for l in p["lines"]) / float(len(p["lines"])), "n": len(p["lines"])})
+                    "lh": sum(l["h"] for l in p["lines"]) / float(len(p["lines"])), "n": len(p["lines"]),
+                    "mid": _centred(p["lines"])})
     return out
+
+
+def _centred(ls):
+    """أسطر الفقرة حول محور واحد (نص في الوسط) لا من حافة واحدة."""
+    lh = max(l["h"] for l in ls)
+    c = [l["x"] + l["w"] / 2.0 for l in ls]
+    x = [l["x"] for l in ls]
+    return len(ls) > 1 and max(c) - min(c) < 0.6 * lh and max(x) - min(x) > 1.0 * lh
 
 
 # ---------------- Tesseract (لينكس / ستيم دك، واحتياط على ويندوز) ----------------
@@ -1644,14 +1671,15 @@ def _over(a, b):
 def game_in_front(win, wins, me=0):
     """هل اللعبة هي ما يراه اللاعب؟ "front" نعم، "covered" فوقها نافذة برنامج آخر، "absent" ليست على الشاشة.
     wins: من الأمام للخلف. نوافذ النظام الشفافة (الـ Dock، شريط القوائم، طبقتنا) لا تُحسب."""
+    covered = False
     for w in wins:
         if w["id"] == win["id"] or (w["pid"] == win.get("pid") and w["w"] >= 200 and w["h"] >= 150):
-            return "front"
+            return "covered" if covered else "front"
         lay = w.get("layer") or 0
         if w["pid"] == win.get("pid") or not 0 <= lay < 20 or (lay and w["pid"] == me) or w.get("alpha", 1) < 0.05:
             continue
         if _over(w, win) >= (0.5 if lay else 0.05):  # المستويات فوق الصفر: لوحات صغيرة عائمة (فيديو مصغّر، إشعار)
-            return "covered"
+            covered = True
     return "absent"
 
 

@@ -147,20 +147,41 @@ class ScreenOverlay(QtWidgets.QWidget):
         """items: [(x, y, w, h, lh, n, text, look)] بإحداثيات الطبقة. look: من text_look ومعه "room" (فراغ بلون
         الخلفية حول النص: يسار، يمين، أعلى، أسفل)، أو None = صندوق أسود."""
         out = [None] * len(items)
-        for kind, g in screen_groups(items):
-            looks = [items[i][7] for i in g]
-            done = None
-            if self.adapt and all(looks):
-                busy = sorted(k["busy"] for k in looks)
-                calm = busy[-1 if kind == "talk" else len(busy) // 2] <= SCREEN_BUSY and not any(k.get("moving") for k in looks)
-                if self.blend and calm:
-                    done = self._lay(items, g, kind, "erase")
-            if done is None:  # خلفية متحركة أو مزخرفة، أو نص لا يتسع مكانه
-                done = self._lay(items, g, kind, "box" if self.adapt and all(looks) else "dark")
-            for i, it in zip(g, done):
-                out[i] = it
+        groups = screen_groups(items)
+        for kind, g in groups:
+            self._show(items, g, kind, out)
+        for kind, g, cap in self._pairs(items, groups, out):  # نصان متجاوران بحجم واحد في اللعبة: حجم واحد هنا
+            self._show(items, g, kind, out, cap)
         self.items = [it for it in out if it]
         self.update()
+
+    def _show(self, items, g, kind, out, cap=None):
+        looks = [items[i][7] for i in g]
+        done = None
+        if self.adapt and all(looks):
+            busy = sorted(k["busy"] for k in looks)
+            calm = busy[-1 if kind == "talk" else len(busy) // 2] <= SCREEN_BUSY and not any(k.get("moving") for k in looks)
+            if self.blend and calm:
+                done = self._lay(items, g, kind, "erase", cap)
+        if done is None:  # خلفية متحركة أو مزخرفة، أو نص لا يتسع مكانه
+            done = self._lay(items, g, kind, "box" if self.adapt and all(looks) else "dark", cap)
+        for i, it in zip(g, done):
+            out[i] = it
+
+    @staticmethod
+    def _pairs(items, groups, out):
+        """مجموعات نصها أكبر من نص مجاور لها بارتفاع الأصل نفسه (عمودان): [(النوع، المجموعة، الحجم المشترك)]."""
+        res = []
+        for kind, g in groups:
+            top, end = items[g[0]][1], items[g[-1]][1] + items[g[-1]][3]
+            size, lh = out[g[0]]["size"], items[g[-1]][4]
+            near = [out[o[0]]["size"] for _k, o in groups if o is not g
+                    and items[o[0]][1] < end and items[o[-1]][1] + items[o[-1]][3] > top
+                    and min(lh, items[o[-1]][4]) > 0.8 * max(lh, items[o[-1]][4])]
+            cap = min(near + [size])
+            if cap < size:
+                res.append((kind, g, max(cap, int(size * 0.7))))
+        return res
 
     @staticmethod
     def _wrap(text, font, width):
@@ -181,7 +202,7 @@ class ScreenOverlay(QtWidgets.QWidget):
         t.endLayout()
         return t, wide
 
-    def _lay(self, items, g, kind, mode):
+    def _lay(self, items, g, kind, mode, cap=None):
         """يرتّب مجموعة نصوص: مكان كل نص ومحاذاته وحجمه. mode: erase محو في المكان، box صندوق بلون اللعبة، dark أسود.
         يعيد None إن لم يتسع نص مكان الأصل (erase فقط)."""
         W, H = float(max(1, self.width())), float(max(1, self.height()))
@@ -195,7 +216,8 @@ class ScreenOverlay(QtWidgets.QWidget):
         wide = max(range(len(its)), key=lambda k: its[k][2])  # أعرض سطر يحدد لوحة الحوار
         rl, rr = room[wide][0], room[wide][1]
         same_mid = abs(2 * its[wide][0] + its[wide][2] - x0 - x1) < lh
-        centered = kind == "center" or (kind == "talk" and mode == "erase" and rl > 1.5 * lh and abs(rl - rr) < lh and same_mid)
+        mids = [(it[7] or {}).get("mid") for it in its if it[5] > 1]
+        centered = kind == "center" or (kind == "talk" and mids and all(mids)) or (kind == "talk" and mode == "erase" and rl > 1.5 * lh and abs(rl - rr) < lh and same_mid)
         spots = []  # (يسار، يمين، المحاذاة) المساحة المتاحة للعربية: -1 يسار، 0 وسط، 1 يمين
         for it, (l, r, _u, _d) in zip(its, room):
             x, w = it[0], it[2]
@@ -208,7 +230,7 @@ class ScreenOverlay(QtWidgets.QWidget):
                 spots.append((x - m, x + w + m, 0))
         if mode != "erase":  # الصندوق: هامش داخله، ويمتد إلى الجانبين داخل النافذة ما لم يغطِّ ترجمة أخرى
             spots = [self._widen(items, g, it, sp, kind, lh, x0, x1) for it, sp in zip(its, spots)]
-        big = max(11, min(int(round(lh * 0.84)), 80))
+        big = max(11, min(int(round(lh * 0.84)), cap or 80, 80))
         res = []
         for k, (it, (l, r, side)) in enumerate(zip(its, spots)):
             x, y, w, h, ilh, n, text, _look = it
@@ -771,6 +793,26 @@ class ScreenSession(QtCore.QObject):
         except Exception:  # noqa — التلوين تحسين فقط: يبقى الصندوق الداكن
             return None
 
+    def _relook(self, img, geom):
+        """النص كما هو وخلفيته تغيّرت قليلاً (مؤشر الفأرة ابتعد عن زر): ألوان المحو من جديد بلا قراءة، وإلا None."""
+        old = self.paras
+        d = 1.0 if self.mac else self._dpr()
+        kx, ky = img.width() / max(1.0, geom["w"] / d), img.height() / max(1.0, geom["h"] / d)
+        new, moved = [], False
+        for p in old:
+            a = p.get("look")
+            b = self._look(img, p, kx, ky) if a and not a.get("moving") else None
+            if b and look_moved(a, b, 6):
+                moved = True
+                u, v, w, h = b["room"]
+                b.update(room=(u / kx, v / kx, w / ky, h / ky), mid=a.get("mid"))
+                p = dict(p, look=b)
+            new.append(p)
+        if not moved:
+            return None
+        clamp_rooms(new)
+        return old, new
+
     @staticmethod
     def _room(img, r, bg):
         """الفراغ بلون الخلفية حول النص (يسار، يمين، أعلى، أسفل) ببكسلات الصورة: حدود لوحة الحوار أو الزر."""
@@ -838,7 +880,8 @@ class ScreenSession(QtCore.QObject):
             # لم يتغير شيء ← لا قراءة، إلا كل 6 ثوانٍ احتياطاً (تغيّر دقيق لا يكشفه المصغّر)، وتتباعد إن لم تجد جديداً
             changed = screen_changed(self.sig, sig)
             if not changed and time.time() - getattr(self, "t_last_read", 0) < self.reread:
-                self.main.bridge.ui.emit(lambda: self.apply(geom, None, sig))
+                now = self._relook(img, geom) if sig != self.sig else None
+                self.main.bridge.ui.emit(lambda: self.apply(geom, None, sig, look=now))
                 return
             self.t_last_read = time.time()
             d = 1.0 if self.mac else self._dpr()
@@ -874,18 +917,19 @@ class ScreenSession(QtCore.QObject):
                     p["look"] = self._look(part, p, kx, ky)
                     if p["look"]:
                         a, b, c, d_ = p["look"]["room"]
-                        p["look"]["room"] = (a * sx, b * sx, c * sy, d_ * sy)
+                        p["look"].update(room=(a * sx, b * sx, c * sy, d_ * sy), mid=p.get("mid"))
                 out += [{"src": p["text"], "x": (ox + p["x"] * kx) * sx, "y": (oy + p["y"] * ky) * sy,
                          "w": p["w"] * kx * sx, "h": p["h"] * ky * sy, "lh": p["lh"] * ky * sy, "n": p["n"],
                          "look": p["look"]}
                         for p in paras]
+            clamp_rooms(out)
             self.t_last_ocr = time.time() - t_ocr
             self.main.bridge.ui.emit(lambda: self.apply(geom, out, sig, changed))
         except Exception as e:  # noqa
             self.main.bridge.ui.emit(lambda e=e: (setattr(self, "busy", False), self.fail(e)))
 
     # ---------- العرض والترجمة ----------
-    def apply(self, geom, paras, sig, changed=True):
+    def apply(self, geom, paras, sig, changed=True, look=None):
         self.busy = False
         if not self.alive:
             return
@@ -912,6 +956,9 @@ class ScreenSession(QtCore.QObject):
         if not self.away:
             self.overlay.set_away(False)
         if paras is None:
+            if look and look[0] is self.paras:
+                self.paras = look[1]
+                self.render()
             return
         self.n_ocr += 1
         same = [screen_norm(p["src"]) for p in paras] == [screen_norm(p["src"]) for p in self.paras]

@@ -3300,6 +3300,25 @@ def drive():
                                   (500, 236, 60, 24, 24, 1, "حفظ", flat_)])
             a_, b_ = s_.overlay.items
             assert not a_["ink"].intersects(b_["ink"]) and a_["ink"].left() >= 0 and a_["ink"].right() <= 800, (a_["ink"], b_["ink"])
+            # عمودان على خلفية واحدة (شاشة أسلوب اللعب في Loren): كل ترجمة في عمودها، وفي الوسط كالأصل، وبحجم واحد
+            cols_ = [{"x": 60, "y": 100, "w": 300, "h": 50, "lh": 24, "look": dict(flat_, mid=True, room=(60, 430, 20, 30))},
+                     {"x": 440, "y": 100, "w": 300, "h": 50, "lh": 24, "look": dict(flat_, mid=True, room=(430, 60, 20, 30))}]
+            app_mod.clamp_rooms(cols_)
+            s_.overlay.set_items([(c_["x"], c_["y"], c_["w"], c_["h"], c_["lh"], 2, t_, c_["look"]) for c_, t_ in zip(cols_, (
+                "تكتسب الشخصيات نقطة مهارة جديدة في كل مستويين",
+                "للاعبين الذين يرغبون في البدء بالعديد من المهارات المعروفة لتجربة المجموعات، وهم على استعداد"))])
+            a_, b_ = s_.overlay.items
+            assert not a_["ink"].intersects(b_["ink"]) and a_["ink"].right() < 400 < b_["ink"].left(), (a_["ink"], b_["ink"])
+            assert abs(a_["ink"].center().x() - 210) < 3 and a_["size"] == b_["size"], (a_["ink"], a_["size"], b_["size"])
+            # الخلفية وحدها تغيّرت (المؤشر ابتعد عن الزر): لون المحو يتبعها بلا قراءة جديدة
+            im_ = QtGui.QImage(800, 450, QtGui.QImage.Format.Format_RGB32)
+            im_.fill(QtGui.QColor(60, 70, 80))
+            geom_ = {"x": 120, "y": 120, "w": 800, "h": 450}
+            _old, new_ = s_._relook(im_, geom_)
+            assert _old is s_.paras and new_[0]["look"]["bg"][0][0] == (60, 70, 80), new_[0]["look"]
+            keep_, s_.paras = s_.paras, new_
+            assert s_._relook(im_, geom_) is None, "إعادة رسم بلا تغيّر"
+            s_.paras = keep_
             # خلفية تتحرك وراء نص ثابت: صندوق بلون ثابت لا يومض
             s_.scene = {}
             for n_ in range(5):
