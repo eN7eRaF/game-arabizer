@@ -11945,7 +11945,7 @@ class ScreenLanguage(unittest.TestCase):
             self.looks.append(lang)
             return self.lines(), APP.letters_lang([self.now]), False
 
-        def read(png, be, lang):
+        def read(png, be, lang, cut=None):
             self.reads.append(lang)
             return self.lines()
         for n, f in (("screen_look", look), ("ocr_image", read), ("screen_log", lambda m: None)):
