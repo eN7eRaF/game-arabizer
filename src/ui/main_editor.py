@@ -80,14 +80,14 @@ def _do_restore(self, p, is_full):
     if is_full:
         forget_translations(p)
         # لا نجلب ترجمات أجهزتك الأخرى في التعريب القادم: أردتها من الصفر
-        lib_set(p, done=0, total=0, restored=True, updated=None, tr_fresh=True)
+        lib_set(p, done=0, total=0, restored=True, updated=None, arabized_at=None, tr_fresh=True)
         self.statusBar().showMessage("✔ أُزيل التعريب وحُذفت الترجمات المحفوظة (%d ملف أصلي)." % n, 10000)
         self.refresh_library()
         QtWidgets.QMessageBox.information(
             self, "إزالة كاملة", "رجعت اللعبة لأصلها (%d ملف) وحُذفت ترجماتها.\n\n"
             "اضغط «متابعة التعريب» متى أردت لتعريبها من الصفر." % n)
         return
-    lib_set(p, done=0, restored=True)
+    lib_set(p, done=0, restored=True, arabized_at=None)
     if RESTORE_DIRTY:
         e = lib_get(p) or {}
         how = ("في Steam: كليك يمين على اللعبة ← الخصائص ← الملفات المثبتة ← «التحقق من سلامة ملفات اللعبة»."

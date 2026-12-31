@@ -9706,6 +9706,119 @@ class XUnityKeepsLines(unittest.TestCase):
         self.assertEqual(val[0].split()[-1], APP.arabize("عذراء", "reshape_reverse", 0))  # أول الجملة في أول سطر
 
 
+class LibraryTimes(unittest.TestCase):
+    """أساس صف «آخر ما لعبت»: لا تسقط لعبة من المكتبة مهما كثرت، ووقتا التثبيت واكتمال التعريب محفوظان لكل لعبة."""
+
+    def setUp(self):
+        self.old = APP.lib_load()
+        self.base = tempfile.mkdtemp(dir=HOME)
+        APP.lib_save([])
+        self.birth = APP.folder_birth
+        APP.folder_birth = lambda p: None  # لينكس لا يعطي وقت إنشاء المجلد؛ كل فحص يحدد ما يحتاجه
+
+    def tearDown(self):
+        APP.folder_birth = self.birth
+        APP.lib_save(self.old)
+
+    def _game(self, name, **kw):
+        p = os.path.join(self.base, name)
+        os.makedirs(p, exist_ok=True)
+        if kw:
+            APP.lib_save([dict({"name": name, "path": p, "engine": "renpy"}, **kw)] + APP.lib_load())
+        return p
+
+    def _update(self, p, total, done, **kw):
+        APP.lib_update({"root": p, "engine": "renpy", "label": "Ren'Py"}, total, done, **kw)
+        return APP.lib_get(p)
+
+    def _discover(self, p):
+        APP.lib_add_discovered({"name": os.path.basename(p), "path": p, "engine": "renpy", "label": "Ren'Py"})
+        return APP.lib_get(p)
+
+    def test_no_game_dropped_after_300(self):
+        many = [{"name": "g%d" % i, "path": os.path.join(self.base, "x%d" % i), "engine": "renpy"} for i in range(520)]
+        APP.lib_save(many)
+        self._discover(self._game("found"))
+        self.assertEqual(len(APP.lib_load()), 521)
+        self._update(self._game("arabized"), 10, 10)
+        got = APP.lib_load()
+        self.assertEqual(len(got), 522)
+        self.assertEqual(got[-1]["name"], "g519")
+
+    def test_arabized_at_is_first_completion(self):
+        p = self._game("a")
+        self.assertIsNone(self._update(p, 100, 50).get("arabized_at"))  # ناقص
+        t0 = time.time()
+        first = self._update(p, 100, 99)["arabized_at"]
+        self.assertGreaterEqual(first, t0)
+        time.sleep(0.02)
+        self.assertEqual(self._update(p, 120, 60)["arabized_at"], first)   # تحديث للعبة أضاف نصوصاً
+        self.assertEqual(self._update(p, 120, 120)["arabized_at"], first)  # إعادة التعريب ليست اكتمالاً جديداً
+        APP.lib_set(p, done=0, restored=True)
+        self.assertGreater(self._update(p, 120, 120)["arabized_at"], first)  # أُزيل ثم عُرّبت من جديد
+
+    def test_restored_then_partial(self):
+        p = self._game("rp", total=10, done=0, updated=500.0, arabized_at=500.0, restored=True)
+        self.assertIsNone(self._update(p, 10, 4).get("arabized_at"))
+
+    def test_rearabize_of_old_game_keeps_its_time(self):
+        p = self._game("o", total=10, done=10, updated=1000.0)
+        self.assertEqual(self._update(p, 10, 10)["arabized_at"], 1000.0)
+
+    def test_repair_uses_translation_time(self):
+        self.assertEqual(self._update(self._game("r"), 10, 10, at=2000.0)["arabized_at"], 2000.0)
+
+    def test_installed_now(self):
+        p = self._game("i", added=100.0, installed_at=50.0)
+        t0 = time.time()
+        APP.lib_installed(p)
+        e = APP.lib_get(p)
+        self.assertGreaterEqual(e["installed_at"], t0)  # ثُبّتت من جديد: وقت جديد
+        self.assertTrue(e["dl_fresh"])
+
+    def test_discovered_old_game_is_not_installed_now(self):
+        p = self._game("d")
+        self.assertEqual(self._discover(p)["installed_at"], 0)  # لا نعرف: لا نخمّن
+        q = self._game("e")
+        APP.folder_birth = lambda x: 1.7e9
+        self.assertEqual(self._discover(q)["installed_at"], 1.7e9)
+
+    def test_fill_old_library(self):
+        now = time.time()
+        known = self._game("known", added=now, total=10, done=10, updated=now - 50)
+        copied = self._game("copied", added=now - 9 * 86400)  # مجلدها أحدث من دخولها المكتبة: نُسخت أو نُقلت
+        part = self._game("part", added=now, total=10, done=5, updated=now - 50)
+        rest = self._game("rest", added=now, total=10, done=0, updated=now - 50, restored=True)
+        away = os.path.join(self.base, "usb", "away")
+        APP.lib_save(APP.lib_load() + [{"name": "away", "path": away, "engine": "renpy", "added": now}])
+        APP.folder_birth = lambda x: now - 3600
+        self.assertTrue(APP.lib_fill_times())
+        g = APP.lib_get
+        self.assertEqual((g(known)["installed_at"], g(known)["arabized_at"]), (now - 3600, now - 50))
+        self.assertEqual(g(copied)["installed_at"], 0)
+        self.assertIsNone(g(part).get("arabized_at"))
+        self.assertIsNone(g(rest).get("arabized_at"))
+        self.assertNotIn("installed_at", g(away))  # قرص غير موصول: نحاول حين يعود
+        self.assertFalse(APP.lib_fill_times())  # مرة واحدة
+
+    def test_new_version_is_installed_now(self):
+        old = self._game("Ver 1", added=100.0, installed_at=100.0)
+        new = self._game("Ver 2", added=200.0, installed_at=0)
+        t0 = time.time()
+        APP._version_adopt_lib(old, new, "2", {})
+        self.assertGreaterEqual(APP.lib_get(new)["installed_at"], t0)
+        self.assertEqual(APP.lib_get(old)["installed_at"], 100.0)
+
+    def test_merge_keeps_last_install(self):
+        m = APP._lib_merge({"added": 1, "installed_at": 5, "path": "a"}, {"added": 2, "installed_at": 9, "path": "b"})
+        self.assertEqual(m["installed_at"], 9)
+
+    def test_folder_birth_sane(self):
+        b = self.birth(self.base)
+        self.assertTrue(b is None or abs(b - time.time()) < 600, b)
+        self.assertIsNone(self.birth(os.path.join(self.base, "none")))
+
+
 class LibPruneMissing(unittest.TestCase):
     """لعبة حُذفت من تطبيق itch بقيت في المكتبة بعلامة ⚠."""
 

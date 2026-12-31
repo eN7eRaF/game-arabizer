@@ -16,6 +16,8 @@ def _lib_merge(cur, e):
     m.update({x: y for x, y in a.items() if y not in (None, "", 0) or x not in m})
     for f in ("total", "done"):
         m[f] = max(a.get(f) or 0, b.get(f) or 0)
+    if a.get("installed_at") or b.get("installed_at"):
+        m["installed_at"] = max(a.get("installed_at") or 0, b.get("installed_at") or 0)
     if a.get("moved_from") and a.get("name") == os.path.basename(a["moved_from"]) and b.get("name"):
         m["name"] = b["name"]  # الاسم القديم كان اسم المجلد القديم: نأخذ الجديد
     return m
@@ -151,7 +153,7 @@ def lib_repair_content_roots():
             mem = tr_load(mf)
             n = sum(1 for v in mem.values() if isinstance(v, str) and has_arabic(v))
             if n:
-                lib_update(info, len(mem), n)
+                lib_update(info, len(mem), n, at=os.path.getmtime(mf))
                 fixed += 1
         except Exception:  # noqa
             continue
@@ -349,8 +351,55 @@ def same_dir(a, b):
         return False
 
 
+# ---------------- وقت التثبيت ووقت اكتمال التعريب ----------------
+# installed_at: حين انتهى تثبيتها. 0 = لا نعرفه (لا نخمّن). غير «added»، وهو وقت دخولها المكتبة: لعبة قديمة يجدها
+# البرنامج اليوم لم تُثبَّت اليوم. arabized_at: أول اكتمال لتعريبها. غير «updated»، وهو يتغير مع كل تعريب ولو كان ناقصاً.
+def lib_arabized(e):
+    """اكتمل تعريبها، بالحد نفسه الذي تكتب به بطاقتها «معرّبة»."""
+    total = e.get("total") or 0
+    return bool(total and (e.get("done") or 0) * 100 // total >= 99 and not e.get("restored"))
+
+
+def folder_birth(path):
+    """وقت إنشاء المجلد، أو None إن كان النظام لا يعطيه (لينكس)."""
+    try:
+        st = os.stat(path)
+    except (OSError, ValueError):
+        return None
+    t = getattr(st, "st_birthtime", None) or (st.st_ctime if os.name == "nt" else None)
+    return t if t and 1e9 < t <= time.time() + 60 else None
+
+
+def _install_guess(path, added):
+    """وقت تثبيت لعبة لم يثبّتها البرنامج أمامنا: إنشاء مجلدها. مجلد أحدث من دخولها المكتبة نُسخ أو نُقل: لا نعرف."""
+    t = folder_birth(path)
+    return t if t and t <= added + 86400 else 0
+
+
+def lib_installed(path):
+    """انتهى تثبيت اللعبة الآن: وقته، وزر «عرّب الآن» على بطاقتها."""
+    lib_set(path, dl_fresh=True, installed_at=time.time())
+
+
 @_lib_step
-def lib_update(info, total, done):
+def lib_fill_times():
+    """يكمل الوقتين لألعاب أُضيفت قبل حفظهما. ما على قرص غير موصول ينتظر عودته. يعيد True إن غيّر شيئاً."""
+    items, ch = lib_load(), False
+    for e in items:
+        if "installed_at" not in e and os.path.isdir(e.get("path") or ""):
+            e["installed_at"] = _install_guess(e["path"], e.get("added") or 0)
+            ch = True
+        if not e.get("arabized_at") and e.get("updated") and lib_arabized(e):
+            e["arabized_at"] = e["updated"]  # أقرب ما حُفظ
+            ch = True
+    if ch:
+        lib_save(items)
+    return ch
+
+
+@_lib_step
+def lib_update(info, total, done, at=None):
+    """نتيجة تعريب اللعبة. at: وقت التعريب إن لم يكن الآن (إصلاح سجل قديم)."""
     root = croot = os.path.abspath(info["root"])  # croot: مجلد المحتوى الذي عُرّب فعلاً
     old = {}
     items = []
@@ -372,6 +421,10 @@ def lib_update(info, total, done):
         old = dict(child, **old)
         root = owner
     ent = dict(old)  # نحافظ على الغلاف وملف التشغيل ووقت اللعب
+    if old.get("restored"):  # أُزيل تعريبها: اكتماله من جديد وقت جديد
+        ent.pop("arabized_at", None)
+    elif not old.get("arabized_at") and lib_arabized(old):
+        ent["arabized_at"] = old.get("updated")
     if not ent.get("name"):
         appid, sname = steam_info(root)
         ent["name"] = sname or game_name(root)
@@ -380,12 +433,15 @@ def lib_update(info, total, done):
     ent.update({"path": root, "engine": info["engine"], "label": info["label"], "total": total, "done": done,
                 "date": time.strftime("%Y-%m-%d %H:%M"), "updated": time.time()})
     ent.setdefault("added", time.time())
+    ent.setdefault("installed_at", _install_guess(root, ent["added"]))
     if not old and info["engine"] == "rpgmaker":  # لعبة جديدة: تُرجمت بكلمات القرابة من البداية
         try:
             ent["actor_words"] = {str(k): v for k, v in actor_words(root).items()}
         except Exception:  # noqa
             pass
     ent.pop("restored", None)  # عُرّبت من جديد
+    if not ent.get("arabized_at") and lib_arabized(ent):
+        ent["arabized_at"] = at or ent["updated"]
     if not ent.get("gid"):
         import uuid
         ent["gid"] = game_mark(root) or uuid.uuid4().hex[:16]
@@ -393,7 +449,7 @@ def lib_update(info, total, done):
         game_mark(root, ent["gid"])
     ent.pop("outdated", None)
     items.insert(0, ent)
-    lib_save(items[:300])
+    lib_save(items)
     if ent.get("live_tr") is False:
         try:
             live_apply_flag(croot)

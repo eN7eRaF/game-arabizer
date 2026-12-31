@@ -157,7 +157,7 @@ def dl_finished(self, key, path, msg, root):
     elif path:
         self.toast("✔ " + title, msg or "")
         if root:
-            lib_set(root, dl_fresh=True)
+            lib_installed(root)
             if j.get("shortcut"):
                 self.install_shortcut(root)
         left = [os.path.join(dp, f) for dp, _, fs in os.walk(os.path.join(path, "_download"))
@@ -719,7 +719,7 @@ def dl_import_ui(self, key, path=None, ask=True):
                 self.game_update_installed(j["update_of"], root, j.get("ver") or "")
             else:
                 if root:
-                    lib_set(root, dl_fresh=True)
+                    lib_installed(root)
                 self.toast("✔ " + title, msg or "", actions=(("فتح", lambda: root and self.open_game(root)),))
                 self.refresh_library()
             try:

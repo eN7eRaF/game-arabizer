@@ -64,7 +64,7 @@ def dl_app_apply(self, j, st, a, b, path, root):
     self.__dict__.get("_dl_app_spd", {}).pop(key, None)
     dl_update(key, status="done", dest=path, done_t=time.time())
     if root:
-        lib_set(root, dl_fresh=True)
+        lib_installed(root)
     self.toast("✔ ثُبّتت «%s»" % j["title"], "أضيفت إلى مكتبتك وجاهزة للتعريب.",
                actions=(("افتحها", lambda: self.open_game(root)),) if root else ())
     self.refresh_library()
