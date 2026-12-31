@@ -175,6 +175,26 @@ def mac_open_again():
         pass
 
 
+def _end_process(rc=0):
+    """ينهي العملية الآن. ويندوز: os._exit يفكك مكتبات Qt (DllMain) وخيوطها أُوقفت في منتصف عملها، فتنهار العملية أحياناً
+    بـ access violation بعد أن أغلق اللاعب البرنامج بسلام (ثبت في فحص الواجهة). TerminateProcess ينهيها بلا تفكيك."""
+    try:
+        sys.stdout.flush()
+        sys.stderr.flush()
+    except Exception:  # noqa
+        pass
+    if os.name == "nt":
+        try:
+            import ctypes
+            k = ctypes.WinDLL("kernel32")
+            k.GetCurrentProcess.restype = ctypes.c_void_p
+            k.TerminateProcess.argtypes = [ctypes.c_void_p, ctypes.c_uint]
+            k.TerminateProcess(k.GetCurrentProcess(), rc)
+        except Exception:  # noqa
+            pass
+    os._exit(rc)
+
+
 def _quit_fast(rc=0, grace=4.0):
     """بعد إغلاق النافذة: لا ننتظر أعمالاً لم تبدأ. بايثون عند الخروج ينهي كل ما في طوابير ThreadPoolExecutor
     (أغلفة مئات ألعاب المتاجر)، فبقي البرنامج «يعمل في الخلفية» دقائق بعد التحديث. نلغي ما لم يبدأ،
@@ -187,14 +207,7 @@ def _quit_fast(rc=0, grace=4.0):
             except Exception:  # noqa
                 pass
 
-    def _end():
-        try:
-            sys.stdout.flush()
-            sys.stderr.flush()
-        except Exception:  # noqa
-            pass
-        os._exit(rc)
-    t = threading.Timer(grace, _end)
+    t = threading.Timer(grace, _end_process, (rc,))
     t.daemon = True
     t.start()
     return rc
@@ -208,12 +221,7 @@ def _exit_after_gui(rc=0, grace=4.0):
     for t in threading.enumerate():
         if t is not threading.current_thread() and not t.daemon:
             t.join(max(0.0, end - time.monotonic()))
-    try:
-        sys.stdout.flush()
-        sys.stderr.flush()
-    except Exception:  # noqa
-        pass
-    os._exit(rc or 0)
+    _end_process(rc or 0)
 
 
 def _ver_tuple(v):

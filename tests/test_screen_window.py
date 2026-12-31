@@ -195,7 +195,7 @@ def main():
         print("::error::" + msg.replace("%", "%25").replace("\n", "%0A")[:3500], flush=True)
         os._exit(1)
     print("✔ ترجمة الشاشة تتبع نافذة اللعبة: التكبير والحجم والشاشة الثانية والتصغير والإغلاق", flush=True)
-    os._exit(0)
+    APP._end_process(0)
 
 
 def under_xvfb():

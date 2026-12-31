@@ -5281,4 +5281,5 @@ if __name__ == "__main__":
         rollback()
     if mode in ("drive", "all"):
         drive()
-    os._exit(0)  # خيوط الخلفية (أغلفة، شبكة) لا تؤخر انتهاء الفحص
+    A = sys.modules.get("arabizer_under_test")
+    (A._end_process if A else os._exit)(0)  # كما ينهي البرنامج نفسه: خيوط الخلفية لا تؤخر انتهاء الفحص
