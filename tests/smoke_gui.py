@@ -2210,7 +2210,7 @@ def drive():
             for t_ in w.STORE_CARD_STATE.values():
                 e_.state.setText(t_[0])
                 yield 50
-                assert e_.state.width() >= e_.state.sizeHint().width(), "حالة مقصوصة في بطاقة Epic: " + t_[0]
+                assert e_.state.width() >= e_.state.sizeHint().width(), ("حالة مقصوصة في بطاقة Epic: " + t_[0], e_.state.width(), e_.state.sizeHint().width())
             w.store_cards_sync()
             w.acct_info["epic"] = ("ok", "Moayad E")
             _eh = QtWidgets.QWidget()

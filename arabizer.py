@@ -46900,7 +46900,7 @@ def qss(theme, accent=None):
     QPushButton#cardState { background: transparent; border: 1px solid %(border2)s; border-radius: 12px; padding: 3px 10px;
                             min-height: 20px; font-size: 12px; color: %(text)s; }
     QPushButton#cardState:hover, QPushButton#cardState:focus { background: %(panel2)s; border-color: %(muted)s; }
-    QLabel#cardPill { border: 1px solid %(border2)s; border-radius: 12px; padding: 3px 10px; min-height: 18px; font-size: 12px; }
+    QLabel#cardPill { border: 1px solid %(border2)s; border-radius: 12px; padding: 3px 8px; min-height: 18px; font-size: 12px; }
     QLabel#cardPill[tone="warn"], QLabel#acctSub[tone="warn"] { color: %(warn)s; }
     QLabel#platformName { font-size: 16px; font-weight: 600; }
     QLabel#cardCount { background: %(panel3)s; border-radius: 8px; padding: 3px 9px; font-size: 13px; font-weight: 600; }
@@ -60260,11 +60260,11 @@ def qt_gui():
             # ---- الرأس: المنصة، الحالة، الحساب، التحديث ----
             top = QtWidgets.QHBoxLayout()
             top.setContentsMargins(12, 10, 16, 10)
-            top.setSpacing(4)
+            top.setSpacing(0)
             logo = QtWidgets.QLabel()
             logo.setPixmap(brand_icon(kind, colors["text"], 20).pixmap(20, 20))
             top.addWidget(logo)
-            top.addSpacing(4)
+            top.addSpacing(8)
             top.addWidget(label(title, "acctName"))
             top.addStretch(1)
             c.short = ElideLabel("", "acctSub")  # وهي مطوية: اسم الحساب، أو ما يحتاج انتباهك
@@ -60275,7 +60275,7 @@ def qt_gui():
             c.tools.setObjectName("scrollBody")
             tools = QtWidgets.QHBoxLayout(c.tools)
             tools.setContentsMargins(0, 0, 0, 0)
-            tools.setSpacing(4)
+            tools.setSpacing(0)  # للأزرار حوافها. الرأس ضيق، وخط الماك أعرض: يُقص نص الحالة
             top.addWidget(c.tools)
             if state is not None:
                 tools.addWidget(state)

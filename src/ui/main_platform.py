@@ -25,11 +25,11 @@ def platform_card(self, kind, title, refresh, account, stats, state=None, sub=No
     # ---- الرأس: المنصة، الحالة، الحساب، التحديث ----
     top = QtWidgets.QHBoxLayout()
     top.setContentsMargins(12, 10, 16, 10)
-    top.setSpacing(4)
+    top.setSpacing(0)
     logo = QtWidgets.QLabel()
     logo.setPixmap(brand_icon(kind, colors["text"], 20).pixmap(20, 20))
     top.addWidget(logo)
-    top.addSpacing(4)
+    top.addSpacing(8)
     top.addWidget(label(title, "acctName"))
     top.addStretch(1)
     c.short = ElideLabel("", "acctSub")  # وهي مطوية: اسم الحساب، أو ما يحتاج انتباهك
@@ -40,7 +40,7 @@ def platform_card(self, kind, title, refresh, account, stats, state=None, sub=No
     c.tools.setObjectName("scrollBody")
     tools = QtWidgets.QHBoxLayout(c.tools)
     tools.setContentsMargins(0, 0, 0, 0)
-    tools.setSpacing(4)
+    tools.setSpacing(0)  # للأزرار حوافها. الرأس ضيق، وخط الماك أعرض: يُقص نص الحالة
     top.addWidget(c.tools)
     if state is not None:
         tools.addWidget(state)
