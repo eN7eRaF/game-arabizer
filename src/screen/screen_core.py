@@ -160,6 +160,9 @@ def text_look(px, w, h, pad, cols=16, rows=4):
                               if grid[y][x] is not None)
                 line = near and grid[near[0][1]][near[0][2]]
                 grid[j][k] = line or base
+    if min(busy) < 6:  # ظل حرف نازل في الهامش يلطّخ خلية أو اثنتين: وسيط جيرانها، والتدرّج يبقى
+        side = [sorted(side[r + max(0, k - 2):r + min(cols, k + 3)], key=sum)[(min(cols, k + 3) - max(0, k - 2)) // 2]
+                for r in (0, cols) for k in range(cols)]
     if min(busy) < 6:  # خلفية ناعمة: ما فوق النص وتحته أصدق من الفراغ الضيق بين حروف سميكة
         for j in range(rows):
             t = (j + 0.5) / rows
@@ -169,6 +172,13 @@ def text_look(px, w, h, pad, cols=16, rows=4):
                     grid[j][k] = tuple(int(x + (y - x) * t) for x, y in zip(a, b))
                 elif _dist(grid[j][k], base) > 60 and share > 0.45:
                     grid[j][k] = base
+    elif share > 0.35 and max(sum(_dist(c, base) < 12 for c in side[r:r + cols]) for r in (0, cols)) >= 0.7 * cols:
+        # لوحة بلون واحد يمس هامشها إطار: ظل الحروف داخلها ليس من الخلفية
+        for j in range(rows):
+            for k in range(cols):
+                ref = min(side[k], side[cols + k], key=lambda c: _dist(c, base))
+                if _dist(ref, base) < 30 and 12 < _dist(grid[j][k], ref) < 120:
+                    grid[j][k] = ref
     flat = sorted((c for line in grid for c in line), key=sum)
     mid = flat[len(flat) // 2]
     if fg is None or contrast(fg, mid) < 2.0:  # اللعبة نفسها تعرضه بهذا اللون: لا يُغيَّر إلا إن كان باهتاً حقاً
@@ -297,6 +307,21 @@ def _is_sentence(it):
     return it[5] > 1 or len(t) >= 40 or (len(t.split()) >= 3 and t.endswith((".", "!", "?", "؟", "…", "»", '"')))
 
 
+def _walled(a, b):
+    """بين a وb التي تحته إطار أو فراغ من لون آخر: زران أو لوحتان، لا نص واحد. الفراغان لا يصلان أحدهما بالآخر."""
+    p, q = a[7], b[7]
+    if not p or not q or "room" not in p or "room" not in q or max(p.get("busy", 0), q.get("busy", 0)) > 14:
+        return False
+    gap = b[1] - a[1] - a[3]
+    return gap > 0.5 * max(a[4], b[4]) and p["room"][3] + q["room"][2] < 0.75 * gap
+
+
+def _same_panel(a, b):
+    """لوحتاهما بالحافتين نفسيهما (أزرار متراصة)، لا اسم في لوحة صغيرة فوق لوحة الحوار."""
+    ends = [(it[0] - it[7]["room"][0], it[0] + it[2] + it[7]["room"][1]) for it in (a, b)]
+    return max(abs(ends[0][k] - ends[1][k]) for k in (0, 1)) < max(a[4], b[4])
+
+
 def screen_groups(items):
     """النصوص التي تُعرض كأنها قطعة واحدة: [(النوع، [أرقام العناصر من الأعلى])]، وكل عنصر في مجموعة واحدة.
       talk    جمل متتالية بحافة يسار واحدة، وفوقها اسم المتكلم إن كان على الخلفية نفسها
@@ -313,11 +338,13 @@ def screen_groups(items):
             return set()
         return {k for k, d in (("left", x - ax), ("center", x + w / 2.0 - ax - aw / 2.0)) if abs(d) < 0.5 * m}
 
-    def chains(idx, gap):
+    wall = lambda a, b: _walled(items[a], items[b])  # noqa: E731
+
+    def chains(idx, gap, ok):
         out = []
         for i in idx:
             for g in sorted(out, key=lambda g: -items[g[1][-1]][1] - items[g[1][-1]][3]):  # الأقرب فوقه أولاً
-                common = g[0] & rel(g[1][-1], i, gap)
+                common = g[0] & rel(g[1][-1], i, gap) if ok(g[1][-1], i) else set()
                 if common:
                     g[0] = common
                     g[1].append(i)
@@ -326,9 +353,13 @@ def screen_groups(items):
                 out.append([{"left", "center"}, [i]])
         return out
 
-    talk = [g[1] for g in chains([i for i in order if _is_sentence(items[i])], 1.5)]
-    short = [i for i in order if not _is_sentence(items[i])]
-    menus = [g for g in chains(short, 2.5) if len(g[1]) > 1]
+    lines = {i for i in order if _is_sentence(items[i])}
+    talk = [g[1] for g in chains([i for i in order if i in lines], 1.5, lambda a, b: not wall(a, b))]
+    alone = {g[0] for g in talk if len(g) == 1}  # جملة وحدها في لوحتها قد تكون زراً في قائمة خيارات
+    menus = [g for g in chains([i for i in order if i not in lines or i in alone], 2.5, lambda a, b: (
+        not lines & {a, b} or wall(a, b) and _same_panel(items[a], items[b]))) if len(g[1]) > 1]
+    talk = [g for g in talk if not any(g[0] in m[1] for m in menus)]
+    short = [i for i in order if i not in lines]
     left = [i for i in short if not any(i in g[1] for g in menus)]
     out = []
     for g in talk:
@@ -337,14 +368,16 @@ def screen_groups(items):
             x, y, _w, h, lh = items[i][:5]
             a, b = items[i][7], first[7]
             if -0.3 * lh <= first[1] - (y + h) < 1.5 * lh and abs(x - first[0]) < 2 * lh and \
-                    (not a or not b or _dist(a["base"], b["base"]) < 30):
+                    (not a or not b or _dist(a["base"], b["base"]) < 30) and not wall(i, g[0]):
                 name = i
         if name is not None:
             left.remove(name)
             g.insert(0, name)
         out.append(("talk", g))
     for kinds, g in menus:
-        out.append(("left" if "left" in kinds else "center", g))
+        looks = [items[i][7] for i in g]
+        mid = "center" in kinds and all(k and "room" in k and abs(k["room"][0] - k["room"][1]) < items[i][4] for i, k in zip(g, looks))
+        out.append(("center" if mid or "left" not in kinds else "left", g))  # في وسط أزرارها، ولو تساوت أطوالها
     while left:
         i = left.pop(0)
         x, y, w, h, lh = items[i][:5]
