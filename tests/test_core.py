@@ -11704,6 +11704,36 @@ class LorenNotices(unittest.TestCase):
         self.assertIsNone(APP.known_field("Elenor: Follow me"))
         self.assertIsNone(APP.known_field("Price: a kiss"))
 
+    def test_faint_words_behind_the_window(self):
+        """لقطتا مؤيد من متجر Loren: «Open Inventory» الباهتة خلف النافذة دخلت في الفئة («جرد قلم»)، فصارت الكمية متكلماً فوقها."""
+        ls = [{"text": "Category: Heavy armor", "x": 100, "y": 100, "w": 300, "h": 30},
+              {"text": "pen Inventory", "x": 140, "y": 140, "w": 200, "h": 30}]
+        tone = lambda v: lambda ln, *above: v if above else [ln]  # noqa: E731
+        self.assertEqual([p["text"] for p in APP.merge_lines(ls, tone(0.3))], ["Category: Heavy armor"])
+        self.assertEqual(len(APP.merge_lines(ls, tone(0.9))), 1)
+        w, h = 60, 20
+        px = lambda c: b"".join(bytes(c if 5 < y < 14 and x % 6 < 3 else (18, 16, 15)) for y in range(h) for x in range(w))  # noqa: E731
+        self.assertLess(APP.line_tone(px((70, 70, 70)), w, h), 0.5 * APP.line_tone(px((250, 250, 250)), w, h))
+        look = {"base": (18, 16, 15), "room": (0, 0, 0, 0)}
+        its = [(100, 60, 120, 30, 30, 1, "الكمية: 5", look), (230, 60, 120, 30, 30, 1, "السعر: 176", look),
+               (100, 100, 300, 70, 30, 2, "الفئة: دروع ثقيلة", look)]
+        self.assertFalse([g for kind, g in APP.screen_groups(its) if kind == "talk" and len(g) > 1])
+
+    def test_misread_counts_and_gear(self):
+        """من سجل المتجر: «Discount:/33» ظهرت «الخصم: /33»، و«Price: no» (10) تُرجمت كلمة."""
+        for a, b in (("Discount:/33", "Discount: 33"), ("Discount; 49", "Discount: 49"), ("Quantitya: 3", "Quantity: 3"),
+                     ("Quantitya3", "Quantity: 3"), ("Discounta 27", "Discount: 27"), ("Price: free", "Price: free")):
+            self.assertEqual(APP.fix_fields(a), b)
+        for t in ("Price: no", "Quantity: az", "Quantity: a", "Quantityad", "Discount: /nedium"):
+            self.assertFalse(APP.ocr_worth(t), t)
+        for t in ("Price: free", "Quantity:", "Price", "Discount: 33", "Category: Potion"):
+            self.assertTrue(APP.ocr_worth(t), t)
+        self.assertEqual(APP.field_starts("Price: 24 Discount:"), [10])
+        for a, b in (("Plate Helm", "خوذة صفائحية"), ("Chain Helm", "خوذة زردية"), ("Leather Boots", "حذاء جلدي"), ("Iron Axe", "فأس حديدية"),
+                     ("Light armor", "درع خفيف"), ("Chain Letter", None), ("Helm", None), ("Heavy Rain", None)):
+            self.assertEqual(APP.known_item(a), b)
+        self.assertEqual(APP.known_field("Category: Heavy armor"), "الفئة: دروع ثقيلة")
+
     def test_numbers_drawn_like_letters(self):
         """خط Loren يرسم 0 و1 كالحرفين o وI: ظهرت 0(0) «س (س)» و1(0) «أنا (س)»."""
         for t in ("o(o)", "I(o)", "o (-I)", "5(4)%", "I/I", "+I %", "OO5OOO/2", "ı(O)", "II(I4)", "II", "o(б)"):

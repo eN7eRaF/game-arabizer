@@ -58,10 +58,24 @@ def _number_like(t):
 _FIELD_RX = re.compile(r"(?:^|\s)([A-Z][\w'’]*(?: [A-Za-z][\w'’]*){0,2}):(?=\s*\S)")
 
 
+# حقول قيمتها عدد: ما قُرئ حروفاً بعدها رقم أخطأه القارئ («Price: no» هي 10)
+_COUNT_RX = r"(Price|Cost|Quantity|Amount|Qty|Discount)"
+
+
+def fix_fields(text):
+    """نقطتا الحقل كما كُتبتا في اللعبة: «Quantitya: 3» و«Discount; 49» و«Discount:/33» ← «Quantity: 3» و«Discount: 49» و«Discount: 33»."""
+    return re.sub(r"\b%s(?:a?:|a|;)[\s/|\\]*(?=\d)" % _COUNT_RX, r"\1: ", text)
+
+
+def _lost_count(t):
+    """عدد لم يُقرأ: «Quantity: az». الأصل على الشاشة أصدق من ترجمة رقم خاطئ."""
+    return bool(re.fullmatch(_COUNT_RX + r"(?:[ad]{1,2}|:\s*(?:/\s*\S*|[^\W\d]{1,2}))", t))
+
+
 def ocr_worth(s):
     """نص يستحق الترجمة؟ (لا أرقام ولا رموز ولا نص عربي أصلاً ولا معرّفات/تواريخ)."""
     t = (s or "").strip()
-    if not t or has_arabic(t):
+    if not t or has_arabic(t) or _lost_count(t):
         return False
     if _CJK_RX.search(t):  # 「はい。」: أكثرها علامات، وهي جواب كامل
         t = re.sub(r"[\u3000-\u303f\uff01-\uff0f\uff1a-\uff1f\u30fb]", "", t)
@@ -430,10 +444,12 @@ def field_ink(px, w, h, text, k):
     full = float(sum(map(_advance, text)))
     at = int(w * sum(map(_advance, text[:m.end()])) / full)
     far = [sorted(_dist(px[(y * w + x) * 3:(y * w + x) * 3 + 3], k["base"]) for y in range(h // 5, h * 4 // 5))[-2] for x in range(w)]
-    inked = [x for x in range(w) if far[x] > 50]
+    inked = [x for x in range(w) if far[x] > max(50, 0.4 * max(far))]  # لا ما يظهر باهتاً بجانبه من خلف النافذة
     words = inked and _word_gaps(far[inked[0]:inked[-1] + 1], max(far), text, 1)
-    a, b = words[m.group(0).count(" ")] if words else (at - max(1, h // 6), at + max(1, h // 6))
-    a, b = (a + inked[0], b + inked[0]) if words else (a, b)
+    a, b = words[m.group(0).count(" ")] if words else (0, 0)
+    a, b = a + inked[0] if words else 0, b + inked[0] if words else 0
+    if abs((a + b) / 2.0 - at) > 0.2 * w:  # جوف حرف واسع (D) لا المسافة: الباهت من خلف النافذة ملأها
+        a, b = at - max(1, h // 6), at + max(1, h // 6)
     out = []
     for a, b in ((0, a), (b, w)):
         part = [tuple(px[i:i + 3]) for y in range(h // 5, h * 4 // 5) for i in range((y * w + max(0, a)) * 3, (y * w + b) * 3, 3)]
@@ -654,6 +670,8 @@ def screen_groups(items):
         for i in left:  # اسم المتكلم: سطر قصير واحد فوق الجملة، لا قائمة ولا لوحة بلون آخر
             x, y, _w, h, lh = items[i][:5]
             a, b = items[i][7], first[7]
+            if re.match(r"[^:]{1,40}:\s*\S", items[i][6]):  # «الكمية: 5» حقل لا متكلم
+                continue
             if -0.3 * lh <= first[1] - (y + h) < 1.5 * lh and abs(x - first[0]) < 2 * lh and \
                     (not a or not b or _dist(a["base"], b["base"]) < 30) and not wall(i, g[0]):
                 name = i
@@ -755,29 +773,41 @@ def _word_gaps(far, peak, text, least):
     return None
 
 
+def line_tone(px, w, h):
+    """كم يبعد حبر السطر عن خلفيته: نص خلف نافذة شبه شفافة أبهت بكثير من نص النافذة."""
+    a, b = h // 5, h - h // 5  # بلا أعلاه وأسفله: قد يمسهما إطار أو سطر مجاور
+    far = _columns(px[a * w * 3:b * w * 3], w, b - a)
+    return sorted(far)[len(far) * 9 // 10]
+
+
+def _columns(px, w, h):
+    """أوضح ما في كل عمود من السطر."""
+    at = [(px[i], px[i + 1], px[i + 2]) for i in range(0, w * h * 3, 3)]
+    base = _dominant(at)[0]
+    return [sorted(_dist(at[y * w + x], base) for y in range(h))[-2] for x in range(w)]
+
+
 def cut_line(ln, px, w, h):
     """سطر واحد عند القارئ وهو في اللعبة أكثر من نص: «Quantity: 2 Price: 13 Discount: 3» حقول متجاورة، و«3medium» رقم التصق
     به ما يظهر باهتاً من خلف النافذة. يُقطع عند الفراغ الحقيقي في الصورة. px: بكسلات مربعه بمقاس w×h."""
     text = " ".join(ln["text"].split())
     if len(px) < w * h * 3 or w < 32:
         return [ln]
-    at = [(px[i], px[i + 1], px[i + 2]) for i in range(0, w * h * 3, 3)]
-    base = _dominant(at)[0]
-    far = [sorted(_dist(at[y * w + x], base) for y in range(h))[-2] for x in range(w)]  # أوضح ما في كل عمود
+    far = _columns(px, w, h)
     peak = sorted(far)[len(far) * 9 // 10]
     if peak < 90:
         return [ln]
     strong = [i for i, v in enumerate(far) if v > 0.4 * peak]
     x0, x1, end = strong[0], strong[-1] + 1, len(text)
     if w - x1 > 0.8 * h and sum(v > 0.12 * peak for v in far[x1:]) > 0.3 * (w - x1):  # ما بعده باهت كله
-        spots = [m.start() for m in re.finditer(r"(?<=[\d.!?)\s])(?=[A-Za-z])", text)]
+        spots = [m.start() for m in re.finditer(r"(?<=[\d.!?)\s/,])(?=[A-Za-z])", text)]
         full = float(sum(map(_advance, text)))
         want = [(abs(sum(map(_advance, text[:i])) / full - x1 / float(w)) * w, i) for i in spots]
         if want and min(want)[0] < 2.0 * h:
             end = min(want)[1]
     if end == len(text):
-        x1 = w
-    body = text[:end].rstrip()
+        x1 = min(w, int(x1 + 0.2 * h))
+    body = re.sub(r"(?<=\d)[\s/,|]+$", "", text[:end]).rstrip()
     marks = field_starts(body)
     if end == len(text) and not marks:
         return [ln]
@@ -802,6 +832,8 @@ def cut_line(ln, px, w, h):
         m = re.match(r"([A-Z][A-Za-z' ]+) (\d+)$", t)
         if marks and m and known_ui(m.group(1)):  # نقطتان لم تُقرآ: «Quantity 2»
             t = "%s: %s" % m.groups()
+        if marks and t.endswith(":"):  # قيمته على الشاشة ولم تُقرأ: يبقى الحقل كما هو
+            continue
         out.append(dict(ln, text=t, x=ln["x"] + a * k, w=(b - a) * k, cut=True))
     rest = text[end:].strip()
     if " " in rest:  # كلمة وحدها بقية جملة تغطيها النافذة: لا معنى لترجمتها
@@ -812,6 +844,7 @@ def cut_line(ln, px, w, h):
 def field_starts(text):
     """أماكن بداية الحقل الثاني وما بعده في «Quantity: 2 Price: 13 Discount: 3»، أو [] إن كان جملة عادية."""
     at = []
+    text += " 0" if text.endswith(":") else ""
     for m in _FIELD_RX.finditer(text):
         i, name = m.start(1), m.group(1)
         words = name.split(" ")
@@ -829,14 +862,14 @@ def field_starts(text):
 
 def may_cut(text):
     """هل يستحق السطر النظر في صورته؟ (سطر حقول، أو رقم ملتصق بكلمة)."""
-    return bool(field_starts(" ".join(text.split())) or re.search(r"\d[A-Za-z]{3,}", text))
+    return bool(field_starts(" ".join(text.split())) or re.search(r"\d(?:\s?[/,]\s?)?[A-Za-z]{3,}|\d [A-Za-z]{3,}$", text))
 
 
 def merge_lines(lines, cut=None):
     """يجمع أسطر OCR المتتالية في فقرات (جملة الحوار على سطرين تُترجم كجملة واحدة).
     lines: [{"text","x","y","w","h"}] بإحداثيات الصورة. يعيد الفقرات بالشكل نفسه مع lh (ارتفاع السطر) وn.
-    cut(سطر) ← أسطر: يقطع سطراً فيه أكثر من نص بالنظر في الصورة (cut_line)."""
-    ls = _join_row(l for l in lines if (l.get("text") or "").strip())
+    cut(سطر) ← أسطر: يقطع سطراً فيه أكثر من نص بالنظر في الصورة (cut_line)، وcut(سطر، ما فوقه) ← نسبة وضوحه إليه."""
+    ls = _join_row(dict(l, text=fix_fields(l["text"])) for l in lines if (l.get("text") or "").strip())
     if cut:
         ls = [q for l in ls for q in (cut(l) if may_cut(l["text"]) else [l])]
     ls.sort(key=lambda l: (l["y"], l["x"]))
@@ -859,8 +892,14 @@ def merge_lines(lines, cut=None):
             left = abs(ln["x"] - last["x"]) < 1.5 * lh
             mid = abs((ln["x"] + ln["w"] / 2.0) - (last["x"] + last["w"] / 2.0)) < 1.5 * lh
             if ov >= 0.3 * min(p["w"], ln["w"]) or left or mid:
-                best = p
+                tone = cut(ln, last) if cut else 1.0
+                if 0.5 < tone < 2.0:
+                    best = p
+                elif tone <= 0.5 and ln["text"].strip()[0].islower():
+                    ln = None  # بقية كلمات خلف النافذة تحت سطرها («pen Inventory»): لا معنى لترجمتها
                 break
+        if ln is None:
+            continue
         if best is None:
             paras.append({"x": ln["x"], "y": ln["y"], "w": ln["w"], "h": ln["h"], "lines": [ln], "_last": ln})
             continue
