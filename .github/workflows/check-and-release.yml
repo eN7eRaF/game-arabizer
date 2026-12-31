@@ -106,6 +106,8 @@ jobs:
       - name: ترجمة الشاشة على ويندوز — قارئ النصوص المدمج يقرأ صورة حقيقية
         if: runner.os == 'Windows'
         run: python tests/test_screen_win.py
+      - name: ترجمة الشاشة — مئات الشاشات بأشكال مختلفة (أزرار ولوحات وحوار وقوائم)
+        run: python tests/test_screen_styles.py 0-400
       - name: ترجمة الشاشة — قارئ لينكس وستيم دك (واحتياط ويندوز) يُثبَّت ويقرأ
         if: github.event_name == 'pull_request'   # ينزّل من PyPI: لا يوقف النشر بعد الدمج
         run: python tests/test_screen_reader.py

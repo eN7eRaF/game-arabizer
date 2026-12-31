@@ -383,7 +383,8 @@ class ScreenOverlay(QtWidgets.QWidget):
         pad = max(3.0, ilh * 0.2)
         cover = QtCore.QRectF(ox, oy, ow, oh)
         if mode == "erase":
-            rect = cover.adjusted(-pad, -pad, pad, pad)
+            room = [max(1.0, min(pad, v)) for v in look.get("room") or (pad,) * 4]  # المحو لا يمس إطار الزر
+            rect = cover.adjusted(-room[0], -room[2], room[1], room[3])
             patch, fg = self._patch(look["bg"], rect, pad), QtGui.QColor(*look["fg"])
             fill = None
         else:
@@ -918,26 +919,30 @@ class ScreenSession(QtCore.QObject):
             return p
 
     def _trim(self, img, p):
-        """مربع سطر أطول من حروفه ويمس إطار الزر: يعود إلى قدر الحروف (صورة مؤيد من Loren بملء الشاشة)."""
+        """مربع سطر أطول من حروفه ويمس إطار الزر: يعود إلى قدر الحروف، ومعه "edge" أقرب إطار إليه فلا يُقاس ولا يُمحى."""
         if p["n"] != 1:
             return p
         try:
-            m = p["h"] * 0.2
-            r = QtCore.QRectF(p["x"], p["y"] - m, p["w"], p["h"] + 2 * m).toAlignedRect().intersected(img.rect())
+            m = p["h"] * 0.25
+            r = QtCore.QRectF(p["x"] - m, p["y"] - m, p["w"] + 2 * m, p["h"] + 2 * m).toAlignedRect().intersected(img.rect())
             w, h = min(160, r.width()), min(64, r.height())
-            at = ink_rows(self._pixels(img, r, w, h), w, h)
+            at = ink_rows(self._pixels(img, r, w, h), w, h, int(w * m / max(1, r.width())))
             if not at:
                 return p
             k = r.height() / float(h)
-            y0, y1 = max(p["y"], r.y() + at[0] * k), min(p["y"] + p["h"], r.y() + at[1] * k)
-            return dict(p, y=y0, h=y1 - y0, lh=y1 - y0) if y1 - y0 > 0.3 * p["h"] else p
+            top, low, a, b = (r.y() + v * k for v in at)
+            m = 0.2 * (low - top)
+            y0, y1 = max(p["y"], top - min(m, (top - a) * 0.4)), min(p["y"] + p["h"], low + min(m, (b - low) * 0.4))
+            if y1 - y0 <= 0.3 * p["h"]:
+                return p
+            return dict(p, y=y0, h=y1 - y0, lh=y1 - y0, edge=max(1.0, min(y0 - a if at[2] > 0 else m, b - y1 if at[3] < h else m)))
         except Exception:  # noqa — تحسين فقط
             return p
 
     def _look(self, img, p, kx, ky):
         """لون الخلفية حول الفقرة ولون نصها من الصورة نفسها (عينات قليلة: أجزاء من الألف من الثانية)."""
         try:
-            m = max(2.0, p["lh"] * ky * 0.2)
+            m = max(2.0, min(p["lh"] * ky * 0.2, p.get("edge", 1e9) * 0.8))
             r = QtCore.QRectF(p["x"] * kx - m, p["y"] * ky - m, p["w"] * kx + 2 * m, p["h"] * ky + 2 * m)
             r = r.toAlignedRect().intersected(img.rect())
             w, h = min(96, r.width()), min(40, r.height())
@@ -968,6 +973,7 @@ class ScreenSession(QtCore.QObject):
         if not moved:
             return None
         clamp_rooms(new)
+        agree_inks(new)
         return old, new
 
     @staticmethod
@@ -1122,6 +1128,7 @@ class ScreenSession(QtCore.QObject):
                          "look": p["look"]}
                         for p in paras]
             clamp_rooms(out)
+            agree_inks(out)
             self.unit = (max(1.0, geom["w"] / d), max(1.0, geom["h"] / d))
             self.t_last_ocr = time.time() - t_ocr
             self.part_read = zone and 100 * zone[2] * zone[3] // (img.width() * img.height())

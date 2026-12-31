@@ -11508,10 +11508,10 @@ class TallReaderBox(unittest.TestCase):
 
     def test_box_returns_to_its_letters(self):
         frame = set(range(0, 5)) | set(range(55, 60))
-        a, b = APP.ink_rows(self.px(60, frame), 80, 60)
-        self.assertTrue(12 < a <= 20 and 40 <= b < 48, (a, b))
-        a, b = APP.ink_rows(self.px(60, set(range(55, 60))), 80, 60)  # الإطار من جهة واحدة
-        self.assertTrue(12 < a <= 20 and 40 <= b < 48, (a, b))
+        a, b = APP.ink_rows(self.px(60, frame), 80, 60)[:2]
+        self.assertEqual((a, b), (20, 40))
+        a, b = APP.ink_rows(self.px(60, set(range(55, 60))), 80, 60)[:2]  # الإطار من جهة واحدة
+        self.assertEqual((a, b), (20, 40))
 
     def test_sound_box_is_left_alone(self):
         self.assertIsNone(APP.ink_rows(self.px(60), 80, 60))
