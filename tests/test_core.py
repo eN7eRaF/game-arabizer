@@ -3116,11 +3116,12 @@ class RenpyOldGui(unittest.TestCase):
             pass
         cfg, st = O(), O()
         cfg.screen_width, cfg.say_arguments_callback, cfg.character_id_prefixes = 1024, None, []
+        cfg.change_language_callbacks = []
         for n in ("say_dialogue", "namebox", "nvl_dialogue", "history_text", "default"):
             setattr(st, n, O())
         st.say_dialogue.size = 22
         diag = []
-        g = {"config": cfg, "style": st, "_ar_wrap_n": [0], "_ar_wrap_w": [0], "_ar_measure": lambda t: 10,
+        g = {"config": cfg, "style": st, "_ar_wrap_n": [0], "_ar_wrap_w": [0], "_ar_wrap_auto": [False], "_ar_measure": lambda t: 10,
              "_ar_diag": diag.append}
         if with_gui:
             gui = O()
@@ -3217,7 +3218,12 @@ class RenpyOldGui(unittest.TestCase):
                 del sys.modules["pygame_sdl2"]
             _, kw = g["config"].say_arguments_callback(None, "hi")
             self.assertEqual("namebox_xpos" in kw, not plate, diag)
-            self.assertEqual(hasattr(g["style"].namebox, "xpos"), not plate)
+            nb = g["style"].namebox
+            self.assertFalse(hasattr(nb, "xpos"))  # تمحوه جمل style في اللعبة إن وُضع هنا
+            for prefixes, want in ((["namebox"], False), ([], not plate)):  # بلا id "namebox": الاسم من النمط، بعد أنماط اللعبة
+                g["config"].character_id_prefixes = prefixes
+                [f() for f in g["config"].change_language_callbacks]
+                self.assertEqual(getattr(nb, "xpos", None), 1024 - 200 if want else None)
 
     def test_new_gui_unchanged(self):
         g, diag = self._run(True)
@@ -3508,7 +3514,8 @@ label start:
               "_ar_save": lambda: None, "_ar_is_ar": is_ar, "_ar_ui_ok": lambda t: len(t) > 1 and not is_ar(t),
               "renpy": types.SimpleNamespace(store=types.SimpleNamespace(**store)), "_ar_old_say": None, "_ar_tr": _tr,
               "config": types.SimpleNamespace(old_substitutions=old), "_ar_old_bidi": False, "_ar_in_menu": lambda: True,
-              "_ar_wrap_w": [0], "_ar_wrap_n": [0], "_ar_fail": lambda w, e: self.fail("%s: %r" % (w, e))}
+              "_ar_wrap_w": [0], "_ar_wrap_n": [0], "_ar_wrap_auto": [False], "_ar_fail": lambda w, e: self.fail("%s: %r" % (w, e))}
+        self.ns = ns
         exec(cut("# <names>", "    config.say_menu_text_filter = _ar_say"), ns)
 
         class Store(dict):
@@ -3524,6 +3531,14 @@ label start:
             self.assertEqual(asked, [])
         say, asked, _m = self._say({"He": "She", "pname": "Elenor"}, known, old=False)
         self.assertEqual(say("[He] hit %(pname)s."), "ضربت إلينور.")
+
+    def test_lines_are_split_by_the_engine_when_it_knows_the_box(self):
+        """تقدير العرض أوقف الحوار قبل حافة الصندوق. نقسم بأنفسنا فقط حين نعكس الحروف نحن: التقسيم بعد العكس يقلب الأسطر."""
+        for auto, rev, ours in ((True, False, False), (True, True, True), (False, False, True)):
+            say, _a, _m = self._say({}, {"A long line.": "سطر طويل يصل إلى نهاية الصندوق"}, old=False)
+            self.ns.update(_ar_wrap_n=[12], _ar_wrap_auto=[auto], _ar_need_reorder=lambda: rev, _ar_in_menu=lambda: False,
+                      _ar_last_src=[None], _ar_wrap=lambda s, n: "split\n" + s, _ar_vis=lambda s: s)
+            self.assertEqual("\n" in say("A long line."), ours)
 
     def test_old_saved_translation_is_used_until_a_new_one(self):
         old = {"%(He)s ran.": "%(He)s ركض."}
@@ -3562,8 +3577,9 @@ label start:
         self.assertEqual(APP.stat_labels(["Strength", "Skill", "Will"] + far), {"Will": "الإرادة"})
         self.assertEqual(APP.stat_labels(["Strength", "Skill"] + far + ["Will"]), {})
 
-    def test_dialogue_starts_at_the_right_without_the_say_callback(self):
-        """6.99.10 بلا config.say_arguments_callback: الخطأ أوقف الإعداد، فبدأ الحوار من اليسار ولم تُقسم الجملة الطويلة."""
+    def test_dialogue_and_name_fill_the_box_from_the_right(self):
+        """6.99.10 بلا config.say_arguments_callback. 5.197.5 قدّر العرض بـ80% من الشاشة: توقف الحوار قبل الحافة، وبقي اسم
+        المتحدث يساراً. النص يأخذ عند الرسم عرض الصندوق الحقيقي، وRen'Py يقسم الأسطر."""
         import textwrap
 
         class Config(object):
@@ -3571,17 +3587,82 @@ label start:
 
             def __getattr__(self, k):
                 raise Exception("config.%s is not a known configuration variable." % k)
-        ns = types.SimpleNamespace
+
+        class Style(object):
+            prefix = ""
+
+            def __init__(self, parent, **kw):
+                self.__dict__.update(dict(dict(xpos=None, xmaximum=None, min_width=0, text_align=0.0), **kw), parent=(parent,))
+
+            def copy(self):
+                return Style(self.parent[0], xpos=self.xpos, xmaximum=self.xmaximum)
+
+            def set_prefix(self, p):
+                self.prefix = p
+
+        class Text(object):
+            def __init__(self, parent, **kw):
+                self.style, self.killed = Style(parent, **kw), 0
+
+            def kill_layout(self):
+                self.killed += 1
+
+            def render(self, width, height, st, at):
+                return self.style.min_width, self.style.text_align
+        ns, mod = types.SimpleNamespace, types.ModuleType("renpy.text.text")
+        mod.Text = Text
+        pk, tx = types.ModuleType("renpy"), types.ModuleType("renpy.text")
+        pk.text, tx.text = tx, mod
         src = APP.RENPY_SCRIPT
-        block = textwrap.dedent(src[src.index("    def _ar_install_say_cb("):src.index("    try:\n        _ar_install_say_cb()")])
-        for pad, want in ((10, 800), (150, 700)):
-            style = ns(default=ns(textalign=0), say_dialogue=ns(size=20, xmaximum=None),
-                       window=ns(left_margin=0, right_margin=0, left_padding=pad, right_padding=pad))
-            g = {"config": Config(), "style": style, "_ar_box_w": None, "_ar_box_x": None, "_ar_plate": False,
-                 "_ar_wrap_n": [0], "_ar_wrap_w": [0], "_ar_diag": lambda m: None, "_ar_measure": lambda t: None}
+        block = textwrap.dedent(src[src.index("    def _ar_fill_box("):src.index("    try:\n        _ar_install_say_cb()")])
+        diag = []
+        g = {"config": Config(), "style": ns(default=ns(textalign=0), say_dialogue=ns(size=20, xmaximum=None)),
+             "_ar_box_w": None, "_ar_box_x": None, "_ar_plate": False, "_ar_wrap_n": [9], "_ar_wrap_w": [9], "_ar_wrap_auto": [False],
+             "_ar_diag": diag.append, "_ar_measure": lambda t: None}
+        with mock.patch.dict(sys.modules, {"renpy": pk, "renpy.text": tx, "renpy.text.text": mod}):
             exec(block, g)
             g["_ar_install_say_cb"]()
-            self.assertEqual((style.say_dialogue.min_width, style.say_dialogue.text_align, g["_ar_wrap_w"][0]), (want, 1.0, want))
+            self.assertEqual(g["_ar_wrap_auto"], [True])
+            for t, want in ((Text("say_dialogue"), (880, 1.0)), (Text("say_label"), (880, 1.0)),
+                            (Text("say_label", text_align=0.5), (0, 0.5)), (Text("say_label", xpos=0.5), (0, 0.0)),
+                            (Text("say_dialogue", xpos=60), (760, 1.0)), (Text("say_dialogue", xmaximum=500), (500, 1.0)),
+                            (Text("button_text"), (0, 0.0))):
+                self.assertEqual(t.render(880, 100, 0, 0), want)
+                t.render(880, 100, 0, 0)
+                self.assertEqual(t.killed, int(want[0] > 0))  # مرة لكل عرض
+        self.assertFalse([m for m in diag if "fill box" in m])
+
+    def test_coloured_parts_read_from_the_right(self):
+        """متجر Loren: «الكمية: {color}2{/color}» ظهرت «2الكمية:». Ren'Py (6.99 و7.3 و8.1 و8.2) يرتب كل مقطع وحده ولا يعكس المقاطع."""
+        import textwrap
+
+        class Layout(object):
+            start_segment = end_segment = None
+
+            def rtl_paragraph(self, p):
+                return "old", False
+        calls = []
+        mod = types.SimpleNamespace(
+            Layout=Layout, RTL="R", log2vis=lambda s, d: ("<%s>" % s, d), textsupport=types.SimpleNamespace(
+                align_and_justify=lambda lines, w, al, j: calls.append(al)))
+        src = APP.RENPY_SCRIPT
+        block = textwrap.dedent(src[src.index("    # <segments>"):src.index("    # </segments>")])
+        g = {"renpy": types.SimpleNamespace(text=None), "_ar_tt": mod, "_ar_text": str, "_ar_diag": self.fail,
+             "_ar_is_ar": lambda s: any("\u0600" <= c <= "\u06ff" for c in s), "_AR_AR": re.compile("[\u0600-\u06ff]")}
+        exec(block, g)
+        lay = Layout()
+        par = lambda *a: lay.rtl_paragraph(list(enumerate(a)))  # noqa: E731
+        self.assertEqual(par("الكمية: ", "2", "  السعر: ", "13"),
+                         ([(3, "<13>"), (2, "<  السعر: >"), (1, "<2>"), (0, "<الكمية: >")], True))
+        self.assertEqual(par("قال ", "Hello ", "World")[0], [(1, "Hello "), (2, "World"), (0, "<قال >")])  # الإنجليزي بترتيبه
+        self.assertEqual(par("Hello ", "World"), ("old", False))
+        self.assertEqual(par("نص واحد"), ("old", False))
+        lay.start_segment = object()  # {w}: مكان التوقف يُحسب بترتيب المقاطع
+        self.assertEqual(par("أ", "ب"), ("old", False))
+        line = lambda s: types.SimpleNamespace(glyphs=[types.SimpleNamespace(character=ord(c)) for c in s])  # noqa: E731
+        for lines, al in (("سطر\nآخر", 0.0), ("سطر", 0.0), ("two\nlines", 0.0), ("سطر\nآخر", 0.5)):
+            mod.textsupport.align_and_justify([line(s) for s in lines.split("\n")], 100, al, False)
+        self.assertEqual(calls, [1.0, 0.0, 0.0, 0.5])
 
 
 class RenpyWordOrder(unittest.TestCase):
@@ -17278,7 +17359,7 @@ class LustInSuburbsDialogue(unittest.TestCase):
         g = {"config": ns(screen_width=3840, say_arguments_callback=None, character_id_prefixes=[]), "style": st,
              "gui": ns(dialogue_xpos=804, dialogue_width=2232, name_xpos=720, text_size=60, scrollbar_size=36),
              "renpy": ns(display=ns(screen=ns(get_screen_variant=lambda n, *a: screen if n == "say" else None))),
-             "_ar_wrap_n": [0], "_ar_wrap_w": [0], "_ar_measure": lambda t: 10, "_ar_diag": diag.append,
+             "_ar_wrap_n": [0], "_ar_wrap_w": [0], "_ar_wrap_auto": [False], "_ar_measure": lambda t: 10, "_ar_diag": diag.append,
              "mark": ns(what_args={}, mode="adv")}
         exec(block, g)
         self.assertFalse([d for d in diag if "error" in d], diag)

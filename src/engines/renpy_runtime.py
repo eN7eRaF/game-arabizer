@@ -651,6 +651,7 @@ init 999 python:
         except Exception:
             pass
 
+    _ar_wrap_auto = [False]  # يقسم Ren'Py الأسطر بعرض الصندوق الحقيقي
     _ar_wrap_n = [0]  # عدد الأحرف في السطر (تقدير احتياطي)
     _ar_wrap_w = [0]  # عرض صندوق الحوار بالبكسل (للقياس الفعلي)
 
@@ -884,7 +885,8 @@ init 999 python:
                 r = _AR_STYLE.sub(u"", r)
             if r is not s and not _ar_in_menu():
                 _ar_last_src[0] = s
-            if r is not s and (_ar_wrap_w[0] > 0 or _ar_wrap_n[0] > 10) and len(r) > 20:
+            if r is not s and (_ar_wrap_w[0] > 0 or _ar_wrap_n[0] > 10) and len(r) > 20 \
+                    and (not _ar_wrap_auto[0] or _ar_need_reorder()):
                 r = _ar_wrap(r, _ar_wrap_n[0] or 9999)
             if r is not s and not _ar_in_menu() and _ar_need_reorder():
                 r = u"\n".join(_ar_vis(_l) for _l in r.split(u"\n"))
@@ -1063,6 +1065,59 @@ init 999 python:
     except Exception as _e:
         _ar_diag("log2vis: %r" % (_e,))
     # </laam_alef>
+
+    # <segments>
+    # Ren'Py يرتّب كل مقطع بين الوسوم وحده ثم يرصّ المقاطع من اليسار، ولا يعكسها في الفقرة العربية (وإن قال تعليقه ذلك):
+    # «الكمية: {color}2{/color}» ظهرت «2الكمية:» في متجر Loren. أُصلح في 7.8 و8.3، لكنهما يعكسان الإنجليزي أيضاً.
+    # نرتّب المقاطع نحن، وما ليس عربياً متجاوراً يبقى بترتيبه
+    def _ar_segments(p, log2vis, rtl, unmap=None):  # unmap: ما تفعله 7.8 بعد log2vis حين يشكّل harfbuzz الحروف
+        runs = []
+        for ts, s in p:
+            ar = _ar_is_ar(s)
+            if runs and not ar and not runs[-1][0]:
+                runs[-1][1].append((ts, s))
+            else:
+                runs.append((ar, [(ts, s)]))
+        out = []
+        for ar, segs in reversed(runs):
+            if len(segs) == 1:
+                ts, s = segs[0]
+                s = log2vis(s, rtl)[0]
+                if unmap and getattr(ts, "shaper", "") == "harfbuzz":
+                    s = unmap(s)
+                segs = [(ts, s)]
+            out.extend(segs)
+        return out
+
+    try:
+        _ar_old_par = _ar_tt.Layout.rtl_paragraph
+        _ar_unmap = getattr(getattr(renpy.text, "extras", None), "unmap_arabic_presentation_forms", None)
+
+        def _ar_par(self, p):
+            try:  # {w} و{p}: مكان التوقف يُحسب بترتيب المقاطع، فتبقى كما هي
+                if len(p) > 1 and any(_ar_is_ar(s) for _ts, s in p) and self.start_segment is None \
+                        and self.end_segment is None and all(isinstance(s, _ar_text) for _ts, s in p):
+                    return _ar_segments(p, _ar_tt.log2vis, _ar_tt.RTL, _ar_unmap), True
+            except Exception as _e:
+                _ar_diag("segments: %r" % (_e,))
+            return _ar_old_par(self, p)
+        _ar_tt.Layout.rtl_paragraph = _ar_par
+
+        # ونص عربي من أسطر (بطاقة سلاح، وصف) تبدأ أسطره كلها من يمينه، ومكانه على الشاشة لا يتغير
+        _ar_old_align = _ar_tt.textsupport.align_and_justify
+
+        def _ar_align(lines, width, text_align, justify):
+            try:
+                if text_align == 0.0 and len(lines) > 1 and any(
+                        _AR_AR.match(u"%c" % g.character) for _l in lines for g in _l.glyphs):
+                    text_align = 1.0
+            except Exception as _e:
+                _ar_diag("align: %r" % (_e,))
+            return _ar_old_align(lines, width, text_align, justify)
+        _ar_tt.textsupport.align_and_justify = _ar_align
+    except Exception as _e:
+        _ar_diag("segments: %r" % (_e,))
+    # </segments>
 
     # <fontgroup>
     # خط الحوار في بعض الألعاب «مجموعة خطوط» (FontGroup): خط للحروف اللاتينية والمسافة وخط لغيرها. Ren'Py يقطّع
@@ -1274,18 +1329,26 @@ init 1000 python:
                 _st.xminimum = _ar_box_w  # عرض الصندوق كاملاً ليظهر النص من اليمين دون أن يتحرك الصندوق
         except Exception:
             pass
-        try:
-            _nx = getattr(globals().get("gui"), "name_xpos", None)
-            if isinstance(_nx, int) and 0 <= _nx < _sw and not _ar_plate:
-                style.namebox.xpos = _sw - _nx
-                style.namebox.xanchor = 1.0 - float(getattr(globals().get("gui"), "name_xalign", 0.0) or 0.0)
-        except Exception:
-            pass
         for _n in ("nvl_dialogue", "history_text"):
             try:
                 getattr(style, _n).text_align = 1.0
             except Exception:
                 pass
+    def _ar_name_right():
+        # شاشة حوار بلا «id "namebox"» (كثير من ألعاب Ren'Py 7): مكان الاسم لا يُمرَّر مع الجملة، فنضعه في النمط
+        try:
+            _g = globals().get("gui")
+            _nx, _sw = getattr(_g, "name_xpos", None), config.screen_width
+            if isinstance(_nx, int) and 0 <= _nx < _sw and not _ar_plate \
+                    and "namebox" not in (getattr(config, "character_id_prefixes", None) or []):
+                style.namebox.xpos = _sw - _nx
+                style.namebox.xanchor = 1.0 - float(getattr(_g, "name_xalign", 0.0) or 0.0)
+        except Exception as _e:
+            _ar_diag("name right: %r" % (_e,))
+    try:  # جمل «style namebox:» في اللعبة تُطبَّق بعد كل init، فما نضعه الآن تمحوه. هذه تُستدعى بعدها
+        config.change_language_callbacks.append(_ar_name_right)
+    except Exception:
+        pass
     def _ar_rtl_chars():
         # خصائص النص تُمرَّر لكل شخصية مباشرة: تعمل حتى لو حدّدت شاشة الحوار موضع النص بنفسها
         _g = globals()
@@ -1324,6 +1387,37 @@ init 1000 python:
                 return inspect.getargspec(f).keywords is not None
         except Exception:
             return False
+    def _ar_fill_box():
+        # الحوار واسم المتحدث يملآن العرض المتاح لهما داخل صندوق اللعبة عند الرسم، فتبدأ العربية من حافته اليمنى مهما كان تصميمه
+        import renpy.text.text as _tt
+        _old = _tt.Text.render
+
+        def _render(self, width, height, st, at):
+            try:
+                _par = self.style.parent or ("",)
+                _x = self.style.xpos
+                _mid = _par[0] == "say_label" and (self.style.text_align or (type(_x) is float and _x))  # اسم وسّطته اللعبة في لوحته
+                if _par[0] in ("say_dialogue", "say_thought", "say_label") and (not _mid or hasattr(self, "_ar_w")):
+                    # نص بمكان ثابت: يبقى مثل بُعده عن اليسار فراغاً في اليمين
+                    _w = width - 2 * _x if type(_x) is int and _x > 0 else width
+                    _m = self.style.xmaximum
+                    _w = min(_w, _m) if type(_m) is int and _m > 0 else _w
+                    if 0 < _w <= config.screen_width and getattr(self, "_ar_w", None) != int(_w):
+                        self._ar_w = int(_w)
+                        _st = self.style.copy()  # النمط بعد أول قراءة لا يقبل قيمة جديدة
+                        _st.min_width = int(_w)
+                        _st.text_align = 1.0
+                        try:  # 8.1+
+                            _st.textalign = 1.0
+                        except Exception:
+                            pass
+                        _st.set_prefix(self.style.prefix)
+                        self.style = _st
+                        self.kill_layout()
+            except Exception as _e:
+                _ar_diag("fill box: %r" % (_e,))
+            return _old(self, width, height, st, at)
+        _tt.Text.render = _render
     def _ar_install_say_cb():
         # عند كل جملة حوار: نمرر خصائص الاتجاه مع الجملة نفسها (تعمل مهما كانت طريقة تعريف الشخصيات)
         _sw = config.screen_width
@@ -1402,17 +1496,11 @@ init 1000 python:
             if isinstance(_sz, int) and _sz > 0:
                 _ar_wrap_n[0] = int(_ww / (_sz * 0.6))
             _ar_wrap_w[0] = _ww
-            if not _by_call:  # المحاذاة من النمط نفسه، بعرض ما نقسم به الأسطر
-                try:  # ولا تخرج عن صندوق الحوار إن كان أضيق
-                    _w = style.window
-                    _ww = min(_ww, _sw - sum(int(getattr(_w, _k) or 0) for _k in (
-                        "left_margin", "right_margin", "left_padding", "right_padding")))
-                    _ar_wrap_w[0] = _ww
-                    _ar_wrap_n[0] = int(_ww / (_sz * 0.6))
-                except Exception:
-                    pass
-                style.say_dialogue.min_width = int(_ww)
-                style.say_dialogue.text_align = 1.0
+            if not _ar_box_w:
+                # لعبة بلا gui (Loren، وما بُني مثلها على نسخ أحدث): لا نعرف عرض صندوقها إلا عند الرسم. وRen'Py يقسم الأسطر
+                # العربية بذلك العرض وبترتيبها الصحيح (6.99 إلى 8.3)، فلا نقسمها بتقدير إلا إن كنا نحن من يعكس الحروف
+                _ar_fill_box()
+                _ar_wrap_auto[0] = True
         except Exception:
             pass
         _ar_diag("rtl say callback: %r wrap=%d w=%d m=%r" % (_extra, _ar_wrap_n[0], _ar_wrap_w[0], _ar_measure(u"\u0645\u0631\u062d\u0628\u0627 test")))
