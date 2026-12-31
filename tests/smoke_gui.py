@@ -3968,6 +3968,47 @@ def drive():
         assert "Then the northern sky turned black, and the dragons returned from the frozen sea." in asked_, asked_
         assert not {"Hiro Tanaka", "Anna Bell"} & set(asked_), "تُرجمت أسماء فريق العمل"
         ok("✔ ترجمة الشاشة: العربية تصعد مع النص الصاعد")
+        state["step"] = "screen choice buttons"  # مربع قراءة أطول من سطره يمس إطار الزر: كل خيار يبقى داخل زره
+        btn_ = ["I convinced him not to escape.", "I reported him to the guards.", "I refused, but helped to free him."]
+        tall_ = [30, 30, 30]
+
+        def btn_grab(win):
+            img = QtGui.QImage(800, 450, QtGui.QImage.Format.Format_RGB32)
+            img.fill(QtGui.QColor(150, 140, 120))
+            p_ = QtGui.QPainter(img)
+            f_ = QtGui.QFont()
+            f_.setPixelSize(20)
+            p_.setFont(f_)
+            for i_, s_t in enumerate(btn_):
+                p_.setPen(QtGui.QPen(QtGui.QColor(235, 200, 90), 4))
+                p_.setBrush(QtGui.QColor(58, 53, 50))
+                p_.drawRect(100, 100 + 58 * i_, 600, 40)
+                p_.setPen(QtGui.QColor(190, 155, 125))
+                p_.drawText(QtCore.QRectF(100, 100 + 58 * i_, 600, 40), int(Qt.AlignmentFlag.AlignCenter), s_t)
+            p_.end()
+            return img
+
+        def btn_ocr(png, be, lang="auto"):
+            f_ = QtGui.QFont()
+            f_.setPixelSize(20)
+            wide_ = [QtGui.QFontMetricsF(f_).horizontalAdvance(s_t) for s_t in btn_]
+            return app_mod.merge_lines([{"text": s_t, "x": 400 - w_ / 2.0, "y": 120 + 58 * i_ - h_ / 2.0, "w": w_, "h": h_}
+                                        for i_, (s_t, w_, h_) in enumerate(zip(btn_, wide_, tall_))])
+        app_mod.ocr_image = btn_ocr
+        for tall_[1:] in ([30, 30], [42, 42], [30, 46]):
+            s_ = w.screen_start(renpy, win=fwin, grab=btn_grab)
+            for _i in range(60):
+                yield 100
+                if len([it for it in s_.overlay.items if it["text"]]) == 3:
+                    break
+            yield 300
+            modes_ = [it["mode"] for it in s_.overlay.items]
+            shot(s_.overlay, "screen_buttons_%d_%d" % tuple(tall_[1:]))
+            w.screen_toggle()
+            yield 200
+            assert modes_ == ["erase"] * 3, "ارتفاعات القراءة %s: %s" % (tall_, modes_)
+        app_mod.ocr_image = ocr_
+        ok("✔ ترجمة الشاشة: كل خيار داخل زره ولو كبر مربع القراءة")
         # حماية ضد الغش: سؤال واحد لهذه اللعبة. «إلغاء» لا يشغّل شيئاً ولا يُعدّ جواباً
         state["step"] = "screen anti cheat"
         eac_ = os.path.join(renpy, "EasyAntiCheat")

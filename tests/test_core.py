@@ -11497,6 +11497,40 @@ class OverlayButtons(unittest.TestCase):
         self.assertLess(max(max(abs(i - j) for i, j in zip(c, bg)) for line in k["bg"] for c in line), 13)
 
 
+class TallReaderBox(unittest.TestCase):
+    """صورة مؤيد من Loren بملء الشاشة (5.195.0): مربع القارئ أطول من سطره فدخله إطار الزر، وعاد خياران في صندوق واحد."""
+    BG, GOLD, INK = (58, 53, 50), (235, 200, 90), (190, 155, 125)
+
+    def px(self, h, frame=(), ink=(20, 40), bg=None):
+        rows = [self.GOLD if y in frame else None for y in range(h)]
+        return b"".join(bytes(f or (self.INK if ink[0] <= y < ink[1] and x % 5 == 0 else bg or self.BG))
+                        for y, f in enumerate(rows) for x in range(80))
+
+    def test_box_returns_to_its_letters(self):
+        frame = set(range(0, 5)) | set(range(55, 60))
+        a, b = APP.ink_rows(self.px(60, frame), 80, 60)
+        self.assertTrue(12 < a <= 20 and 40 <= b < 48, (a, b))
+        a, b = APP.ink_rows(self.px(60, set(range(55, 60))), 80, 60)  # الإطار من جهة واحدة
+        self.assertTrue(12 < a <= 20 and 40 <= b < 48, (a, b))
+
+    def test_sound_box_is_left_alone(self):
+        self.assertIsNone(APP.ink_rows(self.px(60), 80, 60))
+        self.assertIsNone(APP.ink_rows(self.px(60, set(range(0, 20)) | set(range(40, 60))), 80, 60))  # لا فراغ حول الحروف
+        self.assertIsNone(APP.ink_rows(b"", 0, 0))
+
+    def test_outlined_name_keeps_its_colour(self):
+        """اسم أخضر بحد أسود فوق رمادي: الحد أكثر من الحروف، فكُتب الاسم أسود."""
+        w, h, pad, grey = 96, 40, 7, (70, 70, 70)
+        px = []
+        for y in range(h):
+            for x in range(w):
+                inside = pad + 2 <= y < h - pad - 2
+                px += [(110, 170, 110) if inside and x % 12 in (5, 6) else (5, 5, 5) if inside and x % 12 in (3, 4, 7, 8, 9) else grey]
+        k = APP.text_look(b"".join(bytes(c) for c in px), w, h, pad)
+        self.assertGreater(k["fg"][1], 150)
+        self.assertLess(max(max(abs(a - b) for a, b in zip(c, grey)) for ln in k["bg"] for c in ln), 13)
+
+
 class LorenNotices(unittest.TestCase):
     """صورة مؤيد من Loren The Amazon Princess: رسالتان في شاشة البداية جُمعتا جملة واحدة وظهرتا مربعاً أسود."""
 

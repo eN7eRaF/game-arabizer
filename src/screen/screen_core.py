@@ -145,7 +145,16 @@ def text_look(px, w, h, pad, cols=16, rows=4):
     # لون النص: الأكثر تكراراً بين البعيد عن الخلفية (حواف الحروف الممزوجة أقل من لبّها)
     d = [(min(_dist(c, mean), _dist(c, base)), c) for c in inner]
     top = max(x for x, _c in d)
-    fg = _dominant([c for x, c in d if x >= max(50, top * 0.7)])[0]
+    inks = [c for x, c in d if x >= max(50, top * 0.7)]
+    fg = _dominant(inks)[0]
+    rim = None  # حد الحروف أو ظلها: لون في الجهة الأخرى من الخلفية (أسود حول أخضر فوق رمادي)
+    if fg and share >= 0.3:
+        up = sum(fg) > sum(base)
+        rest = [c for x, c in d if x >= 45 and (sum(c) > sum(base)) != up]
+        if len(rest) > 0.25 * len(inks):
+            rim = _dominant(rest)[0]
+            if contrast(rim, base) > 1.2 * contrast(fg, base):  # الأبرز هو لون الحروف، ولو كان حدها أكثر منها
+                fg, rim = rim, fg
     ink = 0.6 * _dist(fg, base) if fg else 0
     grid = []
     for j in range(rows):
@@ -153,7 +162,8 @@ def text_look(px, w, h, pad, cols=16, rows=4):
         line = []
         for k in range(cols):
             seg = [c for r in band for c in r[k * w // cols:(k + 1) * w // cols]]
-            free = sorted((c for c in seg if not fg or _dist(c, fg) > ink), key=sum)
+            free = sorted((c for c in seg if (not fg or _dist(c, fg) > ink) and (
+                not rim or _dist(c, rim) > _dist(c, base))), key=sum)
             line.append(free[len(free) // 2] if len(free) * 6 >= len(seg) else None)  # خلية كلها حبر: من جيرانها
         grid.append(line)
     for j in range(rows):
@@ -193,6 +203,32 @@ def text_look(px, w, h, pad, cols=16, rows=4):
         if contrast(fg, box) >= 4.5:
             break
     return {"bg": grid, "fg": fg, "base": base, "box": box, "busy": min(busy), "faint": min(contrast(fg, c) for c in flat) < 3.0}
+
+
+def ink_rows(px, w, h):
+    """القارئ يرسم أحياناً مربعاً أطول من سطره فيدخله إطار الزر، ويُظن الإطار جزءاً من خلفية النص. من بكسلات المربع
+    وما حوله: (أعلى السطر، أسفله) بهامش لا يمس الإطار، أو None إن لم يكن حول الحروف إطار (المربع سليم)."""
+    if w < 8 or h < 12 or len(px) < w * h * 3:
+        return None
+    rows = [[(px[i], px[i + 1], px[i + 2]) for i in range(y * w * 3, (y + 1) * w * 3, 3)] for y in range(h)]
+    base, share = _dominant([c for row in rows[h // 6:h * 5 // 6] for c in row])
+    if share < 0.3:
+        return None  # نص فوق رسم: لا لون للوحة يميّز الإطار
+    far = [sum(_dist(c, base) > 45 for c in row) / float(w) for row in rows]
+    ends = []
+    for step in (-1, 1):  # من وسط السطر إلى الخارج: آخر صف فيه حروف، ثم أول صف كله من لون آخر (الإطار)
+        ink, y = h // 2, h // 2
+        while 0 <= y < h and far[y] <= 0.85:
+            if far[y] >= 0.01 and abs(y - ink) <= max(2, h // 10):
+                ink = y
+            y += step
+        ends.append((ink, y))
+    (top, a), (low, b) = ends
+    if a < 0 and b >= h or low - top < h // 4 or a > h // 3 or b < h * 2 // 3 or not (a < 0 or top - a > 1) or not (
+            b >= h or b - low > 1):
+        return None  # لا إطار، أو لا فراغ بلون اللوحة بين الحروف وما ظُن إطاراً
+    m = 0.2 * (low - top + 1)
+    return top - min(m, (top - a - 1) / 2.0), low + 1 + min(m, (b - low - 1) / 2.0)
 
 
 def free_run(px, n, m, base, near=30):

@@ -917,6 +917,23 @@ class ScreenSession(QtCore.QObject):
         except Exception:  # noqa — تحسين فقط
             return p
 
+    def _trim(self, img, p):
+        """مربع سطر أطول من حروفه ويمس إطار الزر: يعود إلى قدر الحروف (صورة مؤيد من Loren بملء الشاشة)."""
+        if p["n"] != 1:
+            return p
+        try:
+            m = p["h"] * 0.2
+            r = QtCore.QRectF(p["x"], p["y"] - m, p["w"], p["h"] + 2 * m).toAlignedRect().intersected(img.rect())
+            w, h = min(160, r.width()), min(64, r.height())
+            at = ink_rows(self._pixels(img, r, w, h), w, h)
+            if not at:
+                return p
+            k = r.height() / float(h)
+            y0, y1 = max(p["y"], r.y() + at[0] * k), min(p["y"] + p["h"], r.y() + at[1] * k)
+            return dict(p, y=y0, h=y1 - y0, lh=y1 - y0) if y1 - y0 > 0.3 * p["h"] else p
+        except Exception:  # noqa — تحسين فقط
+            return p
+
     def _look(self, img, p, kx, ky):
         """لون الخلفية حول الفقرة ولون نصها من الصورة نفسها (عينات قليلة: أجزاء من الألف من الثانية)."""
         try:
@@ -1073,14 +1090,14 @@ class ScreenSession(QtCore.QObject):
                     src = part.scaled(int(part.width() * f), int(part.height() * f), Qt.AspectRatioMode.KeepAspectRatio,
                                       Qt.TransformationMode.SmoothTransformation)
                 if not (saved and whole and f == 1.0) or zone:
-                    src.save(self.tmp, "PNG")
+                    src.save(self.tmp, "PNG", 80)  # ضغط خفيف: المعتاد يأخذ نصف ثانية بملء الشاشة
                 paras = self.lang.read(self.tmp, self.backend)
                 if self.mac and whole:
                     paras = [p for p in paras if not in_title_bar(
                         dict(p, x=p["x"] * sx, y=p["y"] * sy, w=p["w"] * sx, h=p["h"] * sy), geom["w"], geom["h"], shown)]
                 if self.grab_bg and whole and not zone and gamescope_session():
                     paras = drop_steam_toasts(paras, src.width(), src.height())
-                paras = [self._no_icon(src, p) for p in paras]
+                paras = [self._trim(src, self._no_icon(src, p)) for p in paras]
                 if zone:
                     paras = zone_merge(self.last["paras"], zone, paras)
                     src = part
