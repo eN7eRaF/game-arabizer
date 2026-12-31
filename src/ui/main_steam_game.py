@@ -4,7 +4,7 @@ DLC_MORE = ("إضافة أخرى", "إضافتان", "إضافات", "إضافة
 
 
 def dlc_rows(self, rows, checks, changed):
-    """قائمة إضافات بمربعاتها (نافذة التثبيت، وإدارة الإضافات بعده). checks تُملأ: {الرقم: مربعه} لما له ملفات."""
+    """قائمة إضافات بمربعاتها (نافذة التثبيت). checks تُملأ: {الرقم: مربعه} لما له ملفات."""
     host = QtWidgets.QWidget()
     hl = QtWidgets.QVBoxLayout(host)
     hl.setContentsMargins(0, 0, 0, 0)
@@ -36,97 +36,6 @@ def dlc_rows(self, rows, checks, changed):
     sc.setWidget(host)
     sc.setFixedHeight(190)
     return sc
-
-
-def dlc_ui(self, p):
-    """«إدارة الإضافات» للعبة مثبتة: ما تملكه منها، وتختار ما يبقى على جهازك."""
-    e = lib_get(p) or {}
-    name, appid = e.get("name") or game_name(p), str(e.get("appid") or "")
-    d = self.dlc_dlg = QtWidgets.QDialog(self)
-    d.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
-    d.setWindowTitle("إضافات اللعبة")
-    d.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
-    d.setFixedWidth(520)
-    v = QtWidgets.QVBoxLayout(d)
-    v.setContentsMargins(28, 24, 28, 24)
-    v.setSpacing(DS_SPACE[4])
-    t = ar_label(name, "cardTitle", True)
-    t.setTextFormat(Qt.TextFormat.PlainText)
-    v.addWidget(t)
-    d.note = ar_label("جارٍ قراءة إضافاتها من Steam…", "muted", True)
-    v.addWidget(d.note)
-    d.box = QtWidgets.QVBoxLayout()
-    v.addLayout(d.box)
-    d.sum = ar_label("", "muted", True)
-    v.addWidget(d.sum)
-    row = QtWidgets.QHBoxLayout()
-    row.setSpacing(DS_SPACE[2])
-    row.addStretch(1)
-    row.addWidget(button("إغلاق", "pillBtn", d.reject))
-    d.ok = button("طبّق", "accentPill", lambda: accept())
-    d.ok.setMinimumWidth(120)
-    row.addWidget(d.ok)
-    v.addLayout(row)
-    d.checks, d.rows = {}, {}
-
-    def sync(*_):
-        add = [x for k, x in d.rows.items() if d.checks[k].isChecked() and not x["on"]]
-        rem = [x for k, x in d.rows.items() if x["on"] and not d.checks[k].isChecked()]
-        d.ok.setVisible(bool(d.rows))
-        d.ok.setEnabled(bool(add or rem))
-        d.sum.setText("\u200f" + "، ".join(s_ for s_ in (
-            "ينزل %s" % fmt_size(sum(x["down"] for x in add)) if add else "",
-            "يُحذف %s" % fmt_size(sum(x["disk"] for x in rem)) if rem else "") if s_))
-        d.sum.setVisible(bool(add or rem))
-        v.activate()
-        d.setFixedHeight(max(v.totalHeightForWidth(d.width()), v.totalMinimumSize().height()))
-
-    def fill(data):
-        rows, more = (data or {}).get("dlc") or [], (data or {}).get("more") or 0
-        d.rows = {x["id"]: x for x in rows if x["disk"]}
-        text = ("لم يحفظ Steam بيانات هذه اللعبة بعد. شغّلها مرة ثم افتح هذه النافذة." if data is None else
-                "اختر ما يبقى على جهازك. ما تزيله يبقى ملكك وتعيده متى شئت." if d.rows else
-                "إضافاتك تأتي مع اللعبة نفسها، فلا شيء يُنزَّل أو يُحذف." if rows else "لا تملك إضافات لهذه اللعبة.")
-        if more:
-            text += " ولها %s لا تملكها." % ar_n(more, *self.DLC_MORE)
-        d.note.setText("\u200f" + text)
-        if rows:
-            host = self.dlc_rows(rows, d.checks, sync)
-            d.box.addWidget(host)
-            host.show()  # التخطيط يُظهره لاحقاً، والارتفاع يُحسب الآن
-        sync()
-
-    def accept():
-        off = [k for k, c in d.checks.items() if not c.isChecked()]
-        if self.steam_busy_for(p, "إضافات اللعبة"):
-            return
-        d.accept()
-
-        def then():
-            self.toast("✔ إضافات «%s»" % name, "طُبّق اختيارك.")
-            if (e.get("done") or e.get("updated")) and not e.get("restored"):  # إن حدّث ستيم اللعبة معها
-                self.game_updates_bg({p}, settled=True)
-        self.install_runtime_ui(lambda pr, st: steamwin_dlc_set(p, appid, off, pr, st), "إضافات اللعبة",
-                                "⏳ أجهّز Steam…", then, title="إضافات اللعبة")
-
-    def job():
-        data = None
-        try:
-            data = steam_dlc_state(appid)
-        except Exception as ex:  # noqa
-            _diag("steam dlc: %r" % ex)
-
-        def done():
-            try:
-                fill(data)
-            except RuntimeError:  # أُغلقت النافذة
-                pass
-        self.bridge.ui.emit(done)
-    sync()
-    threading.Thread(target=job, daemon=True).start()
-    d.setWindowModality(Qt.WindowModality.WindowModal)
-    d.show()
-    return d
 
 
 def cloud_conflict_ui(self, p, then):

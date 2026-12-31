@@ -1,0 +1,194 @@
+# @arabizer-part indent=8
+# ================= بطاقات أسفل صفحة اللعبة: «إضافات اللعبة (DLC)» =================
+# لا تظهر البطاقة إلا وفيها شيء. ما على الجهاز والقائمة المحفوظة أولاً، ثم أسعار اليوم في الخلفية: فتح الصفحة لا ينتظرها.
+ADDONS_FIRST = 5  # صفوف كل مجموعة قبل «عرض الكل»: لبعض الألعاب عشرات الإضافات
+ADDONS_EXTRA = {"music": "موسيقى، لا تغيّر اللعبة", "art": "ملفات مرافقة، لا تغيّر اللعبة"}
+
+
+def game_addons(self, p, e, v):
+    """مكان البطاقة في آخر الصفحة. يبقى مخفياً حتى يصل محتواها."""
+    host = QtWidgets.QWidget()
+    hl = QtWidgets.QVBoxLayout(host)
+    hl.setContentsMargins(0, 0, 0, 0)
+    host.hide()
+    host.data = host.root = None
+    host.ready = True
+    v.addWidget(host)
+    old, self.addons_host = getattr(self, "addons_host", None), host
+    if e.get("appid") and os.path.isdir(p):
+        host.root = p
+        if old is not None and old.root == p and old.data:  # الصفحة نفسها تُبنى من جديد: بطاقتها كما كانت، بلا قفزة
+            self.addons_fill(host, old.data, False)
+        self.addons_load(host)
+
+
+def addons_load(self, host):
+    """يملأ البطاقة في الخلفية."""
+    p, e = host.root, lib_get(host.root) or {}
+    host.ready = False
+
+    def put(data, last):
+        def ui():
+            try:
+                self.addons_fill(host, data, last)
+            except RuntimeError:  # أُغلقت الصفحة
+                pass
+        self.bridge.ui.emit(ui)
+
+    def job():
+        facts = store = None
+        try:
+            facts = game_dlc_facts(p, e)
+            store = steam_dlc_saved(facts["id"]) if facts else None
+            if facts and steam_dlc_old(store):
+                put(steam_dlc_card(facts, store), False)
+                store = steam_dlc_fetch(facts["id"], [x["id"] for x in facts["local"]])
+                steam_dlc_save(facts["id"], store)
+        except Exception as ex:  # noqa — بلا إنترنت: يبقى ما على الجهاز وآخر قائمة محفوظة
+            _diag("addons %s: %r" % (os.path.basename(p), ex))
+        data = steam_dlc_card(facts, store) if facts else None
+        if data and steam_dlc_old(store):
+            data["old"] = True
+        put(data, True)
+    threading.Thread(target=job, daemon=True).start()
+
+
+def addons_fill(self, host, data, last):
+    if data != host.data:
+        old = host.layout().takeAt(0)
+        if old:
+            old.widget().hide()
+            old.widget().deleteLater()
+        host.data = data
+        if data:
+            host.layout().addWidget(self.addons_card(host.root, data))
+        host.setVisible(bool(data))
+    host.ready = last
+    if last and getattr(self, "addons_go", None) == host.root:
+        self.addons_show(host.root)
+
+
+def addons_card(self, p, data):
+    """بطاقة «إضافات اللعبة (DLC)»: ما عندك، ثم ما في المتجر بسعره، ثم ما ليس محتوى لعب."""
+    w = QtWidgets.QFrame()
+    w.setObjectName("bigCard")
+    gl = QtWidgets.QVBoxLayout(w)
+    gl.setContentsMargins(*[DS_SPACE[4]] * 4)
+    gl.setSpacing(DS_SPACE[2])
+    top = QtWidgets.QHBoxLayout()
+    top.addWidget(ar_label("إضافات اللعبة (DLC)", "setGroup"), 1)
+    if data["mine"] is not None and data["all"]:
+        top.addWidget(ar_label("تملك %d من %d" % (data["mine"], data["all"]), "muted"))
+    gl.addLayout(top)
+    rows, by = data["rows"], data["by"]
+    notes = []
+    if data["mine"] is None:
+        notes.append("تعذر معرفة ما تملكه منها على هذا الجهاز.")
+    if by == "app" and any(x["own"] for x in rows):
+        notes.append("تطبيق Steam يثبّت إضافات هذه اللعبة ويزيلها، من خصائص اللعبة فيه.")
+    if data.get("old"):
+        notes.append("تعذر الوصول إلى متجر Steam الآن، فقد تكون الأسعار قديمة." if data["all"] else
+                     "تعذر الوصول إلى متجر Steam الآن، فهذه إضافاتك وحدها.")
+    if notes:
+        gl.addWidget(ar_label(" ".join(notes), "muted", True))
+    play = [x for x in rows if x["kind"] == "play"]
+    for title, some in (("عندك", [x for x in play if x["own"]]), ("في المتجر", [x for x in play if not x["own"]]),
+                        ("ليست محتوى لعب", [x for x in rows if x["kind"] != "play"])):
+        if not some:
+            continue
+        gl.addWidget(ar_label(title, "setDesc"))
+        made = [self.addons_row(p, x, by) for x in some]
+        gl.addWidget(self.set_card(made))
+        if len(made) > self.ADDONS_FIRST + 1:
+            for r in made[self.ADDONS_FIRST:]:
+                r.hide()
+            b = button("عرض الكل (%d)" % len(made), "link")
+            b.clicked.connect(lambda *_, b=b, made=made: ([r.show() for r in made], b.hide()))
+            gl.addWidget(b, 0, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignAbsolute)
+    return w
+
+
+def addons_row(self, p, x, by):
+    """صف إضافة: اسمها وحالتها، ثم سعرها وزرها."""
+    size = fmt_size(x["disk"]) if x["disk"] else ""
+    bits, ctl = [], []
+    if x["own"]:
+        if x["on"]:
+            bits.append("مثبتة" if x["disk"] else "مفعّلة، وملفاتها ضمن اللعبة")
+        else:
+            bits.append("تملكها" if x["on"] is None else "تملكها، وغير مثبتة")
+        if size:
+            bits.append("\u2068%s\u2069" % (size if x["on"] or not x["down"] else fmt_size(x["down"])))
+        if by == "win" and x["disk"]:
+            ctl.append(button("إزالة", "dangerPill", lambda: self.addons_set(p, x, False)) if x["on"] else
+                       button("تثبيت", "accentPill", lambda: self.addons_set(p, x, True)))
+    else:
+        cost = "مجانية" if x["free"] else "\u2066%s\u2069" % x["price"] if x["price"] else ""
+        if x["off"] and x["was"]:
+            chip = pill("خصم %d٪" % x["off"], "ok")
+            chip.setFixedHeight(26)
+            ctl.append(chip)
+            was = ar_label("\u2066%s\u2069" % x["was"], "muted")
+            f = was.font()
+            f.setStrikeOut(True)
+            was.setFont(f)
+            ctl.append(was)
+        if cost:
+            ctl.append(ar_label(cost, "setTitle"))
+        else:
+            bits.append("لا سعر لها في المتجر الآن")
+        ctl.append(button("فتح صفحتها في Steam", "pillBtn", lambda: self.open_url(x["url"])))
+    if x["kind"] != "play":
+        bits.append(self.ADDONS_EXTRA[x["kind"]])
+    r = self.set_row("\u2068%s\u2069" % x["name"], " · ".join(bits), self.set_ctl(*ctl) if ctl else None)
+    r.addon = x["id"]
+    return r
+
+
+def addons_show(self, p):
+    """«إدارة الإضافات» من إعدادات اللعبة وقائمتها: صفحة اللعبة على بطاقة إضافاتها."""
+    self.addons_go = p
+    host = getattr(self, "addons_host", None)
+    if getattr(self, "game_path", None) != p or host is None or host.root != p:
+        self.open_game(p)
+        host = self.addons_host
+    self.go(4)
+    if not host.ready:  # addons_fill يعود إلى هنا حين تكتمل
+        return
+    self.addons_go = None
+    if not host.data:
+        self.toast("لا إضافات لهذه اللعبة", "لم نجد لها إضافات عندك ولا في متجر Steam.", "info")
+        return
+
+    def scroll():
+        try:
+            self.game_scroll.widget().layout().activate()
+            self.game_scroll.verticalScrollBar().setValue(host.mapTo(self.game_scroll.widget(), QtCore.QPoint(0, 0)).y() - DS_SPACE[4])
+        except RuntimeError:
+            pass
+    QtCore.QTimer.singleShot(60, scroll)
+
+
+def addons_set(self, p, x, on):
+    """يثبّت إضافة تملكها أو يزيلها، عبر Steam المخفي. بقية الإضافات تبقى كما هي."""
+    e = lib_get(p) or {}
+    title, name = "إضافات اللعبة", "\u2068%s\u2069" % x["name"]
+    if self.steam_busy_for(p, title):
+        return
+    if not on and QtWidgets.QMessageBox.question(
+            self, title, "إزالة %s من جهازك؟ تبقى ملكك وتعيدها متى شئت.\n\nيُعاد تشغيل Steam في الخلفية." % name) \
+            != QtWidgets.QMessageBox.StandardButton.Yes:
+        return
+    appid = str(e.get("appid") or "")
+
+    def work(pr, st):
+        off = {y["id"] for y in (steam_dlc_state(appid) or {}).get("dlc") or [] if not y["on"]}
+        steamwin_dlc_set(p, appid, sorted(off - {x["id"]} if on else off | {x["id"]}), pr, st)
+
+    def then():
+        self.toast("ثُبّتت الإضافة" if on else "أُزيلت الإضافة", name)
+        if (e.get("done") or e.get("updated")) and not e.get("restored"):  # نصوصها الجديدة، وما حدّثه Steam معها
+            self.game_updates_bg({p}, settled=True)
+        if self.game_path == p:
+            self.addons_load(self.addons_host)
+    self.install_runtime_ui(work, title, "⏳ أجهّز Steam…", then, title=title)

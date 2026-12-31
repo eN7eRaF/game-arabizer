@@ -57,7 +57,7 @@ def game_sec_steam(self, p, e, sec):
         "تشغّلها متصلاً. تحتاج أن تكون شغّلتها مرة والإنترنت متصل. وحين ينقطع الإنترنت يفعل البرنامج هذا وحده.", ofc)]
     if steam_verify_kind(e, p) == "win":
         rows += [self.set_row("إضافات اللعبة", "ما تملكه من إضافاتها، وتختار ما يبقى على جهازك.",
-                              button("إدارة الإضافات…", "pillBtn", lambda: self.dlc_ui(p))),
+                              button("إدارة الإضافات", "pillBtn", lambda: self.addons_show(p))),
                  self.set_row("ملفات اللعبة", "يفحصها Steam وينزّل التالف والناقص منها فقط.",
                               button("تحقق وأصلح…", "pillBtn", lambda: self.steam_verify_ui(p)))]
     sec["run"].append(self.set_group("Steam", rows))

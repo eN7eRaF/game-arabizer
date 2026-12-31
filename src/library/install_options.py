@@ -37,14 +37,15 @@ def install_root_name(path):
 _steam_owned_memo = {}
 
 
-def steam_owned_apps():
-    """كل ما يملكه الحساب في ستيم (ألعاب وإضافات) من تراخيصه المحفوظة في ستيم لويندوز. مجموعة فارغة إن لم تُقرأ."""
+def steam_owned_apps(p=None):
+    """كل ما يملكه الحساب في ستيم (ألعاب وإضافات) من تراخيصه المحفوظة في ستيم لويندوز، أو في ملف p لتطبيق ستيم.
+    مجموعة فارغة إن لم تُقرأ."""
     import struct
-    p = _steam_cache("packageinfo.vdf")
+    p = p or _steam_cache("packageinfo.vdf")
     try:
-        stamp = (p, os.path.getmtime(p))
-        if _steam_owned_memo.get("stamp") == stamp:
-            return _steam_owned_memo["apps"]
+        stamp = os.path.getmtime(p)
+        if _steam_owned_memo.get(p, (None,))[0] == stamp:
+            return _steam_owned_memo[p][1]
         with open(p, "rb") as f:
             b = f.read()
         if b[1:4] != b"\x55\x56\x06" or b[0] != 0x28:  # الصيغة 40: لا نخمّن غيرها
@@ -60,7 +61,7 @@ def steam_owned_apps():
     except (OSError, struct.error, ValueError, IndexError) as ex:
         _diag("steam packageinfo: %r" % ex)
         return set()
-    _steam_owned_memo.update(stamp=stamp, apps=apps)
+    _steam_owned_memo[p] = (stamp, apps)
     return apps
 
 
@@ -89,8 +90,7 @@ def steam_dlcs(info, owned=None, infos=None):
         depots = {k: y for src in (infos[x], info) for k, y in (src.get("depots") or {}).items()}
         down, disk = _steam_depots_size({"depots": depots}, "public", lambda d, x=x: str(d.get("dlcappid") or "") == x)
         game = str((info.get("common") or {}).get("name") or "")
-        short = re.sub(r"^[\s:\-–—]+", "", nm[len(game):]) if game and nm.startswith(game) else ""
-        out.append({"id": x, "name": short or nm, "down": down, "disk": disk})
+        out.append({"id": x, "name": dlc_short_name(nm, game), "down": down, "disk": disk})
     return out, len(ids) - len(mine)
 
 

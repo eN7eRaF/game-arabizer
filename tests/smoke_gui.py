@@ -3207,36 +3207,80 @@ def drive():
             app_mod.lib_set(renpy, **{k: _e0.get(k) for k in ("appid", "done", "restored")})
         ok("✔ التحقق من ملفات لعبة Steam وإعادة تعريبها")
 
-        state["step"] = "steam dlc"  # «إدارة الإضافات»: المملوكة بمربعاتها، والتغيير وحده يفعّل «طبّق»
-        _keep = {k: getattr(app_mod, k) for k in ("steam_dlc_state", "steamwin_dlc_set")}
-        _set, _said, _toast0 = [], [], w.toast
-        app_mod.steam_dlc_state = lambda a_: {"more": 3, "dlc": [
-            {"id": "21", "name": "OST & Wallpaper", "down": 33 << 20, "disk": 47 << 20, "on": True},
-            {"id": "22", "name": "Costume", "down": 0, "disk": 0, "on": True},
-            {"id": "23", "name": "Art Book", "down": 40 << 20, "disk": 41 << 20, "on": False}]}
-        app_mod.steamwin_dlc_set = lambda p_, a_, off_, pr, st: _set.append(off_)
+        state["step"] = "steam dlc"  # بطاقة «إضافات اللعبة (DLC)»: ما تملكه وما في المتجر، والتثبيت والإزالة، وزر «إدارة الإضافات»
+        _names = ("game_dlc_facts", "steam_dlc_saved", "steam_dlc_save", "steam_dlc_fetch", "steam_dlc_state", "steamwin_dlc_set")
+        _keep = {k: getattr(app_mod, k) for k in _names}
+        _e0 = app_mod.lib_get(renpy) or {}
+        _set, _said, _urls, _asked, _toast0, _open0 = [], [], [], [], w.toast, w.open_url
+        _on = {"21": True, "22": False}
+        _mine = lambda: [{"id": "21", "name": "Ashes of the Lantern", "down": 33 << 20, "disk": 47 << 20, "on": _on["21"]},  # noqa: E731
+                         {"id": "22", "name": "Winter Chapter", "down": 40 << 20, "disk": 41 << 20, "on": _on["22"]},
+                         {"id": "23", "name": "Original Soundtrack", "down": 0, "disk": 0, "on": True}]
+        _it = lambda i, n, **k: dict({"id": i, "name": n, "kind": app_mod.dlc_kind(n), "price": "", "was": "", "off": 0,  # noqa: E731
+                                      "free": False, "shown": True}, **k)
+        _shop = [_it("21", "Ashes of the Lantern"), _it("22", "Winter Chapter"), _it("23", "Original Soundtrack"),
+                 _it("31", "Harbor Story", price="22.49 SAR", was="74.95 SAR", off=70), _it("32", "Free Costume Pack", free=True),
+                 _it("33", "Chapter V"), _it("40", "Digital Artbook", price="7.18 SAR")]
+        _shop += [_it(str(60 + i_), "Costume %d" % i_, price="3.75 SAR") for i_ in range(6)]
+        app_mod.game_dlc_facts = lambda p_, e_: {"id": "55", "by": "win", "owned": {55, 21, 22, 23}, "local": _mine()}
+        app_mod.steam_dlc_saved = lambda a_: None
+        app_mod.steam_dlc_save = lambda a_, s_: None
+        app_mod.steam_dlc_fetch = lambda a_, m_=(): (_asked.append(list(m_)), {"t": time.time(), "items": _shop})[1]
+        app_mod.steam_dlc_state = lambda a_: {"more": 0, "dlc": _mine()}
+        app_mod.steamwin_dlc_set = lambda p_, a_, off_, pr, st: (_set.append(off_), _on.update({k: k not in off_ for k in _on}))
         w.toast = lambda *a_, **k_: _said.append(a_[0])
+        w.open_url = _urls.append
         try:
-            _dd = w.dlc_ui(renpy)
-            yield from until(lambda: _dd.rows)
-            assert sorted(_dd.checks) == ["21", "23"] and not _dd.ok.isEnabled() and "3 إضافات" in _dd.note.text(), _dd.note.text()
-            yield 150
-            shot(_dd, "dlc_dialog")
-            assert _dd.note.height() >= _dd.note.heightForWidth(_dd.note.width()) and \
-                _dd.checks["23"].mapTo(_dd, QtCore.QPoint(0, 0)).y() < _dd.ok.y() - 20, "نافذة الإضافات مقصوصة"
-            _dd.checks["21"].click()
-            _dd.checks["23"].click()
-            assert _dd.ok.isEnabled() and "ينزل" in _dd.sum.text() and "يُحذف" in _dd.sum.text(), _dd.sum.text()
-            yield 100
-            shot(_dd, "dlc_dialog_changed")
-            _dd.ok.click()
-            yield from until(lambda: _said)
-            assert _set == [["21"]], _set
+            app_mod.lib_set(renpy, appid="55")
+            w.open_game(renpy)
+            assert w.addons_host.isHidden(), "ظهرت بطاقة الإضافات قبل محتواها"
+            yield from until(lambda: w.addons_host.ready)
+            assert _asked == [["21", "22", "23"]] and not w.addons_host.isHidden(), _asked
+            _rows = lambda: {r_.addon: r_ for r_ in w.addons_host.findChildren(QtWidgets.QFrame) if hasattr(r_, "addon")}  # noqa: E731
+            _btn = lambda i_: [b_ for b_ in _rows()[i_].findChildren(QtWidgets.QPushButton)][0]  # noqa: E731
+            _txt = lambda x_: " ".join(l_.text() for l_ in x_.findChildren(QtWidgets.QLabel))  # noqa: E731
+            assert "تملك 3 من 13" in _txt(w.addons_host), _txt(w.addons_host)
+            assert "47 MB" in _txt(_rows()["21"]) and _btn("21").text() == "إزالة" and _btn("22").text() == "تثبيت"
+            assert not _rows()["23"].findChildren(QtWidgets.QPushButton), "زر لإضافة بلا ملفات"
+            assert "22.49 SAR" in _txt(_rows()["31"]) and "70" in _txt(_rows()["31"]) and "مجانية" in _txt(_rows()["32"])
+            assert "لا سعر لها" in _txt(_rows()["33"]) and "لا تغيّر اللعبة" in _txt(_rows()["40"])
+            _btn("31").click()
+            assert _urls == ["https://store.steampowered.com/app/31/"], _urls
+            assert _rows()["65"].isHidden()
+            [b_ for b_ in w.addons_host.findChildren(QtWidgets.QPushButton) if "عرض الكل" in b_.text()][0].click()
+            assert not _rows()["65"].isHidden()
+            w.open_game_settings(renpy)  # زر «إدارة الإضافات» في إعدادات اللعبة: يفتح صفحتها على البطاقة
+            w.addons_show(renpy)
+            yield 400
+            _y = w.addons_host.mapTo(w.game_scroll.viewport(), QtCore.QPoint(0, 0)).y()
+            assert w.pages.currentIndex() == 4 and -20 <= _y < w.game_scroll.viewport().height() - 100, _y
+            shot(w, "dlc_card")
+            for r_ in _rows().values():
+                assert r_.width() <= w.addons_host.width() and r_.height() >= r_.minimumSizeHint().height(), "صف إضافة مقصوص"
+            _btn("22").click()  # التثبيت بلا سؤال، ولا يغيّر غيرها
+            yield from until(lambda: _said and w.addons_host.ready)
+            assert _set == [[]] and _btn("22").text() == "إزالة", (_set, _said)
+            _btn("21").click()  # الإزالة تسأل (رسائل السؤال هنا تُجاب بنعم)
+            yield from until(lambda: len(_said) == 2 and w.addons_host.ready)
+            assert _set == [[], ["21"]] and _btn("21").text() == "تثبيت", (_set, _said)
+
+            def _offline(*a_):
+                raise OSError("offline")
+            app_mod.steam_dlc_fetch = _offline
+            w.open_game(renpy)
+            yield from until(lambda: w.addons_host.ready)
+            assert sorted(_rows()) == ["21", "22", "23"] and "تعذر الوصول إلى متجر Steam" in _txt(w.addons_host), _txt(w.addons_host)
+            app_mod.game_dlc_facts = lambda p_, e_: None  # ليست من Steam: لا بطاقة، والزر يقول ذلك
+            w.open_game(renpy)
+            w.addons_show(renpy)
+            yield from until(lambda: len(_said) == 3)
+            assert w.addons_host.isHidden() and "لا إضافات" in _said[-1], _said
         finally:
-            w.toast = _toast0
+            w.toast, w.open_url = _toast0, _open0
             for k, v in _keep.items():
                 setattr(app_mod, k, v)
-        ok("✔ إدارة إضافات لعبة Steam مثبتة")
+            app_mod.lib_set(renpy, appid=_e0.get("appid"))
+        ok("✔ بطاقة إضافات لعبة Steam: المملوك والمتجر، والتثبيت والإزالة")
 
         state["step"] = "steam cloud conflict"  # «أي حفظ يبقى؟»: الوقتان، والاختيار يُطبَّق ثم تُشغَّل اللعبة، و«لاحقاً» لا يغيّر شيئاً
         _keep = {k: getattr(app_mod, k) for k in ("steam_cloud_conflicts", "steam_cloud_resolve")}
