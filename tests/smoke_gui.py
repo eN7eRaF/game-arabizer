@@ -5390,7 +5390,7 @@ def drive():
         sw_ = next(c_ for c_ in w.findChildren(QtWidgets.QCheckBox) if c_.property("bare"))
         assert sw_.t == (1.0 if sw_.isChecked() else 0.0), "المفتاح لا يعكس حالته: %s" % sw_.t
         p_ = w.set_pill  # خلفية القسم المختار تنزلق وتستقر عليه
-        w.set_secs["support"]()
+        w.set_secs["translate"]()  # غير القسم المفتوح (المساعدة)
         yield 60
         mid_ = p_.geometry().y()
         yield 400
