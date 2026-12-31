@@ -1,7 +1,7 @@
 # @arabizer-part indent=8
-# ================= الدخول إلى GOG وEpic Games وitch.io: صفحة المنصة بإطارنا، ثم نافذة صغيرة بالحالة =================
-LOGIN_SIZE = {"gog": [620, 780], "epic": [620, 800], "itch": [620, 800]}  # صفحاتها عمود واحد
-LOGIN_SITES = {"gog": ["gog.com"], "epic": ["epicgames.com"], "itch": ["itch.io"]}  # مواقع يُنسى دخولها حين يبدّل اللاعب حسابه
+# ================= الدخول إلى GOG وEpic Games وitch.io وAmazon Games: صفحة المنصة بإطارنا، ثم نافذة صغيرة بالحالة =================
+LOGIN_SIZE = {"gog": [620, 780], "epic": [620, 800], "itch": [620, 800], "amazon": [620, 800]}  # صفحاتها عمود واحد
+LOGIN_SITES = {"gog": ["gog.com"], "epic": ["epicgames.com"], "itch": ["itch.io"], "amazon": ["amazon.com"]}  # مواقع يُنسى دخولها حين يبدّل اللاعب حسابه
 
 
 def web_login_page(self, kind, on_result, on_end, on_ready=None, why="", fresh=False, url=None):
@@ -56,7 +56,7 @@ def web_page_close(self, st):
 
 
 def store_login(self, kind, then=None, swap=False):
-    """الدخول إلى GOG أو Epic Games أو itch.io. then: ما يُكمل بعد نجاحه (مثل تنزيل توقف لأن الجلسة انتهت).
+    """الدخول إلى GOG أو Epic Games أو itch.io أو Amazon Games. then: ما يُكمل بعد نجاحه (مثل تنزيل توقف لأن الجلسة انتهت).
     swap: بحساب آخر، والحالي يبقى حتى ينجح الدخول."""
     old = getattr(self, "_store_login", None)
     if old and old["kind"] == kind and old["phase"] == "page":  # نافذتها مفتوحة خلف البرنامج: تظهر بدل ثانية
@@ -164,6 +164,9 @@ def store_login(self, kind, then=None, swap=False):
                      + (" إن ظهر حسابك الحالي فاخرج منه في الموقع أولاً." if swap else ""),
                      ("إلغاء", close), ("افتح الصفحة من جديد", lambda: self.open_url(url)), busy=True)
                 return
+        elif kind == "amazon":
+            s["auth"] = AmazonAuth()
+            url = s["auth"].url
         show("open", "globe", "text", "نفتح صفحة " + nm, "تكتب بياناتك في الصفحة نفسها، وتُغلق وحدها بعد الدخول.",
              ("إلغاء", close), busy=True)
 
@@ -205,7 +208,9 @@ def store_login(self, kind, then=None, swap=False):
 
         def got(a, b):
             def ui():
-                if not s.get("closed") and s["phase"] == "link" and b:
+                if not s.get("closed") and s["phase"] == "link" and a and not b:  # Amazon لا يقول كم الكل
+                    t2.setText("\u200fوصل حتى الآن: %d." % a)
+                elif not s.get("closed") and s["phase"] == "link" and b:
                     t2.setText("\u200fوصلنا %d من %d." % (a, b))
                     bar.setRange(0, b)
                     bar.setValue(a)
@@ -214,7 +219,8 @@ def store_login(self, kind, then=None, swap=False):
         def job():
             acc = n = err = None
             try:
-                acc = gog_login(res["url"]) if kind == "gog" else epic_login(res["text"]) if kind == "epic" else res["auth"].login(res["code"])
+                acc = gog_login(res["url"]) if kind == "gog" else epic_login(res["text"]) if kind == "epic" else \
+                    s["auth"].login(res["url"]) if kind == "amazon" else res["auth"].login(res["code"])
                 try:
                     n = len(store_owned(kind, True, got))
                 except Exception as ex:  # noqa — دخل فعلاً: القائمة وحدها تأخرت

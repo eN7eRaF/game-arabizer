@@ -400,9 +400,9 @@ def dl_run(key, stop, progress=None, log=print):
                 raise
             dl_update(key, status="done", done_t=time.time(), err=None, net=None, login=None)
             return dest, None
-        if j["store"] == "epic" or gog_files_mode(j):  # بالملفات: ينزّل الناقص والمختلف وحده
+        if j["store"] in ("epic", "amazon") or gog_files_mode(j):  # بالملفات: ينزّل الناقص والمختلف وحده
             said = lambda t, key=key: dl_update(key, net=t)  # noqa: E731
-            r = (epic_files_run if j["store"] == "epic" else gog_files_run)(j, stop, progress, log, said)
+            r = {"epic": epic_files_run, "amazon": amazon_files_run}.get(j["store"], gog_files_run)(j, stop, progress, log, said)
             if r:
                 dl_update(key, status="done", done_t=time.time(), err=None, net=None, **r[2])
                 return r[:2]
@@ -536,7 +536,7 @@ def dl_cancel(key, delete_files=True):
             adir = dl_archive_dir(j["store"], j["title"])
             if os.path.isdir(adir):
                 shutil.rmtree(adir, ignore_errors=True)
-            if j["store"] == "gog" and j.get("dest"):  # ما نزل بالملفات، واللعبة المثبتة لا تُمس
+            if j["store"] in ("gog", "amazon") and j.get("dest"):  # ما نزل بالملفات، واللعبة المثبتة لا تُمس
                 shutil.rmtree(os.path.join(j["dest"], "_download"), ignore_errors=True)
             if j["store"] == "epic" and j.get("installed_ver") and j.get("dest"):  # انقطع البرنامج وسط تحديثها: يرجع التعريب
                 epic_arabic_on(str(j["id"]), j["dest"])
@@ -600,7 +600,8 @@ def dl_check_updates(keys=None):
         if j.get("status") != "done" or not j.get("installed_ver"):
             continue
         try:
-            ver = epic_latest_ver(j) if j.get("store") == "epic" else gog_latest_ver(j) if gog_files_mode(j) else dl_resolve(j)[2]
+            ver = {"epic": epic_latest_ver, "amazon": amazon_latest_ver}.get(
+                j.get("store"), gog_latest_ver if gog_files_mode(j) else lambda j: dl_resolve(j)[2])(j)
         except Exception:  # noqa
             continue
         if ver and ver != j["installed_ver"]:

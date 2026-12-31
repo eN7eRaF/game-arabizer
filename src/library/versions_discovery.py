@@ -552,7 +552,7 @@ def find_launch(entry):
             return {"kind": "exe", "target": players[0]}
         if q:
             return {"kind": "open", "target": q[0]}
-    ge = epic_launch_exe(entry)
+    ge = epic_launch_exe(entry) or amazon_launch_exe(entry)
     if os.name == "nt":
         if ge:
             return {"kind": "exe", "target": ge}

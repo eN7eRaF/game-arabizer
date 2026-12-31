@@ -476,7 +476,7 @@ def dl_row(self, j):
             act("تحديث", lambda: self.dl_update_game(key), "تنزيل النسخة الأحدث وتثبيتها فوق الحالية", gold=True)
         if ok:
             act("إعادة التثبيت", lambda: self.dl_reinstall_ui(key), "من الملف المنزّل، دون تنزيل", name="dlReinstall")
-        elif (j.get("gog_files") or j.get("epic_files")) and os.path.isdir(j.get("dest") or ""):
+        elif (j.get("gog_files") or j.get("epic_files") or j.get("amazon_files")) and os.path.isdir(j.get("dest") or ""):
             act("تحقق وأصلح", lambda: self.store_verify_ui(j["dest"]), "يفحص ملفات اللعبة وينزّل التالف والناقص منها وحده")
         else:
             act("تنزيل من جديد", lambda: self.dl_resume(key))

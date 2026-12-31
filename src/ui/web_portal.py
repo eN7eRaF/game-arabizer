@@ -7,6 +7,7 @@ WEB_LOGIN = {
     "epic": (EPIC_LOGIN_URL, "Epic Games — الدخول"),
     "gog": (GOG_LOGIN_URL, "GOG — الدخول"),
     "itch": (ITCH_AUTH_URL, "itch.io — الدخول"),
+    "amazon": (AMAZON_RETURN, "Amazon Games — الدخول"),
     "f95": ("https://f95zone.to/login/", "F95zone — الدخول"),
 }
 F95_STORE = "https://f95zone.to/sam/latest_alpha/"

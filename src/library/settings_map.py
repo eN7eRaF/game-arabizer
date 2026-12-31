@@ -5,7 +5,7 @@
 SETTINGS_SECTIONS = (("translate", "الترجمة"), ("platforms", "المنصات"), ("library", "المكتبة"), ("look", "المظهر"),
                      ("windows", "ألعاب Windows"), ("storage", "التخزين"), ("app", "البرنامج والتحديثات"),
                      ("help", "المساعدة والخصوصية"))
-SETTINGS_PLATFORMS = ("steam", "gog", "epic", "itch", "f95")  # ترتيب شريط «المنصات»؛ منصة جديدة = مفتاحها هنا
+SETTINGS_PLATFORMS = ("steam", "gog", "epic", "itch", "amazon", "f95")  # ترتيب شريط «المنصات»؛ منصة جديدة = مفتاحها هنا
 SETTINGS_PAGES = {"notes": ("app", "ملاحظات التحديث")}  # صفحة تُفتح من داخل قسم
 # مفاتيح ما قبل 5.196: محفوظة عند اللاعبين (settings_sec)
 SETTINGS_OLD = {"display": "translate", "accounts": "platforms", "general": "look", "big": "look", "updates": "app",
@@ -14,7 +14,7 @@ SETTINGS_OLD = {"display": "translate", "accounts": "platforms", "general": "loo
 SETTINGS_WORDS = (("ستيم ديك", "steam deck"), ("ستيم دك", "steam deck"), ("ستيم", "steam"), ("ويندوز", "windows"), ("الماك", "mac"),
                   ("ماك", "mac"), ("لينكس", "linux"), ("قوقل", "google"), ("جوجل", "google"), ("غوغل", "google"),
                   ("مايكروسوفت", "microsoft"), ("يوتيوب", "youtube"), ("ايبك", "epic"), ("ابيك", "epic"), ("جوج", "gog"),
-                  ("ايتش", "itch"), ("يونيتي", "unity"), ("بروتون", "proton"), ("واين", "wine"), ("اولاما", "ollama"))
+                  ("ايتش", "itch"), ("امازون", "amazon"), ("يونيتي", "unity"), ("بروتون", "proton"), ("واين", "wine"), ("اولاما", "ollama"))
 
 
 def settings_path(key):

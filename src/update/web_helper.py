@@ -311,6 +311,9 @@ def web_helper_main(argv):
         elif kind == "gog":
             if u.startswith(GOG_REDIRECT) and "code=" in u:
                 finish(kind="gog", url=u)
+        elif kind == "amazon":
+            if amazon_code(u):
+                finish(kind="amazon", url=u)
         elif kind == "epic":
             if "/id/api/redirect" in u:
                 page.toPlainText(lambda t: "authorizationCode" in (t or "") and finish(kind="epic", text=t))

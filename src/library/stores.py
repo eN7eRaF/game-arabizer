@@ -1,12 +1,12 @@
 # @arabizer-part indent=0
 # =====================================================================
-# ألعابي في المنصات: ربط حسابات Steam وEpic وGOG وitch.io، عرض كل ألعابك، وتثبيتها بضغطة
+# ألعابي في المنصات: ربط حسابات Steam وEpic وGOG وitch.io وAmazon Games، عرض كل ألعابك، وتثبيتها بضغطة
 # =====================================================================
 # الدخول دائماً من صفحة المنصة الرسمية في متصفحك؛ البرنامج لا يرى كلمة المرور ولا يحفظها.
 # رمز الدخول (refresh) في سلسلة المفاتيح أو ملف خاص (store_secret.py)، ورمز الوصول في الذاكرة فقط. وفي stores.json اسم الحساب ورقمه.
 STORES_FILE = os.path.join(CACHE_DIR, "stores.json")
-STORE_ORDER = ("steam", "epic", "gog", "itch")
-STORE_NAMES = {"steam": "Steam", "epic": "Epic Games", "gog": "GOG", "itch": "itch.io", "f95": "F95zone"}
+STORE_ORDER = ("steam", "epic", "gog", "itch", "amazon")
+STORE_NAMES = {"steam": "Steam", "epic": "Epic Games", "gog": "GOG", "itch": "itch.io", "amazon": "Amazon Games", "f95": "F95zone"}
 STORE_ART_DIR = os.path.join(CACHE_DIR, "store_art")
 STORE_OS = {"windows": "Windows", "mac": "macOS", "linux": "Linux"}
 
@@ -124,12 +124,15 @@ def store_logout(kind):
     if kind == "f95":
         f95_logout()
     elif kind in STORE_LOGINS:
+        ses = _amazon_session() if kind == "amazon" and store_account(kind) else None
         with _STORES_LOCK:
             _store_gen[kind] = _store_gen.get(kind, 0) + 1  # تجديد جارٍ الآن لا يعيد الحساب بعد الخروج
             _store_access.pop(kind, None)
             _store_set(kind, None)
             kind == "itch" and _itch_cfg_forget()
         secret_delete(kind)
+        if ses:
+            threading.Thread(target=amazon_release, args=ses, daemon=True).start()
     else:
         _store_set(kind, None)
     if kind == "steam":  # خروج واحد: قائمة الألعاب ودخول SteamCMD (تحميل ألعاب ويندوز على الماك) معاً
@@ -153,8 +156,8 @@ def _owned_cache(kind):
 
 
 # ---------- الاتصال ----------
-def _sreq(url, form=None, headers=None, auth=None, ua=None, timeout=40, text=False):
-    """طلب HTTP للمنصات (نموذج form أو GET) مع curl بديلاً عند مشاكل شهادات SSL في بايثون الماك."""
+def _sreq(url, form=None, headers=None, auth=None, ua=None, timeout=40, text=False, body=None):
+    """طلب HTTP للمنصات (نموذج form، أو JSON في body، أو GET) مع curl بديلاً عند مشاكل شهادات SSL في بايثون الماك."""
     import base64
     import urllib.error
     hd = {"User-Agent": ua or ("GameArabizer/" + VERSION), "Accept": "application/json, text/html;q=0.8"}
@@ -164,6 +167,8 @@ def _sreq(url, form=None, headers=None, auth=None, ua=None, timeout=40, text=Fal
     data = urllib.parse.urlencode(form).encode() if form is not None else None
     if data is not None:
         hd["Content-Type"] = "application/x-www-form-urlencoded"
+    elif body is not None:
+        data, hd["Content-Type"] = json.dumps(body).encode(), "application/json"
     try:
         with urllib.request.urlopen(urllib.request.Request(url, data=data, headers=hd), timeout=timeout) as r:
             raw = r.read()
@@ -189,8 +194,10 @@ def _sreq_error(http, body, reason):
     msg = code = url = ""
     try:
         j = json.loads(body.decode("utf-8", "replace"))
+        in_ = j.get("response")  # Amazon: {"response": {"error": {code, message}}}
+        j = in_["error"] if isinstance(in_, dict) and isinstance(in_.get("error"), dict) else j
         msg = j.get("errorMessage") or j.get("error_description") or j.get("message") or j.get("error") or ""
-        code, url = str(j.get("errorCode") or j.get("error") or ""), str(j.get("continuationUrl") or "")
+        code, url = str(j.get("errorCode") or j.get("code") or j.get("error") or ""), str(j.get("continuationUrl") or "")
     except (ValueError, AttributeError):
         pass
     return StoreError("HTTP %d %s" % (http, msg or reason), http=http, code=code, url=url)
@@ -429,10 +436,10 @@ def _steam_owned(acc):
     return out
 
 
-# ---------- رموز GOG وEpic ----------
+# ---------- رموز GOG وEpic وAmazon ----------
 _store_access = {}  # {المنصة: (رمز الوصول، وقت انتهائه)} في الذاكرة فقط
 _store_gen = {}  # يزيد مع كل دخول وخروج: رد تجديد بدأ قبله يُهمل
-_STORE_LOCK = {"epic": threading.Lock(), "gog": threading.Lock(), "itch": threading.Lock()}  # تجديد واحد في الوقت نفسه: الرمز القديم يبطل بعده
+_STORE_LOCK = {k: threading.Lock() for k in ("epic", "gog", "itch", "amazon")}  # تجديد واحد في الوقت نفسه: الرمز القديم يبطل بعده
 
 
 def _epic_oauth(form):
@@ -444,7 +451,8 @@ def _gog_oauth(form):
         dict(form, client_id=GOG_CLIENT[0], client_secret=GOG_CLIENT[1])))
 
 
-STORE_TOKENS = {"epic": _epic_oauth, "gog": _gog_oauth}
+STORE_TOKENS = {"epic": _epic_oauth, "gog": _gog_oauth, "amazon": lambda form: _amazon_oauth(form)}  # amazon_api.py
+STORE_CLOUDS = ("gog", "epic")  # لها حفظ سحابي
 STORE_LOGINS = tuple(STORE_TOKENS) + ("itch",)  # منصات يدخلها اللاعب بنافذة store_login، وسرّها في store_secret.py
 
 
@@ -463,6 +471,8 @@ def _store_keep(kind, r, old=None, gen=None):
         ref = r.get("refresh_token") or acc.get("refresh")
         acc.update(name=r.get("displayName") or acc.get("name") or "",
                    id=r.get("account_id") or r.get("user_id") or acc.get("id"))
+        if r.get("device"):  # Amazon: رقم هذا الجهاز عنده، ويُطلب مع القائمة
+            acc["device"] = r["device"]
         _store_access[kind] = (r["access_token"], exp)
         if ref and "refresh" not in acc:
             try:
@@ -846,7 +856,7 @@ def itch_pick_upload(uploads, plat=None):
 
 # ---------- مكتبة كل المنصات ----------
 def store_owned(kind, refresh=False, progress=None):
-    """ألعابك في منصة (تُحفظ 12 ساعة): [{key, store, id, title, image, url, ...}]. progress(وصل، الكل) لـ GOG وEpic."""
+    """ألعابك في منصة (تُحفظ 12 ساعة): [{key, store, id, title, image, url, ...}]. progress(وصل، الكل) لـ GOG وEpic وAmazon."""
     acc = store_account(kind)
     if not acc:
         return []
@@ -858,7 +868,7 @@ def store_owned(kind, refresh=False, progress=None):
                     return json.load(f)
         except (OSError, ValueError):
             pass
-    games = {"steam": _steam_owned, "epic": _epic_owned, "gog": _gog_owned, "itch": _itch_owned}[kind](
+    games = {"steam": _steam_owned, "epic": _epic_owned, "gog": _gog_owned, "itch": _itch_owned, "amazon": _amazon_owned}[kind](
         acc, *((progress,) if progress and kind in STORE_TOKENS else ()))
     games.sort(key=lambda g: g["title"].lower())
     try:
@@ -925,8 +935,33 @@ def _gog_installed():
     return out
 
 
+def _amazon_installed():
+    """ألعاب Amazon المثبتة بغير البرنامج: {رقمها: مجلدها} (برنامج Amazon Games على ويندوز، وNile/Heroic)."""
+    h, out = os.path.expanduser("~"), {}
+    for d in [os.path.join(b, *x) for b in (os.path.join(h, ".config"), os.path.join(h, "Library", "Application Support"))
+              for x in (("nile",), ("heroic", "nile_config", "nile"))]:
+        try:
+            out.update({str(v["id"]): v["path"] for v in _st_json(os.path.join(d, "installed.json")) if os.path.isdir(v.get("path") or "")})
+        except Exception:  # noqa
+            pass
+    db = os.path.join(os.environ.get("LOCALAPPDATA") or "", "Amazon Games", "Data", "Games", "Sql", "GameInstallInfo.sqlite")
+    if os.path.isfile(db):
+        try:
+            import sqlite3
+            c = sqlite3.connect("file:%s?mode=ro" % urllib.parse.quote(db.replace("\\", "/")), uri=True, timeout=2)
+            try:
+                for i, d in c.execute("SELECT Id, InstallDirectory FROM DbSet WHERE Installed = 1"):
+                    if os.path.isdir(d or ""):
+                        out[str(i)] = d
+            finally:
+                c.close()
+        except Exception as ex:  # noqa
+            _diag("amazon installed: %r" % ex)
+    return out
+
+
 def store_installed_map():
-    """مفتاح اللعبة (steam:appid / epic:app / gog:id / itch:id) ← مجلدها على هذا الجهاز."""
+    """مفتاح اللعبة (steam:appid / epic:app / gog:id / itch:id / amazon:id) ← مجلدها على هذا الجهاز."""
     out = {}
     try:
         for g in _steam_games():
@@ -940,6 +975,8 @@ def store_installed_map():
         out["gog:" + k] = p
     for k, (p, _) in itch_app_installed().items():
         out["itch:" + k] = p
+    for k, p in _amazon_installed().items():
+        out["amazon:" + k] = p
     for k, p in (stores_load().get("installs") or {}).items():  # ما ثبّته البرنامج بنفسه
         if os.path.isdir(p):
             out.setdefault(k, p)
@@ -1011,7 +1048,7 @@ def store_add_to_library(g):
         except OSError:
             pass
     root = os.path.abspath(info.get("root") or p)
-    src = {"steam": "Steam", "epic": "Epic", "gog": "GOG", "itch": "itch.io", "f95": "F95zone"}.get(g.get("store"), g.get("store"))
+    src = {"steam": "Steam", "epic": "Epic", "gog": "GOG", "itch": "itch.io", "amazon": "Amazon Games", "f95": "F95zone"}.get(g.get("store"), g.get("store"))
     ent = {"name": g.get("title") or game_name(root), "path": root, "engine": info.get("engine"),
            "label": info.get("label", ""), "source": src}
     if g.get("store") == "steam":
@@ -1028,7 +1065,7 @@ def store_install_uri(g):
 
 
 def store_games_dir(kind):
-    return os.path.join(os.path.expanduser("~"), "Games", {"gog": "GOG", "epic": "Epic", "itch": "itch", "f95": "F95zone", "steam": "Steam"}.get(kind, kind))
+    return os.path.join(os.path.expanduser("~"), "Games", {"gog": "GOG", "epic": "Epic", "itch": "itch", "amazon": "Amazon", "f95": "F95zone", "steam": "Steam"}.get(kind, kind))
 
 
 def _safe_dirname(t):

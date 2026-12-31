@@ -172,6 +172,8 @@ def game_platform(e):
         return "epic"
     if src.startswith("gog"):
         return "gog"
+    if src.startswith("amazon"):
+        return "amazon"
     return None
 
 def accounts_side_update(self):

@@ -1,5 +1,5 @@
 # @arabizer-part indent=8
-# ================= لعبة من متجر برموز (GOG وEpic Games) في صفحتها: تحديثها، والتحقق من ملفاتها =================
+# ================= لعبة من متجر برموز (GOG وEpic Games وAmazon Games) في صفحتها: تحديثها، والتحقق من ملفاتها =================
 STORE_UPD_AGE = 20 * 3600  # ثوانٍ بين فحصين لوجود نسخة أحدث من اللعبة
 
 
@@ -19,7 +19,7 @@ def store_game_busy(self, dest):
 
 def store_files_busy(self, p):
     """سبب يمنع لمس ملفات اللعبة: التحديث يكتب فيها الآن. أو None."""
-    j = epic_job_for(p)  # GOG ينزّل جانباً وينقل في آخره، وEpic يكتب في مكانها
+    j = epic_job_for(p)  # GOG وAmazon ينزّلان جانباً وينقلان في الآخر، وEpic يكتب في مكانها
     return "ملفات اللعبة تُحدَّث أو تُفحص الآن. انتظر حتى يكتمل ذلك في «التنزيلات»." if j and \
         j["key"] == getattr(self, "dl_active", None) else None
 
@@ -51,8 +51,8 @@ def store_files_hold(self, p, then):
 
 def store_game_job(self, p):
     """سجل اللعبة في التنزيلات إن كان البرنامج يدير ملفاتها، أو None."""
-    j = gog_job_for(p) or epic_job_for(p)
-    return j if j and (j.get("gog_files") or j.get("epic_files") or glob.glob(os.path.join(glob.escape(j["dest"]), "goggame-*.info"))) else None
+    j = files_job_for(p) or epic_job_for(p)
+    return j if j and (j.get("gog_files") or j.get("epic_files") or j.get("amazon_files") or glob.glob(os.path.join(glob.escape(j["dest"]), "goggame-*.info"))) else None
 
 
 def store_game_update(self, key):
@@ -131,7 +131,7 @@ def game_sec_store(self, p, e, sec):
     state = "نسخة أحدث متوفرة." if j.get("update_ver") else "تُفحص كل يوم، ويظهر الجديد هنا وفي صفحة اللعبة."
     upd = button("تحديث", "accentPill", lambda: self.store_game_update(j["key"])) if j.get("update_ver") else \
         button("فحص التحديث", "pillBtn", lambda: self.dl_check_updates_ui([j["key"]]))
-    cloud = self.store_cloud_row(p, j)
+    cloud = self.store_cloud_row(p, j) if j["store"] in STORE_CLOUDS else None
     sec["run"].append(self.set_group("\u200f" + STORE_NAMES[j["store"]], [
         self.set_row("نسخة اللعبة", "\u200f" + ("عندك \u2068%s\u2069. " % have if have else "") + state, upd),
         self.set_row("ملفات اللعبة", "يفحصها البرنامج وينزّل التالف والناقص منها وحده.",
@@ -143,7 +143,7 @@ def store_updates_bg(self):
     if getattr(self, "_store_upd_busy", False):
         return
     now = time.time()
-    keys = [j["key"] for j in dl_load().values() if (j.get("gog_files") or j.get("epic_files")) and j.get("status") == "done"
+    keys = [j["key"] for j in dl_load().values() if (j.get("gog_files") or j.get("epic_files") or j.get("amazon_files")) and j.get("status") == "done"
             and store_account(j["store"]) and os.path.isdir(j.get("dest") or "") and now - (j.get("chk_t") or 0) > self.STORE_UPD_AGE]
     if not keys:
         return

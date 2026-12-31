@@ -34,7 +34,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.201.0"
+VERSION = "5.202.0"
 
 PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل عند الفتح، ويُغلق البرنامج بعد انتهائها (اختصار Steam)
 # ---------------- ملاحظات التحديث (قسم «ملاحظات التحديث» في الإعدادات) ----------------
@@ -43,6 +43,11 @@ PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل ع
 # النوع من رقم الإصدار: آخر رقم 0 ← «تحديث كبير»، وغيره ← «إصلاح سريع» (يُغيَّر بـ "kind" عند الحاجة).
 
 PATCH_NOTES = [
+    {"v": "5.202.0", "date": "2026-12-31", "items": [
+        "Amazon Games في البرنامج: تدخل من صفحة Amazon الرسمية، وتظهر ألعابك في المكتبة ببطاقة فيها عددها والمثبت والمعرّب منها",
+        "ثبّت ألعاب Amazon Games وشغّلها من البرنامج مباشرة، بلا مشغّل آخر. التنزيل يتوقف ويكمل من مكانه، وكل ملف يُفحص قبل وضعه",
+        "تحديث ألعاب Amazon Games و«تحقق وأصلح»: ينزل ما تغيّر أو تلف فقط، وما غيّره التعريب يُحفظ",
+        "الخروج من Amazon Games يحذف جهازك من حسابك في Amazon أيضاً"]},
     {"v": "5.201.0", "date": "2026-12-31", "items": [
         "الدخول إلى itch.io بطريقته الرسمية: تفتح صفحته، توافق، ويكتمل الدخول وحده. لا مفتاح تنسخه، والصلاحية لقراءة ألعابك وتنزيلها فقط",
         "لا يُنشأ مفتاح جديد في إعدادات حسابك في itch.io. من دخل من قبل يبقى داخلاً كما هو",
@@ -27719,7 +27724,7 @@ def find_launch(entry):
             return {"kind": "exe", "target": players[0]}
         if q:
             return {"kind": "open", "target": q[0]}
-    ge = epic_launch_exe(entry)
+    ge = epic_launch_exe(entry) or amazon_launch_exe(entry)
     if os.name == "nt":
         if ge:
             return {"kind": "exe", "target": ge}
@@ -27854,13 +27859,13 @@ def secret_delete(kind):
     except OSError:
         pass
 # =====================================================================
-# ألعابي في المنصات: ربط حسابات Steam وEpic وGOG وitch.io، عرض كل ألعابك، وتثبيتها بضغطة
+# ألعابي في المنصات: ربط حسابات Steam وEpic وGOG وitch.io وAmazon Games، عرض كل ألعابك، وتثبيتها بضغطة
 # =====================================================================
 # الدخول دائماً من صفحة المنصة الرسمية في متصفحك؛ البرنامج لا يرى كلمة المرور ولا يحفظها.
 # رمز الدخول (refresh) في سلسلة المفاتيح أو ملف خاص (store_secret.py)، ورمز الوصول في الذاكرة فقط. وفي stores.json اسم الحساب ورقمه.
 STORES_FILE = os.path.join(CACHE_DIR, "stores.json")
-STORE_ORDER = ("steam", "epic", "gog", "itch")
-STORE_NAMES = {"steam": "Steam", "epic": "Epic Games", "gog": "GOG", "itch": "itch.io", "f95": "F95zone"}
+STORE_ORDER = ("steam", "epic", "gog", "itch", "amazon")
+STORE_NAMES = {"steam": "Steam", "epic": "Epic Games", "gog": "GOG", "itch": "itch.io", "amazon": "Amazon Games", "f95": "F95zone"}
 STORE_ART_DIR = os.path.join(CACHE_DIR, "store_art")
 STORE_OS = {"windows": "Windows", "mac": "macOS", "linux": "Linux"}
 
@@ -27978,12 +27983,15 @@ def store_logout(kind):
     if kind == "f95":
         f95_logout()
     elif kind in STORE_LOGINS:
+        ses = _amazon_session() if kind == "amazon" and store_account(kind) else None
         with _STORES_LOCK:
             _store_gen[kind] = _store_gen.get(kind, 0) + 1  # تجديد جارٍ الآن لا يعيد الحساب بعد الخروج
             _store_access.pop(kind, None)
             _store_set(kind, None)
             kind == "itch" and _itch_cfg_forget()
         secret_delete(kind)
+        if ses:
+            threading.Thread(target=amazon_release, args=ses, daemon=True).start()
     else:
         _store_set(kind, None)
     if kind == "steam":  # خروج واحد: قائمة الألعاب ودخول SteamCMD (تحميل ألعاب ويندوز على الماك) معاً
@@ -28007,8 +28015,8 @@ def _owned_cache(kind):
 
 
 # ---------- الاتصال ----------
-def _sreq(url, form=None, headers=None, auth=None, ua=None, timeout=40, text=False):
-    """طلب HTTP للمنصات (نموذج form أو GET) مع curl بديلاً عند مشاكل شهادات SSL في بايثون الماك."""
+def _sreq(url, form=None, headers=None, auth=None, ua=None, timeout=40, text=False, body=None):
+    """طلب HTTP للمنصات (نموذج form، أو JSON في body، أو GET) مع curl بديلاً عند مشاكل شهادات SSL في بايثون الماك."""
     import base64
     import urllib.error
     hd = {"User-Agent": ua or ("GameArabizer/" + VERSION), "Accept": "application/json, text/html;q=0.8"}
@@ -28018,6 +28026,8 @@ def _sreq(url, form=None, headers=None, auth=None, ua=None, timeout=40, text=Fal
     data = urllib.parse.urlencode(form).encode() if form is not None else None
     if data is not None:
         hd["Content-Type"] = "application/x-www-form-urlencoded"
+    elif body is not None:
+        data, hd["Content-Type"] = json.dumps(body).encode(), "application/json"
     try:
         with urllib.request.urlopen(urllib.request.Request(url, data=data, headers=hd), timeout=timeout) as r:
             raw = r.read()
@@ -28043,8 +28053,10 @@ def _sreq_error(http, body, reason):
     msg = code = url = ""
     try:
         j = json.loads(body.decode("utf-8", "replace"))
+        in_ = j.get("response")  # Amazon: {"response": {"error": {code, message}}}
+        j = in_["error"] if isinstance(in_, dict) and isinstance(in_.get("error"), dict) else j
         msg = j.get("errorMessage") or j.get("error_description") or j.get("message") or j.get("error") or ""
-        code, url = str(j.get("errorCode") or j.get("error") or ""), str(j.get("continuationUrl") or "")
+        code, url = str(j.get("errorCode") or j.get("code") or j.get("error") or ""), str(j.get("continuationUrl") or "")
     except (ValueError, AttributeError):
         pass
     return StoreError("HTTP %d %s" % (http, msg or reason), http=http, code=code, url=url)
@@ -28283,10 +28295,10 @@ def _steam_owned(acc):
     return out
 
 
-# ---------- رموز GOG وEpic ----------
+# ---------- رموز GOG وEpic وAmazon ----------
 _store_access = {}  # {المنصة: (رمز الوصول، وقت انتهائه)} في الذاكرة فقط
 _store_gen = {}  # يزيد مع كل دخول وخروج: رد تجديد بدأ قبله يُهمل
-_STORE_LOCK = {"epic": threading.Lock(), "gog": threading.Lock(), "itch": threading.Lock()}  # تجديد واحد في الوقت نفسه: الرمز القديم يبطل بعده
+_STORE_LOCK = {k: threading.Lock() for k in ("epic", "gog", "itch", "amazon")}  # تجديد واحد في الوقت نفسه: الرمز القديم يبطل بعده
 
 
 def _epic_oauth(form):
@@ -28298,7 +28310,8 @@ def _gog_oauth(form):
         dict(form, client_id=GOG_CLIENT[0], client_secret=GOG_CLIENT[1])))
 
 
-STORE_TOKENS = {"epic": _epic_oauth, "gog": _gog_oauth}
+STORE_TOKENS = {"epic": _epic_oauth, "gog": _gog_oauth, "amazon": lambda form: _amazon_oauth(form)}  # amazon_api.py
+STORE_CLOUDS = ("gog", "epic")  # لها حفظ سحابي
 STORE_LOGINS = tuple(STORE_TOKENS) + ("itch",)  # منصات يدخلها اللاعب بنافذة store_login، وسرّها في store_secret.py
 
 
@@ -28317,6 +28330,8 @@ def _store_keep(kind, r, old=None, gen=None):
         ref = r.get("refresh_token") or acc.get("refresh")
         acc.update(name=r.get("displayName") or acc.get("name") or "",
                    id=r.get("account_id") or r.get("user_id") or acc.get("id"))
+        if r.get("device"):  # Amazon: رقم هذا الجهاز عنده، ويُطلب مع القائمة
+            acc["device"] = r["device"]
         _store_access[kind] = (r["access_token"], exp)
         if ref and "refresh" not in acc:
             try:
@@ -28700,7 +28715,7 @@ def itch_pick_upload(uploads, plat=None):
 
 # ---------- مكتبة كل المنصات ----------
 def store_owned(kind, refresh=False, progress=None):
-    """ألعابك في منصة (تُحفظ 12 ساعة): [{key, store, id, title, image, url, ...}]. progress(وصل، الكل) لـ GOG وEpic."""
+    """ألعابك في منصة (تُحفظ 12 ساعة): [{key, store, id, title, image, url, ...}]. progress(وصل، الكل) لـ GOG وEpic وAmazon."""
     acc = store_account(kind)
     if not acc:
         return []
@@ -28712,7 +28727,7 @@ def store_owned(kind, refresh=False, progress=None):
                     return json.load(f)
         except (OSError, ValueError):
             pass
-    games = {"steam": _steam_owned, "epic": _epic_owned, "gog": _gog_owned, "itch": _itch_owned}[kind](
+    games = {"steam": _steam_owned, "epic": _epic_owned, "gog": _gog_owned, "itch": _itch_owned, "amazon": _amazon_owned}[kind](
         acc, *((progress,) if progress and kind in STORE_TOKENS else ()))
     games.sort(key=lambda g: g["title"].lower())
     try:
@@ -28779,8 +28794,33 @@ def _gog_installed():
     return out
 
 
+def _amazon_installed():
+    """ألعاب Amazon المثبتة بغير البرنامج: {رقمها: مجلدها} (برنامج Amazon Games على ويندوز، وNile/Heroic)."""
+    h, out = os.path.expanduser("~"), {}
+    for d in [os.path.join(b, *x) for b in (os.path.join(h, ".config"), os.path.join(h, "Library", "Application Support"))
+              for x in (("nile",), ("heroic", "nile_config", "nile"))]:
+        try:
+            out.update({str(v["id"]): v["path"] for v in _st_json(os.path.join(d, "installed.json")) if os.path.isdir(v.get("path") or "")})
+        except Exception:  # noqa
+            pass
+    db = os.path.join(os.environ.get("LOCALAPPDATA") or "", "Amazon Games", "Data", "Games", "Sql", "GameInstallInfo.sqlite")
+    if os.path.isfile(db):
+        try:
+            import sqlite3
+            c = sqlite3.connect("file:%s?mode=ro" % urllib.parse.quote(db.replace("\\", "/")), uri=True, timeout=2)
+            try:
+                for i, d in c.execute("SELECT Id, InstallDirectory FROM DbSet WHERE Installed = 1"):
+                    if os.path.isdir(d or ""):
+                        out[str(i)] = d
+            finally:
+                c.close()
+        except Exception as ex:  # noqa
+            _diag("amazon installed: %r" % ex)
+    return out
+
+
 def store_installed_map():
-    """مفتاح اللعبة (steam:appid / epic:app / gog:id / itch:id) ← مجلدها على هذا الجهاز."""
+    """مفتاح اللعبة (steam:appid / epic:app / gog:id / itch:id / amazon:id) ← مجلدها على هذا الجهاز."""
     out = {}
     try:
         for g in _steam_games():
@@ -28794,6 +28834,8 @@ def store_installed_map():
         out["gog:" + k] = p
     for k, (p, _) in itch_app_installed().items():
         out["itch:" + k] = p
+    for k, p in _amazon_installed().items():
+        out["amazon:" + k] = p
     for k, p in (stores_load().get("installs") or {}).items():  # ما ثبّته البرنامج بنفسه
         if os.path.isdir(p):
             out.setdefault(k, p)
@@ -28865,7 +28907,7 @@ def store_add_to_library(g):
         except OSError:
             pass
     root = os.path.abspath(info.get("root") or p)
-    src = {"steam": "Steam", "epic": "Epic", "gog": "GOG", "itch": "itch.io", "f95": "F95zone"}.get(g.get("store"), g.get("store"))
+    src = {"steam": "Steam", "epic": "Epic", "gog": "GOG", "itch": "itch.io", "amazon": "Amazon Games", "f95": "F95zone"}.get(g.get("store"), g.get("store"))
     ent = {"name": g.get("title") or game_name(root), "path": root, "engine": info.get("engine"),
            "label": info.get("label", ""), "source": src}
     if g.get("store") == "steam":
@@ -28882,7 +28924,7 @@ def store_install_uri(g):
 
 
 def store_games_dir(kind):
-    return os.path.join(os.path.expanduser("~"), "Games", {"gog": "GOG", "epic": "Epic", "itch": "itch", "f95": "F95zone", "steam": "Steam"}.get(kind, kind))
+    return os.path.join(os.path.expanduser("~"), "Games", {"gog": "GOG", "epic": "Epic", "itch": "itch", "amazon": "Amazon", "f95": "F95zone", "steam": "Steam"}.get(kind, kind))
 
 
 def _safe_dirname(t):
@@ -29293,7 +29335,7 @@ def uninstall_game(entry, keep_files=False):
 SETTINGS_SECTIONS = (("translate", "الترجمة"), ("platforms", "المنصات"), ("library", "المكتبة"), ("look", "المظهر"),
                      ("windows", "ألعاب Windows"), ("storage", "التخزين"), ("app", "البرنامج والتحديثات"),
                      ("help", "المساعدة والخصوصية"))
-SETTINGS_PLATFORMS = ("steam", "gog", "epic", "itch", "f95")  # ترتيب شريط «المنصات»؛ منصة جديدة = مفتاحها هنا
+SETTINGS_PLATFORMS = ("steam", "gog", "epic", "itch", "amazon", "f95")  # ترتيب شريط «المنصات»؛ منصة جديدة = مفتاحها هنا
 SETTINGS_PAGES = {"notes": ("app", "ملاحظات التحديث")}  # صفحة تُفتح من داخل قسم
 # مفاتيح ما قبل 5.196: محفوظة عند اللاعبين (settings_sec)
 SETTINGS_OLD = {"display": "translate", "accounts": "platforms", "general": "look", "big": "look", "updates": "app",
@@ -29302,7 +29344,7 @@ SETTINGS_OLD = {"display": "translate", "accounts": "platforms", "general": "loo
 SETTINGS_WORDS = (("ستيم ديك", "steam deck"), ("ستيم دك", "steam deck"), ("ستيم", "steam"), ("ويندوز", "windows"), ("الماك", "mac"),
                   ("ماك", "mac"), ("لينكس", "linux"), ("قوقل", "google"), ("جوجل", "google"), ("غوغل", "google"),
                   ("مايكروسوفت", "microsoft"), ("يوتيوب", "youtube"), ("ايبك", "epic"), ("ابيك", "epic"), ("جوج", "gog"),
-                  ("ايتش", "itch"), ("يونيتي", "unity"), ("بروتون", "proton"), ("واين", "wine"), ("اولاما", "ollama"))
+                  ("ايتش", "itch"), ("امازون", "amazon"), ("يونيتي", "unity"), ("بروتون", "proton"), ("واين", "wine"), ("اولاما", "ollama"))
 
 
 def settings_path(key):
@@ -30148,9 +30190,9 @@ def dl_run(key, stop, progress=None, log=print):
                 raise
             dl_update(key, status="done", done_t=time.time(), err=None, net=None, login=None)
             return dest, None
-        if j["store"] == "epic" or gog_files_mode(j):  # بالملفات: ينزّل الناقص والمختلف وحده
+        if j["store"] in ("epic", "amazon") or gog_files_mode(j):  # بالملفات: ينزّل الناقص والمختلف وحده
             said = lambda t, key=key: dl_update(key, net=t)  # noqa: E731
-            r = (epic_files_run if j["store"] == "epic" else gog_files_run)(j, stop, progress, log, said)
+            r = {"epic": epic_files_run, "amazon": amazon_files_run}.get(j["store"], gog_files_run)(j, stop, progress, log, said)
             if r:
                 dl_update(key, status="done", done_t=time.time(), err=None, net=None, **r[2])
                 return r[:2]
@@ -30284,7 +30326,7 @@ def dl_cancel(key, delete_files=True):
             adir = dl_archive_dir(j["store"], j["title"])
             if os.path.isdir(adir):
                 shutil.rmtree(adir, ignore_errors=True)
-            if j["store"] == "gog" and j.get("dest"):  # ما نزل بالملفات، واللعبة المثبتة لا تُمس
+            if j["store"] in ("gog", "amazon") and j.get("dest"):  # ما نزل بالملفات، واللعبة المثبتة لا تُمس
                 shutil.rmtree(os.path.join(j["dest"], "_download"), ignore_errors=True)
             if j["store"] == "epic" and j.get("installed_ver") and j.get("dest"):  # انقطع البرنامج وسط تحديثها: يرجع التعريب
                 epic_arabic_on(str(j["id"]), j["dest"])
@@ -30348,7 +30390,8 @@ def dl_check_updates(keys=None):
         if j.get("status") != "done" or not j.get("installed_ver"):
             continue
         try:
-            ver = epic_latest_ver(j) if j.get("store") == "epic" else gog_latest_ver(j) if gog_files_mode(j) else dl_resolve(j)[2]
+            ver = {"epic": epic_latest_ver, "amazon": amazon_latest_ver}.get(
+                j.get("store"), gog_latest_ver if gog_files_mode(j) else lambda j: dl_resolve(j)[2])(j)
         except Exception:  # noqa
             continue
         if ver and ver != j["installed_ver"]:
@@ -31222,6 +31265,7 @@ def dl_archive_broken(path):
 # الناقص والمختلف وحده في ‎_download/gog‎ داخل مجلد اللعبة، ولا تُمس اللعبة حتى يكتمل كله.
 # التعريب: الملف الذي عرّبناه تُقارن نسخته الأصلية المحفوظة (BACKUP_DIR) لا نسخته المعرّبة. إن بقي أصله كما هو لا يُلمس،
 # وإن تغيّر حلّ الجديد مكان الاثنين، ثم تعيد الواجهة تعريبه من الذاكرة.
+# التنزيل والنقل والسجل مشتركة مع Amazon Games (store_files_apply): لكل متجر صنف يعطي روابط أجزائه ويفحصها.
 # واجهة غير رسمية: إن تغيّرت بقي تنزيل المثبّت (dl_resolve) لما لم يُثبَّت بعد، وعملت الألعاب المثبتة كما هي.
 GOG_CONTENT = "https://content-system.gog.com"
 GOG_CONN = 6
@@ -31231,21 +31275,25 @@ GOG_LANG_ALT = {"br": "pt-br", "jp": "ja", "cn": "zh"}
 dl_game_busy = [None]  # الواجهة تضع هنا دالة: مجلد اللعبة ← سبب يمنع تبديل ملفاتها الآن أو None
 
 
-def gog_json(url, headers=None):
-    """وصف نسخة أو قائمة ملفات: JSON مضغوط بـ zlib، أو كما هو."""
-    import zlib
+def store_fetch(url, who, headers=None):
+    """ملف صغير من خادم المتجر (وصف نسخة أو قائمة ملفات)، ويعيد المحاولة عند الانقطاع."""
     hd = {"User-Agent": "GameArabizer/" + VERSION}
     hd.update(headers or {})
     for wait in (1, 4, None):
         try:
             with _dl_open(url, hd) as r:
-                b = r.read()
-            break
+                return r.read()
         except _DlRetry as e:
             if wait is None:
-                raise StoreError("تعذر الوصول إلى GOG الآن. تأكد من الإنترنت ثم أعد المحاولة.")
-            print("gog retry:", e)
+                raise StoreError("تعذر الوصول إلى %s الآن. تأكد من الإنترنت ثم أعد المحاولة." % who)
+            print("%s retry:" % who, e)
             time.sleep(wait)
+
+
+def gog_json(url, headers=None):
+    """وصف نسخة أو قائمة ملفات: JSON مضغوط بـ zlib، أو كما هو."""
+    import zlib
+    b = store_fetch(url, "GOG", headers)
     if b[:1] == b"\x78" or b[:2] == b"\x1f\x8b":
         b = zlib.decompress(b, 47)
     return json.loads(b.decode("utf-8"))
@@ -31341,6 +31389,17 @@ def gog_rel(path):
     return "/".join(parts)
 
 
+def _one_case(cases, rel):
+    """أسماء ويندوز لا تفرّق بين الحروف: ‎Data‎ و‎data‎ مجلد واحد. cases: ما مرّ من الأسماء (None = كما هي)."""
+    if cases is None:
+        return rel
+    done = ""
+    for x in rel.split("/"):
+        x = cases.setdefault(done.lower() + "/" + x.lower(), x)
+        done = done + "/" + x if done else x
+    return done
+
+
 def gog_read_depot(items, pid, out, prefix, cases):
     """يضيف ملفات قائمة واحدة إلى out: files وlinks وparts (بصمة الجزء ← أين يُنزَّل)."""
     d = items.get("depot") or {}
@@ -31357,13 +31416,7 @@ def gog_read_depot(items, pid, out, prefix, cases):
             if not rel.startswith("app/"):
                 continue
             rel = rel[4:]
-        if cases is not None:  # أسماء ويندوز لا تفرّق بين الحروف: ‎Data‎ و‎data‎ مجلد واحد
-            done = ""
-            for x in rel.split("/"):
-                k = done.lower() + "/" + x.lower()
-                x = cases.setdefault(k, x)
-                done = done + "/" + x if done else x
-            rel = done
+        rel = _one_case(cases, rel)
         rel = prefix + rel
         if kind == "DepotLink":
             tgt = str(it.get("target") or "").replace("\\", "/")
@@ -31428,7 +31481,7 @@ def gog_plan(j, picked=None):
 
 # ---------- ما على الجهاز ----------
 def _gog_record_path(j):
-    return os.path.join(CACHE_DIR, "gog_files", "%s.json" % j["id"])
+    return os.path.join(CACHE_DIR, j["store"] + "_files", "%s.json" % j["id"])
 
 
 def gog_record(j):
@@ -31446,7 +31499,7 @@ def gog_record_save(j, plan):
     os.makedirs(os.path.dirname(p), exist_ok=True)
     files = {r: {k: v for k, v in f.items() if k[0] != "_"} for r, f in plan["files"].items()}
     with open(p + ".tmp", "w", encoding="utf-8") as f:
-        json.dump({"dest": j["dest"], "ver": plan["ver"], "files": files, "links": plan["links"]}, f, ensure_ascii=False)
+        json.dump(dict(plan.get("keep") or {}, dest=j["dest"], ver=plan["ver"], files=files, links=plan["links"]), f, ensure_ascii=False)
     os.replace(p + ".tmp", p)
 
 
@@ -31473,19 +31526,30 @@ def gog_backup_of(dest, rel, roots):
     return None
 
 
+def _part_ok(f, h, size, stop=None, tick=None):
+    """هل الجزء التالي من الملف المفتوح سليم؟ بصمته MD5 (‏GOG) أو SHA-256 (‏Amazon) بحسب طولها، ويُقرأ على دفعات."""
+    import hashlib
+    m, left = hashlib.md5() if len(h) == 32 else hashlib.sha256(), size
+    while left:
+        if stop and stop():
+            raise DlStopped()
+        b = f.read(min(left, 1 << 22))
+        if not b:
+            break
+        m.update(b)
+        left -= len(b)
+        if tick:
+            tick(len(b))
+    return not left and m.hexdigest() == h
+
+
 def _gog_parts_ok(path, chunks, stop=None, tick=None):
     """بصمات أجزاء الملف السليمة في مكانها: [True/False لكل جزء]."""
-    import hashlib
     out = []
     try:
         with open(path, "rb") as f:
-            for md5, size in chunks:
-                if stop and stop():
-                    raise DlStopped()
-                b = f.read(size)
-                out.append(len(b) == size and hashlib.md5(b).hexdigest() == md5)
-                if tick:
-                    tick(size)
+            for h, size in chunks:
+                out.append(_part_ok(f, h, size, stop, tick))
             if f.read(1):  # أطول من الأصل
                 out = [False] * len(chunks) if not chunks else out[:-1] + [False]
     except OSError:
@@ -31530,13 +31594,34 @@ def gog_diff(j, plan, full, stop=None, say=None):
 
 # ---------- التنزيل ----------
 class _GogLinks:
-    """روابط التنزيل المؤقتة، لكل منتج (اللعبة وكل إضافة). تُجدَّد حين يرفضها الخادم."""
+    """أجزاء GOG: روابطها المؤقتة لكل منتج (اللعبة وكل إضافة) تُجدَّد حين يرفضها الخادم، وكل جزء مضغوط له بصمتان."""
+    kind, headers = "gog", None
 
     def __init__(self):
         self.lock, self.got = threading.Lock(), {}
 
-    def url(self, pid, h, turn=0, dead=None):
+    def jobs(self, plan, need):
+        return gog_jobs(plan, need)
+
+    def reuse(self, *a):
+        return _gog_reuse(*a)
+
+    def take(self, x, z):
+        """محتوى الجزء بعد فكه، أو None إن وصل تالفاً."""
+        import hashlib
+        import zlib
+        try:
+            raw = zlib.decompress(z) if hashlib.md5(z).hexdigest() == x["z"] else b""
+        except zlib.error:
+            raw = b""
+        return raw if hashlib.md5(raw).hexdigest() == x["md5"] else None
+
+    def recheck(self, plan, need, stage, jobs, stop):
+        return []  # كل جزء فُحص حين وصل
+
+    def url(self, x, turn=0, dead=None):
         """(رابط الجزء، رقم الدفعة). dead: رقم الدفعة التي رفضها الخادم، فتُطلب غيرها."""
+        pid, h = x["pid"], x["z"]
         with self.lock:
             n, urls = self.got.get(pid, (0, None))
             if urls is None or dead == n:
@@ -31664,12 +31749,10 @@ def _gog_reuse(j, plan, need, stage, jobs, done, stop):
     return left
 
 
-def gog_fetch(stage, jobs, done, save, progress, stop, say, links=None, sleep=None):
-    """ينزّل الأجزاء على عدة اتصالات، ويفحص بصمة كل جزء قبل كتابته. done: ما اكتمل، ويُحفظ أثناء العمل (save)."""
-    import hashlib
-    import zlib
+def store_files_get(src, stage, jobs, done, save, progress, stop, say, sleep=None):
+    """ينزّل الأجزاء على عدة اتصالات، ويفحصها المتجر (src.take) قبل كتابتها. done: ما اكتمل، ويُحفظ أثناء العمل (save).
+    x["range"]: جزء من ملف كبير (بدايته، نهايته)."""
     sleep = sleep or time.sleep
-    links = links or _GogLinks()
     lock, todo = threading.Lock(), collections.deque(sorted((x for x in jobs if x["id"] not in done), key=lambda x: -x["zsize"]))
     total = sum(x["zsize"] for x in jobs)
     sh = {"got": total - sum(x["zsize"] for x in todo), "err": None, "end": False, "t": time.time(), "wait": 0}
@@ -31683,29 +31766,30 @@ def gog_fetch(stage, jobs, done, save, progress, stop, say, links=None, sleep=No
         while not halt():
             part = 0
             try:
-                url, n = links.url(x["pid"], x["z"], turn, dead)
+                url, n = src.url(x, turn, dead)
                 dead, buf = None, []
-                with _dl_open(url) as r:
-                    while True:
+                a, b_ = x.get("range") or (None, None)
+                with _dl_open(url, src.headers, a, b_) as r:
+                    skip = a if a and getattr(r, "status", 206) == 200 else 0  # خادم أرسل الملف كله بدل الجزء
+                    while part < (x["zsize"] if a is not None else 1 << 62):
                         if halt():
                             return False
                         try:
-                            b = r.read(DL_CHUNK)
+                            b = r.read(min(DL_CHUNK, skip or DL_CHUNK, x["zsize"] - part if a is not None and not skip else DL_CHUNK))
                         except Exception as e:  # noqa — انقطاع في المنتصف
                             raise _DlRetry(str(e))
                         if not b:
                             break
+                        if skip:
+                            skip -= len(b)
+                            continue
                         buf.append(b)
                         part += len(b)
                         with lock:
                             sh["got"] += len(b)
                             sh["t"] = time.time()
-                z = b"".join(buf)
-                try:
-                    raw = zlib.decompress(z) if hashlib.md5(z).hexdigest() == x["z"] else b""
-                except zlib.error:
-                    raw = b""
-                if hashlib.md5(raw).hexdigest() != x["md5"]:
+                raw = src.take(x, b"".join(buf))
+                if raw is None:
                     bad, turn = bad + 1, turn + 1
                     if bad >= GOG_BAD_MAX:
                         raise StoreError("وصل جزء من اللعبة تالفاً أكثر من مرة. أعد المحاولة لاحقاً.")
@@ -31723,7 +31807,7 @@ def gog_fetch(stage, jobs, done, save, progress, stop, say, links=None, sleep=No
                     if isinstance(e, DlLinkExpired):
                         dead, bad = n, bad + 1
                         if bad >= GOG_BAD_MAX:
-                            raise StoreError("رفض GOG تنزيل ملفات اللعبة. أعد المحاولة لاحقاً.")
+                            raise StoreError("رفض %s تنزيل ملفات اللعبة. أعد المحاولة لاحقاً." % STORE_NAMES[src.kind])
                     else:
                         turn += 1
                         _dl_wait(DL_BACKOFF[min(tries, len(DL_BACKOFF) - 1)], halt, sleep)
@@ -31846,21 +31930,29 @@ def gog_launch_task(root):
 def gog_files_run(j, stop, progress=None, log=print, say=None):
     """يثبّت اللعبة أو يحدّثها أو يتحقق منها (j["verify"]). يعيد (المجلد، رسالة، تغييرات السجل)، أو None إن كان مثبّت GOG
     هو الطريق. الإيقاف يحفظ ما نُزّل، والاستئناف يكمله."""
-    import shutil
     say = say or (lambda t: None)
-    progress = progress or (lambda a, b: None)
     dest, verify = j["dest"], bool(j.get("verify"))
-    had = bool(j.get("installed_ver")) and os.path.isdir(dest)
     say("يقرأ قائمة الملفات")
     plan = gog_plan(j)
     if not plan:
         say(None)
         if verify:
             return dest, "لا يتيح GOG فحص ملفات هذه اللعبة. أعد تثبيتها إن لم تعمل.", {"verify": None, "did": "verify", "changed": 0}
-        if had:
+        if j.get("installed_ver") and os.path.isdir(dest):
             raise StoreError("لم أجد نسخة هذه اللعبة في GOG الآن. أعد المحاولة لاحقاً.")
         return None
-    stage = os.path.join(dest, "_download", "gog")
+    return store_files_apply(j, plan, _GogLinks(), stop, progress, say)
+
+
+def store_files_apply(j, plan, src, stop, progress=None, say=None):
+    """يجعل مجلد اللعبة كما في plan: ينزّل الناقص والمختلف جانباً، ثم ينقله ويحذف ما حُذف. src: أجزاء المتجر.
+    يعيد (المجلد، رسالة، تغييرات السجل)."""
+    import shutil
+    say = say or (lambda t: None)
+    progress = progress or (lambda a, b: None)
+    dest, verify = j["dest"], bool(j.get("verify"))
+    had = bool(j.get("installed_ver")) and os.path.isdir(dest)
+    stage = os.path.join(dest, "_download", src.kind)
     stp = os.path.join(stage, "state.json")
     try:
         with open(stp, encoding="utf-8") as f:
@@ -31883,7 +31975,7 @@ def gog_files_run(j, stop, progress=None, log=print, say=None):
     if (need or gone) and not st.get("commit"):
         size = sum(plan["files"][r]["size"] for r in need)
         free, have = disk_free(dest), 0
-        jobs = gog_jobs(plan, need)
+        jobs = src.jobs(plan, need)
         fresh = set()
         for rel in need:
             s = _gog_staged(stage, rel)
@@ -31903,12 +31995,21 @@ def gog_files_run(j, stop, progress=None, log=print, say=None):
         done -= {k for k in done if k.startswith("keep:") and k[5:].rsplit(":", 1)[0] in fresh}
         say("يستعمل ما على جهازك" if had else None)
         try:
-            left = _gog_reuse(j, plan, need, stage, jobs, done, stop)
+            left = src.reuse(j, plan, need, stage, jobs, done, stop)
         finally:
             save()
         say(None)
         ids = {x["id"] for x in left}
-        gog_fetch(stage, [x for x in jobs if x["id"] in ids or x["id"] in (st.get("done") or ())], done, save, progress, stop, say)
+        want = [x for x in jobs if x["id"] in ids or x["id"] in (st.get("done") or ())]
+        for last in (False, True):
+            store_files_get(src, stage, want, done, save, progress, stop, say)
+            bad = src.recheck(plan, need, stage, jobs, stop)
+            if not bad:
+                break
+            done -= set(bad)
+            save()
+            if last:
+                raise StoreError("وصل ملف من اللعبة تالفاً أكثر من مرة. أعد المحاولة لاحقاً.")
     if need or gone or not had:
         why = dl_game_busy[0](dest) if dl_game_busy[0] and had else None
         if why:
@@ -31935,19 +32036,23 @@ def gog_files_run(j, stop, progress=None, log=print, say=None):
         msg = "أُصلح %s." % ar_n(n, "ملف واحد", "ملفان", "ملفات", "ملفاً") if n else "كل ملفات اللعبة سليمة."
     else:
         msg = "✔ حُدّثت اللعبة."
-    return dest, msg, {"installed_ver": plan["ver"], "ver": plan["ver"], "gog_files": True, "os": plan["os"], "files": [],
+    return dest, msg, {"installed_ver": plan["ver"], "ver": plan["ver"], src.kind + "_files": True, "os": plan["os"], "files": [],
                        "ver_name": plan["name"], "verify": None, "update_ver": None,
                        "did": ("verify" if verify else "update") if had else "install", "changed": n if had else 0}
 
 
-def gog_job_for(path):
-    """سجل تنزيل لعبة GOG التي ثبّتها البرنامج في هذا المجلد، أو None."""
+def files_job_for(path, stores=("gog", "amazon")):
+    """سجل تنزيل لعبة ثبّتها البرنامج بالملفات في هذا المجلد، أو None."""
     p = os.path.abspath(path)
     for j in dl_load().values():
         d = os.path.abspath(j["dest"]) if j.get("dest") else None
-        if j.get("store") == "gog" and j.get("installed_ver") and d and (p == d or p.startswith(d + os.sep)):
+        if j.get("store") in stores and j.get("installed_ver") and d and (p == d or p.startswith(d + os.sep)):
             return j
     return None
+
+
+def gog_job_for(path):
+    return files_job_for(path, ("gog",))
 # ================= ألعاب Epic Games: تثبيتها وتشغيلها بلا مشغّل Epic، بأداة Legendary =================
 # Legendary برنامج مستقل (GPL-3.0، https://github.com/derrod/legendary): يُنزَّل من PyPI عند أول تثبيت، ويعمل عملية وحده،
 # ولا شيء من كوده هنا. مجلده خاص بنا (EPIC_HOME) فلا يمس Legendary أو Heroic عند اللاعب.
@@ -32467,6 +32572,482 @@ def epic_launch_args(app, stop=None):
             _diag("legendary launch: " + "\n".join(err[-15:]))
             note = "تعذر الوصول إلى Epic الآن."
     return [], note
+# ================= حساب Amazon Games: الدخول، وقائمة الألعاب، والاتصال بخدمة التوزيع =================
+# واجهة Amazon Games نفسها (غير منشورة، والحقائق عنها من مشاريع مفتوحة بلا نقل كود). اللاعب يدخل في صفحة Amazon، فتعود برمز
+# يُستعمل مرة واحدة مع PKCE، ويسجّل Amazon هذا الجهاز في حساب اللاعب. الخروج من البرنامج يحذف هذا التسجيل وحده.
+AMAZON_API = "https://api.amazon.com"
+AMAZON_DIST = "https://gaming.amazon.com/api/distribution"
+AMAZON_RETURN = "https://www.amazon.com"
+AMAZON_DEVICE = "A2UMVHOX7UP4V7"  # نوع الجهاز: برنامج Amazon Games لويندوز
+AMAZON_APP = {"app_name": "AGSLauncher for Windows", "app_version": "1.0.0"}
+AMAZON_UA = "AGSLauncher/1.0.0"
+AMAZON_CODE = "openid.oa2.authorization_code"
+
+
+class AmazonAuth:
+    """محاولة دخول واحدة: ‎.url‎ صفحة الدخول، وlogin(رابط الصفحة التي عاد إليها) يكملها."""
+
+    def __init__(self):
+        import base64
+        import hashlib
+        import secrets
+        self.serial = secrets.token_hex(16).upper()
+        self.client = ("%s#%s" % (self.serial, AMAZON_DEVICE)).encode().hex()
+        self.verifier = secrets.token_urlsafe(32)
+        chal = base64.urlsafe_b64encode(hashlib.sha256(self.verifier.encode()).digest()).rstrip(b"=").decode()
+        sel = "http://specs.openid.net/auth/2.0"
+        self.url = "https://www.amazon.com/ap/signin?" + urllib.parse.urlencode({
+            "openid.ns": sel, "openid.claimed_id": sel + "/identifier_select", "openid.identity": sel + "/identifier_select",
+            "openid.mode": "checkid_setup", "openid.oa2.scope": "device_auth_access",
+            "openid.ns.oa2": "http://www.amazon.com/ap/ext/oauth/2", "openid.oa2.response_type": "code",
+            "openid.oa2.code_challenge_method": "S256", "openid.oa2.client_id": "device:" + self.client, "language": "en_US",
+            "marketPlaceId": "ATVPDKIKX0DER", "openid.return_to": AMAZON_RETURN, "openid.pape.max_auth_age": 0,
+            "openid.assoc_handle": "amzn_sonic_games_launcher", "pageId": "amzn_sonic_games_launcher",
+            "openid.oa2.code_challenge": chal})
+
+    def login(self, url):
+        code = amazon_code(url)
+        if not code:
+            raise StoreError("الصق رابط الصفحة التي وصلت إليها بعد الدخول (فيه %s)." % AMAZON_CODE)
+        old = store_account("amazon") and _amazon_session()
+        acc = _store_login("amazon", code, verifier=self.verifier, client=self.client, serial=self.serial)
+        if old:  # تسجيل الدخول السابق لا يبقى في قائمة أجهزة الحساب
+            threading.Thread(target=amazon_release, args=old, daemon=True).start()
+        return acc
+
+    def close(self):
+        pass
+
+
+def amazon_code(url):
+    """رمز الدخول من رابط صفحة Amazon التي يعود إليها، أو ""."""
+    u = urllib.parse.urlparse(str(url or "").strip())
+    if u.scheme != "https" or u.netloc != urllib.parse.urlparse(AMAZON_RETURN).netloc:
+        return ""
+    return (urllib.parse.parse_qs(u.query).get(AMAZON_CODE) or [""])[0]
+
+
+def _amazon_oauth(form):
+    """يبدل رمز الدخول أو يجدد رمز الوصول، بشكل الرد الذي تنتظره _store_keep. رمز التجديد لا يتبدل."""
+    if form["grant_type"] == "refresh_token":
+        return _sreq(AMAZON_API + "/auth/token", ua=AMAZON_UA, body=dict(
+            AMAZON_APP, source_token=form["refresh_token"], source_token_type="refresh_token", requested_token_type="access_token"))
+    r = _sreq(AMAZON_API + "/auth/register", ua=AMAZON_UA, body={
+        "auth_data": {"authorization_code": form["code"], "client_domain": "DeviceLegacy", "client_id": form["client"],
+                      "code_algorithm": "SHA-256", "code_verifier": form["verifier"], "use_global_authentication": False},
+        "registration_data": dict(AMAZON_APP, device_model="Windows", device_name=None, device_serial=form["serial"],
+                                  device_type=AMAZON_DEVICE, domain="Device", os_version="10.0.19044.0"),
+        "requested_extensions": ["customer_info", "device_info"], "requested_token_type": ["bearer", "mac_dms"],
+        "user_context_map": {}})
+    ok = (r.get("response") or {}).get("success") or {}
+    tok, who = (ok.get("tokens") or {}).get("bearer") or {}, (ok.get("extensions") or {}).get("customer_info") or {}
+    if not tok.get("access_token") or not tok.get("refresh_token") or not who.get("user_id"):
+        raise StoreError("رد Amazon ناقص.", http=400)
+    return {"access_token": tok["access_token"], "refresh_token": tok["refresh_token"], "expires_in": tok.get("expires_in"),
+            "displayName": who.get("given_name") or who.get("name") or "", "account_id": who["user_id"],
+            "device": ((ok["extensions"].get("device_info") or {}).get("device_serial_number")) or form["serial"]}
+
+
+def _amazon_session():
+    """(رمز الوصول إن كان صالحاً، رمز التجديد) للدخول الحالي، أو None."""
+    tok, exp = _store_access.get("amazon") or ("", 0)
+    try:
+        ref = (store_account("amazon") or {}).get("refresh") or secret_load("amazon")
+    except StoreError:
+        ref = ""
+    tok = tok if time.time() < exp else ""
+    return (tok, ref) if tok or ref else None
+
+
+def amazon_release(tok, ref):
+    """يحذف تسجيل البرنامج من أجهزة الحساب بعد الخروج أو تبديل الحساب. لا يمنع الخروج إن تعذر."""
+    try:
+        tok = tok or _amazon_oauth({"grant_type": "refresh_token", "refresh_token": ref})["access_token"]
+        _sreq(AMAZON_API + "/auth/deregister", ua=AMAZON_UA, headers={"Authorization": "bearer " + tok},
+              body={"request_metadata": AMAZON_APP})
+    except Exception as ex:  # noqa
+        _diag("amazon deregister: %r" % ex)
+
+
+def amazon_call(target, body, path="/v2/public"):
+    """طلب من خدمة توزيع ألعاب Amazon."""
+    name = "AnimusEntitlementsService" if path == "/entitlements" else "AnimusDistributionService"
+    space = "entitlement" if path == "/entitlements" else "external"
+    for again in (True, False):
+        try:
+            return _sreq(AMAZON_DIST + path, ua=AMAZON_UA, body=body, headers={
+                "X-Amz-Target": "com.amazon.animusdistributionservice.%s.%s.%s" % (space, name, target),
+                "x-amzn-token": _store_token("amazon"), "UserAgent": "com.amazon.agslauncher.win/3.0.9202.1",
+                "Content-Encoding": "amz-1.0"})
+        except StoreError as e:
+            if e.http == 401 and again:  # رُفض قبل وقته: رمز جديد مرة واحدة
+                _store_access.pop("amazon", None)
+                continue
+            if not e.http:
+                raise
+            _diag("amazon %s: %s %s" % (target, e, e.code))
+            raise StoreError("انتهت جلسة Amazon Games. ادخل من جديد." if e.http == 401 else "تعذر الوصول إلى Amazon Games الآن.")
+
+
+def _amazon_owned(acc, progress=None):
+    import hashlib
+    hw = hashlib.sha256(str(acc.get("device") or "").encode()).hexdigest().upper()
+    out, nxt = {}, None
+    for _ in range(200):
+        d = amazon_call("GetEntitlements", {
+            "Operation": "GetEntitlements", "clientId": "Sonic", "syncPoint": None, "nextToken": nxt, "maxResults": 50,
+            "productIdFilter": None, "keyId": "d5dc8b8b-86c8-4fc4-ae93-18c0def5314d", "hardwareHash": hw}, "/entitlements")
+        for e in d.get("entitlements") or []:
+            p = e.get("product") or {}
+            det = p.get("productDetail") or {}
+            more = det.get("details") or {}
+            if not p.get("id") or not e.get("id") or p["id"] in out:
+                continue
+            icon = det.get("iconUrl") or ""
+            out[p["id"]] = {"key": "amazon:" + p["id"], "store": "amazon", "id": p["id"], "title": p.get("title") or "لعبة بلا اسم",
+                            "image": more.get("backgroundUrl1") or more.get("backgroundUrl2") or icon, "tall": icon, "url": "",
+                            "dl_key": e["id"], "sku": p.get("sku") or "", "works": ["windows"]}  # ألعابه لويندوز وحده
+        if progress:
+            progress(len(out), 0)
+        nxt = d.get("nextToken")
+        if not nxt:
+            break
+    return list(out.values())
+# ================= ألعاب Amazon Games: تثبيت وتحديث وتحقق وتشغيل، بلا برنامج Amazon =================
+# لكل نسخة قائمة ملفات (protobuf) موقّعة من Amazon، وفيها SHA-256 لكل ملف. المقارنة والتنزيل والنقل والتعريب هي نفسها التي لـ GOG
+# (store_files_apply). ألعابه لويندوز وحده. ملف التشغيل ووسائطه في fuel.json داخل اللعبة.
+AMAZON_PIECE = 8 << 20  # الملف الأكبر ينزل أجزاءً: يُستأنف من حيث توقف، وعلى عدة اتصالات
+AMAZON_SDK_CHANNEL = "87d38116-4cbf-4af0-a371-a5b498975346"  # مكتبات Amazon التي تسأل عنها بعض ألعابه عند التشغيل
+# المفتاح العام الذي توقّع به Amazon قوائم ملفاتها (RSA-2048، والأس 65537)
+AMAZON_KEY = ("6fSRMUi3VpTtv9P4+KvMAcAIP4SYbTQfB1ns7vyUjsj8nrF2lGNtQTtGLnrNmM2ElZ2R7VmQtNiRtPMxToIWRajin0H0OyzGrHA8P6w96Mj4q1Je"
+              "ORCzJeVFgLOBClCCMmB+5bJBWnJcq/sEMwu9gGynCeiYNLt7ZMVpL1GOsNjl+yLk7OMMGpMj1JWCVFfgYE9Lud1QZJllFAWhRBoTwTctAUZT"
+              "ikObFUoBm+KEiCsKIcay4WOybvJwxTNBUl2GL8c+ihrT2ntLPpb9aIJE/gXU3Ihl5oXe/0P/QN0CRu/ybXWLiGzIYqKIok4nepkdo8V3gWR5"
+              "5K801pOuck0Baw==")
+
+
+# ---------- قائمة الملفات ----------
+def _pb(b):
+    """حقول رسالة protobuf: {رقم الحقل: [قيمه]}، أعداداً أو بايتات."""
+    out, i = {}, 0
+
+    def num():
+        nonlocal i
+        v = s = 0
+        while True:
+            c = b[i]
+            i += 1
+            v |= (c & 127) << s
+            if c < 128:
+                return v
+            s += 7
+    while i < len(b):
+        k = num()
+        w = k & 7
+        if w == 0:
+            v = num()
+        else:
+            n = {1: 8, 5: 4}.get(w) or (num() if w == 2 else None)
+            if n is None or i + n > len(b):
+                raise ValueError("protobuf")
+            v = b[i:i + n]
+            i += n
+        out.setdefault(k >> 3, []).append(v)
+    return out
+
+
+def _amazon_signed(data, sig):
+    """توقيع RSA (PKCS#1 v1.5) بـ SHA-256 من Amazon نفسها."""
+    import base64
+    import hashlib
+    n = int.from_bytes(base64.b64decode(AMAZON_KEY), "big")
+    want = bytes.fromhex("3031300d060960864801650304020105000420") + hashlib.sha256(data).digest()
+    return len(sig) == 256 and pow(int.from_bytes(sig, "big"), 65537, n).to_bytes(256, "big") == \
+        b"\0\1" + b"\xff" * (253 - len(want)) + b"\0" + want
+
+
+def amazon_manifest(raw):
+    """[(المسار، حجمه، بصمته)] من ‎manifest.proto‎. StoreError إن لم تكن موقّعة من Amazon أو تغيّرت صيغتها."""
+    import lzma
+    try:
+        n = int.from_bytes(raw[:4], "big")
+        head, body = _pb(raw[4:4 + n]), raw[4 + n:]
+        if (_pb((head.get(1) or [b""])[0]).get(1) or [0])[0]:
+            body = lzma.decompress(body)
+        sig = _pb((head.get(3) or [b""])[0])
+        if (sig.get(1) or [0])[0] or not _amazon_signed(body, (sig.get(2) or [b""])[0]):
+            raise ValueError("signature")
+        out = []
+        for pk in _pb(body).get(1) or []:
+            for f in _pb(pk).get(2) or []:
+                f = _pb(f)
+                h = _pb((f.get(5) or [b""])[0])
+                hx = (h.get(2) or [b""])[0].hex()
+                size = (f.get(3) or [0])[0]
+                if (h.get(1) or [0])[0] or len(hx) != 64 and size:
+                    raise ValueError("hash")
+                out.append((f[1][0].decode("utf-8"), size, hx))
+        return out
+    except (ValueError, IndexError, KeyError, lzma.LZMAError, AttributeError, TypeError) as ex:
+        _diag("amazon manifest: %r" % ex)
+        raise StoreError("لم أستطع قراءة قائمة ملفات اللعبة من Amazon Games.")
+
+
+def _amazon_get(url):
+    return store_fetch(url, STORE_NAMES["amazon"], {"User-Agent": AMAZON_UA})
+
+
+def _amazon_url(base, tail):
+    """مسار تحت رابط التنزيل: الرابط موقّع، فما بعد ‎?‎ يبقى كما هو."""
+    u = urllib.parse.urlsplit(base)
+    return urllib.parse.urlunsplit(u._replace(path=u.path.rstrip("/") + tail))
+
+
+def _amazon_entitlement(j):
+    """رقم ملكية اللعبة: مع التنزيل، وإلا من قائمة الحساب."""
+    ent = j.get("dl_key") or next((g.get("dl_key") for g in store_owned("amazon", True) if g["id"] == str(j["id"])), None)
+    if not ent:
+        raise StoreError("لم أجد «%s» في حسابك في Amazon Games." % j["title"])
+    return ent
+
+
+def _amazon_download(ent):
+    d = amazon_call("GetGameDownload", {"entitlementId": ent, "Operation": "GetGameDownload"})
+    if not d.get("downloadUrl") or not d.get("versionId"):
+        raise StoreError("Amazon Games لم يُرجع رابط تنزيل اللعبة.")
+    return d
+
+
+def amazon_latest_ver(j):
+    """رقم آخر نسخة، أو None إن لم يذكرها Amazon."""
+    pid = str(j["id"])
+    d = amazon_call("GetLiveVersionIds", {"adgProductIds": [pid], "Operation": "GetLiveVersions"})
+    return (d.get("adgProductIdToVersionIdMap") or {}).get(pid)
+
+
+def amazon_plan(j, src):
+    """وصف آخر نسخة بالشكل الذي تنتظره store_files_apply."""
+    out = {"ver": src.ver, "os": "windows", "name": "", "files": {}, "links": {},
+           "keep": {"ent": src.ent, "sku": next((g.get("sku") for g in store_owned_cached("amazon") if g["id"] == str(j["id"])), "")}}
+    cases = {} if os.name != "nt" else None
+    for path, size, h in amazon_manifest(_amazon_get(_amazon_url(src.base, "/manifest.proto"))):
+        rel = gog_rel(path)
+        if rel:
+            out["files"][_one_case(cases, rel)] = {"size": size, "chunks": [[h, size]] if size else []}
+    if not out["files"]:
+        raise StoreError("لم أستطع قراءة قائمة ملفات اللعبة من Amazon Games.")
+    return out
+
+
+# ---------- التنزيل ----------
+class _AmazonParts:
+    """ملفات Amazon لـ store_files_apply: كل ملف برابط بصمته، والكبير منها أجزاء تُفحص مجتمعة في آخره."""
+    kind, headers = "amazon", {"User-Agent": AMAZON_UA}
+
+    def __init__(self, ent):
+        d = _amazon_download(ent)
+        self.ent, self.ver, self.base = ent, d["versionId"], d["downloadUrl"]
+        self.lock, self.turn = threading.Lock(), 0
+
+    def jobs(self, plan, need):
+        to = {}
+        for rel in need:
+            for h, size in plan["files"][rel]["chunks"]:
+                to.setdefault((h, size), []).append(rel)
+        out = []
+        for (h, size), rels in to.items():
+            for a in range(0, size, AMAZON_PIECE):
+                n = min(AMAZON_PIECE, size - a)
+                x = {"id": "%s:%d" % (h, a), "z": h, "zsize": n, "size": n, "whole": n == size, "to": [(r, a, 0, n) for r in rels]}
+                if n != size:
+                    x["range"] = (a, a + n)
+                out.append(x)
+        return out
+
+    def reuse(self, j, plan, need, stage, jobs, done, stop):
+        return [x for x in jobs if x["id"] not in done]
+
+    def url(self, x, turn=0, dead=None):
+        with self.lock:
+            if dead == self.turn:  # الرابط الموقّع انتهى: غيره للنسخة نفسها
+                d = _amazon_download(self.ent)
+                if d["versionId"] != self.ver:
+                    raise StoreError("صدرت نسخة أحدث من اللعبة أثناء التنزيل. أعد المحاولة لتنزيلها.")
+                self.base, self.turn = d["downloadUrl"], self.turn + 1
+            return _amazon_url(self.base, "/files/" + x["z"]), self.turn
+
+    def take(self, x, b):
+        import hashlib
+        if len(b) < x["zsize"]:
+            raise _DlRetry("انقطع الاتصال")
+        return b if len(b) == x["zsize"] and (not x["whole"] or hashlib.sha256(b).hexdigest() == x["z"]) else None
+
+    def recheck(self, plan, need, stage, jobs, stop):
+        """الملفات التي نزلت أجزاءً: أرقام أجزاء ما خالف بصمته منها."""
+        bad = set()
+        for h, rel in {x["z"]: x["to"][0][0] for x in jobs if not x["whole"]}.items():
+            if not all(_gog_parts_ok(_gog_staged(stage, rel), plan["files"][rel]["chunks"], stop)):
+                bad.add(h)
+        return [x["id"] for x in jobs if x["z"] in bad]
+
+
+def amazon_files_run(j, stop, progress=None, log=print, say=None):
+    """يثبّت لعبة Amazon أو يحدّثها أو يتحقق منها (j["verify"]). يعيد (المجلد، رسالة، تغييرات السجل)."""
+    say = say or (lambda t: None)
+    say("يقرأ قائمة الملفات")
+    src = _AmazonParts(_amazon_entitlement(j))
+    r = store_files_apply(j, amazon_plan(j, src), src, stop, progress, say)
+    try:
+        amazon_sdk()
+    except Exception as ex:  # noqa — اللعبة سليمة، وتُطلب المكتبات من جديد عند تشغيلها
+        _diag("amazon sdk: %r" % ex)
+    if r[2]["did"] == "install":
+        _amazon_prereq(r[0])
+    return r
+
+
+# ---------- التشغيل ----------
+def _amazon_sdk_dir():
+    return os.path.join(CACHE_DIR, "amazon", "sdk")
+
+
+def amazon_sdk_ready():
+    return os.path.isfile(os.path.join(_amazon_sdk_dir(), "version"))
+
+
+def amazon_sdk():
+    """ينزّل مكتبات Amazon التي تطلبها بعض ألعابه، أو يحدّثها. عامة بلا حساب."""
+    import hashlib
+    root = _amazon_sdk_dir()
+    mark = os.path.join(root, "version")
+    try:
+        with open(mark, encoding="utf-8") as f:
+            have = f.read()
+    except OSError:
+        have = ""
+    d = json.loads(_amazon_get("%s/v2/public/download/channel/%s" % (AMAZON_DIST, AMAZON_SDK_CHANNEL)))
+    if have and have == str(d.get("versionId")):
+        return
+    for path, _size, h in amazon_manifest(_amazon_get(_amazon_url(d["downloadUrl"], "/manifest.proto"))):
+        rel = gog_rel(path)
+        if not rel or not ("FuelSDK_x64.dll" in rel or "AmazonGamesSDK_" in rel):
+            continue
+        b = _amazon_get(_amazon_url(d["downloadUrl"], "/files/" + h))
+        if hashlib.sha256(b).hexdigest() != h:
+            raise StoreError("وصل ملف من Amazon Games تالفاً. أعد المحاولة لاحقاً.")
+        p = os.path.join(root, *rel.split("/"))
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p + ".tmp", "wb") as f:
+            f.write(b)
+        os.replace(p + ".tmp", p)
+    os.makedirs(root, exist_ok=True)
+    _write_text(mark, str(d.get("versionId") or "1"))
+
+
+def _json5(t):
+    """JSON كما يكتبه مطورو ألعاب Amazon: بتعليقات وفواصل زائدة ومفاتيح بلا علامات."""
+    out = []
+    for m in re.finditer(r'"(?:[^"\\]|\\.)*"|\'(?:[^\'\\]|\\.)*\'|//[^\n]*|/\*.*?\*/|[A-Za-z_$][\w$]*|[^"\'/A-Za-z_$]+|.', t, re.S):
+        x = m.group()
+        if x[0] == "'":
+            x = '"' + x[1:-1].replace("\\'", "'").replace('"', '\\"') + '"'
+        elif x[:2] in ("//", "/*"):
+            continue
+        elif (x[0].isalpha() or x[0] in "_$") and x not in ("true", "false", "null"):
+            x = '"%s"' % x if re.match(r"\s*:", t[m.end():]) else x
+        out.append((x, x[0] == '"'))
+    s, i = "", 0
+    while i < len(out):  # الفواصل الزائدة خارج النصوص وحدها
+        k = i
+        while k < len(out) and out[k][1] == out[i][1]:
+            k += 1
+        run = "".join(x for x, _q in out[i:k])
+        s += run if out[i][1] else re.sub(r",(\s*[}\]])", r"\1", run)
+        i = k
+    return json.loads(s)
+
+
+def amazon_fuel(root):
+    """محتوى ‎fuel.json‎، أو {}."""
+    try:
+        with open(os.path.join(root, "fuel.json"), encoding="utf-8-sig") as f:
+            d = _json5(f.read())
+        return d if isinstance(d, dict) and isinstance(d.get("Main"), dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def amazon_game_for(path):
+    """سجل لعبة Amazon التي ثبّتها البرنامج في هذا المجلد: {dest, ver, ent, sku}، أو None."""
+    p = os.path.abspath(path or "/")
+    for f in glob.glob(os.path.join(glob.escape(CACHE_DIR), "amazon_files", "*.json")):
+        try:
+            with open(f, encoding="utf-8") as h:
+                d = json.load(h)
+            r = os.path.abspath(d["dest"])
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        if p == r or p.startswith(r + os.sep):
+            return d
+    return None
+
+
+def amazon_launch_exe(entry):
+    """ملف تشغيل اللعبة كما حدده Amazon، أو None."""
+    if entry.get("source") != STORE_NAMES["amazon"]:
+        return None
+    g = amazon_game_for(entry.get("path"))
+    rel = gog_rel((amazon_fuel(g["dest"]).get("Main") or {}).get("Command")) if g else None
+    exe = _path_any_case(g["dest"], rel) if rel and rel.lower().endswith(".exe") else None
+    return exe if exe and os.path.isfile(exe) else None
+
+
+def _path_any_case(root, rel):
+    """المسار كما هو على القرص: fuel.json يكتبه بحروف قد تخالف أسماء الملفات (ويندوز لا يفرّق)."""
+    p = root
+    for x in rel.split("/"):
+        q = os.path.join(p, x)
+        if not os.path.exists(q):
+            try:
+                x = next((n for n in os.listdir(p) if n.lower() == x.lower()), x)
+            except OSError:
+                pass
+        p = os.path.join(p, x)
+    return p
+
+
+def amazon_launch(entry, target):
+    """(الوسائط، مجلد العمل أو None، متغيرات البيئة) للعبة Amazon، أو ([], None, {}) لغيرها. target: ما سيُشغَّل فعلاً."""
+    g = amazon_game_for(entry.get("path")) if entry.get("source") == STORE_NAMES["amazon"] else None
+    if not g:
+        return [], None, {}
+    exe = amazon_launch_exe(entry)
+    win = (lambda p: p) if os.name == "nt" else (lambda p: "Z:" + p.replace("/", "\\"))  # القرص كما تراه بيئة ويندوز
+    sdk = os.path.join(_amazon_sdk_dir(), "Amazon Games Services")
+    env = {"AMAZON_GAMES_FUEL_ENTITLEMENT_ID": str(g.get("ent") or ""), "AMAZON_GAMES_FUEL_PRODUCT_SKU": str(g.get("sku") or ""),
+           "AMAZON_GAMES_FUEL_DISPLAY_NAME": (store_account("amazon") or {}).get("name") or ""}
+    if os.path.isdir(sdk):
+        env.update(FUEL_DIR=win(os.path.join(sdk, "Legacy")), AMAZON_GAMES_SDK_PATH=win(os.path.join(sdk, "AmazonGamesSDK")))
+    if not exe or os.path.abspath(exe) != os.path.abspath(target or ""):  # اختار اللاعب ملفاً آخر: وسائط الأول ليست له
+        return [], None, env
+    m = amazon_fuel(g["dest"])["Main"]
+    sub = gog_rel(m.get("WorkingSubdirOverride"))
+    cwd = _path_any_case(g["dest"], sub) if sub else g["dest"]
+    return [str(x) for x in m.get("Args") or []], cwd if os.path.isdir(cwd) else None, env
+
+
+def _amazon_prereq(root):
+    """ويندوز: مكونات ترفقها اللعبة (Visual C++ وغيرها) يثبّتها مثبّتها هو، ويسأل ويندوز عن الإذن."""
+    import subprocess
+    for x in amazon_fuel(root).get("PostInstall") or [] if os.name == "nt" else []:
+        rel = gog_rel((x or {}).get("Command"))
+        exe = os.path.join(root, *rel.split("/")) if rel else ""
+        if not os.path.isfile(exe):
+            continue
+        try:
+            subprocess.run(subprocess.list2cmdline([exe] + [str(a) for a in x.get("Args") or []]), cwd=os.path.dirname(exe), shell=True,
+                           timeout=1800, creationflags=_NOWIN)
+        except (OSError, subprocess.SubprocessError) as ex:
+            _diag("amazon prereq: %r" % ex)
 # ================= الحفظ السحابي لألعاب المتاجر: المزامنة نفسها لكل متجر =================
 # كل متجر يصف مجلدات الحفظ وينقل الملفات (src/library/gog_cloud.py وsrc/library/epic_cloud.py)، والقرار هنا.
 # نحفظ بعد كل مزامنة سجلاً بما كان هنا وهناك، ونسأل: ما الذي تغيّر منذئذ؟
@@ -34870,9 +35451,10 @@ def fna_keyboard_env(env):
     return env
 
 
-def run_windows_exe(exe, kind, tool, root=None, more=()):
+def run_windows_exe(exe, kind, tool, root=None, more=(), at=None, store_env=None):
     """يشغّل ملف exe عبر أداة التوافق. يعيد Popen (أو None إن تعذّر تتبّع العملية).
-    more: وسائط فيها دخول اللاعب إلى متجره: تصل اللعبة ولا تُكتب في السجل (يذهب مع «تقرير مشكلة»)."""
+    more: وسائط فيها دخول اللاعب إلى متجره: تصل اللعبة ولا تُكتب في السجل (يذهب مع «تقرير مشكلة»).
+    at: مجلد العمل إن لم يكن مجلد الملف. store_env: متغيرات بيئة من المتجر."""
     more = list(more)
     import subprocess
     try:
@@ -34881,6 +35463,7 @@ def run_windows_exe(exe, kind, tool, root=None, more=()):
     except Exception as ex:  # noqa
         print("WOLF softmode:", ex)
     env = fna_keyboard_env(os.environ.copy())
+    env.update(store_env or {})
     overrides = []
     if root and os.path.exists(os.path.join(root, "winhttp.dll")):
         overrides.append("winhttp=n,b")  # ليعمل BepInEx / XUnity (تعريب Unity)
@@ -34889,10 +35472,13 @@ def run_windows_exe(exe, kind, tool, root=None, more=()):
     if overrides:
         env["WINEDLLOVERRIDES"] = ";".join(overrides + ([env["WINEDLLOVERRIDES"]] if env.get("WINEDLLOVERRIDES") else []))
     cwd = os.path.dirname(exe)
+    at = at or cwd
     if kind in ("gamehub", "custom"):
         cmd = ["open", "-a", tool, "--env", "FNA_KEYBOARD_USE_SCANCODES=" + env["FNA_KEYBOARD_USE_SCANCODES"]]
         if env.get("WINEDLLOVERRIDES"):
             cmd += ["--env", "WINEDLLOVERRIDES=" + env["WINEDLLOVERRIDES"]]
+        for k_, v_ in (store_env or {}).items():
+            cmd += ["--env", "%s=%s" % (k_, v_)]
         subprocess.Popen(cmd + [exe])
         return None
     if kind == "proton":  # من خارج Steam: مجلد Proton خاص باللعبة، والإضافات عبر WINEDLLOVERRIDES أعلاه
@@ -34910,7 +35496,7 @@ def run_windows_exe(exe, kind, tool, root=None, more=()):
         lf = open(logp, "w", encoding="utf-8", errors="replace")
         lf.write("$ %s\n" % " ".join(cmd))
         lf.flush()
-        p = subprocess.Popen(cmd + more, cwd=cwd, env=env, stdout=lf, stderr=subprocess.STDOUT)
+        p = subprocess.Popen(cmd + more, cwd=at, env=env, stdout=lf, stderr=subprocess.STDOUT)
         p.arabizer_log = logp
         return p
     if kind == "builtin":
@@ -34951,7 +35537,7 @@ def run_windows_exe(exe, kind, tool, root=None, more=()):
         lf.flush()
         if more:
             cmd = builtin_command(wine, dxvk, exe, prefix, dx, copies, prof.get("args") or "", more)
-        p = subprocess.Popen(cmd, cwd=cwd, env=env, stdout=lf, stderr=subprocess.STDOUT)
+        p = subprocess.Popen(cmd, cwd=at, env=env, stdout=lf, stderr=subprocess.STDOUT)
         p.arabizer_log = logp
         p.arabizer_graphics = stack  # لسلسلة البدائل (src/launch/fallback.py)
         return p
@@ -34966,10 +35552,10 @@ def run_windows_exe(exe, kind, tool, root=None, more=()):
             wine_kill_stale(tool)
             wine_copy_fonts(env["WINEPREFIX"])
             env.setdefault("WINEDEBUG", "err+all,fixme-all" + (",+loaddll" if overrides else ""))
-            p = subprocess.Popen([tool, exe] + more, cwd=cwd, env=env, stdout=lf, stderr=subprocess.STDOUT)
+            p = subprocess.Popen([tool, exe] + more, cwd=at, env=env, stdout=lf, stderr=subprocess.STDOUT)
         else:
             b = _crossover_bottle(tool)
-            p = subprocess.Popen([tool] + (["--bottle", b] if b else []) + ["--cx-app", exe] + more, cwd=cwd, env=env,
+            p = subprocess.Popen([tool] + (["--bottle", b] if b else []) + ["--cx-app", exe] + more, cwd=at, env=env,
                                  stdout=lf, stderr=subprocess.STDOUT)
         p.arabizer_log = logp
         return p
@@ -42272,7 +42858,10 @@ def start_plan(plan, entry):
     import subprocess
     more = list(entry.get("store_args") or [])
     how, k, t = plan["how"], plan["kind"], plan["target"]
-    cwd = os.path.dirname(t) if t else None
+    cwd, env = os.path.dirname(t) if t else None, {}
+    if k in ("exe", "win"):  # Amazon Games: وسائط اللعبة ومجلد عملها من fuel.json، وتعريف الملكية في البيئة
+        args, at, env = amazon_launch(entry, t)
+        more, cwd = args + more, at or cwd
     if k == "gamehub":
         gamehub_launch(t)
         return None
@@ -42298,7 +42887,7 @@ def start_plan(plan, entry):
         mac_unquarantine_app(t)
         return subprocess.Popen(["open", "-W", t] + (["--args"] + more if more else []))
     if k == "exe":
-        return subprocess.Popen([t] + more, cwd=cwd)
+        return subprocess.Popen([t] + more, cwd=cwd, env=dict(os.environ, **env) if env else None)
     if k == "renpy_sdk":
         return run_renpy_sdk(t, find_renpy_sdk(how.get("ver")))
     if k == "qnav":
@@ -42327,7 +42916,7 @@ def start_plan(plan, entry):
             _start_html_app(t)
         return run_nwjs(t, find_nwjs())
     if k == "win":
-        return run_windows_exe(t, plan["runner"], plan["tool"], entry.get("path"), more)
+        return run_windows_exe(t, plan["runner"], plan["tool"], entry.get("path"), more, cwd, env)
     if k in ("sh", "bin"):
         try:
             os.chmod(t, os.stat(t).st_mode | 0o111)
@@ -51257,11 +51846,12 @@ def qt_gui():
         "epic": "M3.537 0C2.165 0 1.66.506 1.66 1.879V18.44a4.262 4.262 0 00.02.433c.031.3.037.59.316.92.027.033.311.245.311.245.153.075.258.13.43.2l8.335 3.491c.433.199.614.276.928.27h.002c.314.006.495-.071.928-.27l8.335-3.492c.172-.07.277-.124.43-.2 0 0 .284-.211.311-.243.28-.33.285-.621.316-.92a4.261 4.261 0 00.02-.434V1.879c0-1.373-.506-1.88-1.878-1.88zm13.366 3.11h.68c1.138 0 1.688.553 1.688 1.696v1.88h-1.374v-1.8c0-.369-.17-.54-.523-.54h-.235c-.367 0-.537.17-.537.539v5.81c0 .369.17.54.537.54h.262c.353 0 .523-.171.523-.54V8.619h1.373v2.143c0 1.144-.562 1.71-1.7 1.71h-.694c-1.138 0-1.7-.566-1.7-1.71V4.82c0-1.144.562-1.709 1.7-1.709zm-12.186.08h3.114v1.274H6.117v2.603h1.648v1.275H6.117v2.774h1.74v1.275h-3.14zm3.816 0h2.198c1.138 0 1.7.564 1.7 1.708v2.445c0 1.144-.562 1.71-1.7 1.71h-.799v3.338h-1.4zm4.53 0h1.4v9.201h-1.4zm-3.13 1.235v3.392h.575c.354 0 .523-.171.523-.54V4.965c0-.368-.17-.54-.523-.54zm-3.74 10.147a1.708 1.708 0 01.591.108 1.745 1.745 0 01.49.299l-.452.546a1.247 1.247 0 00-.308-.195.91.91 0 00-.363-.068.658.658 0 00-.28.06.703.703 0 00-.224.163.783.783 0 00-.151.243.799.799 0 00-.056.299v.008a.852.852 0 00.056.31.7.7 0 00.157.245.736.736 0 00.238.16.774.774 0 00.303.058.79.79 0 00.445-.116v-.339h-.548v-.565H7.37v1.255a2.019 2.019 0 01-.524.307 1.789 1.789 0 01-.683.123 1.642 1.642 0 01-.602-.107 1.46 1.46 0 01-.478-.3 1.371 1.371 0 01-.318-.455 1.438 1.438 0 01-.115-.58v-.008a1.426 1.426 0 01.113-.57 1.449 1.449 0 01.312-.46 1.418 1.418 0 01.474-.309 1.58 1.58 0 01.598-.111 1.708 1.708 0 01.045 0zm11.963.008a2.006 2.006 0 01.612.094 1.61 1.61 0 01.507.277l-.386.546a1.562 1.562 0 00-.39-.205 1.178 1.178 0 00-.388-.07.347.347 0 00-.208.052.154.154 0 00-.07.127v.008a.158.158 0 00.022.084.198.198 0 00.076.066.831.831 0 00.147.06c.062.02.14.04.236.061a3.389 3.389 0 01.43.122 1.292 1.292 0 01.328.17.678.678 0 01.207.24.739.739 0 01.071.337v.008a.865.865 0 01-.081.382.82.82 0 01-.229.285 1.032 1.032 0 01-.353.18 1.606 1.606 0 01-.46.061 2.16 2.16 0 01-.71-.116 1.718 1.718 0 01-.593-.346l.43-.514c.277.223.578.335.9.335a.457.457 0 00.236-.05.157.157 0 00.082-.142v-.008a.15.15 0 00-.02-.077.204.204 0 00-.073-.066.753.753 0 00-.143-.062 2.45 2.45 0 00-.233-.062 5.036 5.036 0 01-.413-.113 1.26 1.26 0 01-.331-.16.72.72 0 01-.222-.243.73.73 0 01-.082-.36v-.008a.863.863 0 01.074-.359.794.794 0 01.214-.283 1.007 1.007 0 01.34-.185 1.423 1.423 0 01.448-.066 2.006 2.006 0 01.025 0zm-9.358.025h.742l1.183 2.81h-.825l-.203-.499H8.623l-.198.498h-.81zm2.197.02h.814l.663 1.08.663-1.08h.814v2.79h-.766v-1.602l-.711 1.091h-.016l-.707-1.083v1.593h-.754zm3.469 0h2.235v.658h-1.473v.422h1.334v.61h-1.334v.442h1.493v.658h-2.255zm-5.3.897l-.315.793h.624zm-1.145 5.19h8.014l-4.09 1.348z",
         "gog": "M7.15 15.24H4.36a.4.4 0 0 0-.4.4v2c0 .21.18.4.4.4h2.8v1.32h-3.5c-.56 0-1.02-.46-1.02-1.03v-3.39c0-.56.46-1.02 1.03-1.02h3.48v1.32zM8.16 11.54c0 .58-.47 1.05-1.05 1.05H2.63v-1.35h3.78a.4.4 0 0 0 .4-.4V6.39a.4.4 0 0 0-.4-.4H4.39a.4.4 0 0 0-.41.4v2.02c0 .23.18.4.4.4H6v1.35H3.68c-.58 0-1.05-.46-1.05-1.04V5.68c0-.57.47-1.04 1.05-1.04H7.1c.58 0 1.05.47 1.05 1.04v5.86zM21.36 19.36h-1.32v-4.12h-.93a.4.4 0 0 0-.4.4v3.72h-1.33v-4.12h-.93a.4.4 0 0 0-.4.4v3.72h-1.33v-4.42c0-.56.46-1.02 1.03-1.02h5.61v5.44zM21.37 11.54c0 .58-.47 1.05-1.05 1.05h-4.48v-1.35h3.78a.4.4 0 0 0 .4-.4V6.39a.4.4 0 0 0-.4-.4h-2.03a.4.4 0 0 0-.4.4v2.02c0 .23.18.4.4.4h1.62v1.35H16.9c-.58 0-1.05-.46-1.05-1.04V5.68c0-.57.47-1.04 1.05-1.04h3.43c.58 0 1.05.47 1.05 1.04v5.86zM13.72 4.64h-3.44c-.58 0-1.04.47-1.04 1.04v3.44c0 .58.46 1.04 1.04 1.04h3.44c.57 0 1.04-.46 1.04-1.04V5.68c0-.57-.47-1.04-1.04-1.04m-.3 1.75v2.02a.4.4 0 0 1-.4.4h-2.03a.4.4 0 0 1-.4-.4V6.4c0-.22.17-.4.4-.4H13c.23 0 .4.18.4.4zM12.63 13.92H9.24c-.57 0-1.03.46-1.03 1.02v3.39c0 .57.46 1.03 1.03 1.03h3.39c.57 0 1.03-.46 1.03-1.03v-3.39c0-.56-.46-1.02-1.03-1.02m-.3 1.72v2a.4.4 0 0 1-.4.4v-.01H9.94a.4.4 0 0 1-.4-.4v-1.99c0-.22.18-.4.4-.4h2c.22 0 .4.18.4.4zM23.49 1.1a1.74 1.74 0 0 0-1.24-.52H1.75A1.74 1.74 0 0 0 0 2.33v19.34a1.74 1.74 0 0 0 1.75 1.75h20.5A1.74 1.74 0 0 0 24 21.67V2.33c0-.48-.2-.92-.51-1.24m0 20.58a1.23 1.23 0 0 1-1.24 1.24H1.75A1.23 1.23 0 0 1 .5 21.67V2.33a1.23 1.23 0 0 1 1.24-1.24h20.5a1.24 1.24 0 0 1 1.24 1.24v19.34z",
         "itch": "M3.13 1.338C2.08 1.96.02 4.328 0 4.95v1.03c0 1.303 1.22 2.45 2.325 2.45 1.33 0 2.436-1.102 2.436-2.41 0 1.308 1.07 2.41 2.4 2.41 1.328 0 2.362-1.102 2.362-2.41 0 1.308 1.137 2.41 2.466 2.41h.024c1.33 0 2.466-1.102 2.466-2.41 0 1.308 1.034 2.41 2.363 2.41 1.33 0 2.4-1.102 2.4-2.41 0 1.308 1.106 2.41 2.435 2.41C22.78 8.43 24 7.282 24 5.98V4.95c-.02-.62-2.082-2.99-3.13-3.612-3.253-.114-5.508-.134-8.87-.133-3.362 0-7.945.053-8.87.133zm6.376 6.477a2.74 2.74 0 0 1-.468.602c-.5.49-1.19.795-1.947.795a2.786 2.786 0 0 1-1.95-.795c-.182-.178-.32-.37-.446-.59-.127.222-.303.412-.486.59a2.788 2.788 0 0 1-1.95.795c-.092 0-.187-.025-.264-.052-.107 1.113-.152 2.176-.168 2.95v.005l-.006 1.167c.02 2.334-.23 7.564 1.03 8.85 1.952.454 5.545.662 9.15.663 3.605 0 7.198-.21 9.15-.664 1.26-1.284 1.01-6.514 1.03-8.848l-.006-1.167v-.004c-.016-.775-.06-1.838-.168-2.95-.077.026-.172.052-.263.052a2.788 2.788 0 0 1-1.95-.795c-.184-.178-.36-.368-.486-.59-.127.22-.265.412-.447.59a2.786 2.786 0 0 1-1.95.794c-.76 0-1.446-.303-1.948-.793a2.74 2.74 0 0 1-.468-.602 2.738 2.738 0 0 1-.463.602 2.787 2.787 0 0 1-1.95.794h-.16a2.787 2.787 0 0 1-1.95-.793 2.738 2.738 0 0 1-.464-.602zm-2.004 2.59v.002c.795.002 1.5 0 2.373.953.687-.072 1.406-.108 2.125-.107.72 0 1.438.035 2.125.107.873-.953 1.578-.95 2.372-.953.376 0 1.876 0 2.92 2.934l1.123 4.028c.832 2.995-.266 3.068-1.636 3.07-2.03-.075-3.156-1.55-3.156-3.025-1.124.184-2.436.276-3.748.277-1.312 0-2.624-.093-3.748-.277 0 1.475-1.125 2.95-3.156 3.026-1.37-.004-2.468-.077-1.636-3.072l1.122-4.027c1.045-2.934 2.545-2.934 2.92-2.934zM12 12.714c-.002.002-2.14 1.964-2.523 2.662l1.4-.056v1.22c0 .056.56.033 1.123.007.562.026 1.124.05 1.124-.008v-1.22l1.4.055C14.138 14.677 12 12.713 12 12.713z",
+        "amazon": "M3.8457 11.1425c.09-.303.082-.685.082-1.078V7.2513c0-.135.033-.52-.02-.6-.054-.08-.26-.062-.404-.062-.412 0-.595-.057-.632.336l-.016.01c-.323-.247-.63-.482-1.223-.47l-.197.015a1.875 1.875 0 0 0-.3361.082 1.622 1.622 0 0 0-.886.89 3.0171 3.0171 0 0 0-.171.607 1.967 1.967 0 0 0-.031.62c.03.195.012.365.05.535.145.609.43 1.083.955 1.31a1.665 1.665 0 0 0 .917.114 1.73 1.73 0 0 0 .59-.22l.223-.164h.005a1.857 1.857 0 0 1-.01.556c-.091.526-.246.704-.771.797a1.483 1.483 0 0 1-.446.011l-.435-.057-.638-.154a.14.14 0 0 0-.103.088 3.3121 3.3121 0 0 0 .02.6431c.073.122.31.17.457.218.494.157 1.292.233 1.828.047.613-.211 1-.624 1.192-1.261zm-1.09-3.0421v1.445a1.255 1.255 0 0 1-.356.176c-.872.274-1.2021-.34-1.2021-1.144a2.087 2.087 0 0 1 .093-.731c.077-.198.195-.371.39-.45.068-.03.152-.022.227-.053a1.745 1.745 0 0 1 .642.1l.193.09c.047.083.014.438.014.567zm3.509 2.756a2.114 2.114 0 0 0 .689-.265l.2741-.202c.07.092.043.231.134.301.092.07.798.096.865 0 .068-.095.037-.302.037-.446v-1.848c0-.36.027-.763-.057-1.046-.197-.667-.76-.896-1.632-.887l-.466.03a5.1102 5.1102 0 0 0-.788.172c-.112.039-.283.068-.33.17-.045.104-.036.647.026.69.093.063.536-.083.66-.11.357-.077 1.173-.156 1.372.1.144.184.12.544.116.876-.082.02-.224-.035-.31-.052l-.394-.041a1.483 1.483 0 0 0-.435.015c-.676.116-1.154.373-1.31 1-.243.963.592 1.746 1.549 1.544Zm-.197-1.786c.098-.058.22-.042.342-.09.276 0 .509.043.7401.053.043.093.013.563.01.705-.196.261-.988.521-1.257.15-.194-.275-.064-.684.165-.818Zm3.1752 1.318c0 .144-.018.287.072.342.05.03.172.016.247.016.173 0 .765.036.83-.047.082-.103.035-.645.035-.834v-2.261a1.594 1.594 0 0 1 .503-.187c.279-.065.648-.066.787.12.123.164.104.457.104.745v1.565c0 .213-.048.807.072.881.074.045.412.016.528.016.117 0 .457.028.53-.026.097-.074.056-.6.056-.788q0-1.164.005-2.331c.04-.065.202-.092.28-.12.3421-.12.8751-.2 1.0411.135.082.173.057.488.057.742v1.552c0 .185-.041.687.036.788.046.059.151.047.254.047.155 0 .77.027.84-.026.102-.078.061-.39.061-.565v-1.61c0-.68.053-1.298-.247-1.685-.537-.7-1.953-.325-2.472.12h-.02c-.199-.334-.54-.522-1.081-.514l-.218.016a2.49 2.49 0 0 0-.435.098 3.3441 3.3441 0 0 0-.5231.247l-.254.156c-.092-.111-.036-.292-.165-.368-.05-.03-.714-.038-.807-.015a.165.165 0 0 0-.088.057c-.055.082-.027.625-.027.782zm7.9362.175c.51.32 1.426.389 2.15.208.182-.045.5371-.11.6001-.259a3.9771 3.9771 0 0 0 .01-.622.15.15 0 0 0-.066-.077c-.065-.028-.165.02-.228.036l-.534.098a1.95 1.95 0 0 1-.59.022 3.2441 3.2441 0 0 1-.412-.058c-.406-.123-.675-.425-.68-.943.097-.043.413-.01.544-.01h1.32c.19 0 .493.04.61-.047.155-.116.144-.894.093-1.144-.17-.85-.682-1.318-1.71-1.3l-.124.005-.373.05c-.4.102-.746.287-.968.566a2.117 2.117 0 0 0-.3061.494c-.203.482-.259 1.353-.087 1.93.138.46.381.818.751 1.049zm.305-2.682c.093-.268.247-.463.518-.55l.232-.044c.615-.005.784.313.777.928-.083.038-.35.01-.467.01h-1.117c-.034-.086.03-.27.057-.347zm6.3982 1.087c-.247-.428-.784-.595-1.264-.792-.227-.094-.6-.172-.653-.435-.113-.564 1.045-.4 1.388-.316.096.023.317.11.378.03s.032-.27.032-.393c0-.101.013-.23-.027-.295-.059-.1-.215-.128-.336-.165a3.0161 3.0161 0 0 0-.964-.14l-.296.022a2.396 2.396 0 0 0-.538.144 1.223 1.223 0 0 0-.659.642c-.184.455-.01 1.058.265 1.28.33.266.777.417 1.2.59.215.088.458.138.504.394.122.697-1.196.444-1.59.342-.083-.022-.343-.11-.413-.072-.094.053-.057.317-.057.46 0 .083-.012.2.021.254.1.165.645.269.886.317.956.19 1.806-.134 2.113-.736.154-.291.182-.834.01-1.133zm-3.357 4.0871-.18.01a3.0931 3.0931 0 0 0-.5241.058 3.6181 3.6181 0 0 0-1.114.39c-.083.05-.412.211-.352.361.047.12.524.02.678.01.305-.02.454-.047.742-.046h.528a2.958 2.958 0 0 1 .472.03.702.702 0 0 1 .284.136c.12.103.098.452.057.616a11.4804 11.4804 0 0 1-.476 1.5541c-.034.082-.3.602-.005.54.133-.03.404-.33.487-.43.412-.528.672-1.134.865-1.896.045-.178.147-.874.046-1.036-.165-.269-1.037-.306-1.508-.297zm-.6431 1.483-.472.207-.78.2951c-.697.27-1.47.446-2.2451.638l-.907.17-1.067.14-.342.026c-.136.03-.297.012-.4501.036a6.8722 6.8722 0 0 1-1.02.042l-.772.005-.555-.02-.357-.02c-.082-.017-.18-.006-.27-.022l-1.0821-.119c-.32-.06-.665-.082-.97-.165l-.253-.042-.9411-.21c-.673-.21-1.341-.375-1.97-.617-.696-.27-1.4241-.564-2.0401-.928l-.61-.352c-.112-.066-.202-.164-.38-.164-.131.065-.171.15-.081.305a1.049 1.049 0 0 0 .238.233l.28.26c.404.32.81.65 1.248.937.38.247.783.457 1.18.69l.597.284c.34.15.694.305 1.05.445l.9181.305c.495.165 1.033.248 1.566.38l1.1241.163.362.027.612.046h.222a2.504 2.504 0 0 0 .653.006l.233-.006.285-.005.9741-.077c.437-.098.897-.083 1.31-.208l.954-.232a16.0985 16.0985 0 0 0 1.6731-.586 11.8764 11.8764 0 0 0 1.9471-1.036c.211-.142.51-.247.565-.544.047-.25-.21-.347-.427-.287z",
         "deck": "M8.999 0v4.309c4.242 0 7.694 3.45 7.694 7.691s-3.452 7.691-7.694 7.691V24c6.617 0 12-5.383 12-12s-5.383-12-12-12Zm0 6.011c-3.313 0-6 2.687-5.998 6a5.999 5.999 0 1 0 5.998-6z",
     }
     BRAND_KIND = {"windows": "windows", "win": "windows", "mac": "mac", "macos": "mac", "linux": "linux",
                   "steam": "steam", "epic": "epic", "gog": "gog", "itch": "itch", "itch.io": "itch", "deck": "deck",
-                  "epic games": "epic"}
+                  "epic games": "epic", "amazon": "amazon", "amazon games": "amazon"}
 
 
     def brand_icon(kind, color="#E8EAF0", size=20):
@@ -54002,12 +54592,12 @@ def qt_gui():
 
 
     def game_store_kind(it):
-        """منصة اللعبة لشعار الغلاف: steam / itch / gog / epic، أو None."""
+        """منصة اللعبة لشعار الغلاف: steam / itch / gog / epic / amazon، أو None."""
         src = str(it.get("source") or "").lower()
         p = str(it.get("path") or "").lower().replace("\\", "/")
         if it.get("appid") or "steamapps" in p:
             return "steam"
-        for k, keys in (("itch", ("itch",)), ("gog", ("gog",)), ("epic", ("epic", "legendary"))):
+        for k, keys in (("itch", ("itch",)), ("gog", ("gog",)), ("epic", ("epic", "legendary")), ("amazon", ("amazon",))):
             if any(x in src for x in keys) or any(("/%s" % x) in p for x in keys):
                 return k
         return None
@@ -57330,6 +57920,7 @@ def qt_gui():
         "epic": (EPIC_LOGIN_URL, "Epic Games — الدخول"),
         "gog": (GOG_LOGIN_URL, "GOG — الدخول"),
         "itch": (ITCH_AUTH_URL, "itch.io — الدخول"),
+        "amazon": (AMAZON_RETURN, "Amazon Games — الدخول"),
         "f95": ("https://f95zone.to/login/", "F95zone — الدخول"),
     }
     F95_STORE = "https://f95zone.to/sam/latest_alpha/"
@@ -58063,6 +58654,8 @@ def qt_gui():
                 return "epic"
             if src.startswith("gog"):
                 return "gog"
+            if src.startswith("amazon"):
+                return "amazon"
             return None
 
         def accounts_side_update(self):
@@ -62224,7 +62817,7 @@ def qt_gui():
                     act("تحديث", lambda: self.dl_update_game(key), "تنزيل النسخة الأحدث وتثبيتها فوق الحالية", gold=True)
                 if ok:
                     act("إعادة التثبيت", lambda: self.dl_reinstall_ui(key), "من الملف المنزّل، دون تنزيل", name="dlReinstall")
-                elif (j.get("gog_files") or j.get("epic_files")) and os.path.isdir(j.get("dest") or ""):
+                elif (j.get("gog_files") or j.get("epic_files") or j.get("amazon_files")) and os.path.isdir(j.get("dest") or ""):
                     act("تحقق وأصلح", lambda: self.store_verify_ui(j["dest"]), "يفحص ملفات اللعبة وينزّل التالف والناقص منها وحده")
                 else:
                     act("تنزيل من جديد", lambda: self.dl_resume(key))
@@ -63047,7 +63640,8 @@ def qt_gui():
             if self.store_files_hold(p, lambda: self.play(p, True, True)):
                 return
             if self.store_cloud_before(p, lambda: self.play(p, True, True)) or \
-                    self.epic_before(p, lambda: (self._cloud_ok.update({p: time.time()}), self.play(p, True, True))):  # زامن قبل الدخول، فلا يعيدها
+                    self.epic_before(p, lambda: (self._cloud_ok.update({p: time.time()}), self.play(p, True, True))) or \
+                    self.amazon_before(p, lambda: self.play(p, True, True)):  # زامن قبل الدخول، فلا يعيدها
                 return
             try:  # تبديل «بلغتها الأصلية / بالعربية» من إصدار سابق ترك ملفات اللعبة ناقصة (ألعاب WOLF): تُكمَل قبل التشغيل
                 for _br in find_backups(p):
@@ -64896,9 +65490,9 @@ def qt_gui():
                         self.bridge.ui.emit(put)
             if want:
                 threading.Thread(target=faces_job, daemon=True).start()
-        # ================= بطاقة حساب المتجر (GOG وEpic Games وitch.io) في المكتبة (store_card.py) =================
+        # ================= بطاقة حساب المتجر (GOG وEpic Games وitch.io وAmazon Games) في المكتبة (store_card.py) =================
         # شكلها من الأساس المشترك (main_platform.py). لا يظهر فيها إلا ما تعطيه المنصة: الاسم والصورة وأرقام الألعاب
-        STORE_CARDS = ("gog", "epic", "itch")
+        STORE_CARDS = ("gog", "epic", "itch", "amazon")
         STORE_PICS = ("gog", "itch")  # منصات تعطي صورة الحساب. غيرها: أول حرف من الاسم
         STORE_CARD_AGE = 3600  # ثوانٍ: قائمة أقدم منها تُجلب من جديد والبطاقة ظاهرة
         STORE_CARD_STATE = {"ok": ("متصل", "ok"), "bad": ("انتهت الجلسة", "warn"), "net": ("لا اتصال", "muted"), "": ("جارٍ التحقق", "muted")}
@@ -64911,7 +65505,7 @@ def qt_gui():
                 st.setObjectName("cardPill")
                 again = button("ادخل من جديد", "accent", lambda k=kind: self.store_link_dialog(k))
                 c = self.store_cards[kind] = self.platform_card(
-                    kind, "Epic" if kind == "epic" else STORE_NAMES[kind], lambda k=kind: self.store_card_fetch(k, True), lambda k=kind: self.store_card_menu(k),
+                    kind, STORE_NAMES[kind].replace(" Games", ""), lambda k=kind: self.store_card_fetch(k, True), lambda k=kind: self.store_card_menu(k),
                     (("games", "الألعاب"), ("here", "المثبتة"), ("ar", "المعرّبة")), sub=sub, foot=again)
                 c.tools.layout().insertWidget(0, st)
                 c.state, c.sub, c.again = st, sub, again
@@ -65033,10 +65627,11 @@ def qt_gui():
             acc = store_account(kind) or {}
             url = acc.get("url") if kind == "itch" else acc.get("name") and "https://www.gog.com/u/" + urllib.parse.quote(acc["name"])
             page = ("حسابي في Epic Games", "https://www.epicgames.com/account/personal") if kind == "epic" else \
+                ("صفحة Amazon Games", "https://gaming.amazon.com/home") if kind == "amazon" else \
                 ("صفحتي في " + STORE_NAMES[kind], url) if url else None
             first = ("ادخل من جديد", lambda: self.store_link_dialog(kind)) if (self.acct_info.get(kind) or ("",))[0] == "bad" else None
             self.platform_account_menu(self.store_cards[kind], page, at, first)
-        # ================= لعبة من متجر برموز (GOG وEpic Games) في صفحتها: تحديثها، والتحقق من ملفاتها =================
+        # ================= لعبة من متجر برموز (GOG وEpic Games وAmazon Games) في صفحتها: تحديثها، والتحقق من ملفاتها =================
         STORE_UPD_AGE = 20 * 3600  # ثوانٍ بين فحصين لوجود نسخة أحدث من اللعبة
 
 
@@ -65056,7 +65651,7 @@ def qt_gui():
 
         def store_files_busy(self, p):
             """سبب يمنع لمس ملفات اللعبة: التحديث يكتب فيها الآن. أو None."""
-            j = epic_job_for(p)  # GOG ينزّل جانباً وينقل في آخره، وEpic يكتب في مكانها
+            j = epic_job_for(p)  # GOG وAmazon ينزّلان جانباً وينقلان في الآخر، وEpic يكتب في مكانها
             return "ملفات اللعبة تُحدَّث أو تُفحص الآن. انتظر حتى يكتمل ذلك في «التنزيلات»." if j and \
                 j["key"] == getattr(self, "dl_active", None) else None
 
@@ -65088,8 +65683,8 @@ def qt_gui():
 
         def store_game_job(self, p):
             """سجل اللعبة في التنزيلات إن كان البرنامج يدير ملفاتها، أو None."""
-            j = gog_job_for(p) or epic_job_for(p)
-            return j if j and (j.get("gog_files") or j.get("epic_files") or glob.glob(os.path.join(glob.escape(j["dest"]), "goggame-*.info"))) else None
+            j = files_job_for(p) or epic_job_for(p)
+            return j if j and (j.get("gog_files") or j.get("epic_files") or j.get("amazon_files") or glob.glob(os.path.join(glob.escape(j["dest"]), "goggame-*.info"))) else None
 
 
         def store_game_update(self, key):
@@ -65168,7 +65763,7 @@ def qt_gui():
             state = "نسخة أحدث متوفرة." if j.get("update_ver") else "تُفحص كل يوم، ويظهر الجديد هنا وفي صفحة اللعبة."
             upd = button("تحديث", "accentPill", lambda: self.store_game_update(j["key"])) if j.get("update_ver") else \
                 button("فحص التحديث", "pillBtn", lambda: self.dl_check_updates_ui([j["key"]]))
-            cloud = self.store_cloud_row(p, j)
+            cloud = self.store_cloud_row(p, j) if j["store"] in STORE_CLOUDS else None
             sec["run"].append(self.set_group("\u200f" + STORE_NAMES[j["store"]], [
                 self.set_row("نسخة اللعبة", "\u200f" + ("عندك \u2068%s\u2069. " % have if have else "") + state, upd),
                 self.set_row("ملفات اللعبة", "يفحصها البرنامج وينزّل التالف والناقص منها وحده.",
@@ -65180,7 +65775,7 @@ def qt_gui():
             if getattr(self, "_store_upd_busy", False):
                 return
             now = time.time()
-            keys = [j["key"] for j in dl_load().values() if (j.get("gog_files") or j.get("epic_files")) and j.get("status") == "done"
+            keys = [j["key"] for j in dl_load().values() if (j.get("gog_files") or j.get("epic_files") or j.get("amazon_files")) and j.get("status") == "done"
                     and store_account(j["store"]) and os.path.isdir(j.get("dest") or "") and now - (j.get("chk_t") or 0) > self.STORE_UPD_AGE]
             if not keys:
                 return
@@ -65481,6 +66076,35 @@ def qt_gui():
 
             threading.Thread(target=job, daemon=True).start()
             return True
+        # ================= تشغيل ألعاب Amazon Games: مكتبات Amazon التي تطلبها بعض ألعابه =================
+        # تنزل مع أول لعبة تُثبَّت (src/library/amazon_files.py). إن تعذرت حينها تُطلب هنا قبل التشغيل، ولا تمنع اللعب.
+        def amazon_before(self, p, then):
+            """True إن بدأ تنزيل المكتبات، وthen() يكمل التشغيل بعده. مرة واحدة لكل لعبة في الجلسة."""
+            tried = self.__dict__.setdefault("_amazon_tried", set())
+            if p in tried or p in getattr(self, "launching", ()) or not amazon_game_for(p):
+                return False
+            tried.add(p)
+            if amazon_sdk_ready():
+                return False
+            stop = threading.Event()
+            self.play_hold(p, "ينزّل ملفات Amazon Games", stop)
+
+            def finish():
+                self.play_unhold(p)
+                if stop.is_set():
+                    tried.discard(p)
+                    self.statusBar().showMessage("أُلغي التشغيل.", 6000)
+                    return
+                then()
+
+            def job():
+                try:
+                    amazon_sdk()
+                except Exception as ex:  # noqa — أكثر ألعابه تعمل بلا هذه المكتبات
+                    _diag("amazon sdk before play: %r" % ex)
+                self.bridge.ui.emit(finish)
+            threading.Thread(target=job, daemon=True).start()
+            return True
         # ================= وقت اللعب والإنجازات من GOG في صفحة اللعبة =================
         # البيانات في src/library/gog_play.py. تُعرض من المحفوظ فوراً، ويُسأل GOG في الخلفية حين تُفتح الصفحة.
         # لا رسالة إن تعذر: يبقى آخر ما عُرف، وما لا يعطيه GOG لا يظهر.
@@ -65613,7 +66237,7 @@ def qt_gui():
                     b.setIconSize(QtCore.QSize(13, 8))
                     b.setToolTip(state)
                     b.setAccessibleDescription(state)
-        # ================= الإعدادات ← المنصات ← GOG وEpic Games وitch.io: مكان التثبيت، ولغة الألعاب، والحفظ السحابي، والإصلاح =================
+        # ================= الإعدادات ← المنصات ← GOG وEpic Games وitch.io وAmazon Games: مكان التثبيت، ولغة الألعاب، والحفظ السحابي، والإصلاح =================
         def store_groups(self, kind, s):
             """صفوف المنصة لقالب platform_section. تظهر بعد الدخول بالحساب."""
             srow, nm = self.set_srow, STORE_NAMES[kind]
@@ -65636,7 +66260,7 @@ def qt_gui():
                 "install": rows,
                 "fix": [srow("إصلاح بيانات " + nm, "إن لم تظهر ألعابك أو صورها: يجلب القائمة والصور من جديد. لا يمس حسابك ولا ألعابك "
                              "ولا حفظك.", s.fix)]}
-            if kind in STORE_TOKENS:  # itch.io بلا حفظ سحابي
+            if kind in STORE_CLOUDS:
                 s.cloud = Switch()
                 s.cloud.setObjectName(kind + "Cloud")
                 s.cloud.setAccessibleName("الحفظ السحابي لألعاب " + nm)
@@ -67899,7 +68523,7 @@ def qt_gui():
                 self.refresh_library()
 
 
-        # ================= ألعاب حساباتك (Steam / Epic / GOG / itch.io) =================
+        # ================= ألعاب حساباتك (Steam / Epic / GOG / itch.io / Amazon Games) =================
         # لا صفحة لها: تعرضها المكتبة (main_lib_owned.py)، والمتاجر والتنزيلات تقرأ منها.
         def build_stores_state(self):
             """قوائم الحسابات وما يتنزّل منها. تُجهَّز قبل الصفحات لأن المكتبة أول من يقرؤها."""
@@ -68064,7 +68688,7 @@ def qt_gui():
                 return "افتحها"
             if g.get("path"):
                 return "أضفها إلى مكتبتك"
-            if g["store"] in ("gog", "epic", "itch"):
+            if g["store"] in STORE_LOGINS:
                 return "تنزيل وتثبيت"
             if steam_needs_windows_copy(g):
                 return "تنزيل نسخة Windows"
@@ -68204,9 +68828,12 @@ def qt_gui():
                 lay.addLayout(kr)
                 fields["key"] = ke
             else:
-                url = EPIC_LOGIN_URL if kind == "epic" else GOG_LOGIN_URL
+                au = AmazonAuth() if kind == "amazon" else None
+                url = au.url if au else EPIC_LOGIN_URL if kind == "epic" else GOG_LOGIN_URL
                 what = ("ستظهر صفحة فيها نص يبدأ بـ { ويحتوي authorizationCode — انسخه كله والصقه هنا."
                         if kind == "epic" else
+                        "بعد الدخول تصل لصفحة Amazon الرئيسية: انسخ رابطها كله من شريط العنوان (فيه authorization_code) والصقه هنا."
+                        if au else
                         "بعد الدخول تصل لصفحة فارغة: انسخ رابطها من شريط العنوان (فيه code=) والصقه هنا.")
                 lay.addWidget(label("1) افتح صفحة الدخول الرسمية وادخل هناك (البرنامج لا يرى كلمة المرور):", None, True))
                 lay.addWidget(button("🌐 افتح صفحة دخول %s" % STORE_NAMES[kind], "accent", lambda: self.open_url(url)))
@@ -68235,7 +68862,7 @@ def qt_gui():
                     acc, n = steam_link(sid or "", fields["key"].text())
                     return "✔ دخلت إلى Steam%s: %d لعبة" % ((" «%s»" % acc["name"]) if acc.get("name") else "", n)
                 txt = fields["paste"].toPlainText()
-                acc = epic_login(txt) if kind == "epic" else gog_login(txt)
+                acc = epic_login(txt) if kind == "epic" else au.login(txt) if au else gog_login(txt)
                 games = store_owned(kind, refresh=True)
                 return "✔ دخلت إلى %s%s: %d لعبة" % (STORE_NAMES[kind], (" باسم «%s»" % acc["name"]) if acc.get("name") else "",
                                                    len(games))
@@ -70165,9 +70792,9 @@ def qt_gui():
 
         def f95_game_title(self, thread):
             return f95_title_parse((thread or {}).get("title") or "", (thread or {}).get("id", ""))
-        # ================= الدخول إلى GOG وEpic Games وitch.io: صفحة المنصة بإطارنا، ثم نافذة صغيرة بالحالة =================
-        LOGIN_SIZE = {"gog": [620, 780], "epic": [620, 800], "itch": [620, 800]}  # صفحاتها عمود واحد
-        LOGIN_SITES = {"gog": ["gog.com"], "epic": ["epicgames.com"], "itch": ["itch.io"]}  # مواقع يُنسى دخولها حين يبدّل اللاعب حسابه
+        # ================= الدخول إلى GOG وEpic Games وitch.io وAmazon Games: صفحة المنصة بإطارنا، ثم نافذة صغيرة بالحالة =================
+        LOGIN_SIZE = {"gog": [620, 780], "epic": [620, 800], "itch": [620, 800], "amazon": [620, 800]}  # صفحاتها عمود واحد
+        LOGIN_SITES = {"gog": ["gog.com"], "epic": ["epicgames.com"], "itch": ["itch.io"], "amazon": ["amazon.com"]}  # مواقع يُنسى دخولها حين يبدّل اللاعب حسابه
 
 
         def web_login_page(self, kind, on_result, on_end, on_ready=None, why="", fresh=False, url=None):
@@ -70222,7 +70849,7 @@ def qt_gui():
 
 
         def store_login(self, kind, then=None, swap=False):
-            """الدخول إلى GOG أو Epic Games أو itch.io. then: ما يُكمل بعد نجاحه (مثل تنزيل توقف لأن الجلسة انتهت).
+            """الدخول إلى GOG أو Epic Games أو itch.io أو Amazon Games. then: ما يُكمل بعد نجاحه (مثل تنزيل توقف لأن الجلسة انتهت).
     swap: بحساب آخر، والحالي يبقى حتى ينجح الدخول."""
             old = getattr(self, "_store_login", None)
             if old and old["kind"] == kind and old["phase"] == "page":  # نافذتها مفتوحة خلف البرنامج: تظهر بدل ثانية
@@ -70330,6 +70957,9 @@ def qt_gui():
                              + (" إن ظهر حسابك الحالي فاخرج منه في الموقع أولاً." if swap else ""),
                              ("إلغاء", close), ("افتح الصفحة من جديد", lambda: self.open_url(url)), busy=True)
                         return
+                elif kind == "amazon":
+                    s["auth"] = AmazonAuth()
+                    url = s["auth"].url
                 show("open", "globe", "text", "نفتح صفحة " + nm, "تكتب بياناتك في الصفحة نفسها، وتُغلق وحدها بعد الدخول.",
                      ("إلغاء", close), busy=True)
 
@@ -70371,7 +71001,9 @@ def qt_gui():
 
                 def got(a, b):
                     def ui():
-                        if not s.get("closed") and s["phase"] == "link" and b:
+                        if not s.get("closed") and s["phase"] == "link" and a and not b:  # Amazon لا يقول كم الكل
+                            t2.setText("\u200fوصل حتى الآن: %d." % a)
+                        elif not s.get("closed") and s["phase"] == "link" and b:
                             t2.setText("\u200fوصلنا %d من %d." % (a, b))
                             bar.setRange(0, b)
                             bar.setValue(a)
@@ -70380,7 +71012,8 @@ def qt_gui():
                 def job():
                     acc = n = err = None
                     try:
-                        acc = gog_login(res["url"]) if kind == "gog" else epic_login(res["text"]) if kind == "epic" else res["auth"].login(res["code"])
+                        acc = gog_login(res["url"]) if kind == "gog" else epic_login(res["text"]) if kind == "epic" else \
+                            s["auth"].login(res["url"]) if kind == "amazon" else res["auth"].login(res["code"])
                         try:
                             n = len(store_owned(kind, True, got))
                         except Exception as ex:  # noqa — دخل فعلاً: القائمة وحدها تأخرت
@@ -76664,6 +77297,9 @@ def web_helper_main(argv):
         elif kind == "gog":
             if u.startswith(GOG_REDIRECT) and "code=" in u:
                 finish(kind="gog", url=u)
+        elif kind == "amazon":
+            if amazon_code(u):
+                finish(kind="amazon", url=u)
         elif kind == "epic":
             if "/id/api/redirect" in u:
                 page.toPlainText(lambda t: "authorizationCode" in (t or "") and finish(kind="epic", text=t))
@@ -78189,7 +78825,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 40), ('core/startup_guard.py', 890), ('core/telemetry.py', 1173), ('core/safe_archive.py', 1458), ('core/arabic_text.py', 1605), ('engines/formats_basic.py', 2091), ('engines/renpy_qsp_formats.py', 2722), ('engines/rgss_formats.py', 3462), ('engines/twine_tyrano_godot_formats.py', 4677), ('engines/more_engines.py', 5066), ('engines/web_story.py', 5871), ('engines/gamemaker.py', 6096), ('engines/system4.py', 6676), ('engines/electron_js.py', 7115), ('engines/pgmmv.py', 7601), ('translation/translator.py', 7941), ('engines/presets_detect.py', 9177), ('engines/html_unreal_wolf.py', 9702), ('engines/wolf_archive3.py', 11464), ('engines/godot_kirikiri.py', 11604), ('engines/artemis.py', 12462), ('engines/libgdx_java.py', 12788), ('platform/install_patches.py', 13475), ('engines/unity_infile.py', 14853), ('engines/fonts_live_hooks.py', 16844), ('engines/ue4ss_vtable_427.py', 19472), ('engines/ue4ss_compat.py', 20114), ('engines/ue_live_fonts.py', 20362), ('engines/ue_live_edit.py', 20620), ('engines/renpy_runtime.py', 20879), ('engines/renpy_web.py', 22469), ('translation/original_mode.py', 22573), ('translation/names_live_server.py', 22752), ('translation/controller.py', 23580), ('library/library.py', 24780), ('library/covers_sgdb.py', 25866), ('library/youtube.py', 27027), ('library/versions_discovery.py', 27169), ('library/store_secret.py', 27775), ('library/stores.py', 27856), ('library/settings_map.py', 29290), ('library/steam_agent.py', 29328), ('library/storage.py', 29558), ('library/downloads.py', 29750), ('library/steam_app.py', 30424), ('library/steamcmd.py', 30465), ('library/dl_engine.py', 30785), ('library/gog_files.py', 31220), ('library/epic_files.py', 31951), ('library/cloud_sync.py', 32470), ('library/gog_cloud.py', 32890), ('library/epic_cloud.py', 33076), ('library/gog_play.py', 33290), ('library/game_versions.py', 33368), ('library/shops.py', 33546), ('library/shop_front.py', 34127), ('runners/wine_nwjs.py', 34243), ('runners/rpgm_plugin_names.py', 35253), ('runners/wine_packages.py', 35360), ('runners/graphics.py', 35848), ('runners/wine_base.py', 36023), ('runners/steam_windows.py', 36141), ('runners/steam_library.py', 36996), ('runners/steam_verify.py', 37111), ('runners/steam_session.py', 37187), ('runners/steam_quiet.py', 37469), ('runners/steam_exit.py', 37514), ('runners/steam_offline.py', 37596), ('runners/steam_cloud.py', 37672), ('runners/steam_settings.py', 37766), ('library/steam_profile.py', 37994), ('library/store_card.py', 38175), ('library/itch_oauth.py', 38257), ('library/steam_local.py', 38336), ('library/install_options.py', 38492), ('library/game_facts.py', 38712), ('library/steam_uninstall.py', 38839), ('runners/qsp_mkxp.py', 38931), ('runners/godot_runner.py', 40278), ('runners/love_nw_runner.py', 40420), ('runners/electron_runner.py', 40601), ('support/report_clean.py', 40767), ('support/report_digest.py', 41090), ('support/reports.py', 41237), ('support/fd_watch.py', 42045), ('launch/plan.py', 42133), ('launch/needs.py', 42359), ('launch/session.py', 42417), ('launch/profile.py', 42491), ('launch/fallback.py', 42604), ('engines/renpy_sdk_xunity.py', 42642), ('translation/arabize_game.py', 43094), ('translation/chat_refine.py', 43744), ('translation/faithful_lines.py', 43902), ('translation/game_card.py', 44138), ('translation/game_world.py', 44216), ('translation/game_glossary.py', 44298), ('screen/screen_core.py', 44793), ('screen/screen_lang.py', 48385), ('screen/anti_cheat.py', 48593), ('screen/screen_translate.py', 48653), ('screen/screen_context.py', 48832), ('screen/screen_scroll.py', 49105), ('ui/cli.py', 49259), ('ui/tk_gui.py', 49329), ('ui/design_tokens.py', 49894), ('ui/nav_map.py', 49943), ('ui/qt_config.py', 49973), ('ui/qt_start.py', 50532), ('ui/widgets_basic.py', 50718), ('ui/widgets_pages.py', 52852), ('ui/widgets_shop.py', 54811), ('ui/widgets_dl.py', 55220), ('ui/widgets_platform.py', 55312), ('bigscreen/big_shelf.py', 55471), ('ui/screen_overlay.py', 55789), ('ui/web_portal.py', 57325), ('ui/main_window.py', 57376), ('bigscreen/main_bigscreen.py', 57749), ('ui/main_library.py', 57893), ('ui/main_lib_owned.py', 58700), ('ui/main_game_page.py', 58859), ('ui/main_game_sections.py', 59552), ('ui/main_game_layouts.py', 59818), ('ui/main_game_settings.py', 60033), ('ui/main_game_quality.py', 60144), ('ui/main_operations.py', 60311), ('ui/main_downloads.py', 61750), ('ui/main_dl_library.py', 62480), ('ui/main_dl_app.py', 62663), ('ui/main_game_update.py', 62750), ('ui/main_play.py', 63003), ('ui/main_steam.py', 63994), ('ui/main_platform.py', 64144), ('ui/main_steam_settings.py', 64488), ('ui/main_steam_card.py', 64669), ('ui/main_store_card.py', 64899), ('ui/main_store_game.py', 65039), ('ui/main_store_cloud.py', 65206), ('ui/main_epic.py', 65434), ('ui/main_store_play.py', 65484), ('ui/main_platform_settings.py', 65513), ('ui/main_store_settings.py', 65616), ('ui/main_steam_chat.py', 65679), ('ui/main_steam_exit.py', 65764), ('ui/main_steam_game.py', 65801), ('ui/main_game_addons.py', 66081), ('ui/launch_panel.py', 66276), ('ui/main_screen.py', 66367), ('update/main_update.py', 67072), ('ui/main_accounts_media.py', 67200), ('ui/main_stores.py', 67902), ('ui/main_shops.py', 68813), ('ui/main_shop_front.py', 69345), ('ui/main_shop_game.py', 69479), ('ui/install_dialog.py', 69660), ('ui/main_web.py', 69933), ('ui/main_store_login.py', 70168), ('ui/main_pages.py', 70438), ('ui/main_settings.py', 70954), ('ui/main_dialogs.py', 71619), ('ui/main_settings_extra.py', 71665), ('ui/main_nav.py', 72218), ('ui/main_jobs.py', 72504), ('ui/main_chat_refine.py', 73334), ('ui/main_glossary.py', 73507), ('ui/main_editor.py', 73797), ('ui/main_shared.py', 74193), ('bigscreen/gamepad.py', 74508), ('ui/qt_run.py', 75737), ('update/runtime_update.py', 75912), ('update/web_login_head.py', 76243), ('update/web_helper.py', 76355), ('update/steam_chat.py', 76897), ('update/sync.py', 77085), ('library/shared_library.py', 77315), ('update/icons.py', 77731), ('update/launch.py', 78193)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 40), ('core/startup_guard.py', 895), ('core/telemetry.py', 1178), ('core/safe_archive.py', 1463), ('core/arabic_text.py', 1610), ('engines/formats_basic.py', 2096), ('engines/renpy_qsp_formats.py', 2727), ('engines/rgss_formats.py', 3467), ('engines/twine_tyrano_godot_formats.py', 4682), ('engines/more_engines.py', 5071), ('engines/web_story.py', 5876), ('engines/gamemaker.py', 6101), ('engines/system4.py', 6681), ('engines/electron_js.py', 7120), ('engines/pgmmv.py', 7606), ('translation/translator.py', 7946), ('engines/presets_detect.py', 9182), ('engines/html_unreal_wolf.py', 9707), ('engines/wolf_archive3.py', 11469), ('engines/godot_kirikiri.py', 11609), ('engines/artemis.py', 12467), ('engines/libgdx_java.py', 12793), ('platform/install_patches.py', 13480), ('engines/unity_infile.py', 14858), ('engines/fonts_live_hooks.py', 16849), ('engines/ue4ss_vtable_427.py', 19477), ('engines/ue4ss_compat.py', 20119), ('engines/ue_live_fonts.py', 20367), ('engines/ue_live_edit.py', 20625), ('engines/renpy_runtime.py', 20884), ('engines/renpy_web.py', 22474), ('translation/original_mode.py', 22578), ('translation/names_live_server.py', 22757), ('translation/controller.py', 23585), ('library/library.py', 24785), ('library/covers_sgdb.py', 25871), ('library/youtube.py', 27032), ('library/versions_discovery.py', 27174), ('library/store_secret.py', 27780), ('library/stores.py', 27861), ('library/settings_map.py', 29332), ('library/steam_agent.py', 29370), ('library/storage.py', 29600), ('library/downloads.py', 29792), ('library/steam_app.py', 30467), ('library/steamcmd.py', 30508), ('library/dl_engine.py', 30828), ('library/gog_files.py', 31263), ('library/epic_files.py', 32056), ('library/amazon_api.py', 32575), ('library/amazon_files.py', 32716), ('library/cloud_sync.py', 33051), ('library/gog_cloud.py', 33471), ('library/epic_cloud.py', 33657), ('library/gog_play.py', 33871), ('library/game_versions.py', 33949), ('library/shops.py', 34127), ('library/shop_front.py', 34708), ('runners/wine_nwjs.py', 34824), ('runners/rpgm_plugin_names.py', 35839), ('runners/wine_packages.py', 35946), ('runners/graphics.py', 36434), ('runners/wine_base.py', 36609), ('runners/steam_windows.py', 36727), ('runners/steam_library.py', 37582), ('runners/steam_verify.py', 37697), ('runners/steam_session.py', 37773), ('runners/steam_quiet.py', 38055), ('runners/steam_exit.py', 38100), ('runners/steam_offline.py', 38182), ('runners/steam_cloud.py', 38258), ('runners/steam_settings.py', 38352), ('library/steam_profile.py', 38580), ('library/store_card.py', 38761), ('library/itch_oauth.py', 38843), ('library/steam_local.py', 38922), ('library/install_options.py', 39078), ('library/game_facts.py', 39298), ('library/steam_uninstall.py', 39425), ('runners/qsp_mkxp.py', 39517), ('runners/godot_runner.py', 40864), ('runners/love_nw_runner.py', 41006), ('runners/electron_runner.py', 41187), ('support/report_clean.py', 41353), ('support/report_digest.py', 41676), ('support/reports.py', 41823), ('support/fd_watch.py', 42631), ('launch/plan.py', 42719), ('launch/needs.py', 42948), ('launch/session.py', 43006), ('launch/profile.py', 43080), ('launch/fallback.py', 43193), ('engines/renpy_sdk_xunity.py', 43231), ('translation/arabize_game.py', 43683), ('translation/chat_refine.py', 44333), ('translation/faithful_lines.py', 44491), ('translation/game_card.py', 44727), ('translation/game_world.py', 44805), ('translation/game_glossary.py', 44887), ('screen/screen_core.py', 45382), ('screen/screen_lang.py', 48974), ('screen/anti_cheat.py', 49182), ('screen/screen_translate.py', 49242), ('screen/screen_context.py', 49421), ('screen/screen_scroll.py', 49694), ('ui/cli.py', 49848), ('ui/tk_gui.py', 49918), ('ui/design_tokens.py', 50483), ('ui/nav_map.py', 50532), ('ui/qt_config.py', 50562), ('ui/qt_start.py', 51121), ('ui/widgets_basic.py', 51307), ('ui/widgets_pages.py', 53442), ('ui/widgets_shop.py', 55401), ('ui/widgets_dl.py', 55810), ('ui/widgets_platform.py', 55902), ('bigscreen/big_shelf.py', 56061), ('ui/screen_overlay.py', 56379), ('ui/web_portal.py', 57915), ('ui/main_window.py', 57967), ('bigscreen/main_bigscreen.py', 58340), ('ui/main_library.py', 58484), ('ui/main_lib_owned.py', 59293), ('ui/main_game_page.py', 59452), ('ui/main_game_sections.py', 60145), ('ui/main_game_layouts.py', 60411), ('ui/main_game_settings.py', 60626), ('ui/main_game_quality.py', 60737), ('ui/main_operations.py', 60904), ('ui/main_downloads.py', 62343), ('ui/main_dl_library.py', 63073), ('ui/main_dl_app.py', 63256), ('ui/main_game_update.py', 63343), ('ui/main_play.py', 63596), ('ui/main_steam.py', 64588), ('ui/main_platform.py', 64738), ('ui/main_steam_settings.py', 65082), ('ui/main_steam_card.py', 65263), ('ui/main_store_card.py', 65493), ('ui/main_store_game.py', 65634), ('ui/main_store_cloud.py', 65801), ('ui/main_epic.py', 66029), ('ui/main_amazon.py', 66079), ('ui/main_store_play.py', 66108), ('ui/main_platform_settings.py', 66137), ('ui/main_store_settings.py', 66240), ('ui/main_steam_chat.py', 66303), ('ui/main_steam_exit.py', 66388), ('ui/main_steam_game.py', 66425), ('ui/main_game_addons.py', 66705), ('ui/launch_panel.py', 66900), ('ui/main_screen.py', 66991), ('update/main_update.py', 67696), ('ui/main_accounts_media.py', 67824), ('ui/main_stores.py', 68526), ('ui/main_shops.py', 69440), ('ui/main_shop_front.py', 69972), ('ui/main_shop_game.py', 70106), ('ui/install_dialog.py', 70287), ('ui/main_web.py', 70560), ('ui/main_store_login.py', 70795), ('ui/main_pages.py', 71071), ('ui/main_settings.py', 71587), ('ui/main_dialogs.py', 72252), ('ui/main_settings_extra.py', 72298), ('ui/main_nav.py', 72851), ('ui/main_jobs.py', 73137), ('ui/main_chat_refine.py', 73967), ('ui/main_glossary.py', 74140), ('ui/main_editor.py', 74430), ('ui/main_shared.py', 74826), ('bigscreen/gamepad.py', 75141), ('ui/qt_run.py', 76370), ('update/runtime_update.py', 76545), ('update/web_login_head.py', 76876), ('update/web_helper.py', 76988), ('update/steam_chat.py', 77533), ('update/sync.py', 77721), ('library/shared_library.py', 77951), ('update/icons.py', 78367), ('update/launch.py', 78829)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)

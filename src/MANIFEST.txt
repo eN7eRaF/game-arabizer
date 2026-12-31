@@ -49,6 +49,8 @@ library/steamcmd.py
 library/dl_engine.py
 library/gog_files.py
 library/epic_files.py
+library/amazon_api.py
+library/amazon_files.py
 library/cloud_sync.py
 library/gog_cloud.py
 library/epic_cloud.py
@@ -140,6 +142,7 @@ ui/main_store_card.py
 ui/main_store_game.py
 ui/main_store_cloud.py
 ui/main_epic.py
+ui/main_amazon.py
 ui/main_store_play.py
 ui/main_platform_settings.py
 ui/main_store_settings.py

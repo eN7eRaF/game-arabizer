@@ -1,7 +1,7 @@
 # @arabizer-part indent=8
-# ================= بطاقة حساب المتجر (GOG وEpic Games وitch.io) في المكتبة (store_card.py) =================
+# ================= بطاقة حساب المتجر (GOG وEpic Games وitch.io وAmazon Games) في المكتبة (store_card.py) =================
 # شكلها من الأساس المشترك (main_platform.py). لا يظهر فيها إلا ما تعطيه المنصة: الاسم والصورة وأرقام الألعاب
-STORE_CARDS = ("gog", "epic", "itch")
+STORE_CARDS = ("gog", "epic", "itch", "amazon")
 STORE_PICS = ("gog", "itch")  # منصات تعطي صورة الحساب. غيرها: أول حرف من الاسم
 STORE_CARD_AGE = 3600  # ثوانٍ: قائمة أقدم منها تُجلب من جديد والبطاقة ظاهرة
 STORE_CARD_STATE = {"ok": ("متصل", "ok"), "bad": ("انتهت الجلسة", "warn"), "net": ("لا اتصال", "muted"), "": ("جارٍ التحقق", "muted")}
@@ -14,7 +14,7 @@ def build_store_cards(self):
         st.setObjectName("cardPill")
         again = button("ادخل من جديد", "accent", lambda k=kind: self.store_link_dialog(k))
         c = self.store_cards[kind] = self.platform_card(
-            kind, "Epic" if kind == "epic" else STORE_NAMES[kind], lambda k=kind: self.store_card_fetch(k, True), lambda k=kind: self.store_card_menu(k),
+            kind, STORE_NAMES[kind].replace(" Games", ""), lambda k=kind: self.store_card_fetch(k, True), lambda k=kind: self.store_card_menu(k),
             (("games", "الألعاب"), ("here", "المثبتة"), ("ar", "المعرّبة")), sub=sub, foot=again)
         c.tools.layout().insertWidget(0, st)
         c.state, c.sub, c.again = st, sub, again
@@ -136,6 +136,7 @@ def store_card_menu(self, kind, at=None):
     acc = store_account(kind) or {}
     url = acc.get("url") if kind == "itch" else acc.get("name") and "https://www.gog.com/u/" + urllib.parse.quote(acc["name"])
     page = ("حسابي في Epic Games", "https://www.epicgames.com/account/personal") if kind == "epic" else \
+        ("صفحة Amazon Games", "https://gaming.amazon.com/home") if kind == "amazon" else \
         ("صفحتي في " + STORE_NAMES[kind], url) if url else None
     first = ("ادخل من جديد", lambda: self.store_link_dialog(kind)) if (self.acct_info.get(kind) or ("",))[0] == "bad" else None
     self.platform_account_menu(self.store_cards[kind], page, at, first)

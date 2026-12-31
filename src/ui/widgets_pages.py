@@ -1152,12 +1152,12 @@ def game_source_name(it):
 
 
 def game_store_kind(it):
-    """منصة اللعبة لشعار الغلاف: steam / itch / gog / epic، أو None."""
+    """منصة اللعبة لشعار الغلاف: steam / itch / gog / epic / amazon، أو None."""
     src = str(it.get("source") or "").lower()
     p = str(it.get("path") or "").lower().replace("\\", "/")
     if it.get("appid") or "steamapps" in p:
         return "steam"
-    for k, keys in (("itch", ("itch",)), ("gog", ("gog",)), ("epic", ("epic", "legendary"))):
+    for k, keys in (("itch", ("itch",)), ("gog", ("gog",)), ("epic", ("epic", "legendary")), ("amazon", ("amazon",))):
         if any(x in src for x in keys) or any(("/%s" % x) in p for x in keys):
             return k
     return None
