@@ -6,7 +6,7 @@ WEB_LOGIN = {
     "steam": ("https://steamcommunity.com/login/home/?goto=%2Fmy%2F", "Steam — ادخل أو امسح الباركود بتطبيق Steam"),
     "epic": (EPIC_LOGIN_URL, "Epic Games — الدخول"),
     "gog": (GOG_LOGIN_URL, "GOG — الدخول"),
-    "itch": ("https://itch.io/login", "itch.io — الدخول"),
+    "itch": (ITCH_AUTH_URL, "itch.io — الدخول"),
     "f95": ("https://f95zone.to/login/", "F95zone — الدخول"),
 }
 F95_STORE = "https://f95zone.to/sam/latest_alpha/"

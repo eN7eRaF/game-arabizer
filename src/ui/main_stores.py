@@ -257,7 +257,7 @@ def stores_watch(self):
 # ---------- نافذة ربط حساب ----------
 def store_link_dialog(self, kind, manual=False):
     """ربط حساب منصة: صفحة الدخول الرسمية داخل البرنامج (بالتحقق بخطوتين وباركود Steam)، يُربط الحساب وحده بعدها.
-    manual: الطريقة القديمة (مفتاح API / لصق الرمز من متصفحك)."""
+    manual: الطريقة القديمة (لصق ما في صفحة متصفحك)."""
     if not manual and kind == "f95" and web_engine() is not None:
         return self.f95_login_dialog()
     if not manual and kind == "steam" and sys.platform == "darwin":  # دخول واحد لقائمة الألعاب وSteamCMD
@@ -303,18 +303,6 @@ def store_link_dialog(self, kind, manual=False):
         kr.addWidget(button("🔗 احصل على مفتاح", "link", lambda: self.open_url(STEAM_KEY_URL)))
         lay.addLayout(kr)
         fields["key"] = ke
-    elif kind == "itch":
-        lay.addWidget(label("الصق مفتاح API من صفحة إعدادات حسابك في itch.io. يقرأ البرنامج ألعابك المشتراة "
-                            "وينزّلها مباشرة.", None, True))
-        kr = QtWidgets.QHBoxLayout()
-        ke = QtWidgets.QLineEdit()
-        ke.setEchoMode(QtWidgets.QLineEdit.EchoMode.Password)
-        ke.setLayoutDirection(ltr)
-        ke.setPlaceholderText("مفتاح API")
-        kr.addWidget(ke, 1)
-        kr.addWidget(button("🔗 احصل على مفتاح", "link", lambda: self.open_url(ITCH_KEYS_URL)))
-        lay.addLayout(kr)
-        fields["key"] = ke
     else:
         url = EPIC_LOGIN_URL if kind == "epic" else GOG_LOGIN_URL
         what = ("ستظهر صفحة فيها نص يبدأ بـ { ويحتوي authorizationCode — انسخه كله والصقه هنا."
@@ -346,14 +334,8 @@ def store_link_dialog(self, kind, manual=False):
             sid = c.currentData() if c.currentIndex() >= 0 and c.currentText() == c.itemText(c.currentIndex()) else c.currentText()
             acc, n = steam_link(sid or "", fields["key"].text())
             return "✔ دخلت إلى Steam%s: %d لعبة" % ((" «%s»" % acc["name"]) if acc.get("name") else "", n)
-        if kind == "itch":
-            try:
-                acc = itch_login(fields["key"].text())
-            except StoreError as ex:
-                raise StoreError("المفتاح غير صالح.") if ex.http == 401 else ex
-        else:
-            txt = fields["paste"].toPlainText()
-            acc = epic_login(txt) if kind == "epic" else gog_login(txt)
+        txt = fields["paste"].toPlainText()
+        acc = epic_login(txt) if kind == "epic" else gog_login(txt)
         games = store_owned(kind, refresh=True)
         return "✔ دخلت إلى %s%s: %d لعبة" % (STORE_NAMES[kind], (" باسم «%s»" % acc["name"]) if acc.get("name") else "",
                                            len(games))

@@ -10473,6 +10473,72 @@ class ItchAccount(unittest.TestCase):
         APP.save_cfg(ui)
         self.assertEqual(APP.load_cfg(), {"f95_cookie": "xf_user=2"})
 
+    def _back(self, au, path):
+        """المتصفح يعود من itch.io إلى البرنامج."""
+        import http.client
+        c = http.client.HTTPConnection("127.0.0.1", int(re.search(r":(\d+)/", au.back).group(1)), timeout=10)
+        try:
+            c.request("GET", path)
+            r = c.getresponse()
+            return r.status, r.read().decode()
+        finally:
+            c.close()
+
+    def test_oauth_login(self):
+        """موافقة اللاعب في itch.io ثم مفتاح محدود الصلاحية، بلا سر ولا نسخ مفتاح."""
+        import base64
+        import hashlib
+        got, forms = [], []
+        au = APP.ItchAuth(lambda *a: got.append(a))
+        self.addCleanup(au.close)
+        u = APP.urllib.parse.urlparse(au.url)
+        q = dict(APP.urllib.parse.parse_qsl(u.query))
+        self.assertEqual((u.scheme, u.netloc, u.path), ("https", "itch.io", "/user/oauth"))
+        self.assertRegex(q["redirect_uri"], r"^http://127\.0\.0\.1:\d+/itch/callback$")
+        self.assertEqual((q["response_type"], q["code_challenge_method"], q["client_id"]), ("code", "S256", APP.ITCH_CLIENT))
+        self.assertNotIn("edit", q["scope"])
+        self.assertEqual(self._back(au, "/itch/callback?code=evil&state=wrong")[0], 404)  # موقع آخر لا يُدخل حسابه
+        self.assertEqual(self._back(au, "/favicon.ico")[0], 404)
+        self.assertEqual(got, [])
+        st, body = self._back(au, "/itch/callback?code=c1&state=" + q["state"])
+        self.assertEqual(st, 200)
+        self.assertIn("تمت الموافقة", body)
+        self._back(au, "/itch/callback?code=c1&state=" + q["state"])  # حدّث الصفحة
+        for _ in range(100):
+            if got:
+                break
+            time.sleep(0.02)
+        self.assertEqual(got, [("c1", "")])
+
+        def sreq(url, form=None, **k):
+            forms.append((url, form))
+            return {"access_token": self.KEY, "token_type": "bearer", "scope": q["scope"]}
+        keys = self._api()
+        with mock.patch.object(APP, "_sreq", sreq):
+            self.assertEqual(au.login("c1"), self.ACC)
+        url, f = forms[0]
+        self.assertEqual((url, f["code"], f["redirect_uri"], f["client_id"], f["grant_type"]),
+                         ("https://api.itch.io/oauth/token", "c1", q["redirect_uri"], APP.ITCH_CLIENT, "authorization_code"))
+        chal = base64.urlsafe_b64encode(hashlib.sha256(f["code_verifier"].encode()).digest()).rstrip(b"=").decode()
+        self.assertEqual(chal, q["code_challenge"])
+        self.assertTrue(43 <= len(f["code_verifier"]) <= 128)
+        self.assertEqual((keys, APP.secret_load("itch")), ([self.KEY], self.KEY))
+
+    def test_oauth_refused_or_expired(self):
+        got = []
+        au = APP.ItchAuth(lambda *a: got.append(a))
+        self.addCleanup(au.close)
+        state = dict(APP.urllib.parse.parse_qsl(APP.urllib.parse.urlparse(au.url).query))["state"]
+        self.assertIn("لم يكتمل", self._back(au, "/itch/callback?error=access_denied&state=" + state)[1])
+        for _ in range(100):
+            if got:
+                break
+            time.sleep(0.02)
+        self.assertEqual(got, [("", "access_denied")])
+        with mock.patch.object(APP, "_sreq", side_effect=APP.StoreError("invalid_grant", http=400)), self.assertRaises(APP.StoreError):
+            au.login("old")
+        self.assertIsNone(APP.store_account("itch"))
+
     def test_report_hides_itch_account(self):
         self._api()
         APP.itch_login(self.KEY)

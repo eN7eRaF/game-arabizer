@@ -780,9 +780,6 @@ def f95_logout():
     save_cfg(cfg)
 
 
-ITCH_KEYS_URL = "https://itch.io/user/settings/api-keys"
-
-
 def _itch_key():
     """مفتاح حساب itch.io: من الإعدادات (دخول بإصدار سابق لم يُنقل بعد)، ثم الذاكرة، ثم سلسلة المفاتيح. "" = لا حساب.
     لا يُسأل من خيط الواجهة (سلسلة المفاتيح قد تتأخر): وجود الحساب من store_account."""
