@@ -278,8 +278,8 @@ def _ink_rows(rows, w, h, base, pad):
     (top, a), (low, b) = ends
     if a < 0 and b >= h or low - top < h // 6 or a > h // 3 or b < h * 2 // 3:
         return None
-    if a >= 0 and top - a < 2 or b < h and b - low < 2:
-        return None  # لا فراغ بلون اللوحة بين الحروف وما ظُن إطاراً
+    if (a < 0 or top - a < 2) and (b >= h or b - low < 2):
+        return None  # لا فراغ بلون اللوحة بين الحروف وما ظُن إطاراً، من أي جهة
     return top, low + 1, a + 1, b
 
 

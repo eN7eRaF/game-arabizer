@@ -383,7 +383,7 @@ class ScreenOverlay(QtWidgets.QWidget):
         pad = max(3.0, ilh * 0.2)
         cover = QtCore.QRectF(ox, oy, ow, oh)
         if mode == "erase":
-            room = [max(1.0, min(pad, v)) for v in look.get("room") or (pad,) * 4]  # المحو لا يمس إطار الزر
+            room = [min(pad, v) for v in look.get("room") or (pad,) * 4]  # المحو لا يمس إطار الزر
             rect = cover.adjusted(-room[0], -room[2], room[1], room[3])
             patch, fg = self._patch(look["bg"], rect, pad), QtGui.QColor(*look["fg"])
             fill = None
@@ -935,7 +935,8 @@ class ScreenSession(QtCore.QObject):
             y0, y1 = max(p["y"], top - min(m, (top - a) * 0.4)), min(p["y"] + p["h"], low + min(m, (b - low) * 0.4))
             if y1 - y0 <= 0.3 * p["h"]:
                 return p
-            return dict(p, y=y0, h=y1 - y0, lh=y1 - y0, edge=max(1.0, min(y0 - a if at[2] > 0 else m, b - y1 if at[3] < h else m)))
+            return dict(p, y=y0, h=y1 - y0, lh=y1 - y0, edge=max(1.0, min(y0 - a if at[2] > 0 else m, b - y1 if at[3] < h else m)),
+                        walls=(y0 - a if at[2] > 0 else 1e9, b - y1 if at[3] < h else 1e9))
         except Exception:  # noqa — تحسين فقط
             return p
 
@@ -943,7 +944,8 @@ class ScreenSession(QtCore.QObject):
         """لون الخلفية حول الفقرة ولون نصها من الصورة نفسها (عينات قليلة: أجزاء من الألف من الثانية)."""
         try:
             m = max(2.0, min(p["lh"] * ky * 0.2, p.get("edge", 1e9) * 0.8))
-            r = QtCore.QRectF(p["x"] * kx - m, p["y"] * ky - m, p["w"] * kx + 2 * m, p["h"] * ky + 2 * m)
+            up, down = [min(m, max(0.0, v - 1)) for v in p.get("walls", (1e9, 1e9))]  # الإطار خارج ما يُقاس
+            r = QtCore.QRectF(p["x"] * kx - m, p["y"] * ky - up, p["w"] * kx + 2 * m, p["h"] * ky + up + down)
             r = r.toAlignedRect().intersected(img.rect())
             w, h = min(96, r.width()), min(40, r.height())
             if w < 16 or h < 8:
@@ -951,6 +953,9 @@ class ScreenSession(QtCore.QObject):
             k = text_look(self._pixels(img, r, w, h), w, h, max(1, int(round(m * h / r.height()))))
             if k:
                 k["room"] = [v + m for v in self._room(img, r, k["bg"])]
+                if "walls" in p:  # عُرفت لوحته بين إطارين: خلفيته هادئة ولو مسّ القياس الإطار، والمحو يقف عنده
+                    k["busy"] = min(k["busy"], 8)
+                    k["room"][2:] = [max(0.0, min(v, u)) for v, u in zip(k["room"][2:], p["walls"])]
             return k
         except Exception:  # noqa — التلوين تحسين فقط: يبقى الصندوق الداكن
             return None

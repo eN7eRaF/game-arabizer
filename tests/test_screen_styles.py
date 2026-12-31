@@ -60,7 +60,7 @@ class Scene(object):
         self.font.setPixelSize(self.size)
         self.fm = QtGui.QFontMetricsF(self.font)
         self.tall = r.choice((1.0, 1.0, 1.15, 1.35, 1.6))  # كم يبالغ القارئ في ارتفاع بعض المربعات
-        self.texts = []
+        self.texts, self.boxes = [], []
         p = QtGui.QPainter(self.clean)
         p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
         self.backdrop(p)
@@ -91,6 +91,7 @@ class Scene(object):
     def box(self, p, x, y, w, h):
         """لوحة أو زر: لون أو تدرّج ناعم، وإطار، وتظليل خفيف عند الحافة أحياناً."""
         fr, q = self.frame, QtCore.QRectF(x, y, w, h)
+        self.boxes.append(QtCore.QRectF(q))
         p.setBrush(QtGui.QColor(*fr["color"]))
         p.setPen(Qt.PenStyle.NoPen)
         p.drawRoundedRect(q, fr["round"], fr["round"])
@@ -148,7 +149,7 @@ class Scene(object):
         n, mid = r.randint(2, 4), r.random() < 0.6
         ts = [self.sentence(3, 6) if r.random() < 0.75 else r.choice(SHORT) for _k in range(n)]
         lh = self.size * 1.0
-        h = lh * r.uniform(1.5, 2.3) + 2 * self.frame["w"]
+        h = lh * r.uniform(1.2, 2.3) + 2 * self.frame["w"]
         gap = r.uniform(0.15, 0.9) * lh
         w = max(self.fm.horizontalAdvance(t) for t in ts) * r.uniform(1.25, 1.7) + 2 * lh
         x, y = r.uniform(0.05, 0.3) * self.w, r.uniform(0.08, 0.2) * self.h
@@ -165,7 +166,7 @@ class Scene(object):
         lh = self.size * 1.0
         ts = r.sample(SHORT, r.randint(2, 4))
         w = max(self.fm.horizontalAdvance(t) for t in ts) * 1.5 + 2 * lh
-        h = lh * r.uniform(1.4, 2.0) + 2 * self.frame["w"]
+        h = lh * r.uniform(1.15, 2.0) + 2 * self.frame["w"]  # ومنها ما يكاد نصه يلامس إطاره
         x, y = r.uniform(0.02, 0.5) * self.w, r.uniform(0.05, 0.3) * self.h
         for i, t in enumerate(ts):
             self.box(p, x, y, w, h)
@@ -250,7 +251,7 @@ def run(root, seeds, keep=None):
 
 
 def check(app, s, items, o, k):
-    """أخطاء هذه الشاشة: merged زران في نص واحد، split حوار انقسم، box صندوق فوق لوحة هادئة، color لون النص، stain أثر المحو."""
+    """أخطاء هذه الشاشة: merged زران في نص واحد، split حوار انقسم، box صندوق فوق لوحة هادئة، color لون النص، stain أثر المحو، frame محو جزء من إطار الزر."""
     errs = set()
     for kind, g in app.screen_groups(items):
         if kind == "talk" and len({s.texts[i]["group"] for i in g}) > 1:
@@ -258,6 +259,13 @@ def check(app, s, items, o, k):
     if s.kind == "dialogue":
         if not any(kind == "talk" and len(g) == len(items) for kind, g in app.screen_groups(items)) and len(items) > 1:
             errs.add("split")
+    for it in o.items:  # المحو يمس إطار الزر
+        q = it["rect"].center()
+        for bx in s.boxes:
+            if it["patch"] is not None and bx.contains(q / k) and s.frame["w"] * k >= 2:
+                a, b = bx.top() * k + s.frame["w"] * k * 0.6, bx.bottom() * k - s.frame["w"] * k * 0.6
+                if it["rect"].top() < a or it["rect"].bottom() > b:
+                    errs.add("frame")
     if any(it["mode"] != "erase" for it in o.items):
         errs.add("box")
     for t in s.texts:
@@ -284,7 +292,7 @@ def check(app, s, items, o, k):
     return errs
 
 
-LIMITS = {"merged": 0.5, "split": 0.5, "box": 2.0, "color": 2.0, "stain": 2.0}  # نسبة الشاشات المسموح أن تفشل: تُخفَّض ولا تُرفع
+LIMITS = {"merged": 0.5, "split": 0.5, "box": 2.0, "color": 2.0, "stain": 2.0, "frame": 2.0}  # نسبة الشاشات المسموح أن تفشل: تُخفَّض ولا تُرفع
 
 
 def main(argv):
@@ -297,7 +305,7 @@ def main(argv):
     bad, total = run(root, seeds, argv[2] if len(argv) > 2 else None)
     print("%d شاشة، %d نصاً" % (n, total))
     fail = False
-    for e in ("merged", "split", "box", "color", "stain"):
+    for e in ("merged", "split", "box", "color", "stain", "frame"):
         ss = bad.get(e, [])
         rate = 100.0 * len(ss) / n
         over = rate > LIMITS.get(e, 100)
