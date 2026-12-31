@@ -4639,9 +4639,13 @@ def drive():
                 if i_ == 0:
                     assert w.cont_card.isVisible() and w.hero_path == rpgm, "بطاقة «آخر ما لعبت» لم تظهر"
                 shot(w, "calm_page%d_%d" % (i_, size[0]))
-                cut = [(b_.text(), b_.width(), b_.sizeHint().width())
-                       for b_ in w.pages.currentWidget().findChildren(QtWidgets.QPushButton)
-                       if b_.isVisible() and b_.width() < b_.sizeHint().width()]
+                for _ in range(10):  # نص تبدّل للتو يأخذ عرضه في الدورة التالية: جهاز بطيء (ماك GitHub) قيس قبلها
+                    cut = [(b_.text(), b_.width(), b_.sizeHint().width())
+                           for b_ in w.pages.currentWidget().findChildren(QtWidgets.QPushButton)
+                           if b_.isVisible() and b_.width() < b_.sizeHint().width()]
+                    if not cut:
+                        break
+                    yield 200
                 assert not cut, "أزرار مقصوصة عند %s في الصفحة %d: %s" % (size, i_, cut)
             assert (w.width(), w.height()) == size, "النافذة لا تصغر إلى %s: %s" % (size, w.size())
         w.resize(1240, 820)
