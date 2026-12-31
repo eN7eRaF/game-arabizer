@@ -247,7 +247,8 @@ def tel_report_prev_crash(log_text):
     m = re.search(r"Fatal Python error: ([^\n]+)", log_text) or \
         re.search(r"\n(\w+(?:Error|Exception)[^\n]*)\n(?!.*\n\w+(?:Error|Exception))", log_text, re.S)
     head = m.group(1).strip() if m else "انهيار بلا رسالة"
-    where = re.findall(r'File "[^"]*", line (\d+) in (\w+)', log_text)
+    # الخيط المنهار «Current thread» يُكتب بعد الخيوط السليمة: مكان الانهيار أول سطر فيه، لا أول سطر في السجل
+    where = re.findall(r'File "[^"]*", line (\d+) in (\w+)', log_text[max(0, log_text.rfind("\nCurrent thread 0x")):])
     fn = where[0][1] if where else ""
     return tel_capture_msg("انهيار في الجلسة السابقة: %s%s" % (head, (" (في %s)" % fn) if fn else ""), level="fatal",
                            tags={"kind": "crash", "crashed_version": ver.group(1) if ver else None},

@@ -12,6 +12,7 @@ GOG_REMOTE = "https://remote-config.gog.com/components/galaxy_client/clients/%s?
 GOG_CLOUD_UA = "GOGGalaxyCommunicationService/2.0.13.27 (Windows_32bit) dont_sync_marker/true installation_source/gog"
 GOG_CLOUD_GONE = "aadd86936a80ee8a369579c3926f1b3c"  # بصمة يضعها GOG مكان ملف حُذف
 GOG_CLOUD_INFO_AGE = 7 * 86400
+GOG_CLOUD_REV = 2  # يُرفع حين نعرف أماكن حفظ جديدة، فيُسأل من جديد عن ألعاب لم نعرف مكانها
 GOG_CLOUD_MAX = (5000, 512 << 20)  # ملفات وحجم: أكثر من هذا ليس مجلد حفظ
 GOG_CLOUD_KEEP = 10  # نسخ احتياطية تلقائية تبقى لكل لعبة. ما نُسخ عند اختيار اللاعب بين حفظين لا يُحذف أبداً
 _CLOUD_JUNK = {".ds_store", "thumbs.db", "desktop.ini"}
@@ -33,14 +34,18 @@ def gog_cloud_state(gid):
     try:
         with open(_cloud_state_path(gid), encoding="utf-8") as f:
             d = json.load(f)
-        return d if isinstance(d, dict) else {}
     except (OSError, ValueError):
         return {}
+    if not isinstance(d, dict):
+        return {}
+    if d.get("ok") is False and d.get("rev") != GOG_CLOUD_REV:
+        del d["ok"]
+    return d
 
 
 def _cloud_state_set(gid, **kw):
     with _cloud_lock:
-        d = dict(gog_cloud_state(gid), **kw)
+        d = dict(gog_cloud_state(gid), rev=GOG_CLOUD_REV, **kw)
         p = _cloud_state_path(gid)
         os.makedirs(os.path.dirname(p), exist_ok=True)
         with open(p + ".tmp", "w", encoding="utf-8") as f:
@@ -155,7 +160,7 @@ def gog_cloud_where(entry, root, make=False):
         return _cloud_wine_home(pfx) or os.path.join(pfx, "drive_c", "users", "user")
     if k == "app":
         h = os.path.expanduser("~")
-        return "osx", {"INSTALL": root, "DOCUMENTS": os.path.join(h, "Documents"),
+        return "osx", {"INSTALL": root, "HOME": h, "DOCUMENTS": os.path.join(h, "Documents"),
                        "APPLICATION_SUPPORT": os.path.join(h, "Library", "Application Support")}
     if k == "exe" and os.name == "nt":
         h = os.path.expanduser("~")

@@ -207,11 +207,20 @@ def save_pick_dialog(self, name, here, cloud, pick, foot, other=None):
     return d
 
 
+ACH_PAGE = 5  # كم أيقونة إنجاز في صفحة اللعبة
+
+
+def ach_of(self, e):
+    """(اسم المنصة، مفتاح الترجمة المحفوظة، الإنجازات) من ستيم أو GOG. القائمة فارغة إن لم تُعرف للعبة إنجازات."""
+    if e.get("appid") and e.get("steamcmd") and steamwin_installed():
+        return "ستيم", e["appid"], steam_achievements(e["appid"])
+    d = self.store_play(e.get("path") or "")
+    return "GOG", "gog-%s" % d.get("gid"), d.get("ach") or []
+
+
 def ach_block(self, e):
-    """بطاقة الإنجازات: كم فُتح منها، وآخر ما فُتح، وزر القائمة. None إن لم تكن للعبة إنجازات محفوظة عند ستيم."""
-    if not (e.get("appid") and e.get("steamcmd") and steamwin_installed()):
-        return None
-    items = steam_achievements(e["appid"])
+    """بطاقة الإنجازات: كم فُتح منها، وآخر ما فُتح، وزر القائمة. None إن لم تُعرف للعبة إنجازات."""
+    items = self.ach_of(e)[2]
     if not items:
         return None
     n = sum(1 for a in items if a["done"])
@@ -229,7 +238,7 @@ def ach_block(self, e):
     v.addWidget(bar)
     row = QtWidgets.QHBoxLayout()
     row.setSpacing(DS_SPACE[2])
-    for a in items[:5]:
+    for a in items[:self.ACH_PAGE]:
         ic = self.ach_icon(a, 40)
         ic.setToolTip(a["name"])
         row.addWidget(ic)
@@ -241,22 +250,45 @@ def ach_block(self, e):
 def ach_icon(self, a, size):
     lb = QtWidgets.QLabel()
     lb.setFixedSize(size, size)
+    lb.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    self.ach_icon_fill(lb, a, size)
+    return lb
+
+
+def ach_icon_fill(self, lb, a, size):
     dpr = self.devicePixelRatioF()
     pm = QtGui.QPixmap(a["icon"]) if a["icon"] and os.path.isfile(a["icon"]) else QtGui.QPixmap()
-    if pm.isNull():  # ستيم لم ينزّل أيقونته بعد
+    if pm.isNull():  # لم تنزل أيقونته بعد
         pm = make_icon("target", colors["muted"], 22).pixmap(22, 22)
     else:
         pm = pm.scaled(int(size * dpr), int(size * dpr), Qt.AspectRatioMode.KeepAspectRatio,
                        Qt.TransformationMode.SmoothTransformation)
         pm.setDevicePixelRatio(dpr)
     lb.setPixmap(pm)
-    lb.setAlignment(Qt.AlignmentFlag.AlignCenter)
-    return lb
+
+
+def ach_icons_get(self, todo, size):
+    """ينزّل في الخلفية أيقونات القائمة التي لم تنزل بعد. todo: [(الإنجاز، مكان أيقونته)]."""
+    def show(a, lb):
+        try:
+            self.ach_icon_fill(lb, a, size)
+        except RuntimeError:  # أُغلقت النافذة
+            pass
+
+    def one(x):
+        if fetch_media_file(x[0]["url"]):
+            self.bridge.ui.emit(lambda: show(*x))
+
+    def job():
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(4) as ex:
+            list(ex.map(one, todo))
+    threading.Thread(target=job, daemon=True).start()
 
 
 def ach_dialog(self, e):
     """كل الإنجازات: المفتوحة أولاً. الأسماء والأوصاف بالعربية بخدمة الترجمة المختارة (تُحفظ فلا تُترجم مرتين)."""
-    items = steam_achievements(e["appid"])
+    _nm, key, items = self.ach_of(e)
     d = self.steam_dlg = QtWidgets.QDialog(self)
     d.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
     d.setWindowTitle("إنجازات %s" % (e.get("name") or ""))
@@ -283,12 +315,16 @@ def ach_dialog(self, e):
     bv.setContentsMargins(0, 0, 0, 0)
     bv.setSpacing(DS_SPACE[1])
     right = Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignAbsolute
+    late = []
     for a in items:
         f = QtWidgets.QFrame()
         h = QtWidgets.QHBoxLayout(f)
         h.setContentsMargins(0, DS_SPACE[2], 0, DS_SPACE[2])
         h.setSpacing(DS_SPACE[3])
-        h.addWidget(self.ach_icon(a, 48), 0, Qt.AlignmentFlag.AlignTop)
+        ic = self.ach_icon(a, 48)
+        h.addWidget(ic, 0, Qt.AlignmentFlag.AlignTop)
+        if a.get("url") and not os.path.isfile(a["icon"]):
+            late.append((a, ic))
         tv = QtWidgets.QVBoxLayout()
         tv.setSpacing(2)
         nm = label("", "acctName", True)
@@ -311,7 +347,7 @@ def ach_dialog(self, e):
             ds.setText("\u200f" + ("إنجاز مخفي: يظهر وصفه حين تفتحه" if secret else ar.get(a["desc"], a["desc"])))
             ds.setVisible(bool(secret or a["desc"]))
     texts = [t for a in items for t in (a["name"], a["desc"]) if t and not has_arabic(t)]
-    saved = ach_ar_load(e["appid"])
+    saved = ach_ar_load(key)
     fill(saved)
     todo = [t for t in dict.fromkeys(texts) if t not in saved]
     if todo and cfg.get("desc_ar", True) is not False:
@@ -320,7 +356,7 @@ def ach_dialog(self, e):
                 res, _ = make_live_translator(cfg, None).translate(todo)
             except Exception:  # noqa — تبقى بلغتها، وتُترجم حين تُفتح القائمة مرة أخرى
                 return
-            ar = ach_ar_save(e["appid"], dict(saved, **{k: x for k, x in res.items() if x}))
+            ar = ach_ar_save(key, dict(saved, **{k: x for k, x in res.items() if x}))
 
             def show():
                 try:
@@ -331,4 +367,6 @@ def ach_dialog(self, e):
         threading.Thread(target=job, daemon=True).start()
     sa.setWidget(box)
     v.addWidget(sa, 1)
+    if late:
+        self.ach_icons_get(late, 48)
     d.show()

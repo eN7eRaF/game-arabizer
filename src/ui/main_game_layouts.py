@@ -108,7 +108,7 @@ def game_layout(self, kind, B, v, title, name):
     info = group("معلومات اللعبة" if hub else B.get("info_title") or "التشغيل والمعلومات", ("details",), True)
     links = group("روابط التنزيل", ("links",), True)
     dl = group("التنزيل", ("dl",), True)
-    ach = group("إنجازات ستيم", ("ach",), True)
+    ach = group(B.get("ach_title") or "الإنجازات", ("ach",), True)
     play = B.get("play")
     two = QtWidgets.QBoxLayout(QtWidgets.QBoxLayout.Direction.LeftToRight)
     side = QtWidgets.QWidget()
