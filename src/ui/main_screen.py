@@ -44,10 +44,10 @@ def screen_hotkey_apply(self):
     self.shot_hk = shk if shk.start() else None
 
 def game_shot_now(self, p=None, from_hotkey=False, grab=None):
-    """يصوّر نافذة اللعبة الجارية ويحفظها مع لقطاتها، فتُرفق بتقريرها. يعيد مسار الصورة أو None.
+    """يصوّر نافذة اللعبة الجارية ويحفظها مع لقطاتها، ليرفقها اللاعب بتقريره إن أراد. يعيد مسار الصورة أو None.
     grab: دالة تصوير بديلة (للفحص بلا شاشة) تأخذ النافذة وتعيد بايتات PNG."""
     if gamescope_session() and grab is None:  # وضع الألعاب: نافذة واحدة ظاهرة؛ زر ستيم يصوّر اللعبة نفسها
-        self.toast("📸 صوّر بزر Steam", "داخل اللعبة اضغط Steam + R1، وتُرفق الصورة بتقرير اللعبة وحدها.", "info")
+        self.toast("📸 صوّر بزر Steam", "داخل اللعبة اضغط Steam + R1، ثم أرفق الصورة حين تبلغ عن مشكلة.", "info")
         return None
     keys = screen_hotkey_text(cfg.get("shot_hotkey") or SHOT_HOTKEY_DEFAULT)
     games = [(0, p, None)] if p else self._screen_running_games()
@@ -72,9 +72,11 @@ def game_shot_now(self, p=None, from_hotkey=False, grab=None):
         return None
     e = lib_get(g) or {"path": g, "name": game_name(g)}
     f = save_game_shot(e, data)
-    self.shot_flash("📸 صُوّرت — تُرفق بتقرير «%s»" % (e.get("name") or game_name(g)))
+    self.shot_flash("📸 صُوّرت «%s». أرفقها حين تبلغ عن مشكلة" % (e.get("name") or game_name(g)))
     if getattr(self, "rep_ui", None) and self.rep_ui["game"].currentData() == g:
-        self.report_form_add_shot(f)
+        self.report_form_shots_btn()
+        if not from_hotkey:  # ضغط «صوّر اللعبة الآن» في النموذج نفسه: هذه إرفاق منه
+            self.report_form_add([f])
     return f
 
 def _window_png(self, win):
@@ -624,7 +626,7 @@ def build_screen_settings(self, srow, rows_card):
         srow("محرك القراءة", eng, eng_btn),
         srow("اختصار التشغيل والإيقاف", "يعمل وأنت داخل اللعبة. في Steam Deck يمكنك ربطه بزر خلفي من إعدادات "
              "التحكم في Steam", kw),
-        srow("اختصار تصوير اللعبة", "يصوّر اللعبة وأنت داخلها، فتُرفق الصورة بتقريرها وحدها. في Steam Deck: Steam + R1",
+        srow("اختصار تصوير اللعبة", "يصوّر اللعبة وأنت داخلها، ثم ترفق الصورة بتقريرها بضغطة. في Steam Deck: Steam + R1",
              shot_key),
         srow("الاختصار العام", "يلتقط الاختصارين حتى لو كانت اللعبة في المقدمة", glob_cb),
         srow("زر يد التحكم", "View (Select) + R1 معاً يشغّل ويوقف ترجمة الشاشة", pad_cb),

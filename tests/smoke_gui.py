@@ -4414,7 +4414,7 @@ def drive():
         note_ = _zf.ZipFile(last).read("user_note.txt").decode("utf-8")
         assert "معكوسة" in note_ and "الكلمات بترتيب" in note_, note_
         assert w.rep_ui["hist"].count() >= 1, "سجل التقارير فارغ"
-        # صور اللعبة: اختصار التصوير يحفظ لقطة، والنموذج يرفقها وحدها، و«مسح» ثم صورة المستخدم لا تُستبدل
+        # صور اللعبة: اختصار التصوير يحفظ لقطة ولا يرفقها، والزر يرفقها، ولعبة أخرى تبدأ بلا صور
         _sh = w.game_shot_now(rpgm, grab=lambda _w: b"\x89PNG\r\n\x1a\nshot")
         if _sh is None:  # بلا نوافذ في الفحص بلا شاشة: النافذة تُختار من القائمة
             app_mod.list_windows = lambda: [{"id": 1, "pid": 1, "owner": "Game", "title": "Game", "x": 0, "y": 0,
@@ -4424,12 +4424,22 @@ def drive():
         assert _sh and os.path.isfile(_sh), "التصوير لم يحفظ صورة"
         w.report_form_game(rpgm)
         yield 200
-        assert w.rep_ui["imgs"][:1] == [_sh] and "من اللعب" in w.rep_ui["imgs_lbl"].text(), w.rep_ui["imgs"]
         w.report_form_clear_images()
-        w.rep_ui["imgs"].append(_sh + ".mine")
-        w.rep_ui["auto"] = False
-        w.report_form_autoshots()
-        assert w.rep_ui["imgs"] == [_sh + ".mine"], "لقطات اللعب استبدلت صورة اختارها المستخدم"
+        w.game_shot_now(rpgm, from_hotkey=True, grab=lambda _w: b"\x89PNG\r\n\x1a\nshot")
+        w.report_form_game(rpgm)
+        assert w.rep_ui["imgs"] == [] and w.rep_ui["shots"].isVisible(), "لقطات اللعب أُرفقت وحدها أو زرها مخفي"
+        w.rep_ui["shots"].click()
+        assert _sh in w.rep_ui["imgs"] and os.path.basename(_sh) in w.rep_ui["imgs_lbl"].toolTip(), w.rep_ui["imgs"]
+        shot(w, "report_form")
+        w.report_form_game("")
+        assert w.rep_ui["imgs"] == [] and not w.rep_ui["shots"].isVisible(), "صور لعبة بقيت لتقرير غيرها"
+        w.report_form_game(rpgm)
+        # النافذة والتصوير وهميان: screencapture على الماك لا يصوّر نافذة الفحص
+        from unittest import mock as _mock
+        with _mock.patch.object(w, "_screen_pick_auto", lambda wins, p, fh: {"id": 1}), \
+                _mock.patch.object(w, "_window_png", lambda win: b"\x89PNG\r\n\x1a\nshot"):
+            w.report_form_shot()
+        assert len(w.rep_ui["imgs"]) == 1, "«صوّر اللعبة الآن» من النموذج لم يرفق الصورة"
         w.report_form_clear_images()
         w.go(0)
         yield 300

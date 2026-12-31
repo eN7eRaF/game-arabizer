@@ -290,14 +290,27 @@ def github_update_fetch(manual=False):
 REPORT_REPO = "eN7eRaF/game-arabizer-reports"  # مستودع خاص للتقارير (لا تُرفع للمستودع العام)
 
 
+def report_device():
+    """مجلد تقارير هذا الجهاز: نظامه ورقم قصير ثابت، بلا اسمه (اسم الجهاز فيه غالباً اسم صاحبه)."""
+    import hashlib
+    here = {"darwin": "macos", "win32": "windows"}.get(sys.platform, "linux")
+    try:
+        with open("/etc/os-release", encoding="utf-8") as f:
+            here = "steamdeck" if re.search(r'(?m)^ID="?steamos', f.read()) else here
+    except OSError:
+        pass
+    return "%s-%s" % (here, hashlib.sha256(("report:" + _tel_install_id()).encode()).hexdigest()[:6])
+
+
 def github_upload_report(path, token, repo=None):
-    """يرفع ملف التقرير إلى مستودع التقارير الخاص عبر GitHub API. يعيد رابط الملف هناك."""
+    """يرفع ملف التقرير إلى مستودع التقارير الخاص عبر GitHub API. يعيد رابط الملف هناك.
+    يُفحص الملف الجاهز قبل الرفع، وما فيه أثر شخصي لا يُرفع."""
     import base64
-    import platform
-    import socket
     repo = repo or REPORT_REPO
-    dev = re.sub(r"[^A-Za-z0-9._-]+", "-", "%s-%s" % (socket.gethostname().split(".")[0] or "pc",
-                                                      platform.system().lower()))[:60]
+    dev = report_device()
+    left = report_check(path)
+    if left:
+        raise RuntimeError("بقيت في التقرير بيانات شخصية (%s)" % "، ".join(sorted({n for n, _k in left})[:3]))
     name = re.sub(r"[^A-Za-z0-9._-]+", "_", os.path.basename(path))
     rel = "reports/%s/%s" % (dev, name)
     body = json.dumps({"message": "تقرير: %s (%s)" % (name, VERSION),

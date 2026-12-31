@@ -1,22 +1,5 @@
 # @arabizer-part indent=0
 # ---------------- تقارير المشاكل واكتشاف أخطاء الألعاب ----------------
-def _scrub_cfg(c):
-    """يحذف المفاتيح السرية من الإعدادات قبل وضعها في التقرير."""
-    if isinstance(c, dict):
-        out = {}
-        for k, v in c.items():
-            if str(k) == "keys" and isinstance(v, dict):  # مفاتيح الخدمات: نذكر وجودها فقط
-                out[k] = {p: ("***" if x else x) for p, x in v.items()}
-            elif re.search(r"key|token|secret|password|auth|cookie", str(k), re.I) and k != "screen_hotkey":
-                out[k] = "***" if v else v
-            else:
-                out[k] = _scrub_cfg(v)
-        return out
-    if isinstance(c, list):
-        return [_scrub_cfg(x) for x in c]
-    return c
-
-
 _UE_TEXT_FILE = re.compile(r"(?i)(\.gxt\d?$|\.locres$|\.ufont$|/text/|/texts?/|localization/|subtitle|dialog|"
                            r"/fonts?/.*\.(uasset|uexp|ttf|otf)$|stringtable|\.csv$|\.json$)")
 
@@ -299,11 +282,14 @@ def game_shots(entry, since=None, limit=4):
     return [f for _t, f in sorted(found.values(), reverse=True)][:limit]
 
 
+REPORT_SKIP_LOGS = ("last_page.html",)  # صفحة من متصفح اللاعب بحسابه: لا تدخل تقريراً أبداً
+
+
 def make_report(entry=None, note=None):
-    """ينشئ ملف zip واحداً فيه كل ما يلزم لتشخيص المشكلة (بدون مفاتيح API). يعيد مساره.
-    note (اختياري): {"kind", "text", "images": [مسارات]} — وصف المستخدم وصوره، تُحفظ في user_note.txt و user/."""
+    """ينشئ ملف zip واحداً فيه كل ما يلزم لتشخيص المشكلة، بلا بيانات شخصية (CleanZip ينظف كل ما يُكتب فيه). يعيد مساره.
+    note (اختياري): {"kind", "text", "images": [مسارات]} — وصف المستخدم وصوره، تُحفظ في user_note.txt و user/.
+    الصور هي ما أرفقه اللاعب بنفسه فقط."""
     import platform
-    import zipfile
     os.makedirs(os.path.join(CACHE_DIR, "reports"), exist_ok=True)
     name = re.sub(r"[^\w.-]+", "_", (entry or {}).get("name") or "general")[:40]
     out = os.path.join(CACHE_DIR, "reports", "GameArabizer-report-%s-%s.zip" % (name, time.strftime("%Y%m%d-%H%M%S")))
@@ -321,7 +307,11 @@ def make_report(entry=None, note=None):
                 f.seek(0)
                 first = f.read(keep_head)
                 f.seek(size - n)
-                return first + b"\n\n...[%d bytes cut]...\n\n" % (size - n - keep_head) + f.read()
+                last = f.read()
+                # القص عند فاصل: نصف مفتاح أو نصف بريد لا يعرفه التنظيف
+                first = first[:max(first.rfind(x) for x in b"\n \",;") + 1] or first
+                cut = re.search(rb"[\s\",;]", last)
+                return first + b"\n\n...[%d bytes cut]...\n\n" % (size - n - keep_head) + last[cut.start() if cut else 0:]
         except OSError:
             return None
     sysinfo = ["Game Arabizer %s" % VERSION, "Platform: %s %s" % (platform.platform(), platform.machine()),
@@ -355,20 +345,14 @@ def make_report(entry=None, note=None):
                 sysinfo.append("Gamescope displays: error %s" % e_)
     except Exception as e:  # noqa
         sysinfo.append("screen check failed: %s" % e)
-    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+    with CleanZip(out, ReportCleaner(report_keep(entry))) as z:
         z.writestr("system.txt", "\n".join(sysinfo))
         if note:
             kinds = dict(REPORT_KINDS)
             z.writestr("user_note.txt", "النوع: %s\nاللعبة: %s\nالوقت: %s\n\n%s\n" % (
                 kinds.get(note.get("kind"), note.get("kind") or "—"), (entry or {}).get("name") or "عام",
                 time.strftime("%Y-%m-%d %H:%M"), (note.get("text") or "").strip()))
-        imgs = list((note or {}).get("images") or [])
-        if not imgs and entry:  # لم يختر صوراً (أو بلا وصف من الشاشة الكبيرة): لقطات اللعبة الأخيرة تُرفق وحدها
-            try:
-                imgs = game_shots(entry)
-            except Exception:  # noqa
-                imgs = []
-        for i, img in enumerate(imgs[:4]):
+        for i, img in enumerate(list((note or {}).get("images") or [])[:4]):
             try:
                 if os.path.isfile(img) and os.path.getsize(img) < 12 * 1024 * 1024:
                     z.write(img, "user/%d_%s" % (i + 1, re.sub(r"[^\w.-]+", "_", os.path.basename(img))[-60:]))
@@ -382,6 +366,8 @@ def make_report(entry=None, note=None):
         try:
             for n in sorted(os.listdir(logs)):
                 p = os.path.join(logs, n)
+                if n in REPORT_SKIP_LOGS:
+                    continue
                 if n == "last_crash.log":  # سجل انهيار إصدار أقدم يشوّش التشخيص
                     try:
                         if VERSION not in open(p, encoding="utf-8", errors="replace").readline():
@@ -603,6 +589,13 @@ def make_report(entry=None, note=None):
                 z.writestr("game/folder_listing.txt", "\n".join(listing))
             except OSError:
                 pass
+        if z.withheld:  # ملفات بقي فيها أثر بعد التنظيف: نذكر أسماءها فقط
+            z.writestr("withheld.txt", "\n".join(z.withheld))
+        try:
+            z.writestr("digest.json", json.dumps(report_digest(z.read, set(z.namelist()), (note or {}).get("kind")),
+                                                 ensure_ascii=False))
+        except Exception as ex:  # noqa — الملخص زيادة: خطأ فيه لا يمنع التقرير
+            z.writestr("digest_error.txt", str(ex))
     return out
 
 

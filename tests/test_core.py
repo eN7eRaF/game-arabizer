@@ -3852,16 +3852,16 @@ class ReportGameShots(unittest.TestCase):
         got = APP.game_shots(e)
         self.assertEqual(got, [own, new])  # الأحدث أولاً
         self.assertNotIn(old, got)
-        out = APP.make_report(e)  # بلا وصف (الشاشة الكبيرة): الصور تصل وحدها
         import zipfile
-        names = zipfile.ZipFile(out).namelist()
-        self.assertEqual(len([n for n in names if n.startswith("user/")]), 2, names)
+        for note in (None, {"kind": "boxes", "text": "مربعات"}):  # لا صورة إلا ما أرفقه اللاعب بنفسه
+            names = zipfile.ZipFile(APP.make_report(e, note)).namelist()
+            self.assertEqual([n for n in names if n.startswith("user/")], [])
         mine = os.path.join(HOME, "mine.png")
         with open(mine, "wb") as fh:
             fh.write(b"\x89PNG\r\n\x1a\nm")
         out = APP.make_report(e, {"kind": "boxes", "text": "مربعات", "images": [mine]})
         names = [n for n in zipfile.ZipFile(out).namelist() if n.startswith("user/")]
-        self.assertEqual(len(names), 1, names)  # اختار صوره بنفسه: لا نضيف غيرها
+        self.assertEqual(len(names), 1, names)
 
     def test_shortcut_game_shots(self):
         """لعبة خارجية أضافها البرنامج لستيم: لقطاتها تحت رقم الاختصار (32 أو 64 بت)."""
@@ -6570,6 +6570,172 @@ class ReportSecrets(unittest.TestCase):
         self.assertEqual(out["screen_hotkey"], "F9")
         self.assertEqual(out["models"]["deepseek"], "deepseek-flash")
         self.assertNotIn("sk-abc", json.dumps(out))
+
+
+class ReportClean(unittest.TestCase):
+    """التقرير كله بلا بيانات شخصية: كل ما يُكتب فيه يُنظَّف ثم يُفحص، لا الإعدادات وحدها."""
+    KNOWN = ({"/Users/alsample"}, {"alsample", "Alis-MacBook", "Shadow", "ali_plays"}, {"76561198012345678", "52079950"},
+             {"Zq8vN3kLm2Rt", "abcdef0123456789abcdef0123456789"})
+
+    def cleaner(self, *keep):
+        return APP.ReportCleaner(keep, self.KNOWN)
+
+    def test_known_and_unknown_values(self):
+        c = self.cleaner()
+        for raw, gone in (
+                ("/Users/alsample/Games/x", "alsample"), ("Z:\\Users\\alsample\\Games", "alsample"),
+                ('{"p": "C:\\\\Users\\\\Other Person\\\\AppData"}', "Other Person"), ("/home/someone/.steam", "someone"),
+                ("file:///Users/old.name/a.log", "old.name"), ("/run/media/someone/SD", "someone"),
+                ("host=Alis-MacBook.local up", "Alis-MacBook"), ("user ALI_PLAYS joined", "ALI_PLAYS"),
+                ("mail to some.one+x@gmail.com now", "some.one"), ("SteamID 76561198999999999", "76561198999999999"),
+                ("[U:1:52079950] userdata/52079950/760", "52079950"), ("key Zq8vN3kLm2Rt used", "Zq8vN3kLm2Rt"),
+                ("id=abcdef0123456789abcdef0123456789", "abcdef0123456789"), ("Authorization: Bearer abcDEF123456789xyz", "abcDEF123"),
+                ("Cookie: xf_user=123%2Cabc; xf_session=q1w2e3r4", "q1w2e3r4"), ('"refresh_token": "opaque-Value_991"', "opaque-Value"),
+                ("GET /x?a=1&token=abcdef99887766 HTTP", "abcdef99887766"), ("https://me:pa55word@host/x", "pa55word"),
+                ("sk-proj-abcdefghijklmnopqrstuv", "abcdefghijkl"), ("AIza" + "b" * 35, "bbbbbb"),
+                ("peer 192.168.1.23:8080 and 85.12.44.7", "192.168.1.23"), ("peer 85.12.44.7 ok", "85.12.44.7"),
+                ("en0 a4:83:e7:12:34:56", "a4:83:e7"), ("addr fe80::1c2b:3d4e:5f60:7a8b", "1c2b")):
+            got = c.text(raw)
+            self.assertNotIn(gone, got, raw)
+            self.assertEqual(c.leaks(got), [], (raw, got))
+            self.assertEqual(c.text(got), got, "التنظيف مرتين يغيّر الناتج")
+
+    def test_diagnosis_survives(self):
+        """ما يحتاجه التشخيص يبقى: أرقام الإصدارات والأوقات والمسارات بعد مجلد البيت والرموز البرمجية."""
+        c = self.cleaner("Shadow of the Crypt", "ShadowCrypt")
+        for keep in ("BepInEx 5.4.23.2 - 6.0.0.0", "XUnity.AutoTranslator 5.4.5.0", "Version=1.2.3.4", "127.0.0.1:7860", "12:34:56 done",
+                     "File src/ui/main.py, line 12, in key_press", "hotkey: F9", "icon@2x.png", "tokens: 5120", "session=True node=(78)",
+                     "Shadow of the Crypt/ShadowCrypt_Data/level0", "0x00007FFA12345678", "/Users/Shared/x", "img/home/room.png"):
+            self.assertEqual(c.text(keep), keep)
+        self.assertEqual(c.text("/Users/alsample/Games/Shadow of the Crypt by Shadow"), "~/Games/Shadow of the Crypt by <user>")
+
+    def test_json_stays_valid(self):
+        d = {"path": "/Users/alsample/g", "sid": 76561198012345678, "acc": 52079950, "w": "C:\\Users\\bob\\x", "api_key": "k" * 20}
+        got = json.loads(self.cleaner().text(json.dumps(d)))
+        self.assertEqual((got["path"], got["w"], got["api_key"]), ("~/g", "C:\\Users\\<user>\\x", "<secret>"))
+
+    def test_whatever_is_written_is_cleaned(self):
+        import zipfile
+        p = os.path.join(HOME, "clean-any.zip")
+        src = os.path.join(HOME, "raw-any.log")
+        _write(src, "at /Users/alsample/x")
+        with APP.CleanZip(p, self.cleaner()) as z:
+            z.write(src, "logs/alsample.log")
+            z.writestr("utf16.log", "\ufeffC:\\Users\\alsample\\x".encode("utf-16-le"))
+            z.writestr("bad.log", b"\xff\xd8 cut /Users/alsample/y \x00 z")
+            z.writestr("game/samples/a.bin", b"\x00\x01/Users/alsample/z")  # ثنائي فيه أثر: يُحجب ولا يُغيَّر
+            z.writestr("game/samples/b.bin", b"\x00\x01\x02")
+            self.assertEqual(z.withheld, ["game/samples/a.bin: binary"])
+        with zipfile.ZipFile(p) as z:
+            self.assertEqual(sorted(z.namelist()), ["bad.log", "game/samples/b.bin", "logs/<user>.log", "utf16.log"])
+            self.assertEqual(z.read("logs/<user>.log"), b"at ~/x")
+            self.assertTrue(z.read("bad.log").startswith(b"\xff\xd8 cut ~/y"))
+            self.assertNotIn("alsample", z.read("utf16.log").decode("utf-16"))
+
+    def test_second_check_withholds(self):
+        """قاعدة تنظيف ناقصة: الفحص الثاني يحجب الملف بدل أن يخرج."""
+        with mock.patch.object(APP, "_CLEAN_RULES", []):
+            with APP.CleanZip(os.path.join(HOME, "clean-2.zip"), self.cleaner()) as z:
+                z.writestr("a.log", "write to one.two@gmail.com")
+                z.writestr("b.log", "steam 76561198999999999")
+                self.assertEqual(z.withheld, ["a.log: email", "b.log: steam"])
+                self.assertEqual(z.namelist(), [])
+
+    def test_full_report(self):
+        """تقرير كامل بأسرار في السجلات ومجلد اللعبة، من حسابات محفوظة في البرنامج نفسه."""
+        import zipfile
+        g = os.path.join(HOME, "clean-game")
+        os.makedirs(os.path.join(g, "BepInEx"), exist_ok=True)
+        os.makedirs(os.path.join(APP.CACHE_DIR, "logs"), exist_ok=True)
+        _write(os.path.join(g, "BepInEx", "LogOutput.log"), "Player joined: gog_nick_77\nException: boom at x\n")
+        logs = os.path.join(APP.CACHE_DIR, "logs")
+        page, log = os.path.join(logs, "last_page.html"), os.path.join(logs, "accounts.log")
+        _write(page, "<b>private</b>")
+        _write(log, "2026-12-31 login key=itchKEY_998877 opaque itchKEY_998877 for itch_nick_5\n" + "x" * 250000 +
+               " tail someone@example.com end")
+        cfg_old = APP.load_cfg()
+        APP.save_cfg(dict(cfg_old, itch_key="itchKEY_998877", itch_user="itch_nick_5", search_hist=["private words"]))
+        st_old = APP.stores_load()
+        APP.stores_save({"gog": {"name": "gog_nick_77", "id": "48628349971017"}})
+        try:
+            out = APP.make_report({"name": "Clean Game", "path": g, "engine": "unity"}, {"kind": "crash", "text": "راسلني me@mail.com"})
+            self.assertEqual(APP.report_check(out), [])
+            with zipfile.ZipFile(out) as z:
+                self.assertNotIn("logs/last_page.html", z.namelist())
+                self.assertNotIn("withheld.txt", z.namelist())
+                body = "\n".join(z.read(n).decode("utf-8", "replace") for n in z.namelist())
+                dg = json.loads(z.read("digest.json"))
+            for bad in ("itchKEY_998877", "itch_nick_5", "gog_nick_77", "private words", "me@mail.com", "someone@example.com", HOME):
+                self.assertNotIn(bad, body)
+            self.assertIn("Exception: boom at x", body)
+            self.assertIn("Exception: boom at x", "\n".join(dg["logs"].values()))
+            # ملف كُتب بلا تنظيف لا يُرفع
+            with zipfile.ZipFile(out, "a") as z:
+                z.writestr("late.txt", "itchKEY_998877")
+            with mock.patch.object(APP.urllib.request, "urlopen", side_effect=AssertionError("رُفع")):
+                self.assertRaisesRegex(RuntimeError, "late.txt", APP.github_upload_report, out, "t")
+        finally:
+            APP.save_cfg(cfg_old)
+            APP.stores_save(st_old)
+            os.remove(page)
+            os.remove(log)
+
+    def test_device_folder_has_no_host_name(self):
+        import socket
+        d = APP.report_device()
+        self.assertRegex(d, r"^(macos|windows|linux|steamdeck)-[0-9a-f]{6}$")
+        self.assertEqual(d, APP.report_device())
+        self.assertNotIn(APP._tel_install_id()[:6], d)  # الرقم الكامل سيكون سر حذف التقارير: لا يظهر جزء منه
+        self.assertNotIn(socket.gethostname().lower() + "-", d)
+
+    def test_image_hidden_data(self):
+        def ch(k, b):
+            return struct.pack(">I", len(b)) + k + b + b"CRC!"
+        png = b"\x89PNG\r\n\x1a\n" + ch(b"IHDR", b"x" * 13) + ch(b"eXIf", b"GPS-here") + ch(b"tEXt", b"Author Ali") + ch(b"IDAT", b"px") + ch(b"IEND", b"")
+        got = APP.image_strip_meta(png)
+        self.assertEqual(got, b"\x89PNG\r\n\x1a\n" + ch(b"IHDR", b"x" * 13) + ch(b"IDAT", b"px") + ch(b"IEND", b""))
+        jpg = b"\xff\xd8" + b"\xff\xe0\x00\x04JF" + b"\xff\xe1\x00\x0aExifGPS!" + b"\xff\xda\x00\x02scan\xff\xd9"
+        self.assertEqual(APP.image_strip_meta(jpg), b"\xff\xd8" + b"\xff\xe0\x00\x04JF" + b"\xff\xda\x00\x02scan\xff\xd9")
+        for broken in (b"", b"\x89PNG\r\n\x1a\nshort", b"\xff\xd8\xff", b"GIF89a"):
+            self.assertEqual(APP.image_strip_meta(broken), broken)
+
+
+class ReportDigest(unittest.TestCase):
+    """الملخص الصغير: فيه سبب المشكلة، وليس فيه نص من شاشة اللاعب ولا ألعاب أخرى، ولا يتجاوز حده."""
+
+    def digest(self, files, kind=""):
+        f = {k: (v if isinstance(v, bytes) else (v if isinstance(v, str) else json.dumps(v)).encode()) for k, v in files.items()}
+        return APP.report_digest(f.__getitem__, set(f), kind)
+
+    def test_content_and_limit(self):
+        log = "start\n" + "".join("line %s of %s\n" % ("abcdefghij"[i % 10] * (i % 90 + 1), chr(97 + i % 26) * (i // 26 % 60 + 1)) for i in range(20000))
+        d = self.digest({
+            "system.txt": "Game Arabizer 9", "settings.json": {"provider": "google", "notes": "سري"},
+            "game/library_entry.json": {"name": "My Game", "path": "~/Games/MyGame v1", "engine": "unreal", "img": "x"},
+            "game/tree.txt": "\n".join("Data/%d/%s.uasset\t%d" % (i, "n" * 60, i) for i in range(5000)) + "\nGame.exe\t5",
+            "logs/builtin_MyGame_v1.log": log + "err: Unhandled exception 0xc0000005\n" + log, "logs/session.log": log,
+            "logs/builtin_Other.log": "Other secret game", "logs/steamwin.log": log,
+            "logs/restore.log": "t restore ~/Games/Other\n  a <- b\nt restore ~/Games/MyGame v1\n  c <- d\n",
+            "game/samples/story.txt": "نص اللعبة", "user/1_x.png": b"png"})
+        raw = json.dumps(d, ensure_ascii=False)
+        self.assertLessEqual(len(raw.encode()), APP.DIGEST_MAX)
+        self.assertIn("Unhandled exception 0xc0000005", d["logs"]["logs/builtin_MyGame_v1.log"])
+        self.assertIn("c <- d", d["logs"]["logs/restore.log"])
+        self.assertEqual(d["files"]["count"], 5001)
+        self.assertIn("Game.exe\t5", d["files"]["list"])
+        self.assertEqual(d["game"]["folder"], "MyGame v1")
+        for bad in ("Other", "نص اللعبة", "سري", "~/Games/MyGame v1\"", "png"):
+            self.assertNotIn(bad, raw)
+
+    def test_screen_log_without_screen_text(self):
+        d = self.digest({"logs/screen.log": "10:00:01 قراءة 0.37ث: 6 نص\n10:00:02 ترجمة 0.64ث: Private chat: hello\n"
+                         "10:00:03 شعار تُرك كما هو: My Name\n10:00:04 لم تُترجم (google: timed out): Secret words\n",
+                         "game/library_entry.json": {"name": "G Game"}}, "screen")
+        t = d["logs"]["logs/screen.log"]
+        self.assertIn("google: timed out", t)
+        self.assertIn("ترجمة 0.64ث", t)
+        for bad in ("hello", "My Name", "Secret"):
+            self.assertNotIn(bad, t)
 
 
 class MachineTranslated(unittest.TestCase):

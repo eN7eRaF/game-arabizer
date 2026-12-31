@@ -517,49 +517,53 @@ def report_ui(self, p, note=None, after=None):
         self.show_settings("help")
         self.report_form_game(p)
         return
-    try:
-        out = make_report((lib_get(p) or {"path": p, "name": game_name(p)}) if p else None, note)
-    except Exception as ex:  # noqa
-        QtWidgets.QMessageBox.warning(self, "الإبلاغ عن مشكلة", "تعذر إنشاء التقرير: %s" % ex)
-        return
+    entry = (lib_get(p) or {"path": p, "name": game_name(p)}) if p else None
+    if note is None and entry:  # بلا نموذج (الشاشة الكبيرة): اللقطات لا تُرفق إلا إن وافق عليها الآن
+        shots = game_shots(entry)
+        if shots and QtWidgets.QMessageBox.question(
+                self, "الإبلاغ عن مشكلة", "أرفق آخر لقطات اللعبة بالتقرير؟\nعددها %d، ويظهر فيها ما كان على شاشتك."
+                % len(shots)) == QtWidgets.QMessageBox.StandardButton.Yes:
+            note = {"kind": "other", "text": "بلا وصف (الشاشة الكبيرة)", "images": shots}
     tok = (cfg.get("gh_report_token") or "").strip()
-    if tok:  # رفع تلقائي إلى مستودع التقارير الخاص على GitHub
-        self.statusBar().showMessage("⏳ أرفع التقرير إلى GitHub…")
+    self.statusBar().showMessage("⏳ يُجهَّز التقرير…")
 
-        def job():
-            try:
-                url = github_upload_report(out, tok, cfg.get("gh_report_repo") or REPORT_REPO)
-                res = (True, url)
-            except Exception as ex:  # noqa
-                res = (False, str(ex))
+    def job():  # التجهيز والتنظيف والرفع خارج الواجهة: تقرير لعبة كبيرة يأخذ ثواني
+        out = None
+        try:
+            out = make_report(entry, note)
+            if tok:  # رفع تلقائي إلى مستودع التقارير الخاص على GitHub
+                github_upload_report(out, tok, cfg.get("gh_report_repo") or REPORT_REPO)
+            res = (True, "")
+        except Exception as ex:  # noqa
+            res = (False, str(ex))
+        self.bridge.ui.emit(lambda: self.report_done(out, bool(tok), res, after))
+    threading.Thread(target=job, daemon=True).start()
 
-            def done():
-                ok, info = res
-                if after:
-                    after(ok)
-                if ok:
-                    self.statusBar().showMessage("✔ رُفع التقرير إلى GitHub", 10000)
-                    QtWidgets.QMessageBox.information(
-                        self, "الإبلاغ عن مشكلة",
-                        "رفعت التقرير إلى مستودع التقارير الخاص على GitHub ✔\n\n%s\n\n"
-                        "قل في المحادثة «رفعت تقرير» وأطّلع عليه مباشرة." % os.path.basename(out))
-                else:
-                    self.statusBar().clearMessage()
-                    reveal_file(out)
-                    QtWidgets.QMessageBox.warning(
-                        self, "الإبلاغ عن مشكلة",
-                        "تعذر الرفع إلى GitHub: %s\n\nفتحت لك مكان الملف، أرفقه في المحادثة يدوياً." % info)
-            self.bridge.ui.emit(done)
-        threading.Thread(target=job, daemon=True).start()
-        return
+def report_done(self, out, sent, res, after=None):
+    """نتيجة التقرير بعد تجهيزه: رُفع، أو تعذر رفعه، أو جاهز ليرفقه اللاعب بيده."""
+    ok, info = res
+    self.statusBar().clearMessage()
     if after:
-        after(True)
+        after(ok)
+    if out is None:
+        QtWidgets.QMessageBox.warning(self, "الإبلاغ عن مشكلة", "تعذر إنشاء التقرير: %s" % info)
+        return
+    if ok and sent:
+        self.statusBar().showMessage("✔ رُفع التقرير إلى GitHub", 10000)
+        QtWidgets.QMessageBox.information(
+            self, "الإبلاغ عن مشكلة", "رفعت التقرير إلى مستودع التقارير الخاص على GitHub ✔\n\n%s\n\n"
+            "قل في المحادثة «رفعت تقرير» وأطّلع عليه مباشرة." % os.path.basename(out))
+        return
     reveal_file(out)
+    if not ok:
+        QtWidgets.QMessageBox.warning(
+            self, "الإبلاغ عن مشكلة", "تعذر الرفع إلى GitHub: %s\n\nفتحت لك مكان الملف، أرفقه في المحادثة يدوياً." % info)
+        return
     QtWidgets.QApplication.clipboard().setText(out)
     QtWidgets.QMessageBox.information(
         self, "الإبلاغ عن مشكلة",
         "جهّزت ملف التقرير وفتحت مكانه:\n%s\n\nأرفقه في المحادثة كما هو. "
-        "لا يحتوي مفاتيحك السرية (API).\n\n"
+        "حُذف منه اسمك واسم جهازك وحساباتك ومفاتيحك.\n\n"
         "لترتفع تقاريرك إلى GitHub وحدها: %s ← رفع التقارير إلى GitHub." % (os.path.basename(out), settings_path("help")))
 
 
