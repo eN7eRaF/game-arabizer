@@ -3474,6 +3474,29 @@ def drive():
         w.screen_toggle()
         yield 200
         ok("✔ ترجمة الشاشة: سطر حوار جديد يعيد القراءة (لا تتوقف بعد أول جملة)")
+        # لينكس وستيم دك: القارئ بطيء، فيُقرأ صندوق الحوار الذي تغيّر وحده وتبقى القائمة كما قُرئت
+        state["step"] = "screen partial read"
+        sizes_, ocr_ = [], app_mod.ocr_image
+
+        def part_ocr(png, be, lang="auto"):
+            sizes_.append(QtGui.QImage(png).size())
+            if len(sizes_) == 1:
+                return [dict(fake_paras[1]), dict(fake_paras[1], text="Hold the gate!", x=60, y=370, w=300)]
+            return [dict(fake_paras[1], text="Run to the bridge!", x=20, y=20, w=300)]
+        app_mod.ocr_image = part_ocr
+        s_ = w.screen_start(renpy, win=fwin, grab=dialog_grab)
+        s_.backend = "rapidocr"
+        t_end = time.time() + 15
+        while len(sizes_) < 3 or len(s_.overlay.items) < 2:
+            assert time.time() < t_end, "الجزء المتغير لم يُقرأ: %s %s" % (sizes_, s_.last_err)
+            yield 100
+        assert sizes_[0].width() == 800 and sizes_[1].height() < 200, "قُرئت الشاشة كلها: %s" % sizes_
+        ps_ = {p_["src"]: p_ for p_ in s_.paras}
+        assert set(ps_) == {"New Game", "Run to the bridge!"} and ps_["Run to the bridge!"]["y"] > 300, ps_
+        w.screen_toggle()
+        app_mod.ocr_image = ocr_
+        yield 200
+        ok("✔ ترجمة الشاشة: يُقرأ الجزء الذي تغيّر وحده، ويبقى ما خارجه")
         # مناطق الترجمة: تُحدَّد على لقطة النافذة، تُحفظ للعبة، وتُقرأ وحدها
         state["step"] = "screen regions"
         s_ = w.screen_start(renpy, win=fwin, grab=fake_grab)

@@ -467,6 +467,8 @@ class ScreenSession(QtCore.QObject):
         self.inflight = set()
         self.skip = {}         # نص فشلت ترجمته (أو بقي كما هو) ← وقت إعادة المحاولة
         self.sig = None
+        self.last = None       # آخر قراءة: مصغّرتها ومقاسها ونصوصها (changed_zone)
+        self.t_full = 0.0      # وقت آخر قراءة للشاشة كلها
         self.busy = False
         self.away = False      # نافذة برنامج آخر فوق اللعبة: لا تصوير ولا قراءة
         self.moved = False     # مكان النافذة يُتابَع مباشرة (الماك)، فقراءة بمقاس قديم تُترك
@@ -494,7 +496,8 @@ class ScreenSession(QtCore.QObject):
         if is_ai_provider(prov) and cfg.get("live_fast", True):
             prov = cfg.get("live_fast_provider", "google") + " (بدل %s أثناء اللعب)" % prov
         screen_log("— بدء: %s | قراءة: %s | الترجمة: %s | لغة: %s" % (
-            window_label(self.win), self.backend, prov, self.src_lang))
+            window_label(self.win), "%s %s" % (self.backend, rapid_kind()) if self.backend == "rapidocr" else self.backend,
+            prov, self.src_lang))
         self.place(self.win)
         self.accessory = False
         if QtGui.QGuiApplication.platformName() == "cocoa":
@@ -526,6 +529,8 @@ class ScreenSession(QtCore.QObject):
         self.follow.stop()
         self.tr.close()
         self.memory.save()
+        if self.backend in ("rapidocr", "winocr"):  # في الخلفية: قد تكون قراءة جارية
+            threading.Thread(target=_RapidReader.shut, daemon=True).start()
         try:
             self.overlay.remote_stop()
             self.overlay.hide()
@@ -865,6 +870,15 @@ class ScreenSession(QtCore.QObject):
                 "look": k, "n": n, "box": old["box"] if n >= 3 else k["box"], "fg": old["fg"] if n >= 3 else k["fg"], "t": now}
         self.scene = {a: b for a, b in self.scene.items() if now - b["t"] < 20}
 
+    def _zone(self, img, sig):
+        """الجزء المتغير وحده للقارئ الذي يعمل على المعالج (لينكس وستيم دك): صندوق الحوار لا الشاشة كلها.
+        والشاشة كلها كل 10 ثوانٍ، فلا يبقى خطأ قراءة قديم."""
+        last = self.last
+        if self.backend != "rapidocr" or self.sig is None or not last or time.time() - self.t_full > 10 \
+                or last["size"] != (img.width(), img.height()):
+            return None
+        return changed_zone(last["sig"], sig, img.width(), img.height(), last["paras"])
+
     def _work(self, img, geom, saved=False):
         """خيط خلفي: هل تغيّرت الصورة؟ ← قراءة النص ← فقرات بإحداثيات الطبقة.
         مع مناطق محددة: تُقرأ كل منطقة وحدها ويُتجاهل الباقي (أسرع، ولا تُقرأ أرقام القتال والواجهة)."""
@@ -894,21 +908,32 @@ class ScreenSession(QtCore.QObject):
             out = []
             shown = mac_displays() if self.mac else []
             t_ocr = time.time()
+            v6 = self.backend == "rapidocr" and rapid_kind() == "v6"
+            zone = self._zone(img, sig) if whole and changed else None
             for (ox, oy, _w, _h), part in zip(rects, parts):
                 src = part
                 f = 1.0
                 # Tesseract يقرأ الخط الصغير أفضل مكبّراً، والمنطقة الصغيرة تُكبَّر لكل المحركات
-                if (self.backend in ("tesseract", "winocr") and part.height() < 900) or (not whole and part.height() < 300):
+                if zone:
+                    src = part.copy(QtCore.QRect(*zone))
+                elif (self.backend in ("tesseract", "winocr") and part.height() < 900) or (
+                        not whole and part.height() < 300 and not v6):
                     f = 2.0
                     src = part.scaled(int(part.width() * f), int(part.height() * f), Qt.AspectRatioMode.KeepAspectRatio,
                                       Qt.TransformationMode.SmoothTransformation)
-                if not (saved and whole and f == 1.0):
+                if not (saved and whole and f == 1.0) or zone:
                     src.save(self.tmp, "PNG")
                 paras = ocr_image(self.tmp, self.backend, self.src_lang)
                 if self.mac and whole:
                     paras = [p for p in paras if not in_title_bar(
                         dict(p, x=p["x"] * sx, y=p["y"] * sy, w=p["w"] * sx, h=p["h"] * sy), geom["w"], geom["h"], shown)]
                 paras = [self._no_icon(src, p) for p in paras]
+                if zone:
+                    paras = zone_merge(self.last["paras"], zone, paras)
+                    src = part
+                if whole and f == 1.0:
+                    self.last = {"sig": sig, "size": (img.width(), img.height()), "paras": paras}
+                    self.t_full = self.t_full if zone else time.time()
                 if whole:  # المنطقة التي حددها المستخدم تُترجم كما هي
                     logos = [p for p in paras if is_logo(p, paras, src.height())]
                     for p in logos:
@@ -928,9 +953,13 @@ class ScreenSession(QtCore.QObject):
                         for p in paras]
             clamp_rooms(out)
             self.t_last_ocr = time.time() - t_ocr
+            self.part_read = zone and 100 * zone[2] * zone[3] // (img.width() * img.height())
             self.main.bridge.ui.emit(lambda: self.apply(geom, out, sig, changed))
         except Exception as e:  # noqa
             self.main.bridge.ui.emit(lambda e=e: (setattr(self, "busy", False), self.fail(e)))
+        finally:
+            if not self.alive and self.backend in ("rapidocr", "winocr"):
+                _RapidReader.shut()  # توقفت الجلسة أثناء القراءة: لا تبقى عملية القارئ بعدها
 
     # ---------- العرض والترجمة ----------
     def apply(self, geom, paras, sig, changed=True, look=None):
@@ -967,8 +996,10 @@ class ScreenSession(QtCore.QObject):
         self.n_ocr += 1
         same = [screen_norm(p["src"]) for p in paras] == [screen_norm(p["src"]) for p in self.paras]
         self.reread = min(30, self.reread * 2) if same and not changed else 6
-        screen_log("قراءة %.2fث%s: %d نص" % (getattr(self, "t_last_ocr", 0), (" (نوافذ %.2fث، تصوير %.2fث)" % cap)
-                                              if cap else "", len(paras)))
+        part = getattr(self, "part_read", None)
+        screen_log("قراءة %.2fث%s%s: %d نص" % (
+            getattr(self, "t_last_ocr", 0), " (%d%% من الشاشة)" % part if part else "",
+            (" (نوافذ %.2fث، تصوير %.2fث)" % cap) if cap else "", len(paras)))
         self.prev_keys = {screen_norm(p["src"]) for p in paras}  # قبل الطلب: ما غاب عن الشاشة لا يُرسل
         for p in paras:
             k = screen_norm(p["src"])

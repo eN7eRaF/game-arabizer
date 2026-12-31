@@ -11037,20 +11037,137 @@ class RapidOcrBackend(unittest.TestCase):
 
         class R:
             returncode, stdout, stderr = 0, "", ""
-        state = {"ok": False}
+        have = {"v3"}  # عنده القارئ السابق: يُضاف الجديد بجانبه ولا يُمس السابق
 
         def run(cmd, **k):
             calls.append(cmd)
-            if len(calls) == 2:
-                state["ok"] = True
+            if APP.RAPID_PKGS["v6"] in cmd:
+                have.add("v6")
             return R()
-        with mock.patch.object(APP.subprocess if hasattr(APP, "subprocess") else __import__("subprocess"), "run", run), \
-                mock.patch.object(APP, "rapidocr_available", lambda: state["ok"]):
+        with mock.patch.object(__import__("subprocess"), "run", run), \
+                mock.patch.object(APP, "rapid_installed", lambda k: k in have):
             self.assertTrue(APP.rapidocr_install(log=lambda m: None))
-        self.assertIn(APP.RAPID_PKG, calls[0])
-        self.assertIn("--no-deps", calls[0])
-        self.assertIn("opencv-python-headless", calls[1])
-        self.assertNotIn("opencv-python", calls[1])
+        self.assertEqual(len(calls), 2)
+        self.assertIn("opencv-python-headless", calls[0])
+        self.assertNotIn("opencv-python", calls[0])
+        self.assertIn("--no-deps", calls[1])
+        self.assertNotIn(APP.RAPID_PKGS["v3"], calls[1])
+
+
+FAKE_READER = r'''
+import json, os, sys
+kind = sys.argv[1]
+mode = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "mode")).read()
+if kind == "v6" and mode == "dead":
+    sys.exit("no such module")
+print(json.dumps({"ready": True}), flush=True)
+for ln in sys.stdin:
+    q = json.loads(ln)
+    if kind == "v6" and mode == "crash" and q["cmd"] == "ocr":
+        os._exit(3)
+    if q["cmd"] == "probe":
+        t = "New Game Load Game Options Quit Welcome to the village, traveler. The elder has been waiting for you."
+        r = {"text": "Nw Gm" if kind == "v6" and mode == "blind" else t, "sec": 9.0 if kind == "v6" and mode == "slow" else 1.0}
+    else:
+        r = {"lines": [[[[1, 2], [90, 2], [90, 22], [1, 22]], "Read by " + kind, 0.9]]}
+    print(json.dumps(r), flush=True)
+'''
+
+
+class ReaderV6(unittest.TestCase):
+    """المرحلة 2 من ترجمة الشاشة: قارئ جديد (PP-OCRv6) لم يُقس على ستيم دك حقيقي. لا يُستخدم حتى يثبت على جهاز اللاعب نفسه،
+    وكل فشل يعيد القارئ السابق. العمليات هنا حقيقية، والقارئ وحده مصنوع."""
+
+    def setUp(self):
+        self.d = APP._rapid_dir()
+        shutil.rmtree(self.d, ignore_errors=True)
+        os.makedirs(self.d)
+        self.have = {"v6", "v3"}
+        for p in (mock.patch.object(APP, "RAPID_PY", FAKE_READER),
+                  mock.patch.object(APP, "rapid_installed", lambda k: k in self.have),
+                  mock.patch.object(APP, "_RAPID", {"fails": 0}), mock.patch.object(APP, "screen_log", lambda m: None)):
+            p.start()
+            self.addCleanup(p.stop)
+        self.addCleanup(shutil.rmtree, self.d, True)
+        self.addCleanup(APP._RapidReader.shut)
+
+    def mode(self, m):
+        with open(os.path.join(self.d, "mode"), "w") as f:
+            f.write(m)
+
+    def read(self):
+        return [l["text"] for l in APP.ocr_rapid("x.png")]
+
+    def test_new_reader_only_after_it_proves_itself_here(self):
+        self.mode("ok")
+        self.assertEqual(APP.rapid_kind(), "v3")  # مثبّت ولم يُقس: السابق
+        self.assertTrue(APP.rapid_probe())
+        self.assertEqual((APP.rapid_kind(), self.read()), ("v6", ["Read by v6"]))
+        self.assertFalse(APP.rapid_probe(), "القياس مرة واحدة")
+        p = APP._RapidReader._inst.p
+        APP._RapidReader.shut()
+        self.assertIsNotNone(p.poll(), "عملية القارئ بقيت بعد إيقاف الترجمة")
+        with mock.patch.object(APP.os, "cpu_count", lambda: 77):  # جهاز آخر: قياسه لا يصح هنا
+            self.assertEqual(APP.rapid_kind(), "v3")
+
+    def test_slow_blind_or_dead_keeps_the_old_one(self):
+        for m in ("slow", "blind", "dead"):
+            self.mode(m)
+            self.assertFalse(APP.rapid_probe(), m)
+            self.assertEqual((APP.rapid_kind(), self.read()), ("v3", ["Read by v3"]), m)
+            APP._RapidReader.shut()
+            os.remove(os.path.join(self.d, "reader.json"))
+        self.mode("slow")
+        self.have = {"v6"}  # لا سابق يُرجع إليه: البطيء أفضل من لا شيء
+        self.assertTrue(APP.rapid_probe())
+        os.remove(os.path.join(self.d, "reader.json"))
+        self.mode("blind")
+        self.assertFalse(APP.rapid_probe())
+        self.assertFalse(APP.rapidocr_available())  # ← Tesseract
+
+    def test_crash_while_playing_falls_back(self):
+        self.mode("ok")
+        APP.rapid_probe()
+        self.mode("crash")
+        self.assertEqual(self.read(), ["Read by v3"])  # اللقطة نفسها لا تضيع
+        self.assertEqual(APP.rapid_kind(), "v6")
+        self.assertEqual(self.read(), ["Read by v3"])
+        self.assertEqual(APP.rapid_kind(), "v3", "فشلان متتاليان: السابق من الآن")
+        self.assertFalse(APP.rapid_probe(), "لا يُعاد مع الإصدار نفسه")
+        with mock.patch.object(APP, "VERSION", "999.0"):
+            self.assertTrue(APP.rapid_probe())
+
+
+class ReadOnlyWhatChanged(unittest.TestCase):
+    """القراءة على ستيم دك 1.5 ثانية للشاشة كلها. سطر حوار جديد يغيّر صندوقه وحده، فيُقرأ وحده ويبقى الباقي كما قُرئ."""
+    W, H_ = 1280, 800
+
+    def sig(self, *cells):
+        sw, sh = APP.SCREEN_SIG_SIZE
+        b = bytearray([40]) * (sw * sh)
+        for x, y in cells:
+            b[y * sw + x] = 200
+        return bytes(b)
+
+    def test_zone_and_merge(self):
+        menu = {"text": "New Game", "x": 1000, "y": 40, "w": 160, "h": 30, "lh": 30}
+        talk = {"text": "Old line", "x": 90, "y": 620, "w": 700, "h": 60, "lh": 28}
+        paras = [menu, talk]
+        z = APP.changed_zone(self.sig(), self.sig((10, 43), (30, 43)), self.W, self.H_, paras)
+        x, y, w, h = z
+        self.assertTrue(x < 90 and y < 620 and x + w > 790 and y + h > 680, z)  # الفقرة كاملة داخله، لا مقطوعة
+        self.assertTrue(y > 70 and w * h < 0.25 * self.W * self.H_, z)
+        got = APP.zone_merge(paras, z, [{"text": "New line", "x": 5, "y": 6, "w": 50, "h": 20, "lh": 20}])
+        self.assertEqual([p["text"] for p in got], ["New Game", "New line"])
+        self.assertEqual((got[1]["x"], got[1]["y"]), (x + 5, y + 6))
+        self.assertEqual([p["text"] for p in APP.zone_merge(paras, z, [])], ["New Game"])  # أُغلق الحوار
+
+    def test_whole_screen_when_it_must(self):
+        s = self.sig()
+        self.assertIsNone(APP.changed_zone(None, s, self.W, self.H_, []))
+        self.assertIsNone(APP.changed_zone(s, s, self.W, self.H_, []))
+        self.assertIsNone(APP.changed_zone(s, s + s, self.W, self.H_, []))  # تغيّرت المناطق
+        self.assertIsNone(APP.changed_zone(s, self.sig((2, 2), (90, 50)), self.W, self.H_, []))  # مشهد كامل أو خلفية تتحرك
 
 
 class WolfWineSoftMode(unittest.TestCase):
