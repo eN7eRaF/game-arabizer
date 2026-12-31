@@ -66,13 +66,34 @@ class Scene(object):
         self.backdrop(p)
         getattr(self, "draw_" + self.kind)(p)
         p.end()
-        self.shot = self.clean.copy()
-        p = QtGui.QPainter(self.shot)
-        p.setRenderHint(QtGui.QPainter.RenderHint.TextAntialiasing)
-        p.setFont(self.font)
+        self.fringe = random.Random(seed * 7 + 1).random() < 0.3  # حروف ويندوز (ClearType): حوافها ملوّنة
+        if not self.fringe:
+            self.shot = self.typed(0)
+            return
+        self.shot = QtGui.QImage(self.clean.size(), self.clean.format())
+        self.shot.fill(0)
+        for dx, c in ((1 / 3.0, (255, 0, 0)), (0, (0, 255, 0)), (-1 / 3.0, (0, 0, 255))):
+            one = self.typed(dx)
+            p = QtGui.QPainter(one)
+            p.setCompositionMode(QtGui.QPainter.CompositionMode.CompositionMode_Multiply)
+            p.fillRect(one.rect(), QtGui.QColor(*c))
+            p.end()
+            p = QtGui.QPainter(self.shot)
+            p.setCompositionMode(QtGui.QPainter.CompositionMode.CompositionMode_Plus)
+            p.drawImage(0, 0, one)
+            p.end()
+
+    def typed(self, dx):
+        """الشاشة ونصوصها مزاحة dx من البكسل."""
+        img = self.clean.copy()
+        p = QtGui.QPainter(img)
+        p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.translate(dx, 0)
         for t in self.texts:
             self.write(p, t)
         p.end()
+        return img
 
     def backdrop(self, p):
         """خلفية المشهد وراء اللوحات: أشكال كثيرة الألوان."""
@@ -92,9 +113,17 @@ class Scene(object):
         """لوحة أو زر: لون أو تدرّج ناعم، وإطار، وتظليل خفيف عند الحافة أحياناً."""
         fr, q = self.frame, QtCore.QRectF(x, y, w, h)
         self.boxes.append(QtCore.QRectF(q))
+
+        def shape(a):  # حافة مستقيمة أو مدوّرة، أو زوايا مشطوفة تدخل نحو النص
+            c = fr["cut"]
+            if not c:
+                return p.drawRoundedRect(a, fr["round"], fr["round"])
+            x0, y0, x1, y1 = a.left(), a.top(), a.right(), a.bottom()
+            p.drawPolygon(QtGui.QPolygonF([QtCore.QPointF(*v) for v in (
+                (x0 + c, y0), (x1 - c, y0), (x1, y0 + c), (x1, y1 - c), (x1 - c, y1), (x0 + c, y1), (x0, y1 - c), (x0, y0 + c))]))
         p.setBrush(QtGui.QColor(*fr["color"]))
         p.setPen(Qt.PenStyle.NoPen)
-        p.drawRoundedRect(q, fr["round"], fr["round"])
+        shape(q)
         q = q.adjusted(fr["w"], fr["w"], -fr["w"], -fr["w"])
         g = QtGui.QLinearGradient(0, q.top(), 0, q.bottom())
         dark = lambda k: QtGui.QColor(*(int(v * k) for v in self.panel))  # noqa: E731
@@ -105,12 +134,15 @@ class Scene(object):
             g.setColorAt(0, dark(1))
             g.setColorAt(1, dark(0.86 if fr["grad"] else 1))
         p.setBrush(g)
-        p.drawRoundedRect(q, fr["round"], fr["round"])
+        shape(q)
 
     def new_frame(self):
         r = self.r
         self.frame = {"color": r.choice([f for f in FRAMES if dist(f, self.panel) > 60]), "w": max(1, int(r.uniform(1.5, 6) * self.u)),
                       "round": r.choice((0, 0, 8, 16)) * self.u, "shade": r.random() < 0.4, "grad": r.random() < 0.5}
+        k = random.Random(self.seed * 7 + 2)
+        self.frame["cut"] = self.size * k.uniform(0.3, 0.6) if k.random() < 0.3 else 0
+        self.side = k.uniform(0.3, 0.6)  # بُعد نص اللافتة عن حافتها: قد يبدأ عند زاويتها
 
     def add(self, text, x, y, kind, group, fill=None):
         """سطر نص أعلى حروفه y: مربعه الصحيح، ومربع القارئ وفيه خطأ."""
@@ -119,6 +151,9 @@ class Scene(object):
         b = QtCore.QRectF(x, y - m, ink.width(), ink.height() + 2 * m)
         k = r.uniform(1.0, self.tall) if r.random() < 0.6 else 1.0
         extra, up = b.height() * (k - 1), r.uniform(0.3, 0.7)
+        k = random.Random(self.seed * 7 + len(self.texts) + 3)
+        if extra <= 0 and k.random() < 0.3:  # ومربع أقصر من حروفه قليلاً
+            extra = -k.uniform(0, 0.16) * b.height()
         q = b.adjusted(-r.uniform(0, 0.2) * m, -extra * up, r.uniform(0, 0.4) * m, extra * (1 - up))
         self.texts.append({"text": text, "at": QtCore.QPointF(x - ink.x(), y - ink.y()), "box": b, "read": q, "kind": kind,
                            "fill": fill or self.fill, "group": group})
@@ -133,11 +168,11 @@ class Scene(object):
             edge = near  # حروف داكنة فوق لوحة فاتحة: حدها قلما يكون أبيض
         spots = {"plain": [], "shadow": [(n, n)], "soft": [(n, n), (n + 1, n + 1)],
                  "outline": [(a, b) for a in range(-n, n + 1) for b in range(-n, n + 1) if a or b]}[self.effect]
-        p.setPen(QtGui.QColor(*(near if self.effect == "soft" else edge)))
+        path = QtGui.QPainterPath()
+        path.addText(t["at"], self.font, t["text"])
         for a, b in spots if up or self.effect == "outline" else []:
-            p.drawText(t["at"] + QtCore.QPointF(a, b), t["text"])
-        p.setPen(QtGui.QColor(*t["fill"]))
-        p.drawText(t["at"], t["text"])
+            p.fillPath(path.translated(a, b), QtGui.QColor(*(near if self.effect == "soft" else edge)))
+        p.fillPath(path, QtGui.QColor(*t["fill"]))
 
     def sentence(self, a, b):
         ws = [self.r.choice(WORDS) for _k in range(self.r.randint(a, b))]
@@ -171,7 +206,7 @@ class Scene(object):
         for i, t in enumerate(ts):
             self.box(p, x, y, w, h)
             ink = self.fm.tightBoundingRect(t)
-            self.add(t, x + self.frame["w"] + 0.6 * lh, y + (h - ink.height()) / 2.0, "label", i)
+            self.add(t, x + self.frame["w"] + self.side * lh, y + (h - ink.height()) / 2.0, "label", i)
             y += h + r.uniform(0.2, 0.6) * lh
 
     def draw_dialogue(self, p):
@@ -259,13 +294,6 @@ def check(app, s, items, o, k):
     if s.kind == "dialogue":
         if not any(kind == "talk" and len(g) == len(items) for kind, g in app.screen_groups(items)) and len(items) > 1:
             errs.add("split")
-    for it in o.items:  # المحو يمس إطار الزر
-        q = it["rect"].center()
-        for bx in s.boxes:
-            if it["patch"] is not None and bx.contains(q / k) and s.frame["w"] * k >= 2:
-                a, b = bx.top() * k + s.frame["w"] * k * 0.6, bx.bottom() * k - s.frame["w"] * k * 0.6
-                if it["rect"].top() < a or it["rect"].bottom() > b:
-                    errs.add("frame")
     if any(it["mode"] != "erase" for it in o.items):
         errs.add("box")
     for t in s.texts:
@@ -279,6 +307,14 @@ def check(app, s, items, o, k):
         for it in o.items:
             p.drawImage(it["rect"], it["patch"])
         p.end()
+        for it in o.items if s.boxes else ():  # بكسلات إطار الزر التي غطاها المحو
+            q, lost = it["rect"].toAlignedRect().adjusted(-1, -1, 1, 1).intersected(r.rect()), 0
+            for y in range(q.top(), q.bottom() + 1):
+                for x in range(q.left(), q.right() + 1):
+                    if dist(QtGui.QColor(back.pixel(x, y)).getRgb()[:3], s.frame["color"]) < 25:
+                        lost += dist(QtGui.QColor(r.pixel(x, y)).getRgb()[:3], s.frame["color"]) > 50
+            if lost > 8:
+                errs.add("frame")
         for t in s.texts:  # ما بقي مكان النص بعد المحو مقابل اللوحة بلا نص
             b = t["box"]
             q = QtCore.QRectF(b.x() * k, b.y() * k, b.width() * k, b.height() * k).toAlignedRect().adjusted(-1, -1, 1, 1)

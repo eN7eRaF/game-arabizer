@@ -950,9 +950,17 @@ class ScreenSession(QtCore.QObject):
             w, h = min(96, r.width()), min(40, r.height())
             if w < 16 or h < 8:
                 return None
-            k = text_look(self._pixels(img, r, w, h), w, h, max(1, int(round(m * h / r.height()))))
+            px, pad = self._pixels(img, r, w, h), max(1, int(round(m * h / r.height())))
+            k = text_look(px, w, h, pad)
             if k:
                 k["room"] = [v + m for v in self._room(img, r, k["bg"])]
+                if k["busy"] < 14 or "walls" in p:
+                    n = min(int(m * 1.5) + 1, r.width() // 2)
+                    for i, x in enumerate((r.x(), r.x() + r.width() - n)):  # زاوية الإطار بجانب النص لا تُمحى
+                        c = min(12, n)
+                        deep = corner_depth(self._pixels(img, QtCore.QRect(x, r.y(), n, r.height()), c, h), c, h, pad, k["bg"], i == 0)
+                        if deep:
+                            k["room"][i] = max(0.0, m - (deep + 1) * n / float(c))
                 if "walls" in p:  # عُرفت لوحته بين إطارين: خلفيته هادئة ولو مسّ القياس الإطار، والمحو يقف عنده
                     k["busy"] = min(k["busy"], 8)
                     k["room"][2:] = [max(0.0, min(v, u)) for v, u in zip(k["room"][2:], p["walls"])]

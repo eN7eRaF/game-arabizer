@@ -159,6 +159,8 @@ def text_look(px, w, h, pad, cols=16, rows=4):
             sure = bool(fill)
             if fill == rim or not fill and sum(rim) > sum(fg):  # لا دليل: الحد والظل أغمق من الحروف غالباً
                 fg, rim = rim, fg  # لون الحروف لا حدها، ولو كان أكثر منها
+    if fg and not rim and share >= 0.3:
+        fg = _unfringe(d, fg, base)
     panel = _shadow(at, inner, fg, pad) if fg else None
     if panel:
         base = panel[h // 2]
@@ -262,7 +264,17 @@ def _ink_rows(rows, w, h, base, pad):
     rows, w = [row[x0:x1] for row in rows], x1 - x0
     if w < 8:
         return None
-    far = [sum(_dist(c, base) > 45 for c in row) / float(w) for row in rows]
+    lim, far = max(1, w // 10), []
+    for row in rows:
+        ink = [_dist(c, base) > 45 for c in row]
+        full = sum(ink) / float(w)
+        if full <= 0.93:  # زاوية إطار مشطوفة أو مدوّرة تدخل من طرف الصف: ليست حروفاً
+            for line in (ink, ink[::-1]):
+                x = next((x for x in range(min(pad, lim)) if line[x]), None)
+                while x is not None and x < pad + lim and any(line[x:x + 2]):
+                    x += 1
+                full -= sum(line[:x or 0]) / float(w)
+        far.append(full)
     ends = []
     for step in (-1, 1):  # من وسط السطر إلى الخارج: آخر صف فيه حروف، ثم أول صف كله من لون آخر (الإطار)
         ink, y = h // 2, h // 2
@@ -284,28 +296,60 @@ def _ink_rows(rows, w, h, base, pad):
 
 
 def _which_ink(at, a, b, base):
-    """لونان في النص، أحدهما حد الآخر أو ظله: أيهما لون الحروف؟ الحد يلف الحروف فلا تلمس الخلفية، والظل تحتها.
-    (تُقرأ الأعمدة: العينات الرأسية متقاربة، والأفقية متباعدة في النص الطويل)."""
-    seen = {}
-    for x in range(len(at[0])):
-        last = None
-        for row in at:
-            c = row[x]
-            d, k = min((_dist(c, a), "a"), (_dist(c, b), "b"), (_dist(c, base), "-"))
-            if d >= 40:
-                continue  # حافة ممزوجة
-            if last and last != k:
-                seen[last + k] = seen.get(last + k, 0) + 1
-            last = k
-    n = lambda *ks: sum(seen.get(k, 0) for k in ks)  # noqa: E731
-    out_a, out_b, ab, ba = n("a-", "-a"), n("b-", "-b"), n("ab"), n("ba")
+    """لونان في النص، أحدهما حد الآخر أو ظله: أيهما لون الحروف؟ الحد يلف الحروف من كل جهة فلا تلمس الخلفية إلا قليلاً،
+    والظل من جهة واحدة تحتها."""
+    ways = []
+    for lines in (zip(*at), at):  # الأعمدة ثم الصفوف
+        seen = {}
+        for line in lines:
+            last = None
+            for c in line:
+                d, k = min((_dist(c, a), "a"), (_dist(c, b), "b"), (_dist(c, base), "-"))
+                if d >= 40:
+                    continue  # حافة ممزوجة
+                if last and last != k:
+                    seen[last + k] = seen.get(last + k, 0) + 1
+                last = k
+        n = lambda *ks: sum(seen.get(k, 0) for k in ks)  # noqa: E731
+        ways.append((n("a-", "-a"), n("b-", "-b"), n("ab"), n("ba")))
+    out_a, out_b, ab, ba = ways[0]
     if ab + ba < 6:
         return None
+    for few in (0.2, 0.4):  # أحدهما لا يكاد يلمس الخلفية: يلفه الآخر
+        for u, v, m, n in ways:
+            if min(u, v) < 0.25 * (m + n) and min(u, v) < few * max(u, v) and min(m, n) >= 0.6 * max(m, n):
+                return a if u < v else b
+        if min(ab, ba) < 0.5 * max(ab, ba):  # ظل تحت الحروف فقط
+            return a if ab > ba else b
+    u, v, m, n = [x + y for x, y in zip(*ways)]
+    if min(u, v) < 0.45 * max(u, v) and min(m, n) >= 0.7 * max(m, n):
+        return a if u < v else b
     if min(out_a, out_b) < 0.25 * (ab + ba) and min(out_a, out_b) < 0.4 * max(out_a, out_b):
         return a if out_a < out_b else b
     if min(ab, ba) < 0.6 * max(ab, ba):
         return a if ab > ba else b
     return None
+
+
+def _unfringe(d, fg, base):
+    """حروف ويندوز (ClearType) الرفيعة: حافة كل حرف حمراء أو زرقاء، ولون الحرف الصافي قليل بينها. كل قناة تبلغ قيمتها
+    الصحيحة في بكسلات غير الأخرى، فيُؤخذ اللون من أبعد قيم كل قناة. d: [(البعد عن الخلفية، اللون)]. يعيد fg كما هو إن لم تكن كذلك."""
+    inks = [c for x, c in d if x >= 50]
+    if sum(_dist(c, fg) < 12 for c in inks) > 0.25 * len(inks):
+        return fg  # لون صافٍ يغلب
+    far = []
+    for i in range(3):
+        up = sum(c[i] - base[i] for c in inks) >= 0
+        v = sorted((c[i] for c in inks), reverse=up)
+        far.append(v[len(v) // 10] if v else base[i])
+    if min(abs(far[0] - base[0]), abs(far[2] - base[2])) < 40:
+        return fg
+    lean = [(c[0] - base[0]) / float(far[0] - base[0]) - (c[2] - base[2]) / float(far[2] - base[2]) for c in inks]
+    if min(sum(v > 0.25 for v in lean), sum(v < -0.25 for v in lean)) < 0.12 * len(lean):
+        return fg
+    if sum(_dist(c, far) < 45 for c in inks) < 0.04 * len(inks):
+        return fg  # لا بكسل بهذا اللون: لونان (حروف وحدّها) لا حواف ملوّنة
+    return tuple(far)
 
 
 def _shadow(at, inner, fg, pad):
@@ -328,6 +372,20 @@ def _shadow(at, inner, fg, pad):
     k = sum(_dist(c, dark) < 14 for c in rest)
     letters = sum(_dist(c, fg) <= far for c in inner)
     return col if k > 0.1 * len(inner) and k > 0.5 * len(rest) and n + k + letters > 0.6 * len(inner) else None
+
+
+def corner_depth(px, w, h, pad, bg, left):
+    """كم عموداً تدخل زاوية الإطار (مشطوفة أو مدوّرة) من طرف منطقة النص الأيسر أو الأيمن: لون آخر متصل بالطرف.
+    px: شريط ضيق عند ذلك الطرف بلا تصغير، وbg من text_look."""
+    deep = 0
+    for y in range(h):
+        base = bg[min(len(bg) - 1, max(0, (y - pad) * len(bg) // max(1, h - 2 * pad)))][0 if left else -1]
+        for x in range(w + 1):
+            i = (y * w + (x if left else w - 1 - x)) * 3
+            if x == w or _dist(px[i:i + 3], base) <= 45:
+                break
+        deep = max(deep, x)
+    return deep
 
 
 def free_run(px, n, m, base, near=30):
