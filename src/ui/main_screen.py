@@ -93,10 +93,7 @@ def _window_png(self, win):
     scr = QtGui.QGuiApplication.primaryScreen()
     img = scr.grabWindow(int(win.get("id") or 0)).toImage() if win.get("id") else QtGui.QImage()
     if img.isNull() or ScreenSession._blank(img):
-        d = float(scr.devicePixelRatio() or 1.0)
-        sg = scr.geometry()
-        img = scr.grabWindow(0, int(win["x"] / d) - sg.x(), int(win["y"] / d) - sg.y(),
-                             max(1, int(win["w"] / d)), max(1, int(win["h"] / d))).toImage()
+        img = qt_grab_rect(qt_window_rect(win)[0])
     buf = QtCore.QBuffer()
     buf.open(QtCore.QIODevice.OpenModeFlag.WriteOnly)
     img.save(buf, "PNG")
@@ -304,14 +301,38 @@ def screen_start(self, p=None, from_hotkey=False, win=None, grab=None):
             if not win:
                 return
     root = p or self._screen_root_for(win)
+    guard = anti_cheat_once(root)
+    if guard and not from_hotkey and QtWidgets.QApplication.applicationState() == Qt.ApplicationState.ApplicationActive:
+        if not self._screen_guard_ask(guard):
+            return
+        anti_cheat_told(root)
+        guard = ""
     s = ScreenSession(self, win, root, backend=be, grab=grab, on_end=self._screen_ended, grab_bg=grab_bg)
     self.screen = s
     self.screen_btn_sync()
     s.start()
+    if guard:  # اللاعب داخل اللعبة: لا نافذة فوقها، والتنبيه في الطبقة نفسها
+        anti_cheat_told(root)
+        s.overlay.flash("تنبيه: في اللعبة حماية ضد الغش (%s). الأسلم إيقاف الترجمة في اللعب مع الآخرين: %s"
+                        % (guard, screen_hotkey_text()), 12000)
     name = (lib_get(root) or {}).get("name") if root else None
     self.statusBar().showMessage("🖥 ترجمة الشاشة تعمل على «%s» — %s للإيقاف"
                                  % (name or window_label(win), screen_hotkey_text()), 12000)
     return s
+
+def _screen_guard_ask(self, guard):
+    """لعبة فيها حماية ضد الغش، أول مرة: يعرف اللاعب ما تفعله الترجمة ويقرر."""
+    box = QtWidgets.QMessageBox(self)
+    box.setWindowTitle("ترجمة الشاشة")
+    box.setIcon(QtWidgets.QMessageBox.Icon.Information)
+    box.setText("في هذه اللعبة حماية ضد الغش (%s)." % guard)
+    box.setInformativeText("ترجمة الشاشة تصوّر نافذة اللعبة من خارجها، ولا تغيّر ملفاتها ولا ذاكرتها. لكن الحماية هي التي "
+                           "تقرر ما تقبله، ولا نضمن قرارها.\n\nالأسلم ألا تستخدمها في اللعب مع الآخرين عبر الإنترنت. "
+                           "لن نسألك عن هذه اللعبة مرة أخرى.")
+    go = box.addButton("شغّل الترجمة", QtWidgets.QMessageBox.ButtonRole.AcceptRole)
+    box.addButton("إلغاء", QtWidgets.QMessageBox.ButtonRole.RejectRole)
+    box.exec()
+    return box.clickedButton() is go
 
 def _screen_gamescope(self, capture=None):
     """(نافذة = الشاشة كلها، دالة تصوير) لوضع الألعاب، أو (None, None) مع رسالة إن لم تتوفر صورة gamescope."""

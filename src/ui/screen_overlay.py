@@ -434,6 +434,20 @@ class ScreenOverlay(QtWidgets.QWidget):
         p.end()
 
 
+def qt_window_rect(w):
+    """(مكان نافذة نظام بنقاط Qt، تكبير شاشتها) على ويندوز وX11."""
+    x, y, ww, hh, d = window_points(w, [s.geometry().getRect() + (float(s.devicePixelRatio()) or 1.0,)
+                                        for s in QtGui.QGuiApplication.screens()])
+    return QtCore.QRect(x, y, ww, hh), d
+
+
+def qt_grab_rect(r):
+    """صورة جزء من الشاشة (بنقاط Qt) من الشاشة التي هو فيها."""
+    scr = QtGui.QGuiApplication.screenAt(r.center()) or QtGui.QGuiApplication.primaryScreen()
+    g = scr.geometry()
+    return scr.grabWindow(0, r.x() - g.x(), r.y() - g.y(), r.width(), r.height()).toImage()
+
+
 class ScreenSession(QtCore.QObject):
     """جلسة ترجمة شاشة لنافذة واحدة: تتبع مكانها، تصوّرها دورياً، تقرأ النص في الخلفية،
     تترجم ما لم يُترجم من قبل (مع الذاكرة) وتعرضه في الطبقة."""
@@ -477,6 +491,8 @@ class ScreenSession(QtCore.QObject):
         self.calm = 0          # قراءات متتالية تغيّر فيها المشهد وبقي نصه
         self.busy = False
         self.away = False      # نافذة برنامج آخر فوق اللعبة: لا تصوير ولا قراءة
+        self.hidden = False    # نافذة اللعبة مصغّرة (ويندوز ولينكس): موجودة ولا مكان لها
+        self.dark_at, self.dark_told = None, False
         self.moved = False     # مكان النافذة يُتابَع مباشرة (الماك)، فقراءة بمقاس قديم تُترك
         self.next_at = 0.0     # لا لقطة قبل هذا الوقت
         self.still = 0         # لقطات متتالية بلا تغيّر
@@ -561,19 +577,18 @@ class ScreenSession(QtCore.QObject):
             self.on_end(self, msg)
 
     # ---------- مكان النافذة ----------
-    def _dpr(self):
-        if self.mac:
-            return 1.0  # الماك يعطي النقاط مباشرة
-        try:
-            scr = QtGui.QGuiApplication.primaryScreen()
-            return float(scr.devicePixelRatio()) or 1.0
-        except Exception:  # noqa
-            return 1.0
+    def _points(self, w):
+        """(مكان النافذة بنقاط Qt، تكبير شاشتها)."""
+        if self.mac:  # الماك يعطي النقاط مباشرة
+            return QtCore.QRect(int(round(w["x"])), int(round(w["y"])), max(1, int(round(w["w"]))),
+                                max(1, int(round(w["h"])))), 1.0
+        return qt_window_rect(w)
+
+    def _dpr(self, w):
+        return self._points(w)[1]
 
     def geom_rect(self, w):
-        d = self._dpr()
-        return QtCore.QRect(int(round(w["x"] / d)), int(round(w["y"] / d)), max(1, int(round(w["w"] / d))),
-                            max(1, int(round(w["h"] / d))))
+        return self._points(w)[0]
 
     def place(self, w):
         r = self.geom_rect(w)
@@ -602,11 +617,13 @@ class ScreenSession(QtCore.QObject):
         elif w and self.mac:
             self.place(w)
             self._log_place()
-        away = st == "covered"
+        self.hidden = st == "hidden"
+        away = st in ("covered", "hidden")
         if away == self.away:
             return
         self.away = away
-        screen_log("برنامج آخر فوق اللعبة: توقفت القراءة" if away else "عاد اللاعب للعبة")
+        screen_log(("اللعبة مصغّرة: توقفت القراءة" if self.hidden else "برنامج آخر فوق اللعبة: توقفت القراءة") if away
+                   else "عاد اللاعب للعبة")
         if not away:  # تظهر الترجمة مع أول لقطة (apply)، فلا يظهر نص مشهد مضى
             self.next_at = 0.0
             self.tick()
@@ -627,8 +644,16 @@ class ScreenSession(QtCore.QObject):
         self.watch()
         if self.mac:
             return
+        if self.hidden:
+            self.misses = 0
+            return
         try:
             w = window_by_id(self.win["id"])
+            if not w and self.misses:
+                w = window_again(self.win)
+                if w:
+                    screen_log("النافذة: %s" % window_label(w))
+                    self.win["id"] = w["id"]
         except Exception:  # noqa
             w = None
         if not w or w["w"] < 50:
@@ -657,16 +682,36 @@ class ScreenSession(QtCore.QObject):
             img = scr.grabWindow(int(self.win["id"])).toImage()  # النافذة وحدها: طبقتنا ليست فيها
             if not img.isNull() and not self._blank(img):
                 return img
-        sg = scr.geometry()
         hide = not self.overlay.excluded
         if hide:  # التصوير من الشاشة نفسها: نخفي الطبقة لحظة كي لا نقرأ ترجمتنا
             self.overlay.setWindowOpacity(0.0)
             QtWidgets.QApplication.processEvents()
         try:
-            return scr.grabWindow(0, r.x() - sg.x(), r.y() - sg.y(), r.width(), r.height()).toImage()
+            img = qt_grab_rect(r)
+            self._dark(img)
+            return img
         finally:
             if hide:
                 self.overlay.setWindowOpacity(1.0)
+
+    DARK = 20  # ثوانٍ من لقطات سوداء قبل أن نقول إن اللعبة تحتكر الشاشة (شاشة تحميل سوداء أقصر)
+
+    def _dark(self, img):
+        """ويندوز: ملء الشاشة «الحصري» يعطي لقطات سوداء ولا تظهر فوقه الترجمة: يُقال للاعب ما يفعل، مرة واحدة."""
+        if img.isNull() or not self._blank(img):
+            self.dark_at = None
+            return
+        now = time.time()
+        self.dark_at = self.dark_at or now
+        if now - self.dark_at < self.DARK or self.dark_told:
+            return
+        self.dark_told = True
+        only = os.name == "nt" and win_exclusive()
+        screen_log("لقطات سوداء منذ %d ثانية، احتكار الشاشة: %s" % (self.DARK, only))
+        if only:
+            msg = "اللعبة بملء الشاشة «الحصري» فلا تظهر فوقها الترجمة: اختر من إعداداتها «نافذة بلا حدود» (Borderless)"
+            self.overlay.flash(msg, 10000)
+            self.main.statusBar().showMessage("🖥 " + msg)
 
     def tick(self):
         if not self.alive or self.busy or self.away or time.time() < self.next_at:
@@ -812,7 +857,7 @@ class ScreenSession(QtCore.QObject):
     def _relook(self, img, geom):
         """النص كما هو وخلفيته تغيّرت قليلاً (مؤشر الفأرة ابتعد عن زر): ألوان المحو من جديد بلا قراءة، وإلا None."""
         old = self.paras
-        d = 1.0 if self.mac else self._dpr()
+        d = self._dpr(geom)
         kx, ky = img.width() / max(1.0, geom["w"] / d), img.height() / max(1.0, geom["h"] / d)
         new, moved = [], False
         for p in old:
@@ -926,7 +971,7 @@ class ScreenSession(QtCore.QObject):
                 return
             self.t_last_read = time.time()
             self.read_sig = sig
-            d = 1.0 if self.mac else self._dpr()
+            d = self._dpr(geom)
             sx = (geom["w"] / d) / float(max(1, img.width()))
             sy = (geom["h"] / d) / float(max(1, img.height()))
             out = []
