@@ -1642,6 +1642,7 @@ def drive():
         with open(os.path.join(_gd2, "index.html"), "w") as _f:
             _f.write("<html></html>")
         _calls, _runs, _ans = [], [], []
+        _down = threading.Event()  # أول مزامنة لا تنتهي قبل أن يُرى زر اللعب ينتظرها، ولو كان الجهاز بطيئاً
 
         class _Game:
             pid, returncode = 1, None
@@ -1651,6 +1652,7 @@ def drive():
 
         def _sync(gid, e_, root_, keep=None, busy=None, stop=None, say=None):
             _calls.append(keep)
+            _down.wait(30)
             time.sleep(0.15)
             r_ = _ans.pop(0) if _ans else {"state": "ok", "n": 0, "backup": None}
             if isinstance(r_, Exception):
@@ -1680,6 +1682,7 @@ def drive():
             w.play_or_end(_gd2)
             yield from until(lambda: _gd2 in w.launching)
             assert not _runs and "يزامن حفظك" in w.game_play.text(), w.game_play.text()  # لا تبدأ اللعبة قبل أن ينزل الحفظ
+            _down.set()
             yield from until(lambda: _runs)
             assert _calls == [None] and _gd2 in w.sessions, _calls
             _ans.append(dict(_clash))
@@ -1723,6 +1726,7 @@ def drive():
             assert w.store_cloud_text(_gd2) == "" and not w.store_cloud_before(_gd2, lambda: None)
             w.gog_cloud_toggle(True)
         finally:
+            _down.set()
             w.sessions.pop(_gd2, None)
             for n_, f_ in _keep.items():
                 setattr(app_mod, n_, f_)
