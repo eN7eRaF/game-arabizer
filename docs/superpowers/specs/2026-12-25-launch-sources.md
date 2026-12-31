@@ -21,6 +21,12 @@
   - `DXMT_CONFIG="d3d11.preferredMaxFrameRate=<n>;"` لحد الإطارات. القيمة يجب أن تقسم تردد الشاشة.
   - `DXMT_METALFX_SPATIAL_SWAPCHAIN=1` لتكبير الصورة بـ MetalFX (المرحلة 4).
 
+### DXMT 0.71 (لفيديو ألعاب Unity في Wine ستيم)
+- **الملف:** https://github.com/3Shain/dxmt/releases/download/v0.71/dxmt-v0.71-builtin.tar.gz
+  - الحجم: 18,949,805 بايت.
+  - البصمة: `72e00ce7bc28ff3980b7ad8efa7209e66fe2cfbba8aa4eb6c263d5c88ec16e3e` (حُسبت على الجهاز وتطابق المعلن).
+- **الترخيص:** MIT (0.80 آخر إصدار به). السبب: `docs/unity-video-mac.md`.
+
 ## VKD3D-Proton (DirectX 12 فوق Vulkan، أي MoltenVK على الماك)
 - **الملف:** https://github.com/HansKristian-Work/vkd3d-proton/releases/download/v3.2/vkd3d-proton-3.2.tar.zst
   - الحجم: 5,739,576 بايت.

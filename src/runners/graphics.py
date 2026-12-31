@@ -10,6 +10,12 @@ GRAPHICS_STACKS = {
              "sha256": "476e59eccd974c3dc74510ea8a9d8d923684414ff1a67c3c76d919cc05eccbe3", "ver": "0.81",
              "layout": {"x64": "x86_64-windows", "x32": "i386-windows", "unix": "x86_64-unix"},
              "hud": {"MTL_HUD_ENABLED": "1"}, "import": False},
+    # لألعاب Unity ذات الفيديو في Wine ستيم وحده (steamwin_pick). لا تُستبدل بـ 0.81 للجميع: DRAGON QUEST عليها.
+    "dxmt_video": {"title": "DXMT 0.71 (Metal، لفيديو Unity)", "dx": {"11"}, "dlls": ("dxgi", "d3d11", "d3d10core"),
+                   "url": "https://github.com/3Shain/dxmt/releases/download/v0.71/dxmt-v0.71-builtin.tar.gz",
+                   "sha256": "72e00ce7bc28ff3980b7ad8efa7209e66fe2cfbba8aa4eb6c263d5c88ec16e3e", "ver": "0.71",
+                   "layout": {"x64": "x86_64-windows", "x32": "i386-windows", "unix": "x86_64-unix"},
+                   "hud": {"MTL_HUD_ENABLED": "1"}, "import": False, "steam_only": True},
     "dxvk": {"title": "DXVK (Vulkan)", "dx": {"11"}, "dlls": DXVK_DLLS, "url": None, "sha256": None, "ver": DXVK_TAG,
              "env": {"DXVK_ASYNC": "1"}, "hud": {"DXVK_HUD": "fps"}, "fps": "DXVK_FRAME_RATE", "import": False},
     "vkd3d": {"title": "VKD3D-Proton (DirectX 12، تجريبي)", "dx": {"12"}, "dlls": ("d3d12", "d3d12core"),

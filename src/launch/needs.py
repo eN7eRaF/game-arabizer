@@ -17,7 +17,7 @@ LAUNCH_NEEDS = {
     "NEED_NWJS": {"title": "NW.js", "ui": "install_nwjs_ui"},
     "NEED_GRAPHICS": {"title": "طريقة الرسوميات", "window": "المشغّل المدمج", "optional": True,
                       "installer": lambda pr, st, a: graphics_install(a, pr, st),
-                      "msg": "⏳ تجهيز طريقة رسوميات أسرع لهذه اللعبة: %s (مرة واحدة)..."},
+                      "msg": "⏳ تجهيز طريقة رسوميات تناسب هذه اللعبة: %s (مرة واحدة)..."},
     "NEED_JAVA": {"title": "Java", "window": "تشغيل بدون Wine",
                   "installer": lambda pr, st, a: java_install(st or (lambda m: None), pr),
                   "msg": "⏳ تجهيز Java لتشغيل اللعبة بدون Wine (مرة واحدة، حوالي 50 ميغابايت)..."},

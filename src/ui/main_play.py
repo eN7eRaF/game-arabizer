@@ -919,8 +919,10 @@ def steamwin_play(self, p):
     exe = (find_launch(dict(e, launch="direct")) or {}).get("target") or ""
     prof = launch_profile(e)
     dx = game_dx_api(p, exe) if exe else ""
-    if graphics_pick(prof, dx) == "dxmt" and graphics_ready("dxmt") is None:  # أسرع طريقة لم تُنزَّل بعد: مرة واحدة
-        self.resolve_need(p, "NEED_GRAPHICS:dxmt")
+    steamwin_video_check(p, e["appid"])
+    pick = steamwin_pick(prof, dx, p)
+    if pick in STEAMWIN_DXMT and graphics_ready(pick) is None:  # طريقة لم تُنزَّل بعد: مرة واحدة
+        self.resolve_need(p, "NEED_GRAPHICS:" + pick)
         return
     self.statusBar().showMessage("⏳ تشغيل «%s» من Steam لنظام Windows..." % (e.get("name") or game_name(p)), 15000)
     self.launching = getattr(self, "launching", set()) | {p}  # حتى تبدأ عملية اللعبة أو يفشل التشغيل
@@ -937,7 +939,7 @@ def steamwin_play(self, p):
         err, clash = None, False
         try:
             if exe:  # طريقة الرسوميات لهذه اللعبة (DXMT أو DXVK) قبل أن يشغّلها ستيم؛ فشلها لا يمنع اللعب
-                stack = steamwin_stack(prof, dx)
+                stack = steamwin_stack(prof, dx, p)
                 try:
                     steamwin_apply_graphics(game_process_names(p, exe), stack)
                     note = "graphics %s" % stack

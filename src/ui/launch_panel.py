@@ -14,11 +14,13 @@ def launch_rows(self, p):
     user = (e.get("launch_props") or {}).get("user") or {}
     how = find_launch(e) or {}
     dx = game_dx_api(e.get("path") or p, how.get("target") or "") if how.get("kind") == "win" else ""
-    picked = graphics_pick(dict(prof, _user=[]) if "graphics" not in user else prof, dx)
+    in_steam = bool(e.get("steamcmd") and e.get("appid")) and uses_steamworks(e.get("path") or p)
+    auto = dict(prof, _user=[]) if "graphics" not in user else prof
+    picked = steamwin_pick(auto, dx, e.get("path") or p) if in_steam else graphics_pick(auto, dx)
     gcb = QtWidgets.QComboBox()
     gcb.addItem("تلقائي (المختار الآن: %s)" % GRAPHICS_STACKS[picked]["title"], "auto")
     for sid, st in GRAPHICS_STACKS.items():
-        if st["import"] and graphics_ready(sid) is None:
+        if st.get("steam_only") or st["import"] and graphics_ready(sid) is None:
             continue  # D3DMetal: الاستيراد من Game Porting Toolkit قادم بعد التحقق من محتوى الحزمة
         state = "" if graphics_ready(sid) is not None else "  — يُنزَّل عند التشغيل"
         gcb.addItem(st["title"] + state, sid)

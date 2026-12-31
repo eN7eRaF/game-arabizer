@@ -34,7 +34,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.197.1"
+VERSION = "5.197.2"
 
 PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل عند الفتح، ويُغلق البرنامج بعد انتهائها (اختصار Steam)
 # ---------------- ملاحظات التحديث (قسم «ملاحظات التحديث» في الإعدادات) ----------------
@@ -43,6 +43,9 @@ PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل ع
 # النوع من رقم الإصدار: آخر رقم 0 ← «تحديث كبير»، وغيره ← «إصلاح سريع» (يُغيَّر بـ "kind" عند الحاجة).
 
 PATCH_NOTES = [
+    {"v": "5.197.2", "date": "2026-12-31", "items": [
+        "macOS: فيديو المقدمة والمشاهد في ألعاب Unity التي تعمل عبر Steam، مثل Koumajou Remilia، يظهر بدل مساحة فارغة. "
+        "يجهّز البرنامج ما يلزم وحده أول مرة (نحو 19 ميغابايت). نافذة Steam ‏(Shift+Tab) لا تعمل داخل هذه الألعاب"]},
     {"v": "5.197.1", "date": "2026-12-31", "rearabize": True, "items": [
         "ألعاب Ren'Py القديمة مثل Loren The Amazon Princess: القوائم والمتاجر وشاشات القدرات تظهر بالعربية، لا الحوار وحده",
         "أسماء الأسلحة والقدرات وأوصافها المكتوبة داخل كود ألعاب Ren'Py تُترجم مع بقية نصوص اللعبة",
@@ -35340,6 +35343,12 @@ GRAPHICS_STACKS = {
              "sha256": "476e59eccd974c3dc74510ea8a9d8d923684414ff1a67c3c76d919cc05eccbe3", "ver": "0.81",
              "layout": {"x64": "x86_64-windows", "x32": "i386-windows", "unix": "x86_64-unix"},
              "hud": {"MTL_HUD_ENABLED": "1"}, "import": False},
+    # لألعاب Unity ذات الفيديو في Wine ستيم وحده (steamwin_pick). لا تُستبدل بـ 0.81 للجميع: DRAGON QUEST عليها.
+    "dxmt_video": {"title": "DXMT 0.71 (Metal، لفيديو Unity)", "dx": {"11"}, "dlls": ("dxgi", "d3d11", "d3d10core"),
+                   "url": "https://github.com/3Shain/dxmt/releases/download/v0.71/dxmt-v0.71-builtin.tar.gz",
+                   "sha256": "72e00ce7bc28ff3980b7ad8efa7209e66fe2cfbba8aa4eb6c263d5c88ec16e3e", "ver": "0.71",
+                   "layout": {"x64": "x86_64-windows", "x32": "i386-windows", "unix": "x86_64-unix"},
+                   "hud": {"MTL_HUD_ENABLED": "1"}, "import": False, "steam_only": True},
     "dxvk": {"title": "DXVK (Vulkan)", "dx": {"11"}, "dlls": DXVK_DLLS, "url": None, "sha256": None, "ver": DXVK_TAG,
              "env": {"DXVK_ASYNC": "1"}, "hud": {"DXVK_HUD": "fps"}, "fps": "DXVK_FRAME_RATE", "import": False},
     "vkd3d": {"title": "VKD3D-Proton (DirectX 12، تجريبي)", "dx": {"12"}, "dlls": ("d3d12", "d3d12core"),
@@ -36218,18 +36227,103 @@ def steamwin_eula_html(url):
 
 
 STEAMWIN_DXMT_DLLS = ("dxgi", "d3d11", "d3d10core")
+STEAMWIN_DXMT = ("dxmt", "dxmt_video")
+STEAM_OVERLAY_DLLS = ("gameoverlayrenderer", "gameoverlayrenderer64")
+
+# فيديو ألعاب Unity (تقرير Koumajou، 2026-12-31): Unity يفك MP4 في جهاز D3D11 ويشارك صورته مع جهاز الرسم.
+# DXVK على الماك لا يدعم المشاركة، وDXMT منذ 0.72 يحتاج لها Wine 10.18 (وWine ستيم 10.0). DXMT 0.71 يشاركها داخل
+# العملية نفسها بأي Wine. جُرّب داخل اللعبة: اكتملت المقدمة. حين يصير Wine ستيم 10.18 أو أحدث يُعاد النظر فيه.
+SHARED_VIDEO_ERRORS = ("Failed to create shared resource", "Failed getting shared handle", "DeviceTexture: Invalid device handle")
 
 
-def steamwin_stack(profile, dx):
-    """طريقة رسوميات لعبة في ستيم لويندوز: DXMT إن اختيرت وهي جاهزة، وإلا DXVK الموجود في بيئة ستيم (كما كان)."""
-    return "dxmt" if graphics_pick(profile, dx) == "dxmt" and graphics_ready("dxmt") else "dxvk"
+def _unity_data_dirs(root):
+    try:
+        return [os.path.join(root, n) for n in os.listdir(root)
+                if n.endswith("_Data") and os.path.isdir(os.path.join(root, n))
+                and (os.path.isfile(os.path.join(root, "UnityPlayer.dll"))
+                     or os.path.isfile(os.path.join(root, n, "globalgamemanagers")))]
+    except OSError:
+        return []
 
 
-def _steamwin_dxmt_builtin():
+def _file_has(path, needle):
+    """هل في الملف هذا النص؟ قطعة قطعة، فلا يُحمَّل ملف كبير كله في الذاكرة."""
+    tail = b""
+    try:
+        with open(path, "rb") as f:
+            for blk in iter(lambda: f.read(1 << 20), b""):
+                if needle in tail + blk:
+                    return True
+                tail = blk[-(len(needle) - 1):]
+    except OSError:
+        pass
+    return False
+
+
+def unity_has_video(root):
+    """لعبة Unity فيها فيديو MP4: اسمه في كائن VideoClip داخل ملفات ‎.assets، أو ملف ‎.mp4 في StreamingAssets."""
+    for d in _unity_data_dirs(root):
+        for _r, _d, fs in os.walk(os.path.join(d, "StreamingAssets")):
+            if any(n.lower().endswith(".mp4") for n in fs):
+                return True
+        if any(n.endswith(".assets") and _file_has(os.path.join(d, n), b".mp4") for n in sorted(os.listdir(d))):
+            return True
+    return False
+
+
+def shared_video_failed(log_text, appid):
+    """هل ظهر خطأ مشاركة صورة الفيديو في آخر تشغيل لهذه اللعبة؟ (سجل ستيم مشترك بين ألعابه)"""
+    parts = re.split(r"(?m)^\[arabizer\] (\d+) graphics ", log_text or "")
+    last = next((parts[i + 1] for i in range(len(parts) - 2, 0, -2) if parts[i] == str(appid)), "")
+    return any(x in last for x in SHARED_VIDEO_ERRORS)
+
+
+def steamwin_video_check(root, appid):
+    """يسجّل في المكتبة أن فيديو اللعبة يحتاج المشاركة إن قاله سجل آخر تشغيل (فيديو داخل حزم لا يظهر اسمه في الملفات)."""
+    if (lib_get(root) or {}).get("unity_video") or not _unity_data_dirs(root):
+        return
+    try:
+        with open(os.path.join(CACHE_DIR, "logs", "steamwin.log"), "rb") as f:
+            f.seek(0, 2)
+            f.seek(max(0, f.tell() - (4 << 20)))
+            text = f.read().decode("utf-8", "replace")
+    except OSError:
+        return
+    if shared_video_failed(text, appid):
+        lib_set(root, unity_video=True)
+
+
+def steamwin_pick(profile, dx, root=None):
+    """طريقة رسوميات لعبة في ستيم لويندوز، ولو لم تُنزَّل بعد: لعبة Unity فيها فيديو ← DXMT 0.71، وغيرها كبقية الألعاب.
+    اختيار اللاعب يغلب."""
+    if root and dx == "11" and "graphics" not in (profile or {}).get("_user", ()) and graphics_installable("dxmt_video") \
+            and ((lib_get(root) or {}).get("unity_video") or unity_has_video(root)):
+        return "dxmt_video"
+    return graphics_pick(profile, dx)
+
+
+def steamwin_stack(profile, dx, root=None):
+    """الطريقة التي تُطبَّق الآن: DXMT إن اختيرت وهي جاهزة، وإلا DXVK الموجود في بيئة ستيم (كما كان)."""
+    st = steamwin_pick(profile, dx, root)
+    return st if st in STEAMWIN_DXMT and graphics_ready(st) else "dxvk"
+
+
+def _replace_if_changed(src, dst):
+    """ينسخ إلى ملف جديد ثم يضعه مكان القديم: لعبة DXMT تعمل بالنسخة الأخرى تبقى على ملفاتها المفتوحة."""
+    import filecmp
+    import shutil
+    if os.path.isfile(dst) and filecmp.cmp(src, dst, shallow=False):
+        return
+    tmp = "%s.%d.tmp" % (dst, os.getpid())
+    shutil.copy2(src, tmp)
+    os.replace(tmp, dst)
+
+
+def _steamwin_dxmt_builtin(stack):
     """DXMT مكتبات builtin في Wine ستيم (تحل محل d3d11 الخاص بـ Wine؛ النسخة الأصلية تُحفظ مرة بلاحقة ‎.wine-orig‎).
     لا تغيّر الألعاب الأخرى: كل ألعاب ستيم تحمّل DXVK native من البيئة (DllOverrides العامة)، إلا التي تختار builtin."""
     import shutil
-    d = graphics_ready("dxmt")
+    d = graphics_ready(stack)
     libw = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(steamwin_wine()))), "lib", "wine")
     for arch, sub in (("x64", "x86_64-windows"), ("x32", "i386-windows")):
         for n in STEAMWIN_DXMT_DLLS + ("winemetal",):
@@ -36238,29 +36332,32 @@ def _steamwin_dxmt_builtin():
                 continue
             if os.path.isfile(dst) and not os.path.isfile(dst + ".wine-orig"):
                 shutil.copy2(dst, dst + ".wine-orig")
-            shutil.copy2(src, dst)
+            _replace_if_changed(src, dst)
     so = os.path.join(d, "unix", "winemetal.so")
     if os.path.isfile(so) and os.path.isdir(os.path.join(libw, "x86_64-unix")):
-        shutil.copy2(so, os.path.join(libw, "x86_64-unix", "winemetal.so"))
+        _replace_if_changed(so, os.path.join(libw, "x86_64-unix", "winemetal.so"))
 
 
 def steamwin_apply_graphics(exe_names, stack):
     """قبل تشغيل لعبة من ستيم: DXMT ← مكتباته builtin وإعداد AppDefaults لكل عملية من عملياتها (game_process_names:
-    المشغّل وملف المحرك)؛ DXVK ← يُمسح إعدادها. إعداد DXMT لم يُكتب ← RuntimeError بنص Wine، لا صمت."""
+    المشغّل وملف المحرك)؛ DXVK ← يُمسح إعدادها. ‏DXMT 0.71 ← يُمنع عنها Steam Overlay أيضاً: يطلب أمراً ناقصاً فيها
+    (SwapDeviceContextState) فتُغلق اللعبة بعد ثوانٍ. إعداد DXMT لم يُكتب ← RuntimeError بنص Wine، لا صمت."""
     wine = steamwin_wine()
     if not wine:
         return
     names = [exe_names] if isinstance(exe_names, str) else list(exe_names)
     env = steamwin_env()
-    if stack == "dxmt":
-        _steamwin_dxmt_builtin()
+    values = []
+    if stack in STEAMWIN_DXMT:
+        _steamwin_dxmt_builtin(stack)
+        values = [(n, "builtin") for n in STEAMWIN_DXMT_DLLS]
+    if stack == "dxmt_video":  # بالنجمة: ستيم يحمّلها بمسارها الكامل
+        values += [(star + n, "") for n in STEAM_OVERLAY_DLLS for star in ("", "*")]
     for name in names:
         key = "HKCU\\Software\\Wine\\AppDefaults\\%s\\DllOverrides" % name
-        if stack != "dxmt":
-            _run([wine, "reg", "delete", key, "/f"], 60, env)  # لا إعداد لها أصلاً: يفشل الأمر وهو المطلوب
-            continue
-        for n in STEAMWIN_DXMT_DLLS:
-            code, out = _run([wine, "reg", "add", key, "/v", n, "/d", "builtin", "/f"], 60, env)
+        _run([wine, "reg", "delete", key, "/f"], 60, env)  # إعداد طريقة سابقة. لا إعداد لها: يفشل الأمر ولا يضر
+        for n, v in values:
+            code, out = _run([wine, "reg", "add", key, "/v", n, "/d", v, "/f"], 60, env)
             if code:
                 raise RuntimeError("لم يُكتب إعداد DXMT لـ %s (%s): %s" % (name, code, out.strip()[-300:]))
 
@@ -41074,7 +41171,7 @@ LAUNCH_NEEDS = {
     "NEED_NWJS": {"title": "NW.js", "ui": "install_nwjs_ui"},
     "NEED_GRAPHICS": {"title": "طريقة الرسوميات", "window": "المشغّل المدمج", "optional": True,
                       "installer": lambda pr, st, a: graphics_install(a, pr, st),
-                      "msg": "⏳ تجهيز طريقة رسوميات أسرع لهذه اللعبة: %s (مرة واحدة)..."},
+                      "msg": "⏳ تجهيز طريقة رسوميات تناسب هذه اللعبة: %s (مرة واحدة)..."},
     "NEED_JAVA": {"title": "Java", "window": "تشغيل بدون Wine",
                   "installer": lambda pr, st, a: java_install(st or (lambda m: None), pr),
                   "msg": "⏳ تجهيز Java لتشغيل اللعبة بدون Wine (مرة واحدة، حوالي 50 ميغابايت)..."},
@@ -62510,8 +62607,10 @@ def qt_gui():
             exe = (find_launch(dict(e, launch="direct")) or {}).get("target") or ""
             prof = launch_profile(e)
             dx = game_dx_api(p, exe) if exe else ""
-            if graphics_pick(prof, dx) == "dxmt" and graphics_ready("dxmt") is None:  # أسرع طريقة لم تُنزَّل بعد: مرة واحدة
-                self.resolve_need(p, "NEED_GRAPHICS:dxmt")
+            steamwin_video_check(p, e["appid"])
+            pick = steamwin_pick(prof, dx, p)
+            if pick in STEAMWIN_DXMT and graphics_ready(pick) is None:  # طريقة لم تُنزَّل بعد: مرة واحدة
+                self.resolve_need(p, "NEED_GRAPHICS:" + pick)
                 return
             self.statusBar().showMessage("⏳ تشغيل «%s» من Steam لنظام Windows..." % (e.get("name") or game_name(p)), 15000)
             self.launching = getattr(self, "launching", set()) | {p}  # حتى تبدأ عملية اللعبة أو يفشل التشغيل
@@ -62528,7 +62627,7 @@ def qt_gui():
                 err, clash = None, False
                 try:
                     if exe:  # طريقة الرسوميات لهذه اللعبة (DXMT أو DXVK) قبل أن يشغّلها ستيم؛ فشلها لا يمنع اللعب
-                        stack = steamwin_stack(prof, dx)
+                        stack = steamwin_stack(prof, dx, p)
                         try:
                             steamwin_apply_graphics(game_process_names(p, exe), stack)
                             note = "graphics %s" % stack
@@ -64761,11 +64860,13 @@ def qt_gui():
             user = (e.get("launch_props") or {}).get("user") or {}
             how = find_launch(e) or {}
             dx = game_dx_api(e.get("path") or p, how.get("target") or "") if how.get("kind") == "win" else ""
-            picked = graphics_pick(dict(prof, _user=[]) if "graphics" not in user else prof, dx)
+            in_steam = bool(e.get("steamcmd") and e.get("appid")) and uses_steamworks(e.get("path") or p)
+            auto = dict(prof, _user=[]) if "graphics" not in user else prof
+            picked = steamwin_pick(auto, dx, e.get("path") or p) if in_steam else graphics_pick(auto, dx)
             gcb = QtWidgets.QComboBox()
             gcb.addItem("تلقائي (المختار الآن: %s)" % GRAPHICS_STACKS[picked]["title"], "auto")
             for sid, st in GRAPHICS_STACKS.items():
-                if st["import"] and graphics_ready(sid) is None:
+                if st.get("steam_only") or st["import"] and graphics_ready(sid) is None:
                     continue  # D3DMetal: الاستيراد من Game Porting Toolkit قادم بعد التحقق من محتوى الحزمة
                 state = "" if graphics_ready(sid) is not None else "  — يُنزَّل عند التشغيل"
                 gcb.addItem(st["title"] + state, sid)
@@ -76655,7 +76756,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 40), ('core/startup_guard.py', 840), ('core/telemetry.py', 1123), ('core/safe_archive.py', 1397), ('core/arabic_text.py', 1544), ('engines/formats_basic.py', 2029), ('engines/renpy_qsp_formats.py', 2660), ('engines/rgss_formats.py', 3400), ('engines/twine_tyrano_godot_formats.py', 4615), ('engines/more_engines.py', 5004), ('engines/web_story.py', 5809), ('engines/gamemaker.py', 6034), ('engines/system4.py', 6614), ('engines/electron_js.py', 7053), ('engines/pgmmv.py', 7539), ('translation/translator.py', 7879), ('engines/presets_detect.py', 9115), ('engines/html_unreal_wolf.py', 9640), ('engines/wolf_archive3.py', 11402), ('engines/godot_kirikiri.py', 11542), ('engines/artemis.py', 12400), ('engines/libgdx_java.py', 12726), ('platform/install_patches.py', 13413), ('engines/unity_infile.py', 14658), ('engines/fonts_live_hooks.py', 16649), ('engines/ue4ss_vtable_427.py', 19277), ('engines/ue4ss_compat.py', 19919), ('engines/ue_live_fonts.py', 20167), ('engines/ue_live_edit.py', 20425), ('engines/renpy_runtime.py', 20684), ('engines/renpy_web.py', 22104), ('translation/original_mode.py', 22208), ('translation/names_live_server.py', 22387), ('translation/controller.py', 23189), ('library/library.py', 24387), ('library/covers_sgdb.py', 25417), ('library/youtube.py', 26572), ('library/versions_discovery.py', 26714), ('library/store_secret.py', 27320), ('library/stores.py', 27401), ('library/settings_map.py', 28774), ('library/steam_agent.py', 28812), ('library/storage.py', 29042), ('library/downloads.py', 29234), ('library/steam_app.py', 29908), ('library/steamcmd.py', 29949), ('library/dl_engine.py', 30269), ('library/gog_files.py', 30704), ('library/epic_files.py', 31435), ('library/cloud_sync.py', 31954), ('library/gog_cloud.py', 32374), ('library/epic_cloud.py', 32560), ('library/gog_play.py', 32774), ('library/game_versions.py', 32852), ('library/shops.py', 33030), ('library/shop_front.py', 33611), ('runners/wine_nwjs.py', 33727), ('runners/rpgm_plugin_names.py', 34737), ('runners/wine_packages.py', 34844), ('runners/graphics.py', 35332), ('runners/wine_base.py', 35501), ('runners/steam_windows.py', 35619), ('runners/steam_library.py', 36369), ('runners/steam_verify.py', 36484), ('runners/steam_session.py', 36560), ('runners/steam_quiet.py', 36842), ('runners/steam_exit.py', 36887), ('runners/steam_offline.py', 36969), ('runners/steam_cloud.py', 37045), ('runners/steam_settings.py', 37139), ('library/steam_profile.py', 37367), ('library/store_card.py', 37548), ('library/steam_local.py', 37626), ('library/install_options.py', 37782), ('library/steam_uninstall.py', 38002), ('runners/qsp_mkxp.py', 38094), ('runners/godot_runner.py', 39441), ('runners/love_nw_runner.py', 39583), ('runners/electron_runner.py', 39764), ('support/reports.py', 39930), ('support/fd_watch.py', 40745), ('launch/plan.py', 40833), ('launch/needs.py', 41059), ('launch/session.py', 41117), ('launch/profile.py', 41191), ('launch/fallback.py', 41304), ('engines/renpy_sdk_xunity.py', 41342), ('translation/arabize_game.py', 41794), ('translation/chat_refine.py', 42442), ('translation/faithful_lines.py', 42600), ('translation/game_card.py', 42836), ('translation/game_world.py', 42914), ('translation/game_glossary.py', 42996), ('screen/screen_core.py', 43491), ('screen/screen_lang.py', 47044), ('screen/anti_cheat.py', 47252), ('screen/screen_translate.py', 47312), ('screen/screen_context.py', 47470), ('screen/screen_scroll.py', 47733), ('ui/cli.py', 47887), ('ui/tk_gui.py', 47957), ('ui/design_tokens.py', 48522), ('ui/nav_map.py', 48571), ('ui/qt_config.py', 48601), ('ui/qt_start.py', 49149), ('ui/widgets_basic.py', 49335), ('ui/widgets_pages.py', 51469), ('ui/widgets_shop.py', 53428), ('ui/widgets_dl.py', 53837), ('ui/widgets_platform.py', 53929), ('bigscreen/big_shelf.py', 54088), ('ui/screen_overlay.py', 54406), ('ui/web_portal.py', 55922), ('ui/main_window.py', 55973), ('bigscreen/main_bigscreen.py', 56346), ('ui/main_library.py', 56490), ('ui/main_lib_owned.py', 57307), ('ui/main_game_page.py', 57466), ('ui/main_game_sections.py', 58158), ('ui/main_game_layouts.py', 58424), ('ui/main_game_settings.py', 58639), ('ui/main_game_quality.py', 58750), ('ui/main_operations.py', 58917), ('ui/main_downloads.py', 60340), ('ui/main_dl_library.py', 61070), ('ui/main_dl_app.py', 61253), ('ui/main_game_update.py', 61340), ('ui/main_play.py', 61593), ('ui/main_steam.py', 62575), ('ui/main_platform.py', 62725), ('ui/main_steam_settings.py', 63069), ('ui/main_steam_card.py', 63250), ('ui/main_store_card.py', 63480), ('ui/main_store_game.py', 63619), ('ui/main_store_cloud.py', 63786), ('ui/main_epic.py', 64014), ('ui/main_store_play.py', 64064), ('ui/main_platform_settings.py', 64093), ('ui/main_store_settings.py', 64196), ('ui/main_steam_chat.py', 64256), ('ui/main_steam_exit.py', 64341), ('ui/main_steam_game.py', 64378), ('ui/launch_panel.py', 64749), ('ui/main_screen.py', 64838), ('update/main_update.py', 65541), ('ui/main_accounts_media.py', 65669), ('ui/main_stores.py', 66371), ('ui/main_shops.py', 67307), ('ui/main_shop_front.py', 67839), ('ui/main_shop_game.py', 67973), ('ui/install_dialog.py', 68154), ('ui/main_web.py', 68427), ('ui/main_store_login.py', 68670), ('ui/main_pages.py', 68909), ('ui/main_settings.py', 69425), ('ui/main_dialogs.py', 70090), ('ui/main_settings_extra.py', 70136), ('ui/main_nav.py', 70680), ('ui/main_jobs.py', 70966), ('ui/main_chat_refine.py', 71796), ('ui/main_glossary.py', 71969), ('ui/main_editor.py', 72259), ('ui/main_shared.py', 72655), ('bigscreen/gamepad.py', 72970), ('ui/qt_run.py', 74199), ('update/runtime_update.py', 74374), ('update/web_login_head.py', 74692), ('update/web_helper.py', 74804), ('update/steam_chat.py', 75363), ('update/sync.py', 75551), ('library/shared_library.py', 75781), ('update/icons.py', 76197), ('update/launch.py', 76659)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 40), ('core/startup_guard.py', 843), ('core/telemetry.py', 1126), ('core/safe_archive.py', 1400), ('core/arabic_text.py', 1547), ('engines/formats_basic.py', 2032), ('engines/renpy_qsp_formats.py', 2663), ('engines/rgss_formats.py', 3403), ('engines/twine_tyrano_godot_formats.py', 4618), ('engines/more_engines.py', 5007), ('engines/web_story.py', 5812), ('engines/gamemaker.py', 6037), ('engines/system4.py', 6617), ('engines/electron_js.py', 7056), ('engines/pgmmv.py', 7542), ('translation/translator.py', 7882), ('engines/presets_detect.py', 9118), ('engines/html_unreal_wolf.py', 9643), ('engines/wolf_archive3.py', 11405), ('engines/godot_kirikiri.py', 11545), ('engines/artemis.py', 12403), ('engines/libgdx_java.py', 12729), ('platform/install_patches.py', 13416), ('engines/unity_infile.py', 14661), ('engines/fonts_live_hooks.py', 16652), ('engines/ue4ss_vtable_427.py', 19280), ('engines/ue4ss_compat.py', 19922), ('engines/ue_live_fonts.py', 20170), ('engines/ue_live_edit.py', 20428), ('engines/renpy_runtime.py', 20687), ('engines/renpy_web.py', 22107), ('translation/original_mode.py', 22211), ('translation/names_live_server.py', 22390), ('translation/controller.py', 23192), ('library/library.py', 24390), ('library/covers_sgdb.py', 25420), ('library/youtube.py', 26575), ('library/versions_discovery.py', 26717), ('library/store_secret.py', 27323), ('library/stores.py', 27404), ('library/settings_map.py', 28777), ('library/steam_agent.py', 28815), ('library/storage.py', 29045), ('library/downloads.py', 29237), ('library/steam_app.py', 29911), ('library/steamcmd.py', 29952), ('library/dl_engine.py', 30272), ('library/gog_files.py', 30707), ('library/epic_files.py', 31438), ('library/cloud_sync.py', 31957), ('library/gog_cloud.py', 32377), ('library/epic_cloud.py', 32563), ('library/gog_play.py', 32777), ('library/game_versions.py', 32855), ('library/shops.py', 33033), ('library/shop_front.py', 33614), ('runners/wine_nwjs.py', 33730), ('runners/rpgm_plugin_names.py', 34740), ('runners/wine_packages.py', 34847), ('runners/graphics.py', 35335), ('runners/wine_base.py', 35510), ('runners/steam_windows.py', 35628), ('runners/steam_library.py', 36466), ('runners/steam_verify.py', 36581), ('runners/steam_session.py', 36657), ('runners/steam_quiet.py', 36939), ('runners/steam_exit.py', 36984), ('runners/steam_offline.py', 37066), ('runners/steam_cloud.py', 37142), ('runners/steam_settings.py', 37236), ('library/steam_profile.py', 37464), ('library/store_card.py', 37645), ('library/steam_local.py', 37723), ('library/install_options.py', 37879), ('library/steam_uninstall.py', 38099), ('runners/qsp_mkxp.py', 38191), ('runners/godot_runner.py', 39538), ('runners/love_nw_runner.py', 39680), ('runners/electron_runner.py', 39861), ('support/reports.py', 40027), ('support/fd_watch.py', 40842), ('launch/plan.py', 40930), ('launch/needs.py', 41156), ('launch/session.py', 41214), ('launch/profile.py', 41288), ('launch/fallback.py', 41401), ('engines/renpy_sdk_xunity.py', 41439), ('translation/arabize_game.py', 41891), ('translation/chat_refine.py', 42539), ('translation/faithful_lines.py', 42697), ('translation/game_card.py', 42933), ('translation/game_world.py', 43011), ('translation/game_glossary.py', 43093), ('screen/screen_core.py', 43588), ('screen/screen_lang.py', 47141), ('screen/anti_cheat.py', 47349), ('screen/screen_translate.py', 47409), ('screen/screen_context.py', 47567), ('screen/screen_scroll.py', 47830), ('ui/cli.py', 47984), ('ui/tk_gui.py', 48054), ('ui/design_tokens.py', 48619), ('ui/nav_map.py', 48668), ('ui/qt_config.py', 48698), ('ui/qt_start.py', 49246), ('ui/widgets_basic.py', 49432), ('ui/widgets_pages.py', 51566), ('ui/widgets_shop.py', 53525), ('ui/widgets_dl.py', 53934), ('ui/widgets_platform.py', 54026), ('bigscreen/big_shelf.py', 54185), ('ui/screen_overlay.py', 54503), ('ui/web_portal.py', 56019), ('ui/main_window.py', 56070), ('bigscreen/main_bigscreen.py', 56443), ('ui/main_library.py', 56587), ('ui/main_lib_owned.py', 57404), ('ui/main_game_page.py', 57563), ('ui/main_game_sections.py', 58255), ('ui/main_game_layouts.py', 58521), ('ui/main_game_settings.py', 58736), ('ui/main_game_quality.py', 58847), ('ui/main_operations.py', 59014), ('ui/main_downloads.py', 60437), ('ui/main_dl_library.py', 61167), ('ui/main_dl_app.py', 61350), ('ui/main_game_update.py', 61437), ('ui/main_play.py', 61690), ('ui/main_steam.py', 62674), ('ui/main_platform.py', 62824), ('ui/main_steam_settings.py', 63168), ('ui/main_steam_card.py', 63349), ('ui/main_store_card.py', 63579), ('ui/main_store_game.py', 63718), ('ui/main_store_cloud.py', 63885), ('ui/main_epic.py', 64113), ('ui/main_store_play.py', 64163), ('ui/main_platform_settings.py', 64192), ('ui/main_store_settings.py', 64295), ('ui/main_steam_chat.py', 64355), ('ui/main_steam_exit.py', 64440), ('ui/main_steam_game.py', 64477), ('ui/launch_panel.py', 64848), ('ui/main_screen.py', 64939), ('update/main_update.py', 65642), ('ui/main_accounts_media.py', 65770), ('ui/main_stores.py', 66472), ('ui/main_shops.py', 67408), ('ui/main_shop_front.py', 67940), ('ui/main_shop_game.py', 68074), ('ui/install_dialog.py', 68255), ('ui/main_web.py', 68528), ('ui/main_store_login.py', 68771), ('ui/main_pages.py', 69010), ('ui/main_settings.py', 69526), ('ui/main_dialogs.py', 70191), ('ui/main_settings_extra.py', 70237), ('ui/main_nav.py', 70781), ('ui/main_jobs.py', 71067), ('ui/main_chat_refine.py', 71897), ('ui/main_glossary.py', 72070), ('ui/main_editor.py', 72360), ('ui/main_shared.py', 72756), ('bigscreen/gamepad.py', 73071), ('ui/qt_run.py', 74300), ('update/runtime_update.py', 74475), ('update/web_login_head.py', 74793), ('update/web_helper.py', 74905), ('update/steam_chat.py', 75464), ('update/sync.py', 75652), ('library/shared_library.py', 75882), ('update/icons.py', 76298), ('update/launch.py', 76760)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)
