@@ -103,7 +103,7 @@ def install_love(ver, progress=None, step=print):
     import hashlib
     import shutil
     name, sha = LOVE_MAC_BUILDS[ver]
-    step("⏳ تحميل LÖVE %s (مرة واحدة لكل الألعاب بهذا الإصدار)..." % ver)
+    step("⏳ تنزيل LÖVE %s (مرة واحدة لكل الألعاب بهذا الإصدار)..." % ver)
     arc = download(LOVE_RELEASES + "%s/%s" % (ver, name), os.path.join(CACHE_DIR, "downloads", name), progress)
     h = hashlib.sha256()
     with open(arc, "rb") as f:
@@ -111,7 +111,7 @@ def install_love(ver, progress=None, step=print):
             h.update(b)
     if h.hexdigest() != sha:
         os.remove(arc)
-        raise RuntimeError("ملف LÖVE المحمّل لا يطابق النسخة الرسمية؛ لم يُشغَّل")
+        raise RuntimeError("ملف LÖVE المنزّل لا يطابق النسخة الرسمية؛ لم يُشغَّل")
     step("⏳ فك الضغط...")
     d = os.path.join(love_home(), ver)
     shutil.rmtree(d, ignore_errors=True)

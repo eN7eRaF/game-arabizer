@@ -100,7 +100,7 @@ def graphics_install(stack, progress=None, step=print):
         raise RuntimeError("D3DMetal لا يُنزَّل: استورده من ملف Game Porting Toolkit في «خصائص التشغيل»")
     if not st["url"]:
         return graphics_ready(stack)
-    step("⏳ تحميل %s (مرة واحدة)..." % st["title"])
+    step("⏳ تنزيل %s (مرة واحدة)..." % st["title"])
     arc = os.path.join(CACHE_DIR, "downloads", os.path.basename(st["url"]))
     try:
         download(st["url"], arc, progress)
@@ -109,7 +109,7 @@ def graphics_install(stack, progress=None, step=print):
             for blk in iter(lambda: f.read(1 << 20), b""):
                 h.update(blk)
         if h.hexdigest() != st["sha256"]:
-            raise RuntimeError("ملف %s المحمّل لا يطابق النسخة الرسمية؛ لم يُستخدم" % st["title"])
+            raise RuntimeError("ملف %s المنزّل لا يطابق النسخة الرسمية؛ لم يُستخدم" % st["title"])
         tmp = graphics_dir(stack) + ".tmp"
         shutil.rmtree(tmp, ignore_errors=True)
         if arc.endswith(".zst"):

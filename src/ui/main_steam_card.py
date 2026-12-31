@@ -3,7 +3,7 @@
 # شكلها من الأساس المشترك (main_platform.py)، وهنا ما يخص ستيم وحده
 def build_steam_card(self):
     """بطاقة ستيم: حالة الظهور، الحساب ومستواه، الأصدقاء، وأرقامه. يُخفى عمودها من زر الحسابات في رأس المكتبة."""
-    state = button("", "cardState", self.steam_persona_menu, "كيف يراك أصدقاؤك في ستيم")
+    state = button("", "cardState", self.steam_persona_menu, "كيف يراك أصدقاؤك في Steam")
     state.setIconSize(QtCore.QSize(10, 10))
     sid = button("", "cardSid", self.steam_copy_sid, "انسخ رقم الحساب")
     sid.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
@@ -30,7 +30,7 @@ def steam_card_sync(self):
         return
     c, p = self.steam_card, steam_profile_cached()
     acc = store_account("steam") or {}
-    self.platform_card_who(c, p.get("name") or acc.get("name") or "حساب ستيم", p.get("avatar"))
+    self.platform_card_who(c, p.get("name") or acc.get("name") or "حساب Steam", p.get("avatar"))
     sid = str(p.get("sid") or "")
     c.sid.setText(sid)
     c.sid.setVisible(bool(sid))
@@ -125,9 +125,9 @@ def steam_persona_menu(self, at=None):
         m.addSeparator()
         m.addAction("افتح الدردشة", lambda: self.steam_chat_open())
         if self.steam_ses == "stopped":
-            m.addAction("شغّل ستيم في الخلفية", self.steam_card_start)
+            m.addAction("تشغيل Steam في الخلفية", self.steam_card_start)
     else:
-        m.addAction("حدّث بيانات الحساب", lambda: self.steam_card_fetch(True))
+        m.addAction("تحديث بيانات الحساب", lambda: self.steam_card_fetch(True))
     m.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
     m.popup(at.mapToGlobal(QtCore.QPoint(0, at.height() + 6)))
 
@@ -149,7 +149,7 @@ def steam_card_start(self):
         try:
             steamwin_start(["-silent"], os.path.join(CACHE_DIR, "logs", "steamwin.log"))
         except Exception as ex:  # noqa
-            self.bridge.ui.emit(lambda t=friendly_error(ex): self.toast("ستيم لويندوز", "تعذر تشغيله: " + t, tone="warn"))
+            self.bridge.ui.emit(lambda t=friendly_error(ex): self.toast("Steam لنظام Windows", "تعذر تشغيله: " + t, tone="warn"))
     threading.Thread(target=job, daemon=True).start()
 
 
@@ -160,7 +160,7 @@ def steam_copy_sid(self):
 
 def steam_account_menu(self):
     sid = str(steam_profile_cached().get("sid") or "")
-    self.platform_account_menu(self.steam_card, ("صفحتي في ستيم", "https://steamcommunity.com/profiles/" + sid) if sid else None)
+    self.platform_account_menu(self.steam_card, ("صفحتي في Steam", "https://steamcommunity.com/profiles/" + sid) if sid else None)
 
 
 def steam_friends_dialog(self):
@@ -168,7 +168,7 @@ def steam_friends_dialog(self):
     fr = steam_profile_cached().get("friends") or []
     d = self.steam_dlg = QtWidgets.QDialog(self)
     d.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
-    d.setWindowTitle("أصدقاء ستيم")
+    d.setWindowTitle("أصدقاء Steam")
     d.resize(420, 560)
     v = QtWidgets.QVBoxLayout(d)
     v.setContentsMargins(20, 20, 20, 20)

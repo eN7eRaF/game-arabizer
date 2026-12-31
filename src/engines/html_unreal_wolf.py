@@ -412,11 +412,14 @@ def oodle_dll(pak_path):
     return None
 
 
+NEEDS_WINDOWS = "يحتاج Windows"  # تعرف الواجهة به لعبةً لا تُفك هنا فتعرض «ترجمة الشاشة»
+
+
 def oodle_decompressor(pak_path):
     """دالة (بيانات مضغوطة، الحجم الأصلي) ← بيانات، عبر مكتبة اللعبة نفسها. ويندوز فقط."""
     if os.name != "nt":
-        raise ValueError("ضغط Oodle: فكّه يحتاج ويندوز (أداته مرفقة مع اللعبة كملف ويندوز). "
-                         "على هذا الجهاز استخدم «ترجمة الشاشة»")
+        raise ValueError("ضغط Oodle: فكّه %s (أداته مرفقة مع اللعبة كملف Windows). "
+                         "على هذا الجهاز استخدم «ترجمة الشاشة»" % NEEDS_WINDOWS)
     dll = oodle_dll(pak_path)
     if not dll:
         raise ValueError("ضغط Oodle: لم أجد أداة فكّه (oo2core) في مجلد اللعبة")
@@ -434,7 +437,7 @@ def oodle_decompressor(pak_path):
             dst = _c.create_string_buffer(raw_len)
             n = _f(src, len(data), dst, raw_len, 1, 0, 0, None, 0, None, None, None, 0, 3)
             if n != raw_len:
-                raise ValueError("فشل فك ضغط Oodle (%d من %d)" % (n, raw_len))
+                raise ValueError("تعذر فك ضغط Oodle (%d من %d)" % (n, raw_len))
             return dst.raw
         _OODLE[dll] = dec
     return _OODLE[dll]

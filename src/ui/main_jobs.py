@@ -341,9 +341,9 @@ def wine_base_bg(self):
         def done():
             self._wbase_busy = False
             if res:
-                self.toast("✔ بيئة ألعاب ويندوز جاهزة",
-                           "مكونات ويندوز الشائعة (DirectX وVisual C++) مثبتة مسبقاً: ألعاب ويندوز الجديدة تعمل من أول مرة "
-                           "بلا تحميل قبل التشغيل.")
+                self.toast("✔ بيئة ألعاب Windows جاهزة",
+                           "مكونات Windows الشائعة (DirectX وVisual C++) مثبتة مسبقاً: ألعاب Windows الجديدة تعمل من أول مرة "
+                           "بلا تنزيل قبل التشغيل.")
         self.bridge.ui.emit(done)
     threading.Thread(target=job, daemon=True).start()
 
@@ -722,7 +722,7 @@ def on_finished(self, r):
         QtCore.QTimer.singleShot(900, lambda rt=r["info"]["root"], w=r["screen_offer"][:200]:
                                  self.unsupported_offer(rt, w, partial=True))
     elif not r.get("ok") and not r.get("proj"):
-        _why = re.search(r"(ضغط \S+[^\n]*?(غير مدعوم|يحتاج ويندوز)|مشفّر[^\n]*)", "%s\n%s" % (
+        _why = re.search(r"(ضغط \S+[^\n]*?(غير مدعوم|%s)|مشفّر[^\n]*)" % NEEDS_WINDOWS, "%s\n%s" % (
             r.get("title") or "", r.get("message") or ""))
         if _why:  # النصوص موجودة لكن في أرشيف لا نستطيع فتحه هنا: ترجمة الشاشة تعمل الآن
             QtCore.QTimer.singleShot(600, lambda rt=r["info"]["root"], w=_why.group(0)[:160]:
@@ -748,7 +748,7 @@ def on_finished(self, r):
         _acts = [("▶  العب الآن", lambda rt=_rt: self.play(rt))] if r.get("ok") else []
         if r.get("ok") and self.after_machine_tr(_rt, r):
             _acts.append(("✨ حسّن الترجمة", lambda rt=_rt: self.ai_refine_ask(rt)))
-        self.toast(("تم تعريب " if r.get("ok") else "تعذّر تعريب ") + ((lib_get(_rt) or {}).get("name") or game_name(_rt)),
+        self.toast(("تم تعريب " if r.get("ok") else "تعذر تعريب ") + ((lib_get(_rt) or {}).get("name") or game_name(_rt)),
                    r.get("title", "").lstrip("✔ ").strip(), "ok" if r.get("ok") else "warn", _acts,
                    group="arabized" if r.get("ok") else None)
         QtCore.QTimer.singleShot(1500, self.resume_refines)
@@ -816,7 +816,7 @@ def on_failed(self, msg):
     QtCore.QTimer.singleShot(1200, self.jq_next)
     self.ops_refresh()
     if self.job_from_queue or self.jq:  # لا نوقف القائمة بنافذة: إشعار، والسبب باقٍ في «العمليات»
-        self.toast("تعذّر تعريب " + name, msg[:150], "bad", (("الترجمة", self.open_ops),), 12000)
+        self.toast("تعذر تعريب " + name, msg[:150], "bad", (("الترجمة", self.open_ops),), 12000)
         return
     box = QtWidgets.QMessageBox(QtWidgets.QMessageBox.Icon.Critical, "خطأ",
                                 "حدث خطأ:\n%s\n\nانسخ التفاصيل وأرسلها لي إن تكرر." % msg, parent=self)

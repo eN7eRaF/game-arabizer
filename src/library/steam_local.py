@@ -28,7 +28,7 @@ def _steam_bin_kv(b, i=0, names=None):
         elif t in (7, 10):
             d[k], i = struct.unpack_from("<Q", b, i)[0], i + 8
         else:
-            raise ValueError("نوع غير معروف %d في بيانات ستيم" % t)
+            raise ValueError("نوع غير معروف %d في بيانات Steam" % t)
     return d, i
 
 

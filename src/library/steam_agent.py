@@ -60,7 +60,7 @@ def steam_qr_begin():
     r = (_sreq(STEAM_API + "/IAuthenticationService/BeginAuthSessionViaQR/v1/",
                form={"device_friendly_name": STEAM_AGENT_DEVICE, "platform_type": 2}) or {}).get("response") or {}
     if not r.get("client_id") or not r.get("challenge_url"):
-        raise StoreError("لم يبدأ ستيم جلسة الدخول. حاول بعد قليل.")
+        raise StoreError("لم يبدأ Steam جلسة الدخول. حاول بعد قليل.")
     return {"url": r["challenge_url"], "client_id": str(r["client_id"]), "request_id": r["request_id"],
             "interval": float(r.get("interval") or 5)}
 
@@ -78,7 +78,7 @@ def steam_qr_poll(sess):
         return None
     sid = str(_jwt_claims(r["refresh_token"]).get("sub") or "")
     if not sid:
-        raise StoreError("رد ستيم بعد الموافقة غير مفهوم. حاول من جديد.")
+        raise StoreError("رد Steam بعد الموافقة غير مفهوم. حاول من جديد.")
     _steam_secret_save(r["refresh_token"])
     acc = {"sid": sid, "name": r.get("account_name") or ""}
     with open(_steam_agent_file(), "w", encoding="utf-8") as f:
@@ -102,7 +102,7 @@ def _steam_login_post(url, form, cookie=""):
         with urllib.request.urlopen(urllib.request.Request(url, data=body.encode(), headers=hd), timeout=40) as r:
             raw, cookies = r.read().decode("utf-8", "replace"), r.headers.get_all("Set-Cookie") or []
     except urllib.error.HTTPError as e:
-        raise StoreError("خادم دخول ستيم: HTTP %d" % e.code)
+        raise StoreError("خادم دخول Steam: HTTP %d" % e.code)
     except OSError as e:
         if not re.search(r"SSL|CERTIFICATE", str(e), re.I):
             raise StoreError(friendly_error(e))
@@ -110,7 +110,7 @@ def _steam_login_post(url, form, cookie=""):
         r = subprocess.run(["curl", "-sS", "--fail", "-i", "--config", "-"], input="\n".join(conf).encode(),
                            capture_output=True, timeout=60, creationflags=_NOWIN)
         if r.returncode != 0:
-            raise StoreError("خادم دخول ستيم: %s" % r.stderr.decode("utf-8", "replace").strip()[-200:])
+            raise StoreError("خادم دخول Steam: %s" % r.stderr.decode("utf-8", "replace").strip()[-200:])
         head, _, raw = r.stdout.decode("utf-8", "replace").replace("\r\n", "\n").partition("\n\n")
         cookies = re.findall(r"(?im)^set-cookie:\s*(.+)$", head)
     try:
@@ -133,7 +133,7 @@ def _steam_agent_site_token(host):
     moves = d.get("transfer_info") or []
     if not moves:
         err = d.get("error")  # EResult: 5 كلمة مرور، 8 رمز غير صالح، 15 مرفوض، 27 منتهٍ؛ غيرها عطل مؤقت
-        raise StoreError("LOGIN" if err in (5, 8, 15, 27) else "خادم دخول ستيم رد بالخطأ %s" % err)
+        raise StoreError("LOGIN" if err in (5, 8, 15, 27) else "خادم دخول Steam رد بالخطأ %s" % err)
     why = ""
     for t in sorted(moves, key=lambda t: host not in t.get("url", "")):
         if not re.match(r"https://[\w.-]+\.(?:steampowered|steamcommunity)\.com/|https://steamcommunity\.com/", t.get("url", "")):
@@ -149,7 +149,7 @@ def _steam_agent_site_token(host):
                 exp = float(_jwt_claims(tok).get("exp") or 0)
                 if exp > time.time():
                     return tok, exp
-    raise StoreError(why or "لم يُرجع ستيم رمز الوصول. حاول «حدّث القوائم» بعد قليل.")
+    raise StoreError(why or "لم يُرجع Steam رمز الوصول. حاول «تحديث القوائم» بعد قليل.")
 
 
 def steam_agent_access_token():
@@ -176,7 +176,7 @@ def steam_agent_owned():
          "skip_unvetted_apps": 0}))  # بدونه يُخفي ستيم الألعاب «محدودة الميزات» (991 بدل 1010 عند المستخدم)
     games = ((d or {}).get("response") or {}).get("games")
     if games is None:
-        raise StoreError("لم يُرجع ستيم ألعاب حسابك. حاول «حدّث القوائم» بعد قليل.")
+        raise StoreError("لم يُرجع Steam ألعاب حسابك. حاول «تحديث القوائم» بعد قليل.")
     out = []
     for g in games:
         a = str(g.get("appid") or "")
@@ -194,8 +194,8 @@ _STEAM_KEY_RE = re.compile(r"(?<![A-Z0-9])([A-Z0-9]{5}(?:[-\s]+[A-Z0-9]{5}){2,4}
 _STEAM_KEY_WHY = {9: "حسابك يملك هذه اللعبة من قبل.", 13: "هذا المفتاح لا يعمل في منطقتك.",
                   14: "المفتاح غير صحيح. راجع الحروف المتشابهة: O و0، وI و1، وB و8.",
                   15: "المفتاح مستعمل في حساب آخر.", 24: "هذه إضافة، وحسابك لا يملك لعبتها الأساسية.",
-                  36: "يجب أن تُفعَّل اللعبة على PlayStation أولاً.", 50: "هذا رمز رصيد لمحفظة ستيم وليس مفتاح لعبة.",
-                  53: "محاولات كثيرة. ستيم يوقف التفعيل نحو ساعة، ثم أعد المحاولة."}
+                  36: "يجب أن تُفعَّل اللعبة على PlayStation أولاً.", 50: "هذا رمز رصيد لمحفظة Steam وليس مفتاح لعبة.",
+                  53: "محاولات كثيرة. Steam يوقف التفعيل نحو ساعة، ثم أعد المحاولة."}
 
 
 def steam_key_clean(text):
@@ -217,9 +217,9 @@ def steam_key_activate(key):
     if d.get("success") == 1:
         return [x.get("line_item_description") or "" for x in info.get("line_items") or []]
     if not d:
-        raise StoreError("لم يرد متجر ستيم كما يجب. لم يُفعَّل شيء؛ حاول بعد قليل.")
+        raise StoreError("لم يرد متجر Steam كما يجب. لم يُفعَّل شيء؛ حاول بعد قليل.")
     code = d.get("purchase_result_details") or info.get("result_detail")
-    raise StoreError(_STEAM_KEY_WHY.get(code) or "لم يقبل ستيم المفتاح (الرمز %s)." % code)
+    raise StoreError(_STEAM_KEY_WHY.get(code) or "لم يقبل Steam المفتاح (الرمز %s)." % code)
 
 
 def steam_agent_logout():

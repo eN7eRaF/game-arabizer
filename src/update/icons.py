@@ -400,7 +400,7 @@ def install_app_icons(log=print):
                            capture_output=True, timeout=60, creationflags=0x08000000)
             done.append("windows")
         except Exception as ex:  # noqa
-            log("أيقونة ويندوز: %s" % ex)
+            log("أيقونة Windows: %s" % ex)
     elif sys.platform == "darwin":
         cands = []
         try:
@@ -429,7 +429,7 @@ def install_app_icons(log=print):
                     subprocess.run([lsr, "-f", b], capture_output=True, timeout=30)
                 done.append(b)
             except Exception as ex:  # noqa
-                log("أيقونة الماك (%s): %s" % (b, ex))
+                log("أيقونة macOS (%s): %s" % (b, ex))
     else:
         apps = os.path.expanduser("~/.local/share/applications")
         entry = os.path.join(apps, "game-arabizer.desktop")
@@ -454,7 +454,7 @@ def install_app_icons(log=print):
                 open(fp, "w", encoding="utf-8").write(t)
                 done.append(fp)
             except Exception as ex:  # noqa
-                log("أيقونة لينكس: %s" % ex)
+                log("أيقونة Linux: %s" % ex)
     return done
 
 

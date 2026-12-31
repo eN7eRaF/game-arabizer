@@ -53,14 +53,14 @@ def game_sec_steam(self, p, e, sec):
     ofc.setChecked(bool(e.get("steam_offline")))
     ofc.toggled.connect(lambda on: lib_set(p, steam_offline=bool(on) or None))
     rows = [self.set_row(
-        "اللعب بلا اتصال", "يشغّل ستيم بوضعه بلا اتصال مع هذه اللعبة: لا تظهر لأصدقائك، ولا يُرفع حفظك إلى السحابة حتى "
+        "اللعب بلا اتصال", "يشغّل Steam بوضعه بلا اتصال مع هذه اللعبة: لا تظهر لأصدقائك، ولا يُرفع حفظك إلى السحابة حتى "
         "تشغّلها متصلاً. تحتاج أن تكون شغّلتها مرة والإنترنت متصل. وحين ينقطع الإنترنت يفعل البرنامج هذا وحده.", ofc)]
     if steam_verify_kind(e, p) == "win":
         rows += [self.set_row("إضافات اللعبة", "ما تملكه من إضافاتها، وتختار ما يبقى على جهازك.",
                               button("إدارة الإضافات…", "pillBtn", lambda: self.dlc_ui(p))),
-                 self.set_row("ملفات اللعبة", "يفحصها ستيم وينزّل التالف والناقص منها فقط.",
+                 self.set_row("ملفات اللعبة", "يفحصها Steam وينزّل التالف والناقص منها فقط.",
                               button("تحقق وأصلح…", "pillBtn", lambda: self.steam_verify_ui(p)))]
-    sec["run"].append(self.set_group("ستيم", rows))
+    sec["run"].append(self.set_group("Steam", rows))
 
 def game_sec_patches(self, p, e, sec):
     """الباتشات المركّبة، وما ضاع منها بعد إعادة تنزيل اللعبة."""
@@ -212,7 +212,7 @@ def game_sec_info(self, p, e, sec, how, media, info):
     elif "gog" in p.lower():
         srcs.append("GOG")
     kind_txt = {"steam": "عبر Steam", "nwjs": "أصلي بدون Wine", "easyrpg": "EasyRPG Player (بالعربية)", "renpy_sdk": "أصلي بدون Wine", "mkxpz": "أصلي بدون Wine (mkxp-z)", "qspider": "أصلي بدون Wine (qSpider)", "qnav": "أصلي بدون Wine (Quest Navigator)",
-                "app": "تطبيق ماك", "sh": "أصلي", "bin": "أصلي", "exe": "مباشر", "open": "مشغّل QSP"}
+                "app": "تطبيق macOS", "sh": "أصلي", "bin": "أصلي", "exe": "مباشر", "open": "مشغّل QSP"}
     launch_txt = kind_txt.get((how or {}).get("kind"), "") or ("عبر " + rl if rl else "—")
     rows = []
     if media:
@@ -261,7 +261,7 @@ def game_sec_info(self, p, e, sec, how, media, info):
                lambda: (self.rename_game(p), self.open_game(p))),
               ("مجلد اللعبة", "يفتحه في مدير الملفات.", "فتح المجلد", "pillBtn", lambda: self.open_folder(p)),
               ("مكتبة Steam", "تظهر اللعبة في Steam وتُشغَّل منه.", "إضافة إلى Steam", "pillBtn", lambda: self.add_to_steam(p)),
-              ("تقرير مشكلة", "ملف فيه ما يلزم لمعرفة سبب المشكلة.", "إنشاء تقرير", "pillBtn", lambda: self.report_ui(p)),
+              ("الإبلاغ عن مشكلة", "ملف فيه ما يلزم لمعرفة سبب المشكلة.", "إرسال تقرير", "pillBtn", lambda: self.report_ui(p)),
               ("إلغاء التثبيت", "يحذف اللعبة من جهازك بعد تأكيدك.", "إلغاء التثبيت…", "dangerPill", lambda: self.uninstall_ui(p))]
     sec["adv"] += [self.set_group("معلومات اللعبة", irows), self.set_group("صفحة اللعبة", lrows),
                    self.set_group("أفعال", [self.set_row(t_, d_, button(b_, s_, cb)) for t_, d_, b_, s_, cb in arows])]

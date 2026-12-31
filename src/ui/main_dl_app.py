@@ -5,9 +5,9 @@ def steam_app_install(self, g):
     if not steam_app_here():
         box = QtWidgets.QMessageBox(self)
         box.setWindowTitle(g["title"])
-        box.setText("تطبيق ستيم غير مثبت على جهازك.")
-        box.setInformativeText("هذه اللعبة ينزّلها تطبيق ستيم الرسمي. ثبّته وادخل فيه بحسابك، ثم أعد المحاولة.")
-        get = box.addButton("تنزيل ستيم", QtWidgets.QMessageBox.ButtonRole.AcceptRole)
+        box.setText("تطبيق Steam غير مثبت على جهازك.")
+        box.setInformativeText("هذه اللعبة ينزّلها تطبيق Steam الرسمي. ثبّته وادخل فيه بحسابك، ثم أعد المحاولة.")
+        get = box.addButton("تنزيل Steam", QtWidgets.QMessageBox.ButtonRole.AcceptRole)
         box.addButton("إلغاء", QtWidgets.QMessageBox.ButtonRole.RejectRole)
         box.exec()
         if box.clickedButton() is get:
@@ -18,7 +18,7 @@ def steam_app_install(self, g):
     dl_app_add(g)
     self.stores_update_item(g["key"])
     self.dl_page_refresh(True)
-    self.toast("فُتح التثبيت في ستيم", "وافق على التثبيت في نافذته. تتابع «%s» من «التنزيلات»، وتُضاف إلى مكتبتك عند اكتمالها."
+    self.toast("فُتح التثبيت في Steam", "وافق على التثبيت في نافذته. تتابع «%s» من «التنزيلات»، وتُضاف إلى مكتبتك عند اكتمالها."
                % g["title"], actions=(("عرض التنزيلات", lambda: self.open_downloads()),))
 
 
@@ -76,8 +76,8 @@ def dl_app_text(self, j):
     """سطر الحال تحت اسم اللعبة."""
     a, b, sp = self.dl_prog.get(j["key"], (0, 0, 0))
     if not b:
-        return "وافق على التثبيت في نافذة ستيم"
-    t = "ينزّلها ستيم، %s" % _ltr("%s / %s" % (fmt_size(a), fmt_size(b)))
+        return "وافق على التثبيت في نافذة Steam"
+    t = "ينزّلها Steam، %s" % _ltr("%s / %s" % (fmt_size(a), fmt_size(b)))
     return t + ("، %s" % _ltr(fmt_size(sp) + "/s") if sp > 1 else "")
 
 

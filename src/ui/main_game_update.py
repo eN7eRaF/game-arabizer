@@ -15,7 +15,7 @@ def game_update_start(self, p):
         dl_update(key, status="browser", update_of=p, ver=ver, ext_url=e["page_url"], ext_host="f95zone.to",
                   browser_t=time.time())
         self.open_f95_store(e["page_url"], pick=True)
-        how = "اختر رابط التحميل من صفحة اللعبة في F95zone، ويكمل البرنامج الباقي وحده."
+        how = "اختر رابط التنزيل من صفحة اللعبة في F95zone، ويكمل البرنامج الباقي وحده."
     else:
         dl_enqueue({"store": "itch", "id": "", "key": key, "title": title, "url": e["page_url"]})
         dl_update(key, status="browser", update_of=p, ver=ver, ext_url=e["page_url"], ext_host="itch.io",
@@ -61,7 +61,7 @@ def game_update_progress_card(self, p, e):
             st = j.get("status")
             a, b, _sp = self.dl_prog.get(key, (0, j.get("size") or 0, 0))
             if st == "browser":
-                amt.setText("بانتظار اختيارك رابط التحميل" if (j.get("ext_host") == "f95zone.to") else "بانتظار الملف في التنزيلات")
+                amt.setText("بانتظار اختيارك رابط التنزيل" if (j.get("ext_host") == "f95zone.to") else "بانتظار الملف في التنزيلات")
                 bar.setRange(0, 0)
                 cur = 0
             elif st in ("downloading", "queued", "paused"):
@@ -74,7 +74,7 @@ def game_update_progress_card(self, p, e):
                 bar.setRange(0, 0)
                 cur = 1
             elif st == "error":
-                amt.setText(j.get("err") or "تعذّر التنزيل")
+                amt.setText(j.get("err") or "تعذر التنزيل")
                 bar.setRange(0, 100)
                 bar.setValue(0)
                 cur = 0
@@ -95,12 +95,12 @@ def game_update_progress_card(self, p, e):
 def game_update_installed(self, old, new, ver):
     """ثُبّتت النسخة الجديدة: إصداران لبطاقة واحدة، ونقل الحفظ والإعدادات، ثم تعريب الجديد فقط."""
     if not new or not os.path.isdir(new):
-        self.toast("تعذّر تثبيت التحديث", "لم أجد مجلد النسخة الجديدة.", tone="warn")
+        self.toast("تعذر تثبيت التحديث", "لم أجد مجلد النسخة الجديدة.", tone="warn")
         return
     try:
         n, new = game_version_adopt(old, new, ver)
     except Exception as ex:  # noqa
-        self.toast("تعذّر ربط النسخة الجديدة", friendly_error(ex), tone="warn")
+        self.toast("تعذر ربط النسخة الجديدة", friendly_error(ex), tone="warn")
         return
     lib_set(new, upd_ask_old=old, upd_saves=n)
     self.refresh_library()
@@ -154,7 +154,7 @@ def game_version_delete(self, path, ask=True):
         return
     st, info = uninstall_game(e, keep_files=False)
     if st == "error":
-        self.toast("تعذّر حذف الإصدار", info or "", tone="warn")
+        self.toast("تعذر حذف الإصدار", info or "", tone="warn")
     else:
         self.toast("🗑 حُذف إصدار v%s" % (e.get("ver_label") or "?"), "نُقل مجلده إلى سلة المهملات.")
     self.refresh_library()

@@ -785,7 +785,7 @@ def steam_self_art(log=print):
                             shutil.copyfile(src, dst)
                             done += 1
                     except Exception as ex:  # noqa
-                        log("صور ستيم: تعذر %s (%s)" % (name, ex))
+                        log("صور Steam: تعذر %s (%s)" % (name, ex))
     return done
 
 

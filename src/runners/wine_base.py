@@ -46,11 +46,11 @@ def wine_base_build(wine, progress=None, step=print):
     shutil.rmtree(tmp, True)
     os.makedirs(tmp)
     env = _wine_env_for(tmp)
-    step("⏳ تجهيز بيئة ألعاب ويندوز الأساسية (مرة واحدة)...")
+    step("⏳ تجهيز بيئة ألعاب Windows الأساسية (مرة واحدة)...")
     _run([wine, "wineboot", "-i"], 900, env)
     if not os.path.isfile(os.path.join(tmp, "system.reg")):
         shutil.rmtree(tmp, True)
-        raise RuntimeError("تعذّر تجهيز بيئة Wine الأساسية")
+        raise RuntimeError("تعذر تجهيز بيئة Wine الأساسية")
     wine_copy_fonts(tmp)
     ok, failed = [], {}
     for n in WINE_BASE_PKGS:

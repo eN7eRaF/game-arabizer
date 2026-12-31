@@ -206,7 +206,7 @@ def _epic_why(log, title):
     if m:
         return "المساحة لا تكفي: تحتاج %s أخرى." % fmt_size(int((float(m.group(2)) - float(m.group(1))) * 1024 ** 3) + 1)
     if "No write access" in t or "PermissionError" in t:
-        return "لا يستطيع البرنامج الكتابة في مجلد التثبيت. اختر مكاناً آخر من الإعدادات، قسم Epic Games."
+        return "لا يستطيع البرنامج الكتابة في مجلد التثبيت. اختر مكاناً آخر من %s." % settings_path("epic")
     if "in list of available games" in t:
         return "لم أجد «%s» في حسابك في Epic، أو ليس لها نسخة لهذا النظام." % title
     _diag("legendary: " + "\n".join(log[-25:]))

@@ -69,7 +69,7 @@ def secret_load(kind):
         if rc == 0:
             return t
         if rc != 44:  # 44 = لا يوجد
-            raise StoreError("تعذرت قراءة سلسلة مفاتيح الماك الآن. حاول بعد قليل.")
+            raise StoreError("تعذرت قراءة سلسلة مفاتيح macOS الآن. حاول بعد قليل.")
     return ""
 
 

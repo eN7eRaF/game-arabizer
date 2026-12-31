@@ -64,7 +64,7 @@ class AccountAvatar(QtWidgets.QWidget):
     def set_level(self, text):
         self.level = str(text or "")
         self.setAccessibleName("مستوى الحساب %s" % self.level if self.level else "صورة الحساب")
-        self.setToolTip("مستوى الحساب في ستيم: %s" % self.level if self.level else "")
+        self.setToolTip("مستوى الحساب في Steam: %s" % self.level if self.level else "")
         self.update()
 
     def set_ring(self, key):
@@ -146,14 +146,15 @@ class FaceRow(QtWidgets.QWidget):
         p.end()
 
 
-def dot_icon(color, size=10):
-    pm = QtGui.QPixmap(size * 2, size * 2)
+def dot_icon(color, size=10, gap=0):
+    """نقطة حالة قبل نص عربي أو اسم. gap: فراغ بينها وبين النص (على يسارها)."""
+    pm = QtGui.QPixmap((size + gap) * 2, size * 2)
     pm.fill(Qt.GlobalColor.transparent)
     p = QtGui.QPainter(pm)
     p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
     p.setPen(Qt.PenStyle.NoPen)
     p.setBrush(QtGui.QColor(color))
-    p.drawEllipse(1, 1, size * 2 - 2, size * 2 - 2)
+    p.drawEllipse(gap * 2 + 1, 1, size * 2 - 2, size * 2 - 2)
     p.end()
     pm.setDevicePixelRatio(2)
     return QtGui.QIcon(pm)

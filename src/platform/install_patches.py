@@ -31,7 +31,7 @@ def _cached(url, name, log=print, progress=None):
     p = os.path.join(CACHE_DIR, "downloads", name)
     if os.path.exists(p) and os.path.getsize(p) > 0:
         return p
-    log("تحميل %s ..." % name)
+    log("تنزيل %s ..." % name)
     return download(url, p, progress)
 
 
@@ -930,7 +930,7 @@ def install_tmp_plugin(root, enabled=True, log=print):
         cache = _tmp_plugin_file(TMP_PLUGIN_NAME + ("Legacy" if legacy else "") + ".dll", b"MZ")
         glyphs = _tmp_plugin_file(TMP_GLYPHS_NAME, b"ARZGLYF1") if legacy else None
     except Exception as ex:  # noqa
-        log("تعذّر تحميل إضافة الخط العربي لـ TextMeshPro: %s" % ex)
+        log("تعذر تنزيل إضافة الخط العربي لـ TextMeshPro: %s" % ex)
         return False
     os.makedirs(d, exist_ok=True)
     shutil.copyfile(cache, dll)
@@ -1002,7 +1002,7 @@ def unity_tmp_font_options(root, log=print):
         fonts = sorted(n for n in os.listdir(ex) if "sdf" in n.lower())
     except Exception as e:  # noqa
         if not runtime:
-            raise RuntimeError("تعذّر تجهيز خطوط TextMeshPro: %s" % e)
+            raise RuntimeError("تعذر تجهيز خطوط TextMeshPro: %s" % e)
     cfgp = os.path.join(root, "BepInEx", "config", "AutoTranslatorConfig.ini")
     cur = ""
     if runtime and _tmp_plugin_enabled(root):
@@ -1048,7 +1048,7 @@ def unity_tmp_font_set(root, choice, log=print):
     """يفعّل خيار خط TextMeshPro المحدد ويحفظه ليبقى بعد إعادة التعريب."""
     u = unity_info(root)
     if not _apply_tmp_choice(root, u, choice, log):
-        raise RuntimeError("تعذّر تطبيق خط TextMeshPro (تحقق من الاتصال بالإنترنت).")
+        raise RuntimeError("تعذر تطبيق خط TextMeshPro (تحقق من الاتصال بالإنترنت).")
     try:
         lib_set(root, tmp_font=choice)
     except Exception:  # noqa
@@ -1148,7 +1148,7 @@ def install_unity_mod(root, log=print, progress=None, source_lang="en"):
     if not xunity_installed(root):
         if u["il2cpp"]:
             if u["platform"] != "win":
-                raise RuntimeError("ألعاب Unity بنظام IL2CPP مدعومة تلقائياً لنسخ ويندوز فقط.")
+                raise RuntimeError("ألعاب Unity بنظام IL2CPP مدعومة تلقائياً لنسخ Windows فقط.")
             bep = _cached(BEPINEX6_URL % u["arch"], "BepInEx6_il2cpp_%s.zip" % u["arch"], log, progress)
             xu = _cached(XUNITY_IL2CPP_URL, "XUnity_IL2CPP.zip", log, progress)
         else:

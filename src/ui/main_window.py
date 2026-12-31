@@ -149,7 +149,7 @@ class Main(QtWidgets.QMainWindow):
         ver.setObjectName("verLbl")
         ver.setMinimumWidth(1)  # لا يتجاوز عرض الشريط: عرض أكبر منه كان يدفع الرقم خارج النافذة فيُقص آخره
         ver.setCursor(Qt.CursorShape.PointingHandCursor)
-        ver.setToolTip("فحص التحديث الآن")
+        ver.setToolTip("فحص التحديث")
         ver.clicked.connect(lambda *_: self.check_update_now())
         self.ver_lbl = ver
         quit_btn = QtWidgets.QToolButton()

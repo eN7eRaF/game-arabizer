@@ -718,7 +718,7 @@ def f95_login(user, pwd):
         if re.search(r"(?i)captcha|recaptcha|hcaptcha|turnstile", body):
             raise RuntimeError("طلب الموقع إثبات أنك لست روبوتاً: استخدم «لصق الكوكي» بدلاً من كلمة المرور.")
         m = re.search(r'(?is)<div class="blockMessage[^"]*">(.*?)</div>', body)
-        raise RuntimeError(_strip_html(m.group(1), 200) if m else "لم ينجح تسجيل الدخول. تأكد من الاسم وكلمة المرور.")
+        raise RuntimeError(_strip_html(m.group(1), 200) if m else "لم ينجح الدخول. تأكد من الاسم وكلمة المرور.")
     cookie = "; ".join("%s=%s" % (k, v) for k, v in names.items() if k.startswith("xf_"))
     cfg = load_cfg()
     cfg["f95_cookie"] = cookie
@@ -899,7 +899,7 @@ def _media_f95_thread(url, hint=None):
     rel = re.search(r"(?i)Release Date\s*:\s*([0-9]{4}-[0-9]{2}-[0-9]{2})", text)
     tid = re.search(r"/threads/(?:[^/]*\.)?(\d+)", url)
     if not imgs and "Log in or register to see attachments" in body:
-        raise F95LoginNeeded("F95zone يُخفي صور الألعاب عن الزوار: سجّل دخولك بحسابك مرة واحدة.")
+        raise F95LoginNeeded("F95zone يُخفي صور الألعاب عن الزوار: ادخل بحسابك مرة واحدة.")
     if not imgs and not hint and tid and title:  # الزائر لا يرى المرفقات: نأخذها من القائمة برقم الموضوع
         for q in (title, re.sub(r"[^\w\s]", " ", title).strip()):
             try:
@@ -1150,7 +1150,7 @@ def runner_label(e, how=None):
     if k == "win":
         c = load_cfg()
         pref = e.get("runner") or c.get("win_runner", "")
-        return runner_name(pref, e, c) if pref else "تطبيق ويندوز"
+        return runner_name(pref, e, c) if pref else "تطبيق Windows"
     return "أصلي"
 
 

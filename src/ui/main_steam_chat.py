@@ -73,7 +73,7 @@ def steam_chat_event(self, ev):
     elif ev.get("notify"):
         n = ev["notify"]
         _diag("steam chat: notify")  # بلا اسم ولا نص
-        self.toast(n.get("title") or "أصدقاء ستيم", n.get("body") or "", tone="info", ms=15000, actions=(
+        self.toast(n.get("title") or "أصدقاء Steam", n.get("body") or "", tone="info", ms=15000, actions=(
             ("افتح الدردشة", lambda: self.web_send(self.steam_chat_proc, cmd="click", id=n["id"])),))
     elif "persona" in ev:
         _diag("steam chat persona: %s" % ev["persona"])
@@ -83,4 +83,4 @@ def steam_chat_exit(self, crashed, _n):
     self.steam_chat_state = ""
     self.steam_state_paint()
     if crashed:
-        self.toast("أصدقاء ستيم", "أُغلقت الدردشة بسبب خطأ. افتحها من جديد من بطاقة ستيم.", tone="warn")
+        self.toast("أصدقاء Steam", "أُغلقت الدردشة بسبب خطأ. افتحها من جديد من بطاقة Steam.", tone="warn")

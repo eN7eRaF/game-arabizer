@@ -126,7 +126,6 @@ def store_card_fetch(self, kind, asked=False):
         if acc and res:
             self.acct_info[kind] = (res[0], acc.get("name") if res[0] == "ok" else None)
         self.accounts_side_update()
-        self.store_settings_load()
         if acc and res[:1] == ["ok"]:  # قائمة جديدة: تُقرأ في الخلفية، والبطاقة تُحدَّث وأنت تتصفح
             self._stores_scan_t = 0
             self.stores_scan()
@@ -138,4 +137,4 @@ def store_card_menu(self, kind, at=None):
     page = ("حسابي في Epic Games", "https://www.epicgames.com/account/personal") if kind == "epic" else \
         ("صفحتي في " + STORE_NAMES[kind], "https://www.gog.com/u/" + urllib.parse.quote(name)) if name else None
     first = ("ادخل من جديد", lambda: self.store_link_dialog(kind)) if (self.acct_info.get(kind) or ("",))[0] == "bad" else None
-    self.platform_account_menu(self.store_cards[kind], page, at, ("إعدادات " + STORE_NAMES[kind], kind), first)
+    self.platform_account_menu(self.store_cards[kind], page, at, first)

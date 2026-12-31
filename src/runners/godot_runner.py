@@ -111,7 +111,7 @@ def install_godot(ver, progress=None, step=print):
     """يحمّل محرك Godot الرسمي بالإصدار الذي بُنيت به اللعبة (مرة واحدة لكل إصدار، حوالي 70 ميغابايت)."""
     import shutil
     name = godot_asset(ver)
-    step("⏳ تحميل محرك Godot %s (مرة واحدة لكل الألعاب بهذا الإصدار)..." % ver)
+    step("⏳ تنزيل محرك Godot %s (مرة واحدة لكل الألعاب بهذا الإصدار)..." % ver)
     arc = download(GODOT_RELEASES + "%s-stable/%s" % (ver, name), os.path.join(CACHE_DIR, "downloads", name), progress)
     step("⏳ فك الضغط...")
     d = os.path.join(godot_home(), ver)

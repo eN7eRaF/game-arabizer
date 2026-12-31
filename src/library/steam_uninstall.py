@@ -78,15 +78,15 @@ def steam_app_uninstall(path, appid, trash=None):
         return "STEAM"
     was = steam_app_running()
     if was and not steam_app_quit():
-        return "ستيم مفتوح ولم يُغلق (قد تكون لعبة تعمل عبره). أغلقه ثم أعد المحاولة."
+        return "Steam مفتوح ولم يُغلق (قد تكون لعبة تعمل عبره). أغلقه ثم أعد المحاولة."
     try:
         err = (trash or move_to_trash)(os.path.abspath(path))
         if err:
-            return "تعذّر نقل ملفات اللعبة إلى سلة المهملات:\n%s" % err
+            return "تعذر نقل ملفات اللعبة إلى سلة المهملات:\n%s" % err
         try:
             os.remove(mp)
         except OSError as ex:
-            return "نُقلت الملفات، وبقي سجل اللعبة في ستيم: %s" % ex
+            return "نُقلت الملفات، وبقي سجل اللعبة في Steam: %s" % ex
         return None
     finally:
         if was:

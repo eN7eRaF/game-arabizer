@@ -88,7 +88,7 @@ def stores_status(self, g):
     """(النص، لونه): حالة اللعبة تحت غلافها."""
     if g["key"] in self.stores_busy:
         pr = (getattr(self, "dl_prog", None) or {}).get(g["key"]) or (0, 0, 0)
-        return "تُحمّل الآن" + (" %d٪" % (pr[0] * 100 // pr[1]) if pr[1] else ""), "accent"
+        return "تنزل الآن" + (" %d٪" % (pr[0] * 100 // pr[1]) if pr[1] else ""), "accent"
     if g.get("entry"):
         return tile_state(self, g["entry"])[:2]
     if g.get("path"):
@@ -97,7 +97,7 @@ def stores_status(self, g):
     if app or g["key"] in self.stores_pending:
         pr = (getattr(self, "dl_prog", None) or {}).get(g["key"]) if app else None
         if pr:
-            return "ينزّلها ستيم %d٪" % (pr[0] * 100 // pr[1]), "accent"
+            return "ينزّلها Steam %d٪" % (pr[0] * 100 // pr[1]), "accent"
         return "بانتظار اكتمال التثبيت", "accent"
     return "غير مثبتة", "faint"
 
@@ -159,15 +159,15 @@ def stores_action_text(self, g):
     if not g:
         return ""
     if g["key"] in self.stores_busy:
-        return "جارٍ التحميل"
+        return "جارٍ التنزيل"
     if g.get("in_lib"):
         return "افتحها"
     if g.get("path"):
         return "أضفها إلى مكتبتك"
     if g["store"] in ("gog", "epic", "itch"):
-        return "حمّل وثبّت"
+        return "تنزيل وتثبيت"
     if steam_needs_windows_copy(g):
-        return "حمّل نسخة ويندوز"
+        return "تنزيل نسخة Windows"
     return "ثبّت من %s" % STORE_NAMES[g["store"]]
 
 def stores_menu(self, pos, lw):
@@ -181,7 +181,7 @@ def stores_menu(self, pos, lw):
     if g.get("path"):
         m.addAction("📂 افتح مجلد اللعبة", lambda: self.open_url(QtCore.QUrl.fromLocalFile(g["path"]).toString()))
     m.addSeparator()
-    m.addAction("🔄 حدّث القوائم", self.owned_refresh)
+    m.addAction("🔄 تحديث القوائم", self.owned_refresh)
     m.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
     m.popup(lw.viewport().mapToGlobal(pos))
 
@@ -275,7 +275,7 @@ def store_link_dialog(self, kind, manual=False):
             self.accounts_after_link()
         return
     d = QtWidgets.QDialog(self)
-    d.setWindowTitle("ربط حساب %s" % STORE_NAMES[kind])
+    d.setWindowTitle("الدخول إلى %s" % STORE_NAMES[kind])
     d.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
     d.setMinimumWidth(520)
     lay = QtWidgets.QVBoxLayout(d)
@@ -305,7 +305,7 @@ def store_link_dialog(self, kind, manual=False):
         fields["key"] = ke
     elif kind == "itch":
         lay.addWidget(label("الصق مفتاح API من صفحة إعدادات حسابك في itch.io. يقرأ البرنامج ألعابك المشتراة "
-                            "ويحمّلها مباشرة.", None, True))
+                            "وينزّلها مباشرة.", None, True))
         kr = QtWidgets.QHBoxLayout()
         ke = QtWidgets.QLineEdit()
         ke.setEchoMode(QtWidgets.QLineEdit.EchoMode.Password)
@@ -320,7 +320,7 @@ def store_link_dialog(self, kind, manual=False):
         what = ("ستظهر صفحة فيها نص يبدأ بـ { ويحتوي authorizationCode — انسخه كله والصقه هنا."
                 if kind == "epic" else
                 "بعد الدخول تصل لصفحة فارغة: انسخ رابطها من شريط العنوان (فيه code=) والصقه هنا.")
-        lay.addWidget(label("1) افتح صفحة الدخول الرسمية وسجّل دخولك هناك (البرنامج لا يرى كلمة المرور):", None, True))
+        lay.addWidget(label("1) افتح صفحة الدخول الرسمية وادخل هناك (البرنامج لا يرى كلمة المرور):", None, True))
         lay.addWidget(button("🌐 افتح صفحة دخول %s" % STORE_NAMES[kind], "accent", lambda: self.open_url(url)))
         lay.addWidget(label("2) " + what, None, True))
         pe = QtWidgets.QPlainTextEdit()
@@ -334,7 +334,7 @@ def store_link_dialog(self, kind, manual=False):
     bb = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.StandardButton.Ok |
                                     QtWidgets.QDialogButtonBox.StandardButton.Cancel)
     ok = bb.button(QtWidgets.QDialogButtonBox.StandardButton.Ok)
-    ok.setText("ربط")
+    ok.setText("دخول")
     bb.button(QtWidgets.QDialogButtonBox.StandardButton.Cancel).setText("إلغاء")
     lay.addWidget(bb)
     bb.rejected.connect(d.reject)
@@ -345,7 +345,7 @@ def store_link_dialog(self, kind, manual=False):
             c = fields["id"]
             sid = c.currentData() if c.currentIndex() >= 0 and c.currentText() == c.itemText(c.currentIndex()) else c.currentText()
             acc, n = steam_link(sid or "", fields["key"].text())
-            return "✔ رُبط حساب Steam%s — %d لعبة" % ((" «%s»" % acc["name"]) if acc.get("name") else "", n)
+            return "✔ دخلت إلى Steam%s: %d لعبة" % ((" «%s»" % acc["name"]) if acc.get("name") else "", n)
         if kind == "itch":
             k = fields["key"].text().strip()
             if not k:
@@ -358,17 +358,17 @@ def store_link_dialog(self, kind, manual=False):
             c["itch_user"] = n
             save_cfg(c)
             games = store_owned("itch", refresh=True)
-            return "✔ رُبط itch.io باسم «%s» — %d لعبة" % (n, len(games))
+            return "✔ دخلت إلى itch.io باسم «%s»: %d لعبة" % (n, len(games))
         txt = fields["paste"].toPlainText()
         acc = epic_login(txt) if kind == "epic" else gog_login(txt)
         games = store_owned(kind, refresh=True)
-        return "✔ رُبط %s%s — %d لعبة" % (STORE_NAMES[kind], (" باسم «%s»" % acc["name"]) if acc.get("name") else "",
+        return "✔ دخلت إلى %s%s: %d لعبة" % (STORE_NAMES[kind], (" باسم «%s»" % acc["name"]) if acc.get("name") else "",
                                            len(games))
 
     def go():
         ok.setEnabled(False)
         set_tone(msg)
-        msg.setText("⏳ جاري الربط وجلب قائمة ألعابك...")
+        msg.setText("⏳ جارٍ الدخول وجلب قائمة ألعابك...")
 
         def job():
             try:
@@ -391,7 +391,7 @@ def store_link_dialog(self, kind, manual=False):
         threading.Thread(target=job, daemon=True).start()
     bb.accepted.connect(go)
     if d.exec() == QtWidgets.QDialog.DialogCode.Accepted:
-        self.toast(result.get("ok", "✔ تم الربط"), "ألعابك الآن في المكتبة، والتي ليست على جهازك في «غير مثبتة».",
+        self.toast(result.get("ok", "✔ دخلت بحسابك"), "ألعابك الآن في المكتبة، والتي ليست على جهازك في «غير مثبتة».",
                    actions=(("اعرضها", lambda: self.stores_open(kind)),))
         self.accounts_after_link()
         return True
@@ -411,8 +411,8 @@ def steam_windows_download(self, g, mac=None):
         self.steam_unified_login(lambda: self.steam_windows_download(g), page=2)
         return
     if not steamcmd_path():
-        self.install_runtime_ui(install_steamcmd, "SteamCMD", "⏳ تجهيز SteamCMD (أداة Valve لتحميل ألعاب ستيم)...",
-                                then=lambda: self.steam_windows_download(g), title="ألعاب ستيم لويندوز")
+        self.install_runtime_ui(install_steamcmd, "SteamCMD", "⏳ تجهيز SteamCMD (أداة Valve لتنزيل ألعاب Steam)...",
+                                then=lambda: self.steam_windows_download(g), title="ألعاب Steam لنظام Windows")
         return
     if not steamcmd_user():
         self.steam_unified_login(lambda: self.steam_windows_download(g), pw_first=True)
@@ -489,7 +489,7 @@ def steam_unified_login(self, then=None, page=0, pw_first=False):
     (2) تأكيد الدخول: موافقة الجوال أو رمز Steam Guard، ثم قائمة الألعاب من الدخول نفسه، (3) الألعاب المحمية: تجهيز ستيم
     لويندوز والدخول فيه برمز QR. page=2: من أول لعبة محمية. يعيد True إن اكتمل."""
     d = QtWidgets.QDialog(self)
-    d.setWindowTitle("الدخول إلى ستيم")
+    d.setWindowTitle("الدخول إلى Steam")
     d.setFixedWidth(620)
     v = QtWidgets.QVBoxLayout(d)
     v.setContentsMargins(32, 28, 32, 24)
@@ -561,7 +561,7 @@ def steam_unified_login(self, then=None, page=0, pw_first=False):
     ql.addWidget(qr)
     qtx = QtWidgets.QVBoxLayout()
     qtx.addWidget(label("ادخل بجوالك", "cardTitle"))
-    qtx.addWidget(label("1.  افتح تطبيق ستيم في جوالك\n2.  اضغط أيقونة الدرع أسفل التطبيق\n3.  امسح هذا الرمز ووافق",
+    qtx.addWidget(label("1.  افتح تطبيق Steam في جوالك\n2.  اضغط أيقونة الدرع أسفل التطبيق\n3.  امسح هذا الرمز ووافق",
                         None, True))
     qst = label("⏳  تجهيز الرمز...", "muted", True)
     qst.setObjectName("wizQrState")
@@ -592,7 +592,7 @@ def steam_unified_login(self, then=None, page=0, pw_first=False):
     stack.addWidget(f1)
     # الصفحة 2: تأكيد الدخول
     f2, l2 = card()
-    wait = label("⏳  الاتصال بستيم...", "setH2", True)
+    wait = label("⏳  الاتصال بـ Steam...", "setH2", True)
     l2.addWidget(wait)
     hint = label("", "muted", True)
     l2.addWidget(hint)
@@ -624,16 +624,16 @@ def steam_unified_login(self, then=None, page=0, pw_first=False):
     pb.setFixedHeight(10)
     pb.setVisible(False)
     l3.addWidget(pb)
-    STEP3_QR = "امسح رمز QR في نافذة ستيم التي ستُفتح، أو وافق من جوالك"
-    steps3 = [label(t, None, True) for t in ("تحميل ستيم لويندوز وتثبيته", STEP3_QR,
-                                             "ستيم لويندوز جاهز للألعاب المحمية")]
+    STEP3_QR = "امسح رمز QR في نافذة Steam التي ستُفتح، أو وافق من جوالك"
+    steps3 = [label(t, None, True) for t in ("تنزيل Steam لنظام Windows وتثبيته", STEP3_QR,
+                                             "Steam لنظام Windows جاهز للألعاب المحمية")]
     for x in steps3:
         l3.addWidget(x)
     stack.addWidget(f3)
-    TITLES = (("حسابك في ستيم", "دخول واحد يُظهر كل ألعابك في المكتبة مع وقت لعبك، ويسمح بتحميل ألعاب ويندوز "
-                                "على الماك. بلا كلمة مرور: وافق من تطبيق ستيم في جوالك."),
-              ("تأكيد الدخول", "ستيم يطلب التأكد أنك صاحب الحساب (Steam Guard)."),
-              ("تشغيل الألعاب المحمية", "بعض ألعاب ستيم لا تعمل إلا وبرنامج ستيم يعمل معها. يجهّز البرنامج ستيم لويندوز داخله "
+    TITLES = (("حسابك في Steam", "دخول واحد يُظهر كل ألعابك في المكتبة مع وقت لعبك، ويسمح بتنزيل ألعاب Windows "
+                                "على Mac. بلا كلمة مرور: وافق من تطبيق Steam في جوالك."),
+              ("تأكيد الدخول", "Steam يطلب التأكد أنك صاحب الحساب (Steam Guard)."),
+              ("تشغيل الألعاب المحمية", "بعض ألعاب Steam لا تعمل إلا وبرنامج Steam يعمل معها. يجهّز البرنامج Steam لنظام Windows داخله "
                                         "مرة واحدة (حوالي 850 ميغابايت)، ثم تدخل فيه برمز QR من جوالك، فتعمل كل الألعاب "
                                         "بعدها بلا أي دخول."))
     st = {"lg": None, "sid": None, "phase": "", "s3": "", "user": "", "qr": None, "via": ""}
@@ -659,7 +659,7 @@ def steam_unified_login(self, then=None, page=0, pw_first=False):
 
             def ui():
                 if err is not None:
-                    qst.setText("✘ تعذّر تجهيز الرمز: %s" % friendly_error(err))
+                    qst.setText("✘ تعذر تجهيز الرمز: %s" % friendly_error(err))
                     return
                 st["qr"] = s_
                 qr_show(s_["url"])
@@ -704,7 +704,7 @@ def steam_unified_login(self, then=None, page=0, pw_first=False):
                 _acc, n = steam_link(acc["sid"], "", via="agent")
                 msg = "✔  دخلت باسم %s — %s لعبة في قائمتك" % (acc["name"] or acc["sid"], "{:,}".format(n))
             except Exception as ex:  # noqa
-                msg = "✔  دخلت إلى ستيم، لكن تعذّر جلب قائمة ألعابك الآن: %s" % friendly_error(ex)
+                msg = "✔  دخلت إلى Steam، لكن تعذر جلب قائمة ألعابك الآن: %s" % friendly_error(ex)
 
             def ui():
                 qst.setText(msg)
@@ -766,28 +766,28 @@ def steam_unified_login(self, then=None, page=0, pw_first=False):
             if kind == "password":
                 lg.send(pw.text())
                 pw.clear()  # لا تبقى كلمة المرور في النافذة
-                wait.setText("⏳  الدخول إلى ستيم...")
+                wait.setText("⏳  الدخول إلى Steam...")
             elif kind in ("guard", "email"):
-                wait.setText("اكتب رمز Steam Guard " + ("من تطبيق ستيم في جوالك" if kind == "guard" else "الذي وصلك في البريد"))
+                wait.setText("اكتب رمز Steam Guard " + ("من تطبيق Steam في جوالك" if kind == "guard" else "الذي وصلك في البريد"))
                 hint.setText("")
                 for w_ in (code, cgo):
                     w_.setVisible(True)
                 code.clear()
                 code.setFocus()
             elif kind == "mobile":
-                wait.setText("📱  وافق على الدخول من تطبيق ستيم في جوالك")
+                wait.setText("📱  وافق على الدخول من تطبيق Steam في جوالك")
                 hint.setText("⏳ بانتظار موافقتك... (تنتقل الصفحة وحدها بعدها)")
             elif kind == "ok":
                 st["sid"] = val
                 steamcmd_save_account(st["user"], val)
                 for w_ in (code, cgo):
                     w_.setVisible(False)
-                wait.setText("✔  دخلت إلى ستيم")
+                wait.setText("✔  دخلت إلى Steam")
                 hint.setText("⏳ جلب قائمة ألعابك...")
                 link_list(val)
             elif kind == "fail":
                 st["lg"] = None
-                err1.setText("✘ " + (val or "تعذّر الدخول"))
+                err1.setText("✘ " + (val or "تعذر الدخول"))
                 go(0)
             elif kind == "exit" and not st["sid"] and d.property("page") == 1 and st["lg"] is not None:
                 st["lg"] = None
@@ -802,7 +802,7 @@ def steam_unified_login(self, then=None, page=0, pw_first=False):
                 _acc, n = steam_link(sid, "", via="steamcmd")
                 msg = "✔  دخلت باسم %s — %s لعبة في قائمتك" % (st["user"], "{:,}".format(n))
             except Exception as ex:  # noqa
-                msg = "✔  دخلت إلى ستيم، لكن تعذّر جلب قائمة ألعابك الآن: %s" % friendly_error(ex)
+                msg = "✔  دخلت إلى Steam، لكن تعذر جلب قائمة ألعابك الآن: %s" % friendly_error(ex)
 
             def ui():
                 hint.setText("")
@@ -850,7 +850,7 @@ def steam_unified_login(self, then=None, page=0, pw_first=False):
                 if err:
                     st["s3"] = ""
                     pb.setVisible(False)
-                    steps3[0].setText("✘  تعذّر تجهيز ستيم لويندوز: %s" % err)
+                    steps3[0].setText("✘  تعذر تجهيز Steam لنظام Windows: %s" % err)
                     set_tone(steps3[0], "bad")
                     nxt.setText("حاول مرة أخرى")
                     nxt.setEnabled(True)
@@ -866,7 +866,7 @@ def steam_unified_login(self, then=None, page=0, pw_first=False):
             return
         upd = steamwin_update_progress()
         if upd:  # ستيم يحدّث نفسه أول مرة (حوالي 600 ميغابايت على جهاز المستخدم) قبل نافذة الدخول
-            steps3[1].setText("⏳  ستيم يحدّث نفسه قبل فتح نافذة الدخول: %d من %d ميغابايت" % (upd[0] // 1024,
+            steps3[1].setText("⏳  Steam يحدّث نفسه قبل فتح نافذة الدخول: %d من %d ميغابايت" % (upd[0] // 1024,
                                                                                          upd[1] // 1024))
             pb.setVisible(True)
             pb.setRange(0, 100)
@@ -894,8 +894,8 @@ def steam_unified_login(self, then=None, page=0, pw_first=False):
             if not steamcmd_path():  # الدخول بكلمة المرور يحتاج أداة Valve الرسمية (مرة واحدة)
                 d.reject()
                 self.install_runtime_ui(install_steamcmd, "SteamCMD",
-                                        "⏳ تجهيز أداة الدخول إلى ستيم (من Valve، مرة واحدة)...",
-                                        then=lambda: self.steam_unified_login(then), title="الدخول إلى ستيم")
+                                        "⏳ تجهيز أداة الدخول إلى Steam (من Valve، مرة واحدة)...",
+                                        then=lambda: self.steam_unified_login(then), title="الدخول إلى Steam")
                 return
             if not user.text().strip() or not pw.text():
                 err1.setText("اكتب اسم الحساب وكلمة المرور.")
@@ -904,7 +904,7 @@ def steam_unified_login(self, then=None, page=0, pw_first=False):
             st.update(user=user.text().strip(), sid=None)
             okl.setText("")
             hint.setText("")
-            wait.setText("⏳  الاتصال بستيم...")
+            wait.setText("⏳  الاتصال بـ Steam...")
             st["lg"] = SteamCmdLogin(st["user"], on_event)
             go(1)
             try:

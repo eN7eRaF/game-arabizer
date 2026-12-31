@@ -51,7 +51,7 @@ def steamwin_switch(offline, step=None):
     if not steamwin_running() or steamwin_offline_now() == bool(offline) or steamwin_game_open():
         return False
     if step:
-        step("ستيم يبدأ بلا اتصال" if offline else "ستيم يعود متصلاً")
+        step("Steam يبدأ بلا اتصال" if offline else "Steam يعود متصلاً")
         steamwin_stop_client()
     else:
         steamwin_shutdown()
