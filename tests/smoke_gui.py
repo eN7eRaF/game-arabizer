@@ -966,6 +966,18 @@ def drive():
         w.detail_save()
         yield 100
         assert w.ed_tabs["look"].n == "0" and not app_mod.refused_load(rpgm)
+        pr_.memory["That bastard ran."] = "هرب ذلك الرجل."  # خفّفها Google ولم تُصحَّح وحدها
+        app_mod._softened_save(rpgm, {"That bastard ran.": "هرب ذلك الرجل."}, {})
+        w.dirty = False
+        w.load_into_editor({"root": rpgm, "engine": "custom"}, pr_)
+        yield 200
+        assert w.model.badge("That bastard ran.")[0] == "أخف من الأصل" and w.ed_tabs["look"].n == "1"
+        w.ed_tabs["look"].click()
+        yield 100
+        shot(w, "review_softened")
+        w.detail_save()
+        yield 100
+        assert w.ed_tabs["look"].n == "0" and not app_mod.softened_load(rpgm, pr_.memory)
         w.ed_filter("all")
         w.dirty = False
         w.gloss.setRowCount(0)

@@ -34,7 +34,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.182.0"
+VERSION = "5.183.0"
 
 PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل عند الفتح، ويُغلق البرنامج بعد انتهائها (اختصار Steam)
 # ---------------- ملاحظات التحديث (قسم «ملاحظات التحديث» في الإعدادات) ----------------
@@ -43,6 +43,11 @@ PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل ع
 # النوع من رقم الإصدار: آخر رقم 0 ← «تحديث كبير»، وغيره ← «إصلاح سريع» (يُغيَّر بـ "kind" عند الحاجة).
 
 PATCH_NOTES = [
+    {"v": "5.183.0", "date": "2026-12-31", "rearabize": True, "items": [
+        "«بلا تلطيف» يعمل الآن بلا ذكاء اصطناعي: إن خفّف Google شتيمة أو تهديداً أعادهما البرنامج إلى قوتهما في الأصل أثناء التعريب، بلا خطوة منك",
+        "ما لا يستطيع تصحيحه بثقة يبقى بترجمة Google، وتجده في «مراجعة الترجمة» ← «تحتاج نظرة» بشارة «أخف من الأصل»",
+        "لا يغيّر ما كتبته بيدك، ولا ما حسّنه الذكاء الاصطناعي، ولا التعريب المشترك. ويترك المشاهد الجنسية وما حولها كما هي",
+        "للألعاب الإنجليزية. ويتوقف إن أطفأت «بلا تلطيف» من الإعدادات"]},
     {"v": "5.182.0", "date": "2026-12-31", "items": [
         "ترجمة الشاشة على لينكس وستيم دك: قارئ جديد أدق للإنجليزية، ويقرأ اليابانية أيضاً. يُثبَّت وحده في الخلفية، ويجرّبه البرنامج على جهازك أولاً: إن لم يعمل أو كان أبطأ بكثير بقي القارئ السابق",
         "حين يتغير سطر الحوار وحده يُقرأ صندوقه لا الشاشة كلها، فتصل الترجمة أسرع",
@@ -23416,6 +23421,18 @@ def refused_mark(root, add=(), drop=()):
     _write_text(p, json.dumps(sorted(new), ensure_ascii=False))
 
 
+def _strength_step(proj, cfg, cb, root, fresh):
+    """«بلا تلطيف» مع Google (translation/faithful_lines.py). خطأ فيه لا يوقف التعريب."""
+    if not root or cfg.get("faithful", True) is False or (is_ai_provider(cfg.get("provider")) and not fast_first_enabled(cfg)):
+        return
+    try:
+        n = restore_strength(proj, cfg, root, fresh, cb.stop)
+        if n:
+            cb.log("بلا تلطيف: أُعيدت %s إلى قوتها في الأصل" % ar_n(n, "جملة واحدة", "جملتان", "جمل", "جملة"))
+    except Exception as ex:  # noqa
+        _diag("strength: %r" % ex)
+
+
 def translate_project(proj, cfg, cb, todo=None, draft_root=None):
     _mine = manual_load(draft_root) if draft_root else {}
     for _s in list(proj.sources()):  # العبارات الشائعة بترجمتها الصحيحة دائماً (وتصحيح أي ترجمة خاطئة سابقة)
@@ -23434,6 +23451,7 @@ def translate_project(proj, cfg, cb, todo=None, draft_root=None):
                     proj.memory[_s] = _t
     todo = proj.missing() if todo is None else list(todo)
     if not todo:
+        _strength_step(proj, cfg, cb, draft_root, ())
         return 0, 0
     cb.stop.clear()
     if draft_root and fast_first_enabled(cfg):
@@ -23453,6 +23471,7 @@ def translate_project(proj, cfg, cb, todo=None, draft_root=None):
         cb.status("جاري ترجمة %d نص... (يمكنك الإيقاف في أي وقت، وما تُرجم يُحفظ)" % len(todo))
         res, errs = make_translator(cfg, draft_root).translate(todo, progress=cb.progress, stop=cb.stop)
     proj.memory.update(res)
+    _strength_step(proj, cfg, cb, draft_root, res)
     label_checked_add((s, t) for s, t in res.items() if _is_short_ui(s))
     for s, e in errs[:10]:
         cb.log("  ✘ %s → %s" % (s[:50], friendly_error(e)))
@@ -41316,6 +41335,242 @@ class ChatRefine:
             if self.done and not self.todo and not (lib_get(self.root) or {}).get("refined_with"):
                 lib_set(self.root, refined_with="chat")
             return True
+# ---------------- «بلا تلطيف» لمن ليس عنده ذكاء اصطناعي ----------------
+# Google لا يقبل تعليمات، فيخفف أحياناً الشتيمة والتهديد. بعد ترجمته مباشرة، وفي هذه اللعبة وحدها: ما خفّفه يعود إلى قوته
+# في الأصل، وما لا يُصحَّح بثقة يبقى كما هو ويظهر في «مراجعة الترجمة». الشتائم والعنف فقط: بلا نموذج لا يُعرف هل يشمل
+# استثناء القاصرين (FAITHFUL_RULE) مشهداً جنسياً، فلا تُمس جملة منه ولا ما حولها.
+
+# لفظ الأصل ← جذور يكفي أحدها دليلاً على أن الترجمة بقوته
+_HARD = (
+    (r"sons? of (?:a )?bitch(?:es)?|motherfuckers?", "عاهر كلب قحب زاني شرموط"),
+    (r"bitch(?:es)?", "عاهر كلب قحب ساقط"),
+    (r"bastards?", "وغد أوغاد لقيط لقطاء نغل نذل أنذال حقير حقراء"),
+    (r"assholes?", "حقير حقراء وغد أوغاد شرج مؤخر نذل أنذال قذر"),
+    (r"fuck (?:you|off)", "لعن نيك سحق قذر انقلع جحيم"),
+    (r"(?:what|who|how|where|why) the fuck|shut the fuck up", "لعن جحيم خرا قذر بحق"),
+    (r"fucking (?:idiot|moron|liar|coward|traitor)s?", "لعين ملاعين ملعون قذر حقير حقراء وغد أوغاد خرا"),
+    (r"pieces? of shit", "خرا قذار قذر براز حثال زبال"),
+    (r"go to hell|burn in hell|rot in hell", "جحيم جهنم"),
+    (r"(?:god ?)?damn (?:you|it|them|him|her)", "لعن تب سحق"),
+    (r"(?:kill|murder|slaughter)(?:s|ed|ing)?|murderers?|killers?",
+     "قتل قاتل قتيل مقتل ذبح ذابح مذبح جزر جزار سفاح سفك قضي قضى قضا موت مات ميت صرع أجهز إجهاز أباد إبادة أبيد اغتال اغتيال"),
+)
+_HARD_RX = tuple((re.compile(r"(?<![\w-])(?:%s)(?![\w-])" % rx, re.I), roots.split()) for rx, roots in _HARD)
+# القتل مجازاً: لا يُترجم بالقتل
+_IDIOM_RX = re.compile(r"\bkill(?:s|ed|ing)? (?:some |the |a |my )?(?:time|engines?|lights?|power|mood|vibe|buzz|switch|streak|"
+                       r"count|two birds)\b|\b(?:is|are|'s|'re) killing (?:me|us)\b|\bdressed to kill\b|\bkill(?:s|ed)? me to\b|"
+                       r"\bkiller (?:whale|instinct|app|smile|outfit|look|deal)s?\b|\bmake a killing\b|\blady ?killers?\b", re.I)
+_CURSE_OK = re.compile(  # شتيمة بلا معنى جنسي مهما كان المشهد
+    r"\bmotherfuck\w*|\bfuck (?:you|off|this|that|it)\b(?! (?:hard|good|all night))|(?:n't|\b(?:the|not|so|too|a|an|my|your|this|"
+    r"that|these|those|you|every|no|are|is|it's|he's|she's|they're|you're|i'm)) fucking (?!me\b|you\b|her\b|him\b|them\b|us\b|"
+    r"hard\b|with\b|each\b|my\b|your\b)|\bfucking (?:idiot|moron|liar|coward|traitor|bastard|hell|asshole|bitch)\w*|"
+    r"\bthe fuck\b|\bfuck(?=\s*[.!?…,]|$)|\bfucked up\b", re.I)
+_ADULT_RX = re.compile(
+    r"\b(?:sex\w*|fuck\w*|rap(?:e|es|ed|ing|ist|ists)|molest\w*|nud(?:e|es|ity)|naked|undress\w*|strip(?:s|ped|ping)?|topless|"
+    r"breasts?|boob\w*|tits?|titties|nipples?|cocks?|dicks?|penis\w*|puss(?:y|ies)|vagina\w*|cunts?|cum|cums|cumming|semen|sperm|"
+    r"orgasm\w*|climax\w*|moan\w*|horny|arous\w*|erotic\w*|lust\w*|porn\w*|sluts?|slutt\w*|whor\w*|hookers?|prostitut\w*|"
+    r"brothels?|pant(?:y|ies)|bras?|lingerie|underwear|erect\w*|erection\w*|virgin\w*|masturbat\w*|blow ?jobs?|hand ?jobs?|"
+    r"hentai|incest\w*|crotch\w*|groin|genital\w*|thighs?|buttocks|butt|ass|asses|anal|penetrat\w*|thrust\w*|suck\w*|"
+    r"lick\w*|grop\w*|fondl\w*|kink\w*|bdsm|make love|making love|made love)\b", re.I)
+_YOUNG_RX = re.compile(
+    r"\b(?:child\w*|kids?|kiddo|bab(?:y|ies)|toddlers?|minors?|teen\w*|under-?\s?aged?|preteens?|boys?|girls?|schoolgirls?|"
+    r"schoolboys?|students?|pupils?|classmates?|school\w*|class(?:room|es)?|homework|little (?:sister|brother|one)|"
+    r"daughters?|loli\w*|shota\w*|young(?:er|est)?|1[0-7][- ]years?[- ]old)\b", re.I)
+_BITCH_RX = re.compile(r"(?<!son of a )(?<!sons of )\bbitch(?:es)?\b", re.I)
+SCENE_LINES = 12  # كم جملة قبل الجملة وبعدها تُعدّ من مشهدها
+
+# الشتيمة ← (منادى، مفرداً بلا نداء، صفة fucking لها)
+_NAMES = {
+    "bastard": ("أيها الوغد", "وغد", "اللعين"), "bastards": ("أيها الأوغاد", "أوغاد", "الملاعين"),
+    "bitch": ("أيتها العاهرة", "عاهرة", "اللعينة"), "bitches": ("أيتها العاهرات", "عاهرات", "الملعونات"),
+    "asshole": ("أيها الحقير", "حقير", "اللعين"), "assholes": ("أيها الحقراء", "حقراء", "الملاعين"),
+    "son of a bitch": ("يا ابن العاهرة", "ابن العاهرة", "اللعين"),
+    "sons of bitches": ("يا أبناء العاهرات", "أبناء العاهرات", "الملاعين"),
+    "motherfucker": ("يا ابن العاهرة", "ابن العاهرة", "اللعين"),
+    "motherfuckers": ("يا أبناء العاهرات", "أبناء العاهرات", "الملاعين"),
+    "piece of shit": ("يا قطعة الخراء", "قطعة خراء", "اللعينة"),
+    "idiot": ("أيها الأحمق", "", "اللعين"), "idiots": ("أيها الحمقى", "", "الملاعين"),
+    "moron": ("أيها الأبله", "", "اللعين"), "morons": ("أيها البلهاء", "", "الملاعين"),
+    "liar": ("أيها الكاذب", "", "اللعين"), "liars": ("أيها الكاذبون", "", "الملاعين"),
+    "coward": ("أيها الجبان", "", "اللعين"), "cowards": ("أيها الجبناء", "", "الملاعين"),
+    "traitor": ("أيها الخائن", "", "اللعين"), "traitors": ("أيها الخونة", "", "الملاعين"),
+}
+_WHOLE = {
+    "fuck you": "اللعنة عليك", "fuck you all": "اللعنة عليكم جميعاً", "fuck off": "انقلع من هنا",
+    "what the fuck": "ما هذه اللعنة", "shut the fuck up": "أغلق فمك اللعين", "go to hell": "اذهب إلى الجحيم",
+    "burn in hell": "احترق في الجحيم", "rot in hell": "تعفّن في الجحيم", "damn you": "اللعنة عليك",
+    "damn you all": "اللعنة عليكم جميعاً", "damn it": "اللعنة", "goddamn it": "اللعنة", "god damn it": "اللعنة",
+    "i'll kill you": "سأقتلك", "i will kill you": "سأقتلك", "i'm going to kill you": "سأقتلك", "i'm gonna kill you": "سأقتلك",
+    "i'll kill you all": "سأقتلكم جميعاً", "i will kill you all": "سأقتلكم جميعاً", "kill them all": "اقتلوهم جميعاً",
+}
+# كلمة أخف وضعها Google مكان الشتيمة ← الشتيمة. كلمة أخرى في الأصل قد تكون هي المقصودة (_MILD_EN) ← لا تُستبدل
+_MILD = (
+    (r"bastard", {"أحمق": "وغد", "شرير": "وغد", "لئيم": "وغد", "سافل": "وغد"}),
+    (r"bastards", {"حمقى": "أوغاد", "أشرار": "أوغاد", "لئام": "أوغاد"}),
+    (r"asshole", {"أحمق": "حقير", "غبي": "حقير", "مغفل": "حقير", "لئيم": "حقير"}),
+    (r"assholes", {"حمقى": "حقراء", "أغبياء": "حقراء", "مغفلين": "حقراء", "مغفلون": "حقراء"}),
+    (r"bitch", {"حقيرة": "عاهرة", "لئيمة": "عاهرة", "شريرة": "عاهرة", "لعينة": "عاهرة", "حمقاء": "عاهرة"}),
+)
+_MILD_EN = re.compile(r"\b(?:fool\w*|idiot\w*|stupid\w*|dumb\w*|moron\w*|imbecile\w*|jerk\w*|evil\w*|wicked\w*|villain\w*|mean|"
+                      r"nasty|vile|sil(?:ly|lier)|damn\w*|fucking|bloody|cursed|naive|gullible|crazy|vicious|scoundrel\w*)\b", re.I)
+_EDGE = r"(?:\{[^{}]*\}|<[^<>]*>|\\[A-Za-z]+(?:\[[^\]]*\])?|[^A-Za-z{<\\])*"
+_CORE_RX = re.compile(r"(%s)([A-Za-z][A-Za-z' ]*?)(%s)" % (_EDGE, _EDGE), re.S)
+_CALL = r"you (?:(?:fucking|goddamn|damn(?:ed)?) )?(?:%s)" % "|".join(sorted(map(re.escape, _NAMES), key=len, reverse=True))
+_TAIL_RX = re.compile(r"(.*[A-Za-z].*?)([,.!?…]+)\s+(%s)([.!?…]*)" % _CALL, re.I | re.S)
+_HEAD_RX = re.compile(r"(%s)([,.!?…]+)\s+(\S.*[A-Za-z].*)" % _CALL, re.I | re.S)
+
+
+def _hard_missing(en, ar):
+    """هل في الأصل شتيمة أو قتل بلا أثر في الترجمة؟ الأطول أولاً، وما حُسب منها لا يُحسب ثانية."""
+    left = _IDIOM_RX.sub(" ", (en or "").replace("’", "'"))
+    plain = re.sub(r"[\u064b-\u0652\u0640]", "", ar)
+    for rx, roots in _HARD_RX:
+        if rx.search(left):
+            if not any(r in plain for r in roots):
+                return True
+            left = rx.sub(" ", left)
+    return False
+
+
+def line_softened(en, ar):
+    return bool(ar) and has_arabic(ar) and _hard_missing(en, ar)
+
+
+def softens_again(en, old, new):
+    """ترجمة جديدة من Google أخف من الموجودة: لا تُستبدل بها."""
+    return line_softened(en, new) and not line_softened(en, old)
+
+
+def _ar_marks(s):
+    return s.replace("?", "؟").replace(",", "،").replace(";", "؛")
+
+
+def _call_ar(t):
+    """«you fucking bastard» ← «أيها الوغد اللعين»، أو None."""
+    m = re.fullmatch(r"(you )?((?:fucking|goddamn|damn(?:ed)?) )?(.+)", " ".join(t.replace("’", "'").lower().split()))
+    name = _NAMES.get(m.group(3)) if m else None
+    if not name or not (name[1] or m.group(2)) or (m.group(2) and not m.group(1)):
+        return None  # idiot وحدها ليست مما نستعيده
+    return (name[0] if m.group(1) else name[1]) + (" " + name[2] if m.group(2) else "")
+
+
+def line_restore(en, ar):
+    """الترجمة بقوة الأصل بلا إنترنت، أو None إن لم يكن التصحيح مؤكداً."""
+    en = en.replace("’", "'")
+    m = _CORE_RX.fullmatch(en)
+    if m:
+        core = " ".join(m.group(2).lower().split())
+        whole = _WHOLE.get(core) or _call_ar(core)
+        if whole:
+            return _ar_marks(m.group(1)) + whole + _ar_marks(m.group(3))
+    if _MILD_EN.search(en):
+        return None
+    for rx, words in _MILD:
+        if len(re.findall(r"\b%s\b" % rx, en, re.I)) != 1 or re.search(r"\bsons? of (?:a )?%s" % rx, en, re.I):
+            continue
+        hits = list(re.finditer(r"(?<![\w])([وف]?(?:ال|لل|بال|كال|[بلك])?)(%s)(?![\w])" % "|".join(words), ar))
+        if len(hits) == 1:
+            h = hits[0]
+            new = ar[:h.start(2)] + words[h.group(2)] + ar[h.end(2):]
+            if not line_softened(en, new):
+                return new
+    return None
+
+
+def line_split(en):
+    """نداء بالشتيمة في أول الجملة أو آخرها ← (بقية الجملة لتُترجم وحدها، دالة تجمعهما)، أو None."""
+    en = en.replace("’", "'")
+    m = _TAIL_RX.fullmatch(en)
+    if m and _call_ar(m.group(3)):
+        rest = m.group(1) if m.group(2) == "," else m.group(1) + m.group(2)
+        return rest, lambda ar: "%s%s %s%s" % (ar.rstrip(" ،."), "،" if m.group(2) == "," else
+                                               "" if ar.rstrip()[-1:] in "؟!…" else "." if "." in m.group(2) else _ar_marks(m.group(2)),
+                                               _call_ar(m.group(3)), _ar_marks(m.group(4)))
+    m = _HEAD_RX.fullmatch(en)
+    if m and _call_ar(m.group(1)):
+        return m.group(3), lambda ar: "%s%s %s" % (_call_ar(m.group(1)), _ar_marks(m.group(2)), ar.strip())
+    return None
+
+
+def unclear_lines(files):
+    """جمل لا يُعرف بلا نموذج هل يشملها استثناء القاصرين: مشهد فيه كلام جنسي كله، وجملة تذكر صغيراً، و«bitch» في مشهد
+    فيه صغار. files: جمل كل ملف بترتيب اللعبة. الجملة المكررة يكفيها مشهد واحد."""
+    out = set()
+    for lines in files:
+        adult = [i for i, s in enumerate(lines) if _ADULT_RX.search(_CURSE_OK.sub(" ", s.replace("’", "'")))]
+        young = [i for i, s in enumerate(lines) if _YOUNG_RX.search(s)]
+        for i in adult:
+            out.update(lines[max(0, i - SCENE_LINES):i + SCENE_LINES + 1])
+        for i in young:
+            out.add(lines[i])
+            out.update(s for s in lines[max(0, i - SCENE_LINES):i + SCENE_LINES + 1] if _BITCH_RX.search(s))
+    return out
+
+
+def _softened_path(root):
+    return refused_path(root)[:-5] + ".soft.json"
+
+
+def _softened_file(root):
+    try:
+        d = json.load(open(_softened_path(root), encoding="utf-8"))
+        return dict(d["soft"]), dict(d["seen"])
+    except Exception:  # noqa
+        return {}, {}
+
+
+def _softened_save(root, soft, seen):
+    p = _softened_path(root)
+    if soft or seen or os.path.exists(p):
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        _write_text(p, json.dumps({"soft": soft, "seen": seen}, ensure_ascii=False))
+
+
+def softened_load(root, memory):
+    """جمل بقيت أخف من الأصل، ما دامت ترجمتها كما كانت: ما عُدّل أو حُسّن بعدها يخرج وحده."""
+    return {s for s, t in _softened_file(root)[0].items() if memory.get(s) == t}
+
+
+def softened_seen(root, srcs):
+    """راجعها اللاعب ورضي بترجمتها: لا تُعرض ثانية ولا تُستبدل ما دامت كما هي."""
+    soft, seen = _softened_file(root)
+    done = {s: soft.pop(s) for s in srcs if s in soft}
+    if done:
+        _softened_save(root, soft, dict(seen, **done))
+
+
+def restore_strength(proj, cfg, root, fresh, stop=None):
+    """بعد الترجمة وقبل الكتابة في اللعبة. fresh: ما ترجمه Google الآن. وما قبله في هذه اللعبة يُصحَّح أيضاً، إلا ما كتبه
+    اللاعب أو حسّنه النموذج أو رفضه، أو جاء من تعريب مشترك. يعيد عدد ما صُحّح."""
+    e = lib_get(root) or {}
+    keep = set(manual_load(root)) | refused_load(root) | _chat_seen_load(root)
+    seen = {s: t for s, t in _softened_file(root)[1].items() if proj.memory.get(s) == t}
+    keep |= set(seen)
+    drafts = drafts_load(root) if e.get("refined_with") or e.get("refine_some") else None
+    soft = [s for s in proj.sources() if s not in keep and line_softened(s, proj.memory.get(s))
+            and (s in fresh or not (e.get("shared_pack") or (drafts is not None and s not in drafts)))]
+    if soft:
+        unclear = unclear_lines([[t for _, t in f["entries"]] for f in proj.files])
+        soft = [s for s in soft if s not in unclear]
+    known, ask, n = softened_load(root, proj.memory), {}, 0
+    for s in soft:
+        new = line_restore(s, proj.memory[s])
+        if new and code_intact(s, new):
+            proj.memory[s] = new
+            n += 1
+        elif s not in known:  # جُرّبت من قبل ولم تنجح: لا تُطلب كل مرة
+            parts = line_split(s)
+            if parts and not line_softened(parts[0], "ء"):
+                ask[s] = parts
+    if ask and not (stop and stop.is_set()):
+        got, _errs = make_live_translator(cfg, root).translate(sorted({r for r, _ in ask.values()}), None, stop)
+        for s, (rest, build) in ask.items():
+            new = build(got[rest]) if has_arabic(got.get(rest) or "") else None
+            if new and code_intact(s, new) and not any(x not in new for x in protect(s)[1]):
+                proj.memory[s] = new
+                n += 1
+    _softened_save(root, {s: proj.memory[s] for s in soft if line_softened(s, proj.memory[s])}, seen)
+    return n
 # ---------------- قاموس اللعبة: نوع كل مصطلح، والبحث في الويكي، وتصحيح الجمل المتأثرة وحدها في الخلفية ----------------
 # المصطلحات نفسها في ملف الأسماء (names_load) كما كانت. هنا نوعها ومصدرها وما كتبه البرنامج لها: ما اختلف عنه كتبه
 # اللاعب بيده (أو جاء مع تعريب مشترك)، فلا يُستبدل أبداً.
@@ -41783,7 +42038,8 @@ def glossary_run(root, cfg, cb, stop):
                 if s not in got:
                     continue  # تعذر الطلب: تُجرَّب المرة القادمة
                 new, missing = glossary_fix(s, got[s], rules)
-                if has_arabic(new) and not missing:
+                if has_arabic(new) and not missing and not (cfg.get("faithful", True) is not False
+                                                            and softens_again(s, later[s][0], new)):
                     ready[s] = (later[s][0], new)
                 else:
                     tried[s] = later[s][1]
@@ -46207,6 +46463,7 @@ def qt_gui():
             super().__init__()
             self.rows, self.mem, self._tok = [], {}, {}
             self.mem0, self.manual, self.flagged, self.refused, self.terms = {}, {}, set(), set(), set()
+            self.softened = set()  # أخف من الأصل ولم تُصحَّح وحدها
 
         def load(self, rows, mem):
             self.beginResetModel()
@@ -46230,7 +46487,7 @@ def qt_gui():
             return s in self.manual or (self.mem.get(s) or "") != (self.mem0.get(s) or "")
 
         def needs_look(self, s):
-            return s in self.flagged or s in self.refused or self.state(s) == 2
+            return s in self.flagged or s in self.refused or s in self.softened or self.state(s) == 2
 
         def badge(self, s):
             """(النص، اللون): سبب واحد لكل صف، الأهم أولاً. الجملة العادية بلا شارة."""
@@ -46240,6 +46497,8 @@ def qt_gui():
                 return "تحتاج نظرة", "muted"
             if s in self.refused:  # بقيت بترجمتها السابقة، وقد تكون مخففة
                 return AI_REFUSED, "warn"
+            if s in self.softened:
+                return "أخف من الأصل", "warn"
             if self.state(s) == 0:
                 return "لم تُترجم", "faint"
             if self.is_edited(s):
@@ -65956,8 +66215,8 @@ def qt_gui():
             bug_b.setIcon(make_icon("bug", colors["text"], 18))
             live_row = srow("الترجمة أثناء اللعب", self.live_lbl, None)
             during = [
-                srow("بلا تلطيف", "الشتائم والألفاظ الجريئة بقوتها كما كتبها المؤلف. مع خدمات الذكاء الاصطناعي؛ "
-                     "ألفاظ Google وMicrosoft لا يمكن التحكم فيها.", self.faithful),
+                srow("بلا تلطيف", "الشتائم والألفاظ الجريئة بقوتها كما كتبها المؤلف. مع Google وMicrosoft "
+                     "يصحح البرنامج الواضح منها، وتجد الباقي في «مراجعة الترجمة».", self.faithful),
                 srow("ترجم بسرعة أولاً، ثم حسّن", "مع النموذج المحلي: تلعب خلال دقائق، ويستبدل النموذج الترجمات تدريجياً في الخلفية.",
                      self.fast_first),
                 srow("حسّن تلقائياً بعد Google وMicrosoft", "يمر الذكاء الاصطناعي على الترجمة وأنت تلعب، إن كان عندك مفتاح.",
@@ -68604,6 +68863,7 @@ def qt_gui():
                 self.flags = set()
             self.model.flagged = self.flags
             self.model.refused = refused_load(info["root"]) if info else set()
+            self.model.softened = softened_load(info["root"], proj.memory) if info and cfg.get("faithful", True) is not False else set()
             self._mem0 = dict(proj.memory)  # لنعرف ما عدّله المستخدم بيده (التصحيحات اليدوية تُحفظ وتُشارك)
             self.model.mem0 = self._mem0
             self.model.manual = manual_load(info["root"]) if info else {}
@@ -68685,6 +68945,10 @@ def qt_gui():
             if seen and self.info:
                 self.model.refused -= seen
                 refused_mark(self.info["root"], drop=seen)
+            seen = self.model.softened & set(srcs)
+            if seen and self.info:
+                self.model.softened -= seen
+                softened_seen(self.info["root"], seen)
 
         def detail_auto(self):
             s = getattr(self, "_cur", None)
@@ -72859,7 +73123,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 40), ('core/startup_guard.py', 756), ('core/telemetry.py', 1039), ('core/safe_archive.py', 1312), ('core/arabic_text.py', 1459), ('engines/formats_basic.py', 1940), ('engines/renpy_qsp_formats.py', 2571), ('engines/rgss_formats.py', 3311), ('engines/twine_tyrano_godot_formats.py', 4526), ('engines/more_engines.py', 4915), ('engines/web_story.py', 5720), ('engines/gamemaker.py', 5945), ('engines/system4.py', 6525), ('engines/electron_js.py', 6964), ('engines/pgmmv.py', 7450), ('translation/translator.py', 7790), ('engines/presets_detect.py', 9000), ('engines/html_unreal_wolf.py', 9525), ('engines/wolf_archive3.py', 11284), ('engines/godot_kirikiri.py', 11424), ('engines/artemis.py', 12282), ('engines/libgdx_java.py', 12608), ('platform/install_patches.py', 13295), ('engines/unity_infile.py', 14540), ('engines/fonts_live_hooks.py', 16531), ('engines/ue4ss_vtable_427.py', 19159), ('engines/ue4ss_compat.py', 19801), ('engines/ue_live_fonts.py', 20049), ('engines/ue_live_edit.py', 20307), ('engines/renpy_runtime.py', 20566), ('engines/renpy_web.py', 21810), ('translation/original_mode.py', 21914), ('translation/names_live_server.py', 22093), ('translation/controller.py', 22866), ('library/library.py', 24043), ('library/covers_sgdb.py', 25073), ('library/youtube.py', 26228), ('library/versions_discovery.py', 26370), ('library/store_secret.py', 26973), ('library/stores.py', 27054), ('library/steam_agent.py', 28404), ('library/storage.py', 28634), ('library/downloads.py', 28826), ('library/steam_app.py', 29494), ('library/steamcmd.py', 29535), ('library/dl_engine.py', 29855), ('library/gog_files.py', 30290), ('library/gog_cloud.py', 31021), ('library/game_versions.py', 31582), ('library/shops.py', 31760), ('library/shop_front.py', 32341), ('runners/wine_nwjs.py', 32457), ('runners/rpgm_plugin_names.py', 33463), ('runners/wine_packages.py', 33570), ('runners/graphics.py', 34058), ('runners/wine_base.py', 34227), ('runners/steam_windows.py', 34345), ('runners/steam_library.py', 35095), ('runners/steam_verify.py', 35210), ('runners/steam_session.py', 35286), ('runners/steam_quiet.py', 35568), ('runners/steam_exit.py', 35613), ('runners/steam_offline.py', 35695), ('runners/steam_cloud.py', 35771), ('runners/steam_settings.py', 35865), ('library/steam_profile.py', 36093), ('library/store_card.py', 36274), ('library/steam_local.py', 36349), ('library/install_options.py', 36505), ('library/steam_uninstall.py', 36725), ('runners/qsp_mkxp.py', 36817), ('runners/godot_runner.py', 38164), ('runners/love_nw_runner.py', 38306), ('runners/electron_runner.py', 38487), ('support/reports.py', 38653), ('support/fd_watch.py', 39468), ('launch/plan.py', 39556), ('launch/needs.py', 39780), ('launch/session.py', 39838), ('launch/profile.py', 39912), ('launch/fallback.py', 40025), ('engines/renpy_sdk_xunity.py', 40063), ('translation/arabize_game.py', 40515), ('translation/chat_refine.py', 41162), ('translation/game_glossary.py', 41319), ('screen/screen_core.py', 41801), ('screen/screen_translate.py', 44595), ('ui/cli.py', 44742), ('ui/tk_gui.py', 44812), ('ui/design_tokens.py', 45377), ('ui/nav_map.py', 45426), ('ui/qt_config.py', 45456), ('ui/qt_start.py', 46004), ('ui/widgets_basic.py', 46190), ('ui/widgets_pages.py', 48292), ('ui/widgets_shop.py', 50248), ('ui/widgets_dl.py', 50657), ('ui/widgets_platform.py', 50749), ('bigscreen/big_shelf.py', 50907), ('ui/screen_overlay.py', 51225), ('ui/web_portal.py', 52409), ('ui/main_window.py', 52460), ('bigscreen/main_bigscreen.py', 52827), ('ui/main_library.py', 52971), ('ui/main_lib_owned.py', 53787), ('ui/main_game_page.py', 53946), ('ui/main_game_sections.py', 54633), ('ui/main_game_layouts.py', 54899), ('ui/main_game_settings.py', 55114), ('ui/main_game_quality.py', 55225), ('ui/main_operations.py', 55392), ('ui/main_downloads.py', 56813), ('ui/main_dl_library.py', 57543), ('ui/main_dl_app.py', 57726), ('ui/main_game_update.py', 57813), ('ui/main_play.py', 58066), ('ui/main_steam.py', 59045), ('ui/main_platform.py', 59195), ('ui/main_steam_settings.py', 59544), ('ui/main_steam_card.py', 59730), ('ui/main_store_card.py', 59960), ('ui/main_store_game.py', 60097), ('ui/main_store_cloud.py', 60232), ('ui/main_store_settings.py', 60450), ('ui/main_steam_chat.py', 60547), ('ui/main_steam_exit.py', 60632), ('ui/main_steam_game.py', 60669), ('ui/launch_panel.py', 61002), ('ui/main_screen.py', 61091), ('update/main_update.py', 61771), ('ui/main_accounts_media.py', 61899), ('ui/main_stores.py', 62686), ('ui/main_shops.py', 63640), ('ui/main_shop_front.py', 64172), ('ui/main_shop_game.py', 64306), ('ui/install_dialog.py', 64487), ('ui/main_web.py', 64760), ('ui/main_store_login.py', 65003), ('ui/main_pages.py', 65242), ('ui/main_dialogs.py', 66373), ('ui/main_settings_extra.py', 66419), ('ui/main_nav.py', 67038), ('ui/main_jobs.py', 67323), ('ui/main_chat_refine.py', 68145), ('ui/main_glossary.py', 68318), ('ui/main_editor.py', 68476), ('ui/main_shared.py', 68867), ('bigscreen/gamepad.py', 69182), ('ui/qt_run.py', 70411), ('update/runtime_update.py', 70586), ('update/web_login_head.py', 70896), ('update/web_helper.py', 71008), ('update/steam_chat.py', 71567), ('update/sync.py', 71755), ('library/shared_library.py', 71985), ('update/icons.py', 72401), ('update/launch.py', 72863)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 40), ('core/startup_guard.py', 761), ('core/telemetry.py', 1044), ('core/safe_archive.py', 1317), ('core/arabic_text.py', 1464), ('engines/formats_basic.py', 1945), ('engines/renpy_qsp_formats.py', 2576), ('engines/rgss_formats.py', 3316), ('engines/twine_tyrano_godot_formats.py', 4531), ('engines/more_engines.py', 4920), ('engines/web_story.py', 5725), ('engines/gamemaker.py', 5950), ('engines/system4.py', 6530), ('engines/electron_js.py', 6969), ('engines/pgmmv.py', 7455), ('translation/translator.py', 7795), ('engines/presets_detect.py', 9005), ('engines/html_unreal_wolf.py', 9530), ('engines/wolf_archive3.py', 11289), ('engines/godot_kirikiri.py', 11429), ('engines/artemis.py', 12287), ('engines/libgdx_java.py', 12613), ('platform/install_patches.py', 13300), ('engines/unity_infile.py', 14545), ('engines/fonts_live_hooks.py', 16536), ('engines/ue4ss_vtable_427.py', 19164), ('engines/ue4ss_compat.py', 19806), ('engines/ue_live_fonts.py', 20054), ('engines/ue_live_edit.py', 20312), ('engines/renpy_runtime.py', 20571), ('engines/renpy_web.py', 21815), ('translation/original_mode.py', 21919), ('translation/names_live_server.py', 22098), ('translation/controller.py', 22871), ('library/library.py', 24062), ('library/covers_sgdb.py', 25092), ('library/youtube.py', 26247), ('library/versions_discovery.py', 26389), ('library/store_secret.py', 26992), ('library/stores.py', 27073), ('library/steam_agent.py', 28423), ('library/storage.py', 28653), ('library/downloads.py', 28845), ('library/steam_app.py', 29513), ('library/steamcmd.py', 29554), ('library/dl_engine.py', 29874), ('library/gog_files.py', 30309), ('library/gog_cloud.py', 31040), ('library/game_versions.py', 31601), ('library/shops.py', 31779), ('library/shop_front.py', 32360), ('runners/wine_nwjs.py', 32476), ('runners/rpgm_plugin_names.py', 33482), ('runners/wine_packages.py', 33589), ('runners/graphics.py', 34077), ('runners/wine_base.py', 34246), ('runners/steam_windows.py', 34364), ('runners/steam_library.py', 35114), ('runners/steam_verify.py', 35229), ('runners/steam_session.py', 35305), ('runners/steam_quiet.py', 35587), ('runners/steam_exit.py', 35632), ('runners/steam_offline.py', 35714), ('runners/steam_cloud.py', 35790), ('runners/steam_settings.py', 35884), ('library/steam_profile.py', 36112), ('library/store_card.py', 36293), ('library/steam_local.py', 36368), ('library/install_options.py', 36524), ('library/steam_uninstall.py', 36744), ('runners/qsp_mkxp.py', 36836), ('runners/godot_runner.py', 38183), ('runners/love_nw_runner.py', 38325), ('runners/electron_runner.py', 38506), ('support/reports.py', 38672), ('support/fd_watch.py', 39487), ('launch/plan.py', 39575), ('launch/needs.py', 39799), ('launch/session.py', 39857), ('launch/profile.py', 39931), ('launch/fallback.py', 40044), ('engines/renpy_sdk_xunity.py', 40082), ('translation/arabize_game.py', 40534), ('translation/chat_refine.py', 41181), ('translation/faithful_lines.py', 41338), ('translation/game_glossary.py', 41574), ('screen/screen_core.py', 42057), ('screen/screen_translate.py', 44851), ('ui/cli.py', 44998), ('ui/tk_gui.py', 45068), ('ui/design_tokens.py', 45633), ('ui/nav_map.py', 45682), ('ui/qt_config.py', 45712), ('ui/qt_start.py', 46260), ('ui/widgets_basic.py', 46446), ('ui/widgets_pages.py', 48551), ('ui/widgets_shop.py', 50507), ('ui/widgets_dl.py', 50916), ('ui/widgets_platform.py', 51008), ('bigscreen/big_shelf.py', 51166), ('ui/screen_overlay.py', 51484), ('ui/web_portal.py', 52668), ('ui/main_window.py', 52719), ('bigscreen/main_bigscreen.py', 53086), ('ui/main_library.py', 53230), ('ui/main_lib_owned.py', 54046), ('ui/main_game_page.py', 54205), ('ui/main_game_sections.py', 54892), ('ui/main_game_layouts.py', 55158), ('ui/main_game_settings.py', 55373), ('ui/main_game_quality.py', 55484), ('ui/main_operations.py', 55651), ('ui/main_downloads.py', 57072), ('ui/main_dl_library.py', 57802), ('ui/main_dl_app.py', 57985), ('ui/main_game_update.py', 58072), ('ui/main_play.py', 58325), ('ui/main_steam.py', 59304), ('ui/main_platform.py', 59454), ('ui/main_steam_settings.py', 59803), ('ui/main_steam_card.py', 59989), ('ui/main_store_card.py', 60219), ('ui/main_store_game.py', 60356), ('ui/main_store_cloud.py', 60491), ('ui/main_store_settings.py', 60709), ('ui/main_steam_chat.py', 60806), ('ui/main_steam_exit.py', 60891), ('ui/main_steam_game.py', 60928), ('ui/launch_panel.py', 61261), ('ui/main_screen.py', 61350), ('update/main_update.py', 62030), ('ui/main_accounts_media.py', 62158), ('ui/main_stores.py', 62945), ('ui/main_shops.py', 63899), ('ui/main_shop_front.py', 64431), ('ui/main_shop_game.py', 64565), ('ui/install_dialog.py', 64746), ('ui/main_web.py', 65019), ('ui/main_store_login.py', 65262), ('ui/main_pages.py', 65501), ('ui/main_dialogs.py', 66632), ('ui/main_settings_extra.py', 66678), ('ui/main_nav.py', 67297), ('ui/main_jobs.py', 67582), ('ui/main_chat_refine.py', 68404), ('ui/main_glossary.py', 68577), ('ui/main_editor.py', 68735), ('ui/main_shared.py', 69131), ('bigscreen/gamepad.py', 69446), ('ui/qt_run.py', 70675), ('update/runtime_update.py', 70850), ('update/web_login_head.py', 71160), ('update/web_helper.py', 71272), ('update/steam_chat.py', 71831), ('update/sync.py', 72019), ('library/shared_library.py', 72249), ('update/icons.py', 72665), ('update/launch.py', 73127)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)

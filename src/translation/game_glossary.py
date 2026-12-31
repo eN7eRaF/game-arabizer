@@ -466,7 +466,8 @@ def glossary_run(root, cfg, cb, stop):
                 if s not in got:
                     continue  # تعذر الطلب: تُجرَّب المرة القادمة
                 new, missing = glossary_fix(s, got[s], rules)
-                if has_arabic(new) and not missing:
+                if has_arabic(new) and not missing and not (cfg.get("faithful", True) is not False
+                                                            and softens_again(s, later[s][0], new)):
                     ready[s] = (later[s][0], new)
                 else:
                     tried[s] = later[s][1]

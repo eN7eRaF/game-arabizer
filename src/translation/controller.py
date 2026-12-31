@@ -552,6 +552,18 @@ def refused_mark(root, add=(), drop=()):
     _write_text(p, json.dumps(sorted(new), ensure_ascii=False))
 
 
+def _strength_step(proj, cfg, cb, root, fresh):
+    """«بلا تلطيف» مع Google (translation/faithful_lines.py). خطأ فيه لا يوقف التعريب."""
+    if not root or cfg.get("faithful", True) is False or (is_ai_provider(cfg.get("provider")) and not fast_first_enabled(cfg)):
+        return
+    try:
+        n = restore_strength(proj, cfg, root, fresh, cb.stop)
+        if n:
+            cb.log("بلا تلطيف: أُعيدت %s إلى قوتها في الأصل" % ar_n(n, "جملة واحدة", "جملتان", "جمل", "جملة"))
+    except Exception as ex:  # noqa
+        _diag("strength: %r" % ex)
+
+
 def translate_project(proj, cfg, cb, todo=None, draft_root=None):
     _mine = manual_load(draft_root) if draft_root else {}
     for _s in list(proj.sources()):  # العبارات الشائعة بترجمتها الصحيحة دائماً (وتصحيح أي ترجمة خاطئة سابقة)
@@ -570,6 +582,7 @@ def translate_project(proj, cfg, cb, todo=None, draft_root=None):
                     proj.memory[_s] = _t
     todo = proj.missing() if todo is None else list(todo)
     if not todo:
+        _strength_step(proj, cfg, cb, draft_root, ())
         return 0, 0
     cb.stop.clear()
     if draft_root and fast_first_enabled(cfg):
@@ -589,6 +602,7 @@ def translate_project(proj, cfg, cb, todo=None, draft_root=None):
         cb.status("جاري ترجمة %d نص... (يمكنك الإيقاف في أي وقت، وما تُرجم يُحفظ)" % len(todo))
         res, errs = make_translator(cfg, draft_root).translate(todo, progress=cb.progress, stop=cb.stop)
     proj.memory.update(res)
+    _strength_step(proj, cfg, cb, draft_root, res)
     label_checked_add((s, t) for s, t in res.items() if _is_short_ui(s))
     for s, e in errs[:10]:
         cb.log("  ✘ %s → %s" % (s[:50], friendly_error(e)))
