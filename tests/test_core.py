@@ -16495,27 +16495,49 @@ def main():
         print(json.dumps({"game_parameters": ["-game", '"-name=a b"'], "user_parameters": [],
                           "egl_parameters": [] if "--offline" in a else ["-AUTH_PASSWORD=SECRET1", "-epicapp=" + app]}))
         return
-    app, g = a[a.index("install") + 1], None
-    g = web["games"].get(app)
+    how = "repair" if "repair" in a else "install"
+    app = a[a.index(how) + 1]
+    g, ins, old = web["games"].get(app), load("installed.json", {}), load("man-%s.json" % app, {})
     if web.get("say") or not g:
         print(web.get("say") or "[cli] ERROR: Could not find", file=sys.stderr)
         return
-    dest = os.path.join(a[a.index("--base-path") + 1], a[a.index("--game-folder") + 1])
+    dest = ins[app]["install_path"] if app in ins else os.path.join(a[a.index("--base-path") + 1], a[a.index("--game-folder") + 1])
+    here = lambda rel: open(os.path.join(dest, rel)).read() if os.path.exists(os.path.join(dest, rel)) else None
     os.makedirs(os.path.join(C, "metadata"), exist_ok=True)
     os.makedirs(dest, exist_ok=True)
     for n, x in web["games"].items():
         json.dump({"app_name": n, "app_title": x["title"], "asset_infos": {"Windows": {}}, "metadata": x["meta"]},
                   open(os.path.join(C, "metadata", n + ".json"), "w", encoding="utf-8"))
+    if how == "repair":
+        print("Verification progress: 1/2 (50.0%) [1.0 MiB/s]\t\r", end="", flush=True)
+        n = [r for r, t in old.items() if here(r) != t]
+        if n:
+            print("[cli] ERROR: Verification failed, %d file(s) corrupted, 0 file(s) are missing." % len(n), file=sys.stderr)
+        new = {r: t for r, t in g["files"].items() if here(r) != t}
+    else:
+        new = {r: t for r, t in g["files"].items() if old.get(r) != t or here(r) is None}
+        for r in new:  # كالأداة الحقيقية: تبني الجديد من القديم في مكانه ولا تنظر فيه
+            if r in old and here(r) not in (None, old[r]):
+                new[r] = "CORRUPT"
+    if app in ins and not new:
+        say("Download size is 0, the game is either already up to date or has not changed. Exiting...")
+        return
     say("Download size: 10.00 MiB (Compression savings: 1%)")
-    for i, (rel, text) in enumerate(g["files"].items()):
+    for r in old:
+        if r not in g["files"]:
+            os.remove(os.path.join(dest, r))
+    for i, (rel, text) in enumerate(new.items()):
         p = os.path.join(dest, rel)
         os.makedirs(os.path.dirname(p), exist_ok=True)
         open(p, "w").write(text)
+        if web.get("fail"):
+            print("[DLManager] CRITICAL: Writing for %s failed!" % rel, file=sys.stderr)
         say(" - Downloaded: %.2f MiB, Written: 1.00 MiB" % (5.0 * (i + 1)))
         if web.get("hang"):
             time.sleep(60)
-    ins = load("installed.json", {})
-    ins[app] = {"app_name": app, "install_path": dest, "version": "1.4", "executable": g.get("exe", ""), "platform": "Windows",
+    say("All done! Download manager quitting...")
+    json.dump(g["files"], open(os.path.join(C, "man-%s.json" % app), "w", encoding="utf-8"))
+    ins[app] = {"app_name": app, "install_path": dest, "version": g.get("v", "1.4"), "executable": g.get("exe", ""), "platform": "Windows",
                 "is_dlc": "mainGameItem" in g["meta"]}
     json.dump(ins, open(os.path.join(C, "installed.json"), "w", encoding="utf-8"))
 '''
@@ -16533,6 +16555,10 @@ class EpicFiles(unittest.TestCase):
                      ("_store_token", lambda kind, left=0: APP._store_access.update({kind: ("TOK", time.time() + 7200)}) or "TOK"),
                      ("store_account", lambda k: {"name": "Moayad E", "id": "acc1"} if k == "epic" else None)):
             self._patch(n, v)
+        self._patch("_epic_vers", {})
+        self._patch("lib_set", lambda *a, **k: None)
+        self._patch("_sreq", lambda url, **k: [{"appName": n, "buildVersion": g.get("v", "1.4")} for n, g in self.games.items()])
+        self._patch("dl_game_busy", [None])
         old = dict(APP._store_access)
         self.addCleanup(lambda: (APP._store_access.clear(), APP._store_access.update(old)))
         _write(os.path.join(self._mk(home, "legendary-" + APP.LEGENDARY_VER, "legendary"), "cli.py"), _EPIC_STUB)
@@ -16604,6 +16630,111 @@ class EpicFiles(unittest.TestCase):
         self.assertEqual(self.run_it()[0], self.dest)  # المجلد نفسه، لا «(Epic)» ثانٍ
         APP.dl_cancel("epic:Fig")
         self.assertTrue(os.path.isdir(self.dest))  # مثبتة: الإلغاء لا يمسها
+
+    def _read(self, *p):
+        with open(os.path.join(self.dest, *p)) as f:
+            return f.read()
+
+    def _arabized(self):
+        """لعبة مثبتة ومعرّب فيها ملفان، وأضاف التعريب ملفاً ثالثاً."""
+        self.games["Fig"]["files"].update({"a.txt": "A1", "b.txt": "B1", "old.txt": "x"})
+        self.web()
+        self.run_it()
+        for n in ("a.txt", "b.txt"):
+            os.makedirs(os.path.join(self.dest, APP.BACKUP_DIR), exist_ok=True)
+            os.replace(os.path.join(self.dest, n), os.path.join(self.dest, APP.BACKUP_DIR, n))
+            _write(os.path.join(self.dest, n), "عربي")
+        _write(os.path.join(self.dest, "ours.txt"), "ours")
+        _write(os.path.join(self.dest, APP.BACKUP_DIR, "installed.json"), '["ours.txt"]')
+
+    def _new(self, v, **files):
+        self.games["Fig"].update(v=v, files=dict(self.games["Fig"]["files"], **files))
+        APP._epic_vers.clear()
+
+    def test_update_keeps_the_arabic(self):
+        self._arabized()
+        self.assertEqual(APP.dl_check_updates(), [])
+        self._new("1.5", **{"a.txt": "A2", "n.txt": "N"})
+        self.games["Fig"]["files"].pop("old.txt")
+        self.web()
+        self.assertEqual(APP.dl_check_updates(), ["epic:Fig"])
+        self.assertEqual(APP.dl_load()["epic:Fig"]["update_ver"], "1.5")
+        self.assertEqual(self.run_it()[1], "✔ حُدّثت اللعبة.")
+        j = APP.dl_load()["epic:Fig"]
+        self.assertEqual((j["did"], j["installed_ver"], j["changed"], j["update_ver"], j["part"]), ("update", "1.5", 1, None, None))
+        self.assertEqual((self._read("a.txt"), self._read(APP.BACKUP_DIR, "a.txt")), ("A2", "A2"))  # يُعاد تعريبه من الذاكرة
+        self.assertEqual((self._read("b.txt"), self._read(APP.BACKUP_DIR, "b.txt")), ("عربي", "B1"))
+        self.assertEqual((self._read("n.txt"), self._read("ours.txt")), ("N", "ours"))
+        self.assertFalse(os.path.exists(os.path.join(self.dest, "old.txt")))
+        self.assertFalse(os.path.exists(os.path.join(self.dest, APP.ORIG_STASH)))
+        self.assertEqual(APP.dl_check_updates(), [])
+
+    def test_new_dlc_version_is_an_update(self):
+        self.run_it()
+        self.games["FigDlc"].update(v="2", files={"dlc/e.pak": "d2"})
+        self.web()
+        APP._epic_vers.clear()
+        self.assertEqual(APP.dl_check_updates(), ["epic:Fig"])
+        self.run_it()
+        self.assertEqual(self._read("dlc", "e.pak"), "d2")
+        self.assertEqual(APP.dl_check_updates(), [])
+
+    def test_verify(self):
+        self._arabized()
+        said = []
+        self._patch("dl_update", lambda k, _f=APP.dl_update, **a: said.append(a.get("net")) or _f(k, **a))
+        APP.dl_update("epic:Fig", verify=True)
+        self.assertEqual(self.run_it()[1], "كل ملفات اللعبة سليمة.")
+        self.assertIn("يتحقق من الملفات 50٪", said)
+        self.assertEqual((self._read("a.txt"), APP.dl_load()["epic:Fig"]["changed"]), ("عربي", 0))
+        _write(os.path.join(self.dest, "data.pak"), "broken")
+        APP.dl_update("epic:Fig", verify=True)
+        self.assertEqual(self.run_it()[1], "أُصلح ملف واحد.")
+        self.assertEqual((self._read("data.pak"), self._read("a.txt")), ("x", "عربي"))
+        self.assertIsNone(APP.dl_load()["epic:Fig"]["verify"])
+
+    def test_update_stopped_midway(self):
+        self._arabized()
+        self._new("1.5", **{"a.txt": "A2", "data.pak": "y"})
+        self.web(hang=True)
+        go = []
+        self.assertEqual(self.run_it(lambda: bool(go), lambda a, b: a and go.append(1)), (None, None))
+        self.assertEqual(APP.dl_load()["epic:Fig"]["part"], "install:1.5")  # يُنبَّه قبل اللعب
+        self.assertEqual(self._read("b.txt"), "عربي")
+        self._new("1.6", **{"b.txt": "B3"})  # صدرت نسخة ثالثة: ما على الجهاز خليط، فتُقرأ الملفات كلها
+        self.web()
+        self.run_it()
+        self.assertIn("repair", self.seen()[-2]["args"] + self.seen()[-1]["args"])
+        self.assertEqual([self._read(x) for x in ("a.txt", "b.txt", "data.pak")], ["A2", "B3", "y"])
+        self.assertIsNone(APP.dl_load()["epic:Fig"]["part"])
+
+    def test_program_died_during_the_update(self):
+        self._arabized()
+        APP.epic_arabic_off("Fig", self.dest)
+        self.assertEqual(self._read("a.txt"), "A1")
+        _write(os.path.join(self.dest, "a.txt"), "A2 new")
+        APP.dl_cancel("epic:Fig")
+        self.assertEqual((self._read("a.txt"), self._read(APP.BACKUP_DIR, "a.txt"), self._read("b.txt")), ("A2 new", "A2 new", "عربي"))
+        APP.orig_mode_set(self.dest, True)  # ضغطة اللاعب «العب بدون تعريب» بعدها: لا تُحسب تحديثاً
+        _write(os.path.join(self.dest, "b.txt"), "B1")
+        APP.epic_arabic_on("Fig", self.dest)
+        self.assertEqual(self._read("b.txt"), "عربي")
+
+    def test_running_game_is_not_touched(self):
+        self._arabized()
+        self._new("1.5", **{"a.txt": "A2"})
+        self.web()
+        APP.dl_game_busy[0] = lambda d: "اللعبة تعمل الآن."
+        self.assertEqual(self.run_it(), (None, "اللعبة تعمل الآن."))
+        self.assertEqual(self._read("a.txt"), "عربي")
+
+    def test_failed_write_is_not_an_install(self):
+        self.web(fail=True)
+        self.assertIsNone(self.run_it()[0])  # الأداة تسجلها مثبتة وتخرج بلا خطأ
+        self.assertEqual(APP.dl_load()["epic:Fig"]["status"], "error")
+        self.web()
+        self.assertEqual(self.run_it()[0], self.dest)
+        self.assertEqual([x["args"][1] for x in self.seen()][:2], ["install", "repair"])
 
     def test_cancel_removes_the_unfinished_folder(self):
         self.web(hang=True)

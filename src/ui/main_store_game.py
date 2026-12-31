@@ -1,5 +1,5 @@
 # @arabizer-part indent=8
-# ================= لعبة من متجر برموز (GOG الآن) في صفحتها: تحديثها، والتحقق من ملفاتها =================
+# ================= لعبة من متجر برموز (GOG وEpic Games) في صفحتها: تحديثها، والتحقق من ملفاتها =================
 STORE_UPD_AGE = 20 * 3600  # ثوانٍ بين فحصين لوجود نسخة أحدث من اللعبة
 
 
@@ -17,10 +17,42 @@ def store_game_busy(self, dest):
     return None
 
 
+def store_files_busy(self, p):
+    """سبب يمنع لمس ملفات اللعبة: التحديث يكتب فيها الآن. أو None."""
+    j = epic_job_for(p)  # GOG ينزّل جانباً وينقل في آخره، وEpic يكتب في مكانها
+    return "ملفات اللعبة تُحدَّث أو تُفحص الآن. انتظر حتى يكتمل ذلك في «التنزيلات»." if j and \
+        j["key"] == getattr(self, "dl_active", None) else None
+
+
+def store_files_hold(self, p, then):
+    """قبل التشغيل: لعبة تُحدَّث الآن لا تُفتح. وما لم يكتمل تحديثها يُسأل عنها. True إن مُنع التشغيل."""
+    why = self.store_files_busy(p)
+    if why:
+        self.toast("لا تُفتح اللعبة الآن", why, "warn", (("عرض التنزيلات", lambda: self.open_downloads()),), 9000)
+        return True
+    j = epic_job_for(p)
+    skip = self.__dict__.setdefault("_part_ok", set())
+    if not j or not j.get("part") or p in skip:
+        return False
+    box = QtWidgets.QMessageBox(self)
+    box.setWindowTitle("تحديث لم يكتمل")
+    box.setText("تحديث «%s» توقف قبل أن يكتمل، فبعض ملفاتها جديد وبعضها قديم. قد لا تعمل." % j["title"])
+    go = box.addButton("أكمل التحديث", QtWidgets.QMessageBox.ButtonRole.AcceptRole)
+    play = box.addButton("شغّلها كما هي", QtWidgets.QMessageBox.ButtonRole.DestructiveRole)
+    box.addButton("إلغاء", QtWidgets.QMessageBox.ButtonRole.RejectRole)
+    box.exec()
+    if box.clickedButton() is go:
+        self.store_game_update(j["key"])
+    elif box.clickedButton() is play:
+        skip.add(p)
+        then()
+    return True
+
+
 def store_game_job(self, p):
     """سجل اللعبة في التنزيلات إن كان البرنامج يدير ملفاتها، أو None."""
-    j = gog_job_for(p)
-    return j if j and (j.get("gog_files") or glob.glob(os.path.join(glob.escape(j["dest"]), "goggame-*.info"))) else None
+    j = gog_job_for(p) or epic_job_for(p)
+    return j if j and (j.get("gog_files") or j.get("epic_files") or glob.glob(os.path.join(glob.escape(j["dest"]), "goggame-*.info"))) else None
 
 
 def store_game_update(self, key):
@@ -43,8 +75,8 @@ def store_verify_ui(self, p):
     if why:
         QtWidgets.QMessageBox.information(self, title, why)
         return
-    text = ("يقارن البرنامج ملفات «%s» بآخر نسخة في GOG، وينزّل الناقص والتالف منها وحده. "
-            "إعداداتك التي تحفظها اللعبة داخل مجلدها قد ترجع لأصلها." % j["title"])
+    text = ("يقارن البرنامج ملفات «%s» بآخر نسخة في %s، وينزّل الناقص والتالف منها وحده. "
+            "إعداداتك التي تحفظها اللعبة داخل مجلدها قد ترجع لأصلها." % (j["title"], STORE_NAMES[j["store"]]))
     e = lib_get(p) or {}
     if e.get("done") or e.get("updated"):
         text += "\n\nتعريبك يبقى. وما يُستبدل من ملفاته يُعاد تعريبه من الذاكرة."
@@ -111,7 +143,7 @@ def store_updates_bg(self):
     if getattr(self, "_store_upd_busy", False):
         return
     now = time.time()
-    keys = [j["key"] for j in dl_load().values() if j.get("gog_files") and j.get("status") == "done"
+    keys = [j["key"] for j in dl_load().values() if (j.get("gog_files") or j.get("epic_files")) and j.get("status") == "done"
             and store_account(j["store"]) and os.path.isdir(j.get("dest") or "") and now - (j.get("chk_t") or 0) > self.STORE_UPD_AGE]
     if not keys:
         return

@@ -538,7 +538,9 @@ def dl_cancel(key, delete_files=True):
                 shutil.rmtree(adir, ignore_errors=True)
             if j["store"] == "gog" and j.get("dest"):  # ما نزل بالملفات، واللعبة المثبتة لا تُمس
                 shutil.rmtree(os.path.join(j["dest"], "_download"), ignore_errors=True)
-            if j["store"] == "epic" and j.get("fresh") and j.get("dest"):  # مجلد أنشأه هذا التنزيل ولم يكتمل
+            if j["store"] == "epic" and j.get("installed_ver") and j.get("dest"):  # انقطع البرنامج وسط تحديثها: يرجع التعريب
+                epic_arabic_on(str(j["id"]), j["dest"])
+            elif j["store"] == "epic" and j.get("fresh") and j.get("dest"):  # مجلد أنشأه هذا التنزيل ولم يكتمل
                 shutil.rmtree(j["dest"], ignore_errors=True)
                 epic_forget_gone(str(j["id"]))
         if j.get("installed_ver"):
@@ -595,10 +597,10 @@ def dl_check_updates(keys=None):
     for key, j in list(dl_load().items()):
         if keys and key not in keys:
             continue
-        if j.get("status") != "done" or not j.get("installed_ver") or j.get("store") == "epic":
+        if j.get("status") != "done" or not j.get("installed_ver"):
             continue
         try:
-            ver = gog_latest_ver(j) if gog_files_mode(j) else dl_resolve(j)[2]
+            ver = epic_latest_ver(j) if j.get("store") == "epic" else gog_latest_ver(j) if gog_files_mode(j) else dl_resolve(j)[2]
         except Exception:  # noqa
             continue
         if ver and ver != j["installed_ver"]:
