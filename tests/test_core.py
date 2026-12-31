@@ -11601,6 +11601,26 @@ class LorenNotices(unittest.TestCase):
         for t in ("Oil", "Oil (I)", "Ill", "Io", "No (I)"):
             self.assertTrue(APP.ocr_worth(t), t)
 
+    def test_game_translations_are_reused(self):
+        """مؤيد: هل تستورد ترجمة الشاشة النصوص المعرّبة؟ نعم: بصياغتها، بلا طلب، وما كتبه اللاعب أولاً."""
+        root = tempfile.mkdtemp()
+        os.makedirs(os.path.join(root, APP.BACKUP_DIR))
+        with open(os.path.join(root, APP.BACKUP_DIR, "memory.json"), "w", encoding="utf-8") as f:
+            json.dump({"memory": {"Leave the shop": "غادر المتجر", "Hello [name]!": "أهلاً [name]!", "Elenor smiles at you.": "إلينور تبتسم لك.",
+                                  "Ok": "Ok", "Standard Dagger": "خنجر"}}, f, ensure_ascii=False)
+        m = APP.ScreenMemory("x", path=os.path.join(root, "m.json"))
+        m.put("Leave the shop", "اترك المتجر")
+        with mock.patch.object(APP, "manual_load", lambda r: {"Standard Dagger": "خنجر عادي"}):
+            m.use_game(APP.game_translations(root))
+        self.assertEqual(m.get("Leave the Shop"), "غادر المتجر")
+        self.assertEqual(m.get("Standard Dagger"), "خنجر عادي")
+        self.assertEqual(m.get("E1enor smiles at you"), "إلينور تبتسم لك.")
+        self.assertIsNone(m.get("Hello name"))
+        self.assertIsNone(m.get("Ok"))
+        m.save()
+        with open(m.path, encoding="utf-8") as f:
+            self.assertNotIn("standard dagger", json.load(f))
+
     def test_stat_words(self):
         for en, ar in (("Damage", "الضرر"), ("HPRegen", "تجدد HP"), ("SPRegen", "تجدد SP"), ("Vendor's Offer", "عرض البائع")):
             self.assertEqual(APP.known_ui(en), ar)

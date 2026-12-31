@@ -2479,6 +2479,29 @@ def screen_fold(k):
 _OCR_ALIKE = str.maketrans("i1|0q5", "lllogs")
 
 
+def game_translations(root):
+    """{مفتاح النص: ترجمته} مما عُرّبت به اللعبة: ترجمة الشاشة تعرضه بصياغته بلا طلب جديد. ما فيه متغيرات أو وسوم
+    لا يُقرأ من الشاشة كما كُتب، فيُترك."""
+    out = {}
+    for fp in reversed(_memory_files(root)):  # ذاكرة اللعبة نفسها آخراً: هي الأحدث
+        if os.path.abspath(fp) == os.path.abspath(_draft_path(root)):
+            continue
+        try:
+            with open(fp, encoding="utf-8") as f:
+                d = json.load(f)
+            d = d.get("memory", d)
+        except Exception:  # noqa
+            continue
+        for k, v in d.items() if isinstance(d, dict) else ():
+            if isinstance(v, str) and has_arabic(v) and not re.search(r"[\[\]{}\\<>%\uFB50-\uFDFF\uFE70-\uFEFC]", k + v):
+                out[screen_norm(k)] = " ".join(v.split())
+    for k, v in manual_load(root).items():  # ما كتبه اللاعب بيده أولاً
+        if isinstance(v, str) and has_arabic(v):
+            out[screen_norm(k)] = " ".join(v.split())
+    out.pop("", None)
+    return out
+
+
 class ScreenMemory:
     """النص المقروء ← ترجمته، محفوظ على الجهاز. القراءة التي أخطأت في حرف متشابه تأخذ ترجمة الجملة نفسها."""
     REV = "\x00rev"  # في الملف: روجع ما حفظته المطابقة القديمة، ومعه ما ينتظر ترجمة جديدة
@@ -2486,6 +2509,7 @@ class ScreenMemory:
     def __init__(self, key, path=None):
         self.path = path or os.path.join(SCREEN_DIR, "memory", key + ".json")
         self.mem = {}
+        self.game, self.game_folds = {}, {}  # ترجمات تعريب اللعبة (use_game): لا تُنسخ في ملف الشاشة
         self.lock = threading.Lock()
         self.dirty = 0
         try:
@@ -2521,10 +2545,26 @@ class ScreenMemory:
     def __len__(self):
         return len(self.mem)
 
+    def use_game(self, tr):
+        """tr من game_translations."""
+        folds = {}
+        for k in tr:
+            if len(k) >= 12:
+                folds.setdefault(screen_fold(k), k)
+        self.game, self.game_folds = tr, folds
+
+    def from_game(self, text):
+        """ترجمة النص من تعريب اللعبة، أو None."""
+        k = screen_norm(text)
+        return self.game.get(k) or (self.game.get(self.game_folds.get(screen_fold(k))) if len(k) >= 12 else None)
+
     def get(self, text):
         k = screen_norm(text)
         if not k:
             return None
+        v = self.game and self.from_game(text)
+        if v:
+            return v
         with self.lock:
             v = self.mem.get(k) if k not in self.redo else None
             if v or len(k) < 12:

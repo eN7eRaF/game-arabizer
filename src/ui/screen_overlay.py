@@ -518,6 +518,8 @@ class ScreenSession(QtCore.QObject):
         self.backend = backend or screen_backend()[0]
         self.lang = GameLang(screen_mem_key(root, win), (cfg.get("source_lang") or "auto").strip(), root)
         self.memory = ScreenMemory(screen_mem_key(root, win))
+        if root:  # ملفات كبيرة: في الخلفية، وما ظهر قبلها يُترجم كالمعتاد
+            threading.Thread(target=self._game_memory, daemon=True).start()
         self.regions = screen_regions_get(screen_mem_key(root, win))  # مناطق القراءة (فارغة = النافذة كلها)
         self.ctx = ScreenContext()
         self.tr = ScreenTranslator(main.live, make=self._translator, scene=self.ctx.scene)
@@ -1258,13 +1260,23 @@ class ScreenSession(QtCore.QObject):
             self.memory.put(s, self.better.pop(s))
         if self.refiner:
             for p in self.paras:
-                if not p.get("held") and p["src"] not in self.ctx.fixed and self._tr(p["src"]):
+                if not p.get("held") and p["src"] not in self.ctx.fixed and self._tr(p["src"]) \
+                        and not self.memory.from_game(self.ctx.ask(p["src"])):
                     self.refiner.add(self.ctx.ask(p["src"]), self.ctx.scene())
         for src in wanted:
             ask = self.ctx.ask(src)
             k = screen_norm(ask)
             if self._tr(src) is None and k not in self.inflight and not self._skipped(k):
                 self.request(ask)
+
+    def _game_memory(self):
+        try:
+            tr = game_translations(self.root)
+            self.memory.use_game(tr)
+            if tr:
+                screen_log("من تعريب اللعبة: %d ترجمة جاهزة" % len(tr))
+        except Exception as e:  # noqa — بدونها تُترجم من جديد
+            screen_log("تعذرت قراءة ترجمات اللعبة: %s" % e)
 
     def _tr(self, src):
         """ترجمة النص كما هو على هذه الشاشة، أو None."""
