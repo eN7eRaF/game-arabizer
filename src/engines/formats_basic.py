@@ -305,7 +305,10 @@ class RpgMakerHandler(JsonHandler):
         """[(المعرّف، رقم الأمر، ما قبل النص، النص، ما بعده)] لما يُترجم في الملف."""
         assets = _rpgm_asset_names(path)
         out = []
+        common = os.path.basename(path).lower() == "commonevents.json"
         for p, v in self._walk(data, []):
+            if common and len(p) == 2 and p[1] == "name":
+                continue  # اسم الحدث المشترك للمطوّر في المحرر: لا يعرضه المحرك (كما في RGSS_NAME_OK)
             code = self._kind(data, p)
             pre, core, post = self._slot(code, v)
             if core.strip() and v.strip().lower() not in assets and (core == v or looks_translatable(core)):
