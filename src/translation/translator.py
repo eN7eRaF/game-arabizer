@@ -746,7 +746,6 @@ class Translator:
         self.region = (region or "").strip()
         self.model = model or self.spec.get("model", "")
         self.base_url = (base_url or self.spec.get("base") or "https://api.openai.com/v1").rstrip("/")
-        self._edge = (None, 0)
         self.source_lang = source_lang or "auto"
         self.notes = notes
         self.card, self.card_kinds = "", {}  # بطاقة اللعبة (game_card)
@@ -945,32 +944,18 @@ class Translator:
         return result, errors
 
     # ---------- خدمات الترجمة الآلية (مايكروسوفت / DeepL) ----------
-    def _edge_token(self, force=False):
-        tok, t = self._edge
-        if force or not tok or time.time() - t > 480:
-            tok = _http_raw("https://edge.microsoft.com/translate/auth", timeout=self.quick or 20,
-                            once=bool(self.quick)).decode("utf-8").strip()
-            self._edge = (tok, time.time())
-        return tok
-
     def _ms_call(self, texts):
-        q = "api-version=3.0&to=ar" + ("" if self.source_lang in ("", "auto") else "&from=" + self.source_lang)
-        body = [{"Text": t} for t in texts]
-        if self.kind == "ms_free":
-            url = "https://api-edge.cognitive.microsofttranslator.com/translate?" + q
-            try:
-                r = _http(url, body, {"Authorization": "Bearer " + self._edge_token()},
-                          timeout=self.quick or 60, once=bool(self.quick))
-            except urllib.error.HTTPError as e:
-                if e.code != 401:
-                    raise
-                r = _http(url, body, {"Authorization": "Bearer " + self._edge_token(True)},
-                          timeout=self.quick or 60, once=bool(self.quick))
+        lang = "" if self.source_lang in ("", "auto") else {"zh": "zh-Hans", "zh-cn": "zh-Hans", "zh-tw": "zh-Hant"}.get(
+            self.source_lang.lower(), self.source_lang)
+        q = "to=ar" + ("&from=" + lang if lang else "")
+        if self.kind == "ms_free":  # الذي يستخدمه متصفح Edge. عنوان الرمز السابق (translate/auth) يرد 404 منذ 2026-12-31
+            r = _http("https://edge.microsoft.com/translate/translatetext?" + q, list(texts), {},
+                      timeout=self.quick or 60, once=bool(self.quick))
         else:
             h = {"Ocp-Apim-Subscription-Key": self.api_key}
             if self.region:
                 h["Ocp-Apim-Subscription-Region"] = self.region
-            r = _http("https://api.cognitive.microsofttranslator.com/translate?" + q, body, h,
+            r = _http("https://api.cognitive.microsofttranslator.com/translate?api-version=3.0&" + q, [{"Text": t} for t in texts], h,
                       timeout=self.quick or 60, once=bool(self.quick))
         return [x["translations"][0]["text"] for x in r]
 

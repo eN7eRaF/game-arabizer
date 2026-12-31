@@ -97,6 +97,7 @@ screen/screen_lang.py
 screen/anti_cheat.py
 screen/screen_translate.py
 screen/screen_context.py
+screen/screen_scroll.py
 ui/cli.py
 ui/tk_gui.py
 ui/design_tokens.py

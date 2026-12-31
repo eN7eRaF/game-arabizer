@@ -156,6 +156,9 @@ def main():
         txt = open(sc, encoding="utf-8", errors="replace").read()
         for ln in re.findall(r".*— بدء.*", txt)[-3:]:
             print(" ", ln[:200])
+        # السجل متراكم: أرقام آخر ثلاث جلسات وحدها، لا إصدارات قديمة معها
+        cut = [m.start() for m in re.finditer(r"^.*— بدء", txt, re.M)][-3:]
+        txt = txt[cut[0]:] if cut else txt
         for name, rx in (("القراءة", r"قراءة ([0-9.]+)ث"), ("الترجمة", r"ترجمة ([0-9.]+)ث")):
             v = sorted(float(x) for x in re.findall(rx, txt))
             if v:

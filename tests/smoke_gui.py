@@ -3913,6 +3913,61 @@ def drive():
             app_mod.screen_ai_services, app_mod.make_translator, app_mod.ScreenRefiner.WAIT = ais_, make_, wait_
             app_mod.ocr_image = ocr_
         ok("✔ ترجمة الشاشة: المعنى من السياق، والتحسين لا يبدّل ما يُقرأ")
+        # مقدمة قصة تصعد: العربية معها بسرعتها، وتغطي الأصل. القياس من الطبقة نفسها كل بضع لقطات
+        state["step"] = "screen rolling text"
+        crawl_ = ["Long ago, the kingdom of Alara lived in peace.", "Then the northern sky turned black, and the dragons",
+                  "returned from the frozen sea.", "He carried a sword that no one could lift.",
+                  "Nobody knows that she is already here.", "Hiro Tanaka", "Anna Bell"]
+        speed_, t0_ = 45.0, time.time()
+
+        def rows_at(t_):
+            return [(s_t, 440 + 44 * i_ - speed_ * (t_ - t0_)) for i_, s_t in enumerate(crawl_)]
+
+        def crawl_grab(win):
+            t_ = time.time()
+            img = QtGui.QImage(800, 450, QtGui.QImage.Format.Format_RGB32)
+            img.fill(QtGui.QColor(8, 8, 12))
+            p_ = QtGui.QPainter(img)
+            f_ = QtGui.QFont()
+            f_.setPixelSize(20)
+            p_.setFont(f_)
+            p_.setPen(QtGui.QColor(240, 240, 240))
+            for s_t, y_ in rows_at(t_):
+                p_.drawText(QtCore.QRectF(120, y_, 560, 24), int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter), s_t)
+            p_.end()
+            img.setText("t", repr(t_))
+            return img
+
+        def crawl_ocr(png, be, lang="auto"):
+            t_ = float(QtGui.QImage(png).text("t") or time.time())
+            time.sleep(0.25)  # القراءة تأخذ وقتاً والنص يصعد
+            ls_ = [{"text": s_t, "x": 120, "y": y_, "w": 10 * len(s_t), "h": 24} for s_t, y_ in rows_at(t_) if 0 < y_ < 426]
+            return app_mod.merge_lines(ls_)
+        app_mod.ocr_image = crawl_ocr
+        s_ = w.screen_start(renpy, win=fwin, grab=crawl_grab)
+        asked_, off_ = [], []
+        sub_ = s_.tr.submit
+        s_.tr.submit = lambda text, *a: (asked_.append(text), sub_(text, *a))
+        while time.time() - t0_ < 17:
+            yield 40
+            if s_.overlay.roll and s_.overlay.items:
+                now_y = {app_mod.screen_norm(s_t): y_ for s_t, y_ in rows_at(time.time())}
+                for p_ in s_.paras:
+                    y_ = now_y.get(app_mod.screen_norm(p_["src"]))
+                    if y_ is not None and s_._tr(p_["src"]) and not p_.get("held"):
+                        off_.append(abs(p_["y"] - s_.overlay.roll_at() - y_))
+                if len(off_) == 40:
+                    shot(s_.overlay, "screen_roll")
+        app_mod.ocr_image = ocr_
+        w.screen_toggle()
+        yield 200
+        off_.sort()
+        ok("نص يصعد 45 نقطة في الثانية: %d قياس، البعد عن الأصل وسطه %.1f وأقصاه %.1f نقطة" % (
+            len(off_), off_[len(off_) // 2] if off_ else -1, off_[-1] if off_ else -1))
+        assert len(off_) > 60 and off_[int(len(off_) * 0.95)] < 6, "العربية لا تلازم النص الصاعد"
+        assert "Then the northern sky turned black, and the dragons returned from the frozen sea." in asked_, asked_
+        assert not {"Hiro Tanaka", "Anna Bell"} & set(asked_), "تُرجمت أسماء فريق العمل"
+        ok("✔ ترجمة الشاشة: العربية تصعد مع النص الصاعد")
         # حماية ضد الغش: سؤال واحد لهذه اللعبة. «إلغاء» لا يشغّل شيئاً ولا يُعدّ جواباً
         state["step"] = "screen anti cheat"
         eac_ = os.path.join(renpy, "EasyAntiCheat")
@@ -3978,12 +4033,14 @@ def drive():
             return bytes([30 + (n[0] % 2) * 60]) * (800 * 3 * 450), 800, 450, 800 * 3
         saved_gs = (app_mod.gamescope_session, app_mod.gamescope_node, app_mod.gamescope_capture,
                     app_mod.gamescope_overlay_display, app_mod.gamescope_focused_app)
-        focus = {"app": 4242}
+        focus = {"app": 4242, "win": 1}
         app_mod.gamescope_session = lambda: True
         app_mod.gamescope_node = lambda: (77, 800, 450)
         app_mod.gamescope_capture = gs_capture
         app_mod.gamescope_overlay_display = lambda: ":0"  # البرنامج على شاشة غير الأولى: الطبقة في عملية مستقلة
-        app_mod.gamescope_focused_app = lambda: focus["app"]
+        app_mod.gamescope_focused_app = lambda what="GAMESCOPE_FOCUSED_APP": focus["app" if "APP" in what else "win"]
+        own_ = app_mod.gamescope_own_app
+        app_mod.gamescope_own_app = lambda env=None: 777
         old_pick = w.screen_pick_dialog
         w.screen_pick_dialog = lambda *a, **k: (_ for _ in ()).throw(AssertionError("نافذة اختيار اللعبة ظهرت"))
         try:
@@ -4019,7 +4076,17 @@ def drive():
             focus["app"] = app_mod.GAMESCOPE_STEAM_APP  # واجهة Steam ظاهرة: لا تصوير ولا ترجمة
             yield 1500
             assert len(gs_calls) <= n_before + 1, "صُوّرت واجهة Steam (%d لقطة)" % (len(gs_calls) - n_before)
-            focus["app"] = 4242
+            assert not s_.overlay.items, "الترجمة باقية فوق واجهة Steam"
+            focus.update(app=777, win=int(w.winId()))  # معرّب الألعاب نفسه على الشاشة
+            yield 300
+            n_before = len(gs_calls)
+            yield 1500
+            assert len(gs_calls) <= n_before + 1, "صُوّر البرنامج نفسه"
+            focus["win"] = 1  # لعبة شغّلها البرنامج: رقمها رقمه، ونافذتها غير نوافذه
+            t_end = time.time() + 20
+            while not s_.overlay.items:
+                assert time.time() < t_end, "لم تعد الترجمة مع لعبة شغّلها البرنامج"
+                yield 100
             yield 600  # الاختصار يتجاهل ضغطتين خلال نصف ثانية
             w.screen_toggle()
             yield 200
@@ -4027,6 +4094,7 @@ def drive():
         finally:
             (app_mod.gamescope_session, app_mod.gamescope_node, app_mod.gamescope_capture,
              app_mod.gamescope_overlay_display, app_mod.gamescope_focused_app) = saved_gs
+            app_mod.gamescope_own_app = own_
             w.screen_pick_dialog = old_pick
         ok("✔ وضع الألعاب (gamescope): ترجمة الشاشة على الشاشة كلها، الطبقة تُنقل للشاشة الأولى، وواجهة Steam لا تُقرأ")
         state["step"] = "screen translation"

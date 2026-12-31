@@ -25,6 +25,7 @@ import harness as H  # noqa: E402
 
 HOME = H.fresh_home()
 APP = H.load_app()
+_REAL_MS_CALL = APP.Translator._ms_call
 H.patch_offline_translation(APP)
 
 
@@ -4137,6 +4138,90 @@ class ScreenSceneContext(unittest.TestCase):
         self.assertLess(p.index("We shall see."), p.index(APP.FAITHFUL_RULE.strip()[:40]))
 
 
+class ScreenRolling(unittest.TestCase):
+    """مقدمة قصة يصعد نصها من أسفل الشاشة (طلب المستخدم 2026-12-31: العربية تصعد معه)."""
+    STORY = ["Long ago, the kingdom of Alara lived in peace.", "Then the northern sky turned black,",
+             "and the dragons returned from the sea.", "The king sent his three sons to war,", "but only the youngest came home.",
+             "Now the people wait for a new hero.", "Director", "Hiro Tanaka", "Lead Artist", "Anna Bell"]
+
+    def reads(self, speed, step, pitch=40, noise=0.0, till=None):
+        import random
+        rnd, t = random.Random(3), 0.0
+        while t < (till or (720 + len(self.STORY) * pitch) / speed):
+            ls = [{"text": s, "x": 300, "y": 700 + pitch * i - speed * t + rnd.uniform(-noise, noise), "w": 11 * len(s), "h": 26}
+                  for i, s in enumerate(self.STORY)]
+            ps = APP.merge_lines([l for l in ls if 0 < l["y"] < 690])
+            yield t, [dict({k: p[k] for k in ("x", "y", "w", "h", "lh", "n")}, src=p["text"], look=None) for p in ps]
+            t += step * rnd.uniform(0.9, 1.4)
+
+    def run_roll(self, *a, **k):
+        r, asked, fix = APP.ScreenRoll(), [], []
+        for t, ps in self.reads(*a, **k):
+            want = r.at + r.speed * (t - r.t) if r.on else None
+            r.feed(ps, t)
+            if r.on and want is not None:
+                fix.append(abs(want - r.at))
+            asked += [s for s in r.wanted() if s not in asked]
+        return r, asked, fix
+
+    def test_follows_and_asks_for_whole_sentences_once(self):
+        for speed in (10, 30, 60, 120):
+            for pitch in (40, 60):  # أسطر متقاربة ومتباعدة
+                _r, asked, fix = self.run_roll(speed, 0.7, pitch=pitch, noise=1.5)
+                self.assertEqual(asked, [
+                    self.STORY[0], self.STORY[1] + " " + self.STORY[2], self.STORY[3] + " " + self.STORY[4], self.STORY[5]], (speed, pitch))
+                self.assertGreater(len(fix), 5)
+                self.assertLess(max(fix), 5, (speed, pitch))  # نقاط يصححها المكان: لا يهتز
+
+    def test_still_text_and_one_jump_are_not_rolling(self):
+        r = APP.ScreenRoll()
+        ps = lambda y: [{"src": s, "x": 300, "y": y + 40 * i, "w": 300, "h": 26, "lh": 26, "n": 1, "look": None}  # noqa: E731
+                        for i, s in enumerate(("Buy a new sword.", "Sell the old shield."))]
+        got = [r.feed(ps(y), t) for t, y in enumerate((300, 300, 260, 260, 260, 220, 220))]  # سجل حوار يدفع ما قبله
+        self.assertEqual(set(got), {""})
+
+    def test_scrolled_by_hand_hides_until_it_stops(self):
+        r = APP.ScreenRoll()
+        ps = lambda y: [{"src": s, "x": 300, "y": y + 40 * i, "w": 300, "h": 26, "lh": 26, "n": 1, "look": None}  # noqa: E731
+                        for i, s in enumerate(("Buy a new sword.", "Sell the old shield."))]
+        self.assertEqual([r.feed(ps(y), t) for t, y in enumerate((600, 560, 400, 380, 380, 380))], ["", "", "moving", "moving", "", ""])
+
+    def test_stops_when_the_text_stops(self):
+        r, y = APP.ScreenRoll(), 0
+        for t, ps in self.reads(40, 0.7, till=9):
+            r.feed(ps, t)
+        self.assertTrue(r.on)
+        self.assertEqual([r.feed(ps, t + 1), r.on, r.feed(ps, t + 2)][1:], [False, ""])
+
+
+class SteamDeckScreen(unittest.TestCase):
+    """تقرير ستيم دك 2026-12-31 (5.192.0)."""
+
+    def test_toasts_are_not_the_game(self):
+        p = lambda t, x, y: {"text": t, "x": x, "y": y, "w": 150, "h": 20, "lh": 20, "n": 1}  # noqa: E731
+        talk = p("This is my home. My daughters are so noisy all day.", 130, 560)
+        self.assertEqual(APP.drop_steam_toasts(
+            [talk, p("Screenshot Taken", 1050, 720), p("VillageRhapsody", 1050, 745)], 1280, 800), [talk])
+        self.assertEqual(APP.drop_steam_toasts([talk, p("BATTERY LOW 10%", 1040, 720)], 1280, 800), [talk])
+        keep = [talk, p("Battery low", 100, 100)]  # نص اللعبة نفسها
+        self.assertEqual(APP.drop_steam_toasts(keep, 1280, 800), keep)
+
+    def test_own_window_only(self):
+        env = {"SteamOverlayGameId": str(2342042137 << 32 | 0x02000000)}
+        self.assertEqual(APP.gamescope_own_app(env), 2342042137)
+        self.assertIsNone(APP.gamescope_own_app({"SteamGameId": "2109460"}))
+        for app, win, stop in ((769, 9, True), (18446744071756626457, 5, True), (18446744071756626457, 9, False), (2109460, 5, False), (None, 5, False)):
+            with mock.patch.object(APP, "gamescope_focused_app", lambda w="APP": app if "APP" in w else win), \
+                    mock.patch.object(APP, "gamescope_own_app", lambda env=None: 2342042137):
+                self.assertEqual(APP.gamescope_not_game({5}), stop, (app, win))
+
+    def test_shop_sign_does_not_cover_the_scene(self):
+        sign = {"x": 770, "y": 60, "w": 30, "h": 80, "lh": 80, "n": 1}  # 杂货店 من أعلى إلى أسفل، والدخان عند 640 إلى 710
+        self.assertGreater(APP.text_spot(sign)[0], 710)
+        line = {"x": 100, "y": 60, "w": 300, "h": 20, "lh": 20, "n": 1}
+        self.assertEqual(APP.text_spot(line), (80, 40, 520, 120))
+
+
 class ScreenRefine(unittest.TestCase):
     """خدمة اللاعب تحسّن ما عُرض بالترجمة السريعة، والترجمة تعمل فقط."""
 
@@ -4220,6 +4305,23 @@ class ScreenRefine(unittest.TestCase):
 
 
 APP_AR = "عاد"
+
+
+class MicrosoftFree(unittest.TestCase):
+    """البديل المجاني لـ Google: عنوان الرمز القديم صار يرد 404 (تقرير ستيم دك 2026-12-31، وقِيس من الماك)."""
+
+    def test_needs_no_token(self):
+        sent = []
+
+        def http(url, body=None, headers=None, timeout=120, once=False):
+            sent.append((url, body, headers))
+            return [{"translations": [{"text": "الجسر", "to": "ar"}]} for _ in body]
+        with mock.patch.object(APP, "_http", http):
+            for lang, tail in (("en", "to=ar&from=en"), ("auto", "to=ar"), ("zh", "to=ar&from=zh-Hans")):
+                self.assertEqual(_REAL_MS_CALL(APP.Translator("ms_free", source_lang=lang), ["The bridge"]), ["الجسر"])
+                self.assertEqual(sent[-1], ("https://edge.microsoft.com/translate/translatetext?" + tail, ["The bridge"], {}))
+            _REAL_MS_CALL(APP.Translator("ms", "k", source_lang="en"), ["The bridge"])
+            self.assertEqual(sent[-1][1], [{"Text": "The bridge"}])
 
 
 class ScreenRegions(unittest.TestCase):
