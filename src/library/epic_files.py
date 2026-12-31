@@ -83,8 +83,8 @@ def _epic_session_file(offline):
     os.replace(tmp, _epic_cfg("user.json"))
 
 
-def epic_run(args, on_line=None, stop=None, offline=False, timeout=None):
-    """يشغّل الأداة حتى تنتهي. يعيد (رمز الخروج، الناتج، السجل). on_line: كل سطر من السجل. DlStopped إن أوقفه اللاعب."""
+def epic_run(args, on_line=None, stop=None, offline=False, timeout=None, on_out=None):
+    """يشغّل الأداة حتى تنتهي. يعيد (رمز الخروج، الناتج، السجل). on_line: كل سطر من السجل، وon_out: من الناتج. DlStopped إن أوقفه اللاعب."""
     import subprocess
     tool = epic_tool()
     env = dict(os.environ, PYTHONPATH=tool, PYTHONUNBUFFERED="1", PYTHONUTF8="1", LEGENDARY_CONFIG_PATH=_epic_cfg())
@@ -105,7 +105,7 @@ def epic_run(args, on_line=None, stop=None, offline=False, timeout=None):
                     tell and tell(line)
                 except Exception as ex:  # noqa — خطأ في العرض لا يوقف القراءة، وإلا امتلأ الأنبوب وعلق التنزيل
                     _diag("epic line: %r" % ex)
-        ts = [threading.Thread(target=read, args=x, daemon=True) for x in ((p.stdout, out, None), (p.stderr, err, on_line))]
+        ts = [threading.Thread(target=read, args=x, daemon=True) for x in ((p.stdout, out, on_out), (p.stderr, err, on_line))]
         for t in ts:
             t.start()
         why = None
@@ -211,8 +211,179 @@ def _epic_why(log, title):
     return "انقطع التنزيل من Epic. أعد المحاولة: ما اكتمل من الملفات لا يُنزَّل ثانية."
 
 
+# ---------- النسخة الأحدث ----------
+_epic_vers = {}  # {النظام: (الوقت، {اسم اللعبة: نسختها عند Epic})}: طلب واحد لكل ألعاب الحساب
+
+
+def epic_versions(plat):
+    t, d = _epic_vers.get(plat, (0, None))
+    if d is None or time.time() - t > 60:
+        tok = _store_token("epic")
+        try:
+            r = _sreq("https://launcher-public-service-prod06.ol.epicgames.com/launcher/api/public/assets/%s?label=Live" % plat,
+                      headers={"Authorization": "bearer " + tok}, ua=EPIC_UA)
+        except Exception as ex:  # noqa
+            _diag("epic versions: %r" % ex)
+            raise StoreError("تعذر الوصول إلى Epic الآن. أعد المحاولة بعد قليل.")
+        d = {x["appName"]: x["buildVersion"] for x in r if x.get("appName") and x.get("buildVersion")}
+        _epic_vers[plat] = (time.time(), d)
+    return d
+
+
+def epic_latest_ver(j):
+    """نسخة Epic الآن إن كانت أحدث من المثبتة (اللعبة أو إضافة مثبتة معها)، وإلا المثبتة كما هي في السجل."""
+    ours, app = epic_ours(), str(j["id"])
+    rec = ours.get(app)
+    if not rec:
+        return j.get("installed_ver")
+    plat = rec.get("platform") or "Windows"
+    vers = epic_versions(plat)
+    if vers.get(app, rec.get("version")) != rec.get("version"):
+        return vers[app]
+    for n, _t in _epic_dlc(app, plat):
+        if n in ours and vers.get(n, ours[n].get("version")) != ours[n].get("version"):
+            return "%s+%s" % (rec.get("version"), vers[n])
+    return j.get("installed_ver")
+
+
+def epic_job_for(path):
+    """سجل تنزيل لعبة Epic التي ثبّتها البرنامج في هذا المجلد، أو None."""
+    app = epic_game_for(path)[0]
+    return next((j for j in dl_load().values() if j.get("store") == "epic" and str(j.get("id")) == app
+                 and j.get("installed_ver")), None) if app else None
+
+
+# ---------- التعريب أثناء التحديث ----------
+# الأداة تبني الملف الجديد من أجزاء الملف القديم في مكانه، ولا تنظر فيه: لو كان معرّباً خرج الجديد تالفاً. فترجع الملفات
+# الأصلية أولاً («العب بدون تعريب» نفسها)، ثم يرجع التعريب لما لم يتبدل، وما تبدل يصير هو الأصل ويُعاد تعريبه من الذاكرة.
+def _epic_swap_path(app):
+    return os.path.join(EPIC_HOME, "swap-%s.json" % app)
+
+
+def _epic_mark(path):
+    try:
+        st = os.stat(path)
+        return [st.st_size, st.st_mtime_ns, st.st_ino]
+    except OSError:
+        return None
+
+
+def _epic_stash_state(root):
+    try:
+        with open(os.path.join(root, ORIG_STASH, ORIG_STATE), encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def epic_arabic_off(app, dest):
+    """يرجع الملفات الأصلية قبل أن تكتب الأداة، ويحفظ علامة كل ملف ليُعرف ما تبدل."""
+    epic_arabic_on(app, dest)
+    marks = {}
+    for r in gog_backup_roots(dest):
+        if _epic_stash_state(r) is None:
+            _orig_off_one(r)
+        st = _epic_stash_state(r) or {}
+        marks[r] = {"t": st.get("t"), "files": {x: _epic_mark(os.path.join(r, x)) for x in st.get("rels") or []}}
+    _write_text(_epic_swap_path(app), json.dumps(marks, ensure_ascii=False))
+
+
+def epic_arabic_on(app, dest):
+    """يعيد التعريب بعد الأداة، ولو انقطعت في منتصفها. قابل للتكرار."""
+    import shutil
+    p = _epic_swap_path(app)
+    try:
+        with open(p, encoding="utf-8") as f:
+            marks = json.load(f)
+    except (OSError, ValueError):
+        marks = {}
+    for r in gog_backup_roots(dest) if os.path.isdir(dest) else []:
+        st, m = _epic_stash_state(r), marks.get(r)
+        if st is None:
+            continue
+        rels = st.get("rels") or []
+        if m and m.get("t") == st.get("t"):  # التبديل الذي بدأناه نحن، لا ضغطة اللاعب
+            new = [x for x in rels if _epic_mark(os.path.join(r, x)) != m["files"].get(x)]
+            for x in new:
+                here = os.path.join(r, x)
+                if os.path.isfile(here):
+                    b = os.path.join(r, BACKUP_DIR, x)
+                    os.makedirs(os.path.dirname(b), exist_ok=True)
+                    shutil.copy2(here, b)
+                for y in (x, x + "c") if x.endswith(".rpy") else (x,):
+                    old = os.path.join(r, ORIG_STASH, "files", y)
+                    if os.path.isfile(old):
+                        os.remove(old)
+            for x in st.get("installed") or []:  # أضافه التعريب، وصار في النسخة الجديدة ملف بمكانه
+                old = os.path.join(r, ORIG_STASH, "added", x)
+                if os.path.isfile(old) and os.path.isfile(os.path.join(r, x)):
+                    os.remove(old)
+            st["rels"] = [x for x in rels if x not in set(new)]
+            _write_text(os.path.join(r, ORIG_STASH, ORIG_STATE), json.dumps(st, ensure_ascii=False))
+            marks.pop(r)
+            _write_text(p, json.dumps(marks, ensure_ascii=False))
+            _orig_on_one(r)
+            if new:
+                _orig_resign(r, rels)
+        else:
+            _orig_on_one(r)
+        lib_set(dest, original=None)
+    if os.path.isfile(p):
+        os.remove(p)
+
+
+# ---------- التثبيت والتحديث والتحقق ----------
+def _epic_get(j, name, dest, plat, stop, progress, say, how, total=0):
+    """يشغّل الأداة على لعبة أو إضافة. how: install (تثبيت، أو تحديث المثبت)، أو repair (يقرأ كل الملفات وينزّل ما اختلف).
+    total: حجمها كاملة من محاولة سابقة: الأداة تحسب بعد الاستئناف ما بقي وحده. يعيد (سجلها، كم ملفاً ناقصاً أو تالفاً، نُزّل شيء؟)."""
+    app, title = str(j["id"]), j["title"]
+    size, bad, end, pc = [0, total], [0], set(), [None]
+
+    def line(t):
+        m = re.search(r"Download size: ([\d.]+) MiB", t)
+        if m:
+            end.add("get")
+            size[0] = int(float(m.group(1)) * 1048576)
+            size[1] = max(size[1], size[0])
+            if name == app:
+                dl_update(j["key"], size=size[1], full=size[1])
+            say(None)
+        m = re.search(r"- Downloaded: ([\d.]+) MiB", t)
+        if m and size[1]:
+            progress(min(size[1], size[1] - size[0] + int(float(m.group(1)) * 1048576)), size[1])
+        m = re.search(r"Verification failed, (\d+) file\(s\) corrupted, (\d+) file", t)
+        if m:
+            bad[0] = int(m.group(1)) + int(m.group(2))
+        if "Download size is 0" in t:
+            end.add("same")
+        elif "All done! Download manager quitting" in t:
+            end.add("done")
+        elif re.search(r"Writing for .* failed!", t):
+            end.add("bad")
+
+    def out(t):
+        m = re.search(r"Verification progress: \d+/\d+ \((\d+)", t)
+        if m and m.group(1) != pc[0]:
+            pc[0] = m.group(1)
+            say("يتحقق من الملفات %s٪" % pc[0])
+    say("يقرأ قائمة الملفات")
+    _rc, _out, err = epic_run(["-y", how, name] + (["--repair-and-update"] if how == "repair" else
+                              ["--base-path", os.path.dirname(dest), "--game-folder", os.path.basename(dest), "--platform", plat]) +
+                              ["--skip-sdl", "--skip-dlcs"], line, stop, on_out=out)
+    if stop():
+        raise DlStopped()
+    got = epic_ours().get(name)
+    # الأداة ترجع 0 حتى لما ترفضه، وتسجل اللعبة مثبتة وإن فشلت كتابة ملف أو انهار التنزيل
+    if not got or not os.path.isdir(got["install_path"]) or "bad" in end or not end & {"same", "done"}:
+        if got and "get" in end:
+            dl_update(j["key"], repair=True)
+        raise StoreError(_epic_why(_out + err, title))
+    return got, bad[0], "done" in end
+
+
 def epic_files_run(j, stop, progress=None, log=print, say=None):
-    """يثبّت لعبة Epic وإضافاتها. يعيد (المجلد، رسالة، تغييرات السجل). الإيقاف يحفظ ما نُزّل، والاستئناف يكمله."""
+    """يثبّت لعبة Epic وإضافاتها، أو يحدّثها، أو يتحقق منها (j["verify"]). يعيد (المجلد، رسالة، تغييرات السجل).
+    الإيقاف يحفظ ما نُزّل، والاستئناف يكمله. التحديث يكتب في مكانه: j["part"] = (الطريقة: النسخة) لما بدأ ولم يكتمل."""
     say = say or (lambda t: None)
     progress = progress or (lambda a, b: None)
     app, dest, title = str(j["id"]), os.path.abspath(j["dest"]), j["title"]
@@ -220,48 +391,62 @@ def epic_files_run(j, stop, progress=None, log=print, say=None):
     if stop():
         raise DlStopped()
     epic_forget_gone(app)
-    had = epic_ours().get(app)
-    if not had and not j.get("fresh"):
+    rec = epic_ours().get(app)
+    had, verify = bool(rec and j.get("installed_ver")), bool(j.get("verify"))
+    if rec:
+        dest = os.path.abspath(rec["install_path"])
+    elif not j.get("fresh"):
         if os.path.isdir(dest) and os.listdir(dest):  # مجلد لعبة أخرى بالاسم نفسه: لا يُخلط بها
             dest += " (Epic)"
         if not os.path.isdir(dest) or not os.listdir(dest):
             dl_update(j["key"], dest=dest, fresh=True)
     os.makedirs(os.path.dirname(dest), exist_ok=True)
-    plat = "Mac" if sys.platform == "darwin" and "mac" in (j.get("works") or []) else "Windows"
-
-    def get(name, plat, total=0):
-        """total: حجمها كاملة من محاولة سابقة. الأداة تحسب بعد الاستئناف ما بقي وحده."""
-        size = [0, total]
-
-        def line(t):
-            m = re.search(r"Download size: ([\d.]+) MiB", t)
-            if m:
-                size[0] = int(float(m.group(1)) * 1048576)
-                size[1] = max(size[1], size[0])
-                if name == app:
-                    dl_update(j["key"], size=size[1], full=size[1])
-                say(None)
-            m = re.search(r"- Downloaded: ([\d.]+) MiB", t)
-            if m and size[1]:
-                progress(min(size[1], size[1] - size[0] + int(float(m.group(1)) * 1048576)), size[1])
+    plat = (rec or {}).get("platform") or ("Mac" if sys.platform == "darwin" and "mac" in (j.get("works") or []) else "Windows")
+    how = "install"
+    if had:
+        why = dl_game_busy[0](dest) if dl_game_busy[0] else None
+        if why:
+            raise StoreError(why)
         say("يقرأ قائمة الملفات")
-        rc, _out, err = epic_run(["-y", "install", name, "--base-path", os.path.dirname(dest), "--game-folder",
-                                  os.path.basename(dest), "--platform", plat, "--skip-sdl", "--skip-dlcs"], line, stop)
-        got = epic_ours().get(name)
-        if not got or not os.path.isdir(got["install_path"]):  # رمز الخروج 0 حتى لما ترفضه الأداة
-            raise StoreError(_epic_why(_out + err, title))
-        return got
-    got = get(app, plat, j.get("full") or 0)
-    if stop():
-        raise DlStopped()
-    for name, sub in _epic_dlc(app, got.get("platform") or plat):
-        if name in epic_ours():
-            continue
-        log("الإضافة: " + sub)
-        try:
-            get(name, got.get("platform") or plat)
-        except StoreError as ex:  # اللعبة نفسها مثبتة: إضافة تعذرت لا تمنع لعبها
-            _diag("epic dlc %s: %s" % (name, ex))
+        to = epic_versions(plat).get(app) or rec.get("version")
+        # تطبيق ماك معرّب: توقيعه أُعيد فاختلف ملفه عن الأصل. ونسخة ثالثة صدرت قبل أن يكتمل التحديث: ما على الجهاز خليط
+        signed = plat == "Mac" and any(".app" in os.path.relpath(x, dest) or any(".app" + os.sep in y for y in _orig_backup_rels(x))
+                                       for x in gog_backup_roots(dest))
+        if verify or signed or j.get("repair") or j.get("part") not in (None, "install:" + to):
+            how = "repair"
+        if how == "repair" and j.get("part") != "repair:" + to:  # نتيجة فحص قديم: الملفات قد تغيرت بعده
+            try:
+                os.remove(_epic_cfg("tmp", app + ".repair"))
+            except OSError:
+                pass
+        epic_arabic_off(app, dest)
+    elif j.get("repair") and rec:
+        how = "repair"
+
+    def moved(a, b):  # بدأ يكتب في ملفات اللعبة
+        if had and j.get("part") != how + ":" + to:
+            j["part"] = how + ":" + to
+            dl_update(j["key"], part=j["part"])
+        progress(a, b)
+    bad, changed = 0, False
+    try:
+        got, bad, changed = _epic_get(j, app, dest, plat, stop, moved, say, how, j.get("full") or 0)
+        plat = got.get("platform") or plat
+        for name, sub in _epic_dlc(app, plat):
+            mine = epic_ours().get(name)
+            if mine and not verify and how != "repair" and epic_versions(plat).get(name) == mine.get("version"):
+                continue
+            log("الإضافة: " + sub)
+            try:
+                _g, n, c = _epic_get(j, name, dest, plat, stop, moved, say, "repair" if mine and how == "repair" else "install")
+                bad, changed = bad + n, changed or c
+            except StoreError as ex:  # اللعبة نفسها سليمة: إضافة تعذرت لا تمنع لعبها
+                _diag("epic dlc %s: %s" % (name, ex))
+        if had:
+            dl_update(j["key"], status="installing", net=None)
+    finally:
+        if had:
+            epic_arabic_on(app, dest)
     dest = os.path.abspath(got["install_path"])
     dl_update(j["key"], status="installing", net=None, dest=dest)
     fix_exec_bits(dest)
@@ -270,9 +455,19 @@ def epic_files_run(j, stop, progress=None, log=print, say=None):
     store_install_set([k for k in (j["key"], j.get("base_key")) if k], dest)
     say(None)
     ver = got.get("version") or "1"
-    return dest, "✔ ثُبّتت اللعبة وأضيفت إلى مكتبتك.", {
-        "installed_ver": ver, "ver": ver, "ver_name": ver, "epic_files": True, "files": [], "did": "install",
-        "os": "mac" if got.get("platform") == "Mac" else "windows", "full": None, "fresh": None, "changed": 0}
+    if not had:
+        msg = "✔ ثُبّتت اللعبة وأضيفت إلى مكتبتك."
+    elif not verify:
+        msg = "✔ حُدّثت اللعبة."
+    elif ver != rec.get("version"):
+        msg = "✔ حُدّثت اللعبة إلى آخر نسخة، وفُحصت ملفاتها."
+    else:
+        msg = "أُصلح %s." % ar_n(bad, "ملف واحد", "ملفان", "ملفات", "ملفاً") if bad else "كل ملفات اللعبة سليمة."
+    return dest, msg, {
+        "installed_ver": ver, "ver": ver, "ver_name": ver, "epic_files": True, "files": [], "verify": None, "update_ver": None,
+        "part": None, "repair": None, "did": ("verify" if verify else "update") if had else "install",
+        "os": "mac" if got.get("platform") == "Mac" else "windows", "full": None, "fresh": None,
+        "changed": max(bad, 1) if had and changed else 0}
 
 
 def _epic_prereq(rec):

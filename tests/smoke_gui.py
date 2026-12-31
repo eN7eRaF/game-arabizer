@@ -1682,7 +1682,7 @@ def drive():
         ok("✔ لعبة GOG بالملفات: تنبيه النسخة الأحدث، والتحديث، والفحص، وإعادة التعريب بعدهما")
 
         state["step"] = "epic game"  # لعبة Epic: من زرها في المتاجر إلى المكتبة، ثم التشغيل بدخول اللاعب. بلا إنترنت
-        _er = {n_: getattr(app_mod, n_) for n_ in ("epic_files_run", "epic_launch_args", "epic_game_for", "store_account",
+        _er = {n_: getattr(app_mod, n_) for n_ in ("epic_files_run", "epic_launch_args", "epic_game_for", "store_account", "epic_latest_ver",
                                                    "launch_game", "plan_launch")}
         _ed, _ea, _el, _et = [], [], [], w.toast
         _eg = {"key": "epic:Smoke", "store": "epic", "id": "Smoke", "title": "Smoke Epic", "works": ["windows"], "url": None, "image": None}
@@ -1726,7 +1726,7 @@ def drive():
             w.dl_page_refresh(True)
             yield 200
             _t = [b_.text() for b_ in w.dl_rows[("dl", "epic:Smoke")].findChildren(QtWidgets.QPushButton)]
-            assert "تحقق وأصلح" not in _t, _t  # لم يُدعم بعد: لا يظهر
+            assert "تحقق وأصلح" in _t, _t
             shot(w, "epic-download")
             _ea[:] = [(["-AUTH_PASSWORD=S1"], ""), ([], "تعذر الوصول إلى Epic الآن.")]
             for want_ in (["-AUTH_PASSWORD=S1"], []):
@@ -1737,6 +1737,33 @@ def drive():
                 _el[-1][1].returncode = 0
                 yield from until(lambda: _ed[0] not in w.sessions and _ed[0] not in getattr(w, "launching", ()))
             assert not _ea and any("بلا دخول إلى Epic" in x_ for x_ in _said_e), _said_e
+            app_mod.epic_latest_ver = lambda j_: "1.5"  # نسخة أحدث: تنبيهها في صفحة اللعبة، ولا تُفتح وملفاتها تتبدل
+            assert app_mod.dl_check_updates(["epic:Smoke"]) == ["epic:Smoke"]
+            w.open_game(_ed[0])
+            yield 200
+            _b = [b_ for b_ in w.findChildren(QtWidgets.QPushButton) if b_.accessibleName() == "storeUpdateBtn" and b_.isVisible()]
+            assert _b and _b[0].text() == "حدّث", _b
+            shot(w, "epic-game-update")
+            w.open_game_settings(_ed[0], "run")
+            yield 200
+            shot(w, "epic-game-settings")
+            _n, w.dl_active = len(_el), "epic:Smoke"
+            w.play(_ed[0], True, True)
+            w.dl_active = None
+            assert len(_el) == _n and "لا تُفتح اللعبة الآن" in _said_e, "فُتحت اللعبة وملفاتها تُحدَّث"
+            app_mod.dl_update("epic:Smoke", part="install:1.5")  # تحديث انقطع في منتصفه: يُسأل قبل اللعب
+            _asked = []
+            w.store_game_update = _asked.append
+
+            _mx = QtWidgets.QMessageBox.exec
+            QtWidgets.QMessageBox.exec = lambda bx: next(b_ for b_ in bx.buttons() if b_.text() == "أكمل التحديث").click()
+            try:
+                w.play(_ed[0], True, True)
+            finally:
+                QtWidgets.QMessageBox.exec = _mx
+            assert _asked == ["epic:Smoke"] and len(_el) == _n, _asked
+            del w.store_game_update
+            app_mod.dl_update("epic:Smoke", part=None, update_ver=None)
         finally:
             for n_, f_ in _er.items():
                 setattr(app_mod, n_, f_)
@@ -4612,9 +4639,13 @@ def drive():
                 if i_ == 0:
                     assert w.cont_card.isVisible() and w.hero_path == rpgm, "بطاقة «آخر ما لعبت» لم تظهر"
                 shot(w, "calm_page%d_%d" % (i_, size[0]))
-                cut = [(b_.text(), b_.width(), b_.sizeHint().width())
-                       for b_ in w.pages.currentWidget().findChildren(QtWidgets.QPushButton)
-                       if b_.isVisible() and b_.width() < b_.sizeHint().width()]
+                for _ in range(10):  # نص تبدّل للتو يأخذ عرضه في الدورة التالية: جهاز بطيء (ماك GitHub) قيس قبلها
+                    cut = [(b_.text(), b_.width(), b_.sizeHint().width())
+                           for b_ in w.pages.currentWidget().findChildren(QtWidgets.QPushButton)
+                           if b_.isVisible() and b_.width() < b_.sizeHint().width()]
+                    if not cut:
+                        break
+                    yield 200
                 assert not cut, "أزرار مقصوصة عند %s في الصفحة %d: %s" % (size, i_, cut)
             assert (w.width(), w.height()) == size, "النافذة لا تصغر إلى %s: %s" % (size, w.size())
         w.resize(1240, 820)

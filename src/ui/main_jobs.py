@@ -34,6 +34,10 @@ def set_busy(self, busy):
 
 def game_closed_ok(self, p):
     """إن كانت اللعبة مفتوحة من البرنامج يعرض إغلاقها أولاً. يعيد True إن أمكن المتابعة."""
+    why = self.store_files_busy(p)
+    if why:
+        QtWidgets.QMessageBox.information(self, "انتظر", why)
+        return False
     key = next((k for k in self.running if os.path.abspath(k) == os.path.abspath(p)), None)
     if not key:
         return True
@@ -435,6 +439,10 @@ def start_job(self, folder, batch_label="", from_queue=False):
             if offer:
                 self.shared_offer_then(folder, lambda: self.start_job(folder))
                 return
+    why = self.store_files_busy(folder)
+    if why:
+        self.statusBar().showMessage(why, 9000)
+        return
     if orig_mode_on(folder):  # «بدون تعريب» مفعّل: نرجع التعريب أولاً ثم نكمل فوقه
         orig_mode_set(folder, False)
     if folder in self.jq:
