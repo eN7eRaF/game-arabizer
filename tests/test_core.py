@@ -15454,6 +15454,171 @@ class ExePatches(unittest.TestCase):
             APP.patch_uninstall(g, man["id"])
 
 
+class PatchRemoveAfterUpdate(unittest.TestCase):
+    """إزالة باتش بعد تحديث اللعبة كانت تعيد ملفات الإصدار القديم فوق الجديدة. يُعاد فقط ما بقي من الباتش."""
+
+    def setUp(self):
+        self.g = os.path.join(HOME, "PatchUpd_" + self._testMethodName)
+        for d in (self.g, APP.patch_store(self.g), APP.patch_copy_dir(self.g)):
+            shutil.rmtree(d, True)
+            self.addCleanup(shutil.rmtree, d, True)
+        self.put("game/a.txt", "a v1")
+        self.put("game/b.txt", "b v1")
+        self.sources = 0
+
+    def put(self, rel, text):
+        p = os.path.join(self.g, *rel.split("/"))
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        _write(p, text)
+        os.utime(p, (self.tick(), self.tick()))
+
+    def tick(self):  # كل كتابة بوقت مختلف: بصمة التعريب بالثواني
+        self._t = getattr(self, "_t", int(time.time()) + 100)
+        self._t += 1
+        return self._t
+
+    def get(self, rel):
+        p = os.path.join(self.g, *rel.split("/"))
+        return _read(p) if os.path.isfile(p) else None
+
+    def install(self, files, name="باتش", copy=False):
+        self.sources += 1
+        src = os.path.join(HOME, "PatchUpdSrc_%s_%d" % (self._testMethodName, self.sources))
+        self.addCleanup(shutil.rmtree, src, True)
+        for rel, text in files.items():
+            os.makedirs(os.path.dirname(os.path.join(src, rel)), exist_ok=True)
+            _write(os.path.join(src, rel), text)
+        plan = APP.patch_plan(self.g, src)
+        man = APP.patch_install(self.g, plan, name, log=lambda m: None)
+        if copy:
+            APP.patch_save_copy(self.g, plan, name, man["id"], log=lambda m: None)
+        return man
+
+    def arabize(self, rel, text):
+        p = os.path.join(self.g, *rel.split("/"))
+        APP._backup_once(self.g, p)
+        self.put(rel, text)
+        APP.update_fp_save(self.g)
+
+    def remove(self, man):
+        return APP.patch_uninstall(self.g, man["id"], log=lambda m: None)
+
+    B = APP.BACKUP_DIR + "/"
+
+    def test_updated_files_stay(self):
+        man = self.install({"game/a.txt": "a patch", "game/b.txt": "b patch", "game/new.txt": "n patch", "game/n2.txt": "n2"})
+        self.put("game/a.txt", "a v2")
+        self.put("game/new.txt", "new v2")
+        r = self.remove(man)
+        self.assertEqual([self.get("game/" + n) for n in ("a.txt", "b.txt", "new.txt", "n2.txt")],
+                         ["a v2", "b v1", "new v2", None])
+        self.assertEqual(sorted(r["kept"]), sorted(os.path.join("game", n) for n in ("a.txt", "new.txt")))
+        self.assertEqual(APP.patch_list(self.g), [])
+
+    def test_file_the_update_deleted_stays_deleted(self):
+        man = self.install({"game/a.txt": "a patch", "game/b.txt": "b patch"})
+        os.remove(os.path.join(self.g, "game", "a.txt"))
+        self.remove(man)
+        self.assertEqual((self.get("game/a.txt"), self.get("game/b.txt")), (None, "b v1"))
+
+    def test_arabized_after_patch(self):
+        """ملف الباتش المعرّب يُزال، ونسخته لا تبقى أصلاً للتعريب القادم. وما حدّثته اللعبة بعد تعريبه يبقى ويصير هو الأصل."""
+        man = self.install({"game/a.txt": "a patch", "game/b.txt": "b patch", "game/new.txt": "n patch"})
+        for n in ("a", "b", "new"):
+            self.arabize("game/%s.txt" % n, "نص عربي " + n)
+        self.put("game/a.txt", "a v2")
+        self.remove(man)
+        self.assertEqual([self.get("game/%s.txt" % n) for n in ("a", "b", "new")], ["a v2", "b v1", None])
+        self.assertEqual([self.get(self.B + "game/%s.txt" % n) for n in ("a", "b", "new")], ["a v2", None, None])
+
+    def test_arabized_without_visible_arabic(self):
+        """محركات تكتب العربية برموز أخرى: بصمة آخر تعريب تكفي ليُعرف أن الملف لنا."""
+        man = self.install({"game/a.txt": "a patch"})
+        self.arabize("game/a.txt", "SJIS glyphs")
+        self.remove(man)
+        self.assertEqual(self.get("game/a.txt"), "a v1")
+
+    def test_arabized_before_patch(self):
+        self.arabize("game/a.txt", "نص عربي قديم")
+        self.arabize("game/b.txt", "نص عربي ب")
+        man = self.install({"game/a.txt": "a patch", "game/b.txt": "b patch"})
+        self.put("game/b.txt", "b v2")
+        APP.game_update_adopt(self.g, [os.path.join("game", "b.txt")])
+        self.remove(man)
+        self.assertEqual((self.get("game/a.txt"), self.get(self.B + "game/a.txt")), ("نص عربي قديم", "a v1"))
+        self.assertEqual((self.get("game/b.txt"), self.get(self.B + "game/b.txt")), ("b v2", "b v2"))
+
+    def test_older_patch_under_newer(self):
+        """إزالة الأقدم لا تمسح أثر الأحدث، وإزالتهما بأي ترتيب تعيد اللعبة كما كانت."""
+        one = self.install({"game/a.txt": "one", "game/x.txt": "one x"})
+        two = self.install({"game/a.txt": "two", "game/x.txt": "two x"})
+        self.assertNotEqual(one["id"], two["id"])  # في الثانية نفسها
+        self.remove(one)
+        self.assertEqual((self.get("game/a.txt"), self.get("game/x.txt")), ("two", "two x"))
+        self.remove(two)
+        self.assertEqual((self.get("game/a.txt"), self.get("game/x.txt")), ("a v1", None))
+
+    def test_update_between_two_patches(self):
+        one = self.install({"game/a.txt": "one"})
+        self.put("game/a.txt", "a v2")
+        two = self.install({"game/a.txt": "two"})
+        self.remove(one)
+        self.remove(two)
+        self.assertEqual(self.get("game/a.txt"), "a v2")
+
+    def old_manifest(self, man):
+        p = os.path.join(APP.patch_store(self.g), man["id"], "manifest.json")
+        m = json.loads(_read(p))
+        for it in m["files"]:
+            it.pop("sum", None)
+        _write(p, json.dumps(m))
+
+    def test_patch_from_older_version_of_the_program(self):
+        """سجل بلا بصمات: تُعرف ملفاته من النسخة المحفوظة، وإلا فمن وقت التغيير."""
+        for copy in (True, False):
+            with self.subTest(copy=copy):
+                self.put("game/a.txt", "a v1")
+                self.put("game/b.txt", "b v1")
+                man = self.install({"game/a.txt": "a patch", "game/b.txt": "b patch"}, copy=copy)
+                self.old_manifest(man)
+                self.put("game/a.txt", "a v2")
+                self.remove(man)
+                self.assertEqual((self.get("game/a.txt"), self.get("game/b.txt")), ("a v2", "b v1"))
+
+    def test_program_patch(self):
+        self.put("game/gone.txt", "gone v1")
+        self.put("game/gone2.txt", "gone2 v1")
+        before = APP.patch_snapshot(self.g)
+        full = APP.patch_full_backup(self.g, log=lambda m: None)
+        self.put("game/a.txt", "a patch")
+        self.put("game/b.txt", "b patch")
+        for n in ("gone", "gone2"):
+            os.remove(os.path.join(self.g, "game", n + ".txt"))
+        man = APP.patch_exe_finalize(self.g, before, "exe", full, log=lambda m: None)
+        self.put("game/a.txt", "a v2")
+        self.put("game/gone.txt", "gone v2")
+        self.remove(man)
+        self.assertEqual([self.get("game/%s.txt" % n) for n in ("a", "b", "gone", "gone2")],
+                         ["a v2", "b v1", "gone v2", "gone2 v1"])
+
+    def test_while_playing_without_arabization(self):
+        """«العب بدون تعريب» مفعّل: ملفات الباتش المعرّبة محفوظة جانباً، فتُزال معه ويبقى الوضع كما اختاره اللاعب."""
+        man = self.install({"game/a.txt": "a patch"})
+        self.arabize("game/a.txt", "نص عربي")
+        self.arabize("game/b.txt", "نص عربي ب")
+        APP.orig_mode_set(self.g, True)
+        self.remove(man)
+        self.assertTrue(APP.orig_mode_on(self.g))
+        self.assertEqual((self.get("game/a.txt"), self.get("game/b.txt")), ("a v1", "b v1"))
+        APP.orig_mode_set(self.g, False)
+        self.assertEqual((self.get("game/a.txt"), self.get("game/b.txt")), ("a v1", "نص عربي ب"))
+
+    def test_saved_copy_is_not_built_from_updated_files(self):
+        man = self.install({"game/a.txt": "a patch", "game/b.txt": "b patch"})
+        self.put("game/a.txt", "a v2")
+        self.assertIsNone(APP.patch_backfill_copy(self.g, man, log=lambda m: None))
+
+
 class Il2cppTmpFontBundle(unittest.TestCase):
     """NTR Isekai (ماك عبر GameHub، 5.98.0): Unity 6 IL2CPP بنص TextMeshPro — كل النص مربعات. البرنامج أعطى XUnity
     اسم خط النظام (FallbackFontTextMeshPro=Arial) وهو لا يُبنى في IL2CPP («Could not find the TextMeshPro font
