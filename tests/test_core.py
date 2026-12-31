@@ -4040,6 +4040,188 @@ class ScreenTranslateWaits(unittest.TestCase):
         self.assertEqual([t.provider for t in self.st.services(self.srv.get_translator())], ["ollama"])
 
 
+class ScreenSceneContext(unittest.TestCase):
+    """ترجمة الشاشة، المرحلة 7: معنى النص مما حوله (لقطات Loren The Amazon Princess)."""
+
+    def para(self, text, x, y, w=300, lh=24, **k):
+        return dict({"src": text, "x": x, "y": y, "w": w, "h": lh, "lh": lh, "n": 1}, **k)
+
+    def talk(self, *lines, y=500):
+        return [self.para(t, 100, y + 30 * i, 100 if i == 0 and len(lines) > 1 else 700) for i, t in enumerate(lines)]
+
+    def test_will_between_the_stats(self):
+        got = APP.screen_stats(["Strength 05", "Skill 14", "Will 12", "Loren"])
+        self.assertEqual(got, {"Will 12": "الإرادة 12"})
+        self.assertEqual(APP.screen_stats(["Strength", "Skill", "Will"]), {"Will": "الإرادة"})
+        self.assertEqual(APP.screen_stats(["Will", "I will help you."]), {})
+        self.assertEqual(APP.screen_stats(["Skill", "Will"]), {})  # خاصية واحدة لا تكفي دليلاً
+
+    def test_choices_go_on_with_the_speakers_sentence(self):
+        c = APP.ScreenContext()
+        c.look(self.talk("Elenor", "He wanted me to go with him, and I...") + [
+            self.para(t, 100, 100 + 34 * i, 300) for i, t in enumerate(
+                ("...refused, but helped him.", "...reported him to the authorities.", "...he left."))])
+        self.assertEqual(c.ask("...refused, but helped him."), "...I refused, but helped him.")
+        self.assertEqual(c.ask("...reported him to the authorities."), "...I reported him to the authorities.")
+        self.assertEqual(c.ask("...he left."), "...he left.")
+        self.assertIn("Elenor: He wanted me", c.scene())
+        self.assertIn("I refused", c.scene())
+        c.look(self.talk("Elenor", "We shall see."))  # انتهى المشهد
+        self.assertEqual(c.ask("...refused, but helped him."), "...refused, but helped him.")
+
+    def test_choices_on_the_next_screen(self):
+        c = APP.ScreenContext()
+        c.look(self.talk("Elenor", "He wanted me to go with him, and I..."))
+        c.look([self.para("...refused, but helped him while he was wounded.", 100, 100, 600),
+                self.para("...reported him to the authorities that same night.", 100, 140, 600)])
+        self.assertEqual(c.ask("...refused, but helped him while he was wounded."),
+                         "...I refused, but helped him while he was wounded.")
+        self.assertEqual(len(c.lines), 1)
+
+    def test_subject_only_from_an_open_sentence(self):
+        for line, who in (("and I...", "I"), ("and l…", "I"), ("so she--", "she"), ("Wait...", ""), ("It was I.", ""), ("", "")):
+            self.assertEqual(APP.screen_subject(line), who, line)
+        self.assertEqual(APP.screen_choice("Leave the village", "I"), "Leave the village")
+        self.assertEqual(APP.screen_choice("...nothing.", "I"), "...nothing.")
+
+    def test_old_translation_of_a_choice_is_not_reused(self):
+        m = APP.ScreenMemory("x", path=os.path.join(tempfile.mkdtemp(), "m.json"))
+        m.put("...refused, but helped him while he was wounded.", "رفض، لكنه ساعده")
+        self.assertIsNone(m.get("...I refused, but helped him while he was wounded."))
+
+    def test_lines_typed_and_repeated(self):
+        c = APP.ScreenContext()
+        for t in ("The bridge is", "The bridge is closed.", "The bridge is closed.", "Go north instead."):
+            c.look(self.talk("Elenor", t))
+        self.assertEqual([t for _w, t in c.lines], ["The bridge is closed.", "Go north instead."])
+        c.look([self.para("Still being typed", 100, 500, held=True)])
+        self.assertEqual(len(c.lines), 2)
+        c.look([self.para(t, 700, 40 * i, 90, held=True) for i, t in enumerate(("Strength", "Skill", "Will"))], ["Strength", "Skill", "Will"])
+        self.assertEqual(c.fixed, {"Will": "الإرادة"})  # يُطلب من أول لقطة، فمعناه يُعرف قبل الطلب
+        for i in range(40):
+            c.look(self.talk("Elenor", "This is the sentence number %d." % i))
+        self.assertEqual(len(c.lines), c.KEEP)
+
+    def test_speaker_spelled_one_way(self):
+        c = APP.ScreenContext()
+        c.look(self.talk("Elenor", "We shall see."))
+        self.assertTrue(c.named("Elenor", "إلينور"))
+        self.assertEqual(c.fit("Ask Elenor about it.", "اسأل إيلينور عن ذلك."), "اسأل إلينور عن ذلك.")
+        self.assertEqual(c.fit("Give it to Elenor.", "أعطها لإيلينور."), "أعطها لإلينور.")
+        self.assertEqual(c.fit("Ask him about it.", "اسأل إيلينور عن ذلك."), "اسأل إيلينور عن ذلك.")
+        self.assertFalse(c.named("Options", "خيارات"))
+        self.assertEqual(c.terms(), [("Elenor", "إلينور", True)])
+
+    def test_speaker_called_will(self):
+        c = APP.ScreenContext()
+        c.look(self.talk("Will", "We shall see."))
+        self.assertTrue(c.person("Will"))
+        self.assertFalse(c.named("Will", "سوف"))
+        self.assertTrue(c.named("Will", "ويل"))
+        self.assertEqual(c.terms(), [])  # «Will you come?» داخل الجمل ليست اسماً
+        c.look(self.talk("Guard", "We shall see."))
+        self.assertFalse(c.person("Guard"))
+
+    def test_spell_is_magic(self):
+        self.assertEqual(APP.game_sense("Costs stamina/spell", "يكلف التحمل/التهجئة"), "يكلف التحمل/التعويذة")
+        self.assertEqual(APP.game_sense("Learn new spells", "تعلم نوبات جديدة"), "تعلم تعويذات جديدة")
+        self.assertEqual(APP.game_sense("Spell points", "نقاط الإملاء"), "نقاط التعويذات")
+        self.assertEqual(APP.game_sense("Draw your bow.", "ارسم القوس الخاص بك."), "اسحب القوس الخاص بك.")
+        self.assertEqual(APP.game_sense("Draw a map.", "ارسم خريطة."), "ارسم خريطة.")
+        self.assertEqual(APP.game_sense("How do you spell it?", "ما تهجئتها؟"), "ما تهجئتها؟")
+
+    def test_scene_reaches_the_model_before_the_faithful_rule(self):
+        t = APP.Translator("deepseek", api_key="k")
+        t.scene = "Elenor: We shall see."
+        p = t._prompt()
+        self.assertLess(p.index("We shall see."), p.index(APP.FAITHFUL_RULE.strip()[:40]))
+
+
+class ScreenRefine(unittest.TestCase):
+    """خدمة اللاعب تحسّن ما عُرض بالترجمة السريعة، والترجمة تعمل فقط."""
+
+    def setUp(self):
+        self.path = os.path.join(tempfile.mkdtemp(), "r.json")
+        self.sent, self.got, self.reply = [], {}, {}
+        for p in (mock.patch.object(APP.ScreenRefiner, "WAIT", 0.1),):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def refiner(self, *services):
+        case = self
+
+        class T:
+            halt, scene = None, ""
+
+            def __init__(self, p):
+                self.p = p
+
+            def translate(self, texts, stop=None):
+                case.sent.append((self.p, list(texts), self.scene))
+                r = case.reply.get(self.p, "أفضل")
+                if r == "down":
+                    self.halt = "net"
+                    return {}, [(t, "انقطع") for t in texts]
+                bad = {t: r[t] for t in texts if t in r} if isinstance(r, dict) else {}
+                return {t: "أفضل " + APP_AR for t in texts if t not in bad}, list(bad.items())
+        r = APP.ScreenRefiner("k", T, services, self.got.__setitem__, path=self.path)
+        self.addCleanup(r.close)
+        return r
+
+    def until(self, ok):
+        t0 = time.time()
+        while not ok():
+            self.assertLess(time.time() - t0, 5, (self.sent, self.got))
+            time.sleep(0.01)
+
+    A, B = "He never came back home.", "The old bridge is closed."
+
+    def test_refined_once_with_what_was_said(self):
+        r = self.refiner("a")
+        r.add(self.A, "Elenor: Where is he?")
+        r.add("Quit", "")
+        self.until(lambda: self.A in self.got)
+        r.add(self.A, "")
+        time.sleep(0.3)
+        self.assertEqual(self.sent, [("a", [self.A], "Elenor: Where is he?")])
+        r.close()
+        r = self.refiner("a")  # ولا في جلسة تالية
+        r.add(self.A, "")
+        self.assertFalse(r.todo)
+
+    def test_refusal_goes_to_the_next_but_minors_never(self):
+        self.reply["a"] = {self.A: APP.AI_REFUSED, self.B: APP.AI_MINOR}
+        r = self.refiner("a", "b")
+        r.add(self.A, "x: %s\ny: Fine." % self.B)
+        r.add(self.B, "x: %s\ny: Fine." % self.B)
+        self.until(lambda: self.A in self.got)
+        self.assertEqual(self.sent[1:], [("b", [self.A], "y: Fine.")])
+        self.assertNotIn(self.B, self.got)
+        self.assertFalse(r.todo)
+
+    def test_down_service_leaves_the_rest_for_later(self):
+        self.reply["a"] = "down"
+        r = self.refiner("a")
+        r.add(self.A, "s")
+        self.until(lambda: not r.services)
+        r.close()
+        self.reply.clear()
+        self.refiner("a").add(self.B, "s")
+        self.until(lambda: self.A in self.got and self.B in self.got)
+
+    def test_which_services(self):
+        with mock.patch.object(APP, "refine_enabled", lambda root: False):
+            self.assertEqual(APP.screen_ai_services({"provider": "deepseek", "api_key": "k"}, "/g"), [])
+        on = {"provider": "deepseek", "api_key": "k"}
+        self.assertEqual(APP.screen_ai_services(on)[:1], ["deepseek"])
+        self.assertEqual(APP.screen_ai_services(dict(on, refine_hold=True)), [])
+        self.assertEqual(APP.screen_ai_services({"provider": "google"}), [])
+        self.assertEqual(APP.screen_ai_services({"provider": "ollama"}), [])
+
+
+APP_AR = "عاد"
+
+
 class ScreenRegions(unittest.TestCase):
     """مناطق ترجمة الشاشة (طلب المستخدم: «تحديد خانة معيّنة للترجمة لا الشاشة كاملة»): حتى 3، نسباً من النافذة."""
 

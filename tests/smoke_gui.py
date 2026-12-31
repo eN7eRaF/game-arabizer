@@ -3867,6 +3867,52 @@ def drive():
         assert set(langs_) == {"ja"} and app_mod.screen_lang_get(key_) == "ja", (langs_, looks_)
         app_mod.screen_look, app_mod.ocr_image, app_mod.GameLang.read = look_, ocr_, plain_read
         ok("✔ ترجمة الشاشة: لغة اللعبة تُعرف وحدها وتُحفظ (%d نظرة، ثم القراءة بها)" % len(looks_))
+        # السياق: خيارات تكمل جملة المتكلم، وخاصية Will بين الخصائص، وخدمة اللاعب تحسّن ما غاب عن الشاشة فقط
+        state["step"] = "screen context"
+
+        def row_(t, y, w_=400, x=60):
+            return {"text": t, "x": x, "y": y, "w": w_, "h": 24, "lh": 24, "n": 1}
+        scene_ = [[row_("Elenor", 330, 80), row_("Bandits wanted me to join them, and I...", 360, 600), row_("Strength 05", 40, 110, 640),
+                   row_("Skill 14", 80, 80, 640), row_("Will 12", 120, 70, 640)],
+                  [row_("...refused, but still helped them that night.", 100, 520),
+                   row_("...reported them to the authorities at dawn.", 140, 520)]]
+        now_, asked_, refined_ = [0], [], []
+        app_mod.ocr_image = lambda png, be, lang="auto": [dict(x_) for x_ in scene_[now_[0]]]
+
+        class FakeAI:
+            halt, scene = None, ""
+
+            def translate(self, texts, stop=None):
+                refined_.append((list(texts), self.scene))
+                return {t_: "ترجمة محسّنة" for t_ in texts}, []
+        ais_, make_, wait_ = app_mod.screen_ai_services, app_mod.make_translator, app_mod.ScreenRefiner.WAIT
+        app_mod.screen_ai_services = lambda c, root=None: ["deepseek"]
+        app_mod.make_translator = lambda c, root=None: FakeAI() if c["provider"] == "deepseek" else make_(c, root)
+        app_mod.ScreenRefiner.WAIT = 0.2
+        try:
+            s_ = w.screen_start(renpy, win=fwin, grab=fake_grab)
+            sub_ = s_.tr.submit
+            s_.tr.submit = lambda text, *a: (asked_.append(text), sub_(text, *a))
+            t_end = time.time() + 30
+            line_ = scene_[0][1]["text"]
+            while not s_.better.get(line_):
+                assert time.time() < t_end, "لم تُحسَّن: %s %s %s" % (refined_, s_.better, s_.last_err)
+                yield 100
+            assert s_._tr("Will 12") == "الإرادة 12" and "Will 12" not in asked_, (
+                s_._tr("Will 12"), asked_, s_.ctx.fixed, [(p_["src"], p_.get("held")) for p_ in s_.paras])
+            assert s_._tr(line_) != "ترجمة محسّنة", "تبدلت الجملة أمام القارئ"
+            now_[0] = 1
+            while "...I refused, but still helped them that night." not in asked_ or not s_._tr(scene_[1][0]["text"]):
+                assert time.time() < t_end, "الخيار بلا فاعل: %s" % asked_
+                yield 100
+            assert scene_[1][0]["text"] not in asked_, asked_
+            assert s_._tr(line_) == "ترجمة محسّنة", "المحسَّن لم يحل بعد أن غابت الجملة"
+            w.screen_toggle()
+            yield 200
+        finally:
+            app_mod.screen_ai_services, app_mod.make_translator, app_mod.ScreenRefiner.WAIT = ais_, make_, wait_
+            app_mod.ocr_image = ocr_
+        ok("✔ ترجمة الشاشة: المعنى من السياق، والتحسين لا يبدّل ما يُقرأ")
         # حماية ضد الغش: سؤال واحد لهذه اللعبة. «إلغاء» لا يشغّل شيئاً ولا يُعدّ جواباً
         state["step"] = "screen anti cheat"
         eac_ = os.path.join(renpy, "EasyAntiCheat")

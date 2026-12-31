@@ -249,6 +249,26 @@ def repair_translation(src, tr):
     return _HALF_WORD.sub(rep, tr)
 
 
+_SPELL_VERB = re.compile(r"\b(?:mis)?spell(?:ed|ing|s)?\s+(?:it|out|that|this|your|my|his|her|the|their|correctly|right|wrong)\b"
+                         r"|\b(?:you|to|i|we|can|how|is)\s+spell|\bspelling\b|\bletters?\b|\balphabet\b", re.I)
+
+
+_WRONG_SPELL = re.compile("تهجئ(?=[ةات])|(?<![ء-ي])(?:ال)?(?:نوبات|إملاء)(?![ء-ي])")
+
+
+def game_sense(src, tr):
+    """كلمة لها في الألعاب معنى واحد، وأعطاها المترجم معناها الآخر. القياس على Google (2026-12-31): spells «نوبات»،
+    وspell points «نقاط الإملاء»، وDraw your bow «ارسم القوس». ومن Loren: stamina/spell «التحمل/التهجئة»."""
+    if not src or not tr:
+        return tr
+    if re.search(r"\bspells?\b", src, re.I) and not _SPELL_VERB.search(src):
+        tr = _WRONG_SPELL.sub(lambda m: "تعويذ" if m.group(0) == "تهجئ" else (
+            "ال" if m.group(0).startswith("ال") else "") + "تعويذات", tr)
+    if re.search(r"\bdraw (?:your|my|his|her|the|a) (?:\w+ )?(?:bow|sword|blade|weapon|dagger)s?\b", src, re.I):
+        tr = re.sub("(?<![ء-ي])ارسم(?![ء-ي])", "اسحب", tr)
+    return tr
+
+
 def fix_name_tr(src, tr):
     """يعيد كتابة الاسم بالحروف العربية إذا كان اسماً: مؤكداً (AOI، Takuma Momozuka)، أو كلمة مفردة شكلها اسم
     ياباني ترجمها المترجم إلى عدة كلمات (Aoi ← «الهيئة العربية للتصنيع») أو أبقاها لاتينية."""

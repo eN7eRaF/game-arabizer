@@ -7,8 +7,11 @@
 class ScreenTranslator:
     REST = 60  # ثوانٍ تُجرَّب فيها الخدمة التي لم ترد بعد غيرها لا قبله
 
-    def __init__(self, live, patience=4.0):
+    def __init__(self, live, patience=4.0, make=None, scene=None):
+        """make() ← مترجم اللعبة (مسردها وبطاقتها)، وscene() ← ما قيل قبل النص."""
         self.live = live
+        self.make = make or live.get_translator
+        self.scene = scene or (lambda: "")
         self.patience = patience
         self.q = queue.Queue()
         self.bad = {}  # الخدمة ← حتى متى تُؤخَّر
@@ -125,9 +128,10 @@ class ScreenTranslator:
                 for done in dones:
                     self._tell(done, self.live._finish(t, res[t], "none", None), None)
 
-        order = self.services(self.live.get_translator())
+        order = self.services(self.make())
         for n, tr in enumerate(order):
             wait = self._wait(tr)
+            tr.scene = self.scene()
             tr.local_short = False  # النموذج المحلي يأخذ ذاكرة اللعبة
             tr.quick = wait + 2  # رد متأخر قليلاً ما زال ينفع إن تأخرت الثانية أيضاً
             with cond:

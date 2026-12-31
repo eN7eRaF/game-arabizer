@@ -294,7 +294,7 @@ GAME_TERMS = {
     "Bestiary": "موسوعة الوحوش", "Scenario": "القصة", "Story": "القصة", "Chapter": "الفصل", "Quest": "المهمة",
     "Quests": "المهام", "Main Quest": "المهمة الرئيسية", "Side Quest": "مهمة جانبية", "Objective": "الهدف",
     "Item": "عنصر", "Items": "العناصر", "Key Items": "العناصر المهمة", "Consumables": "المستهلكات",
-    "Inventory": "الحقيبة", "Equip": "التجهيز", "Equipment": "العتاد", "Optimize": "تجهيز تلقائي",
+    "Inventory": "الحقيبة", "Leave": "مغادرة", "Equip": "التجهيز", "Equipment": "العتاد", "Optimize": "تجهيز تلقائي",
     "Unequip": "نزع", "Remove All": "نزع الكل", "Weapon": "السلاح", "Weapons": "الأسلحة", "Armor": "الدرع",
     "Shield": "الترس", "Helmet": "الخوذة", "Accessory": "الإكسسوار", "Accessories": "الإكسسوارات", "Magic": "السحر", "White Magic": "السحر الأبيض",
     "Black Magic": "السحر الأسود", "Spell": "التعويذة", "Spells": "التعاويذ", "Skill": "المهارة",

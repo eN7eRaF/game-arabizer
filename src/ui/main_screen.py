@@ -611,7 +611,8 @@ def build_screen_settings(self, srow, rows_card):
                                           "ستُترجم النصوص من جديد عند ظهورها.") != QtWidgets.QMessageBox.StandardButton.Yes:
             return
         import shutil
-        shutil.rmtree(os.path.join(SCREEN_DIR, "memory"), ignore_errors=True)
+        for d in ("memory", "refine"):
+            shutil.rmtree(os.path.join(SCREEN_DIR, d), ignore_errors=True)
         self.statusBar().showMessage("✔ حُذفت ترجمات الشاشة المحفوظة", 6000)
     self.screen_go_btn = button("ابدأ الآن…", "accentPill", lambda: self.screen_toggle())
     return rows_card([
