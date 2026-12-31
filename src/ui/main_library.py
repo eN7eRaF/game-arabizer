@@ -198,18 +198,7 @@ def accounts_check(self, force=False):
                 res["f95"] = ("ok", n) if n else ("bad", None)
             except Exception:  # noqa
                 res["f95"] = ("net", None)
-        if c.get("itch_key"):
-            try:
-                n = itch_whoami()
-                res["itch"] = ("ok", n) if n else ("bad", None)
-                if n:
-                    cc = load_cfg()
-                    if cc.get("itch_user") != n:
-                        cc["itch_user"] = n
-                        save_cfg(cc)
-            except Exception as ex:  # noqa
-                res["itch"] = (store_check_state(ex, "itch"), None)
-        for k in ("steam", "epic", "gog"):  # يتحقق ويجدد قائمة ألعابك (محفوظة 12 ساعة)
+        for k in STORE_ORDER:  # يتحقق ويجدد قائمة ألعابك (محفوظة 12 ساعة)
             acc = store_account(k)
             if not acc:
                 continue

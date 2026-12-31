@@ -262,7 +262,7 @@ def store_link_dialog(self, kind, manual=False):
         return self.f95_login_dialog()
     if not manual and kind == "steam" and sys.platform == "darwin":  # دخول واحد لقائمة الألعاب وSteamCMD
         return self.steam_unified_login()
-    if not manual and kind in STORE_TOKENS:
+    if not manual and kind in STORE_LOGINS:
         return self.store_login(kind)
     if not manual and kind in WEB_LOGIN:
         r = self.web_login(kind)
@@ -347,20 +347,13 @@ def store_link_dialog(self, kind, manual=False):
             acc, n = steam_link(sid or "", fields["key"].text())
             return "✔ دخلت إلى Steam%s: %d لعبة" % ((" «%s»" % acc["name"]) if acc.get("name") else "", n)
         if kind == "itch":
-            k = fields["key"].text().strip()
-            if not k:
-                raise StoreError("الصق المفتاح أولاً.")
-            n = itch_whoami(k)
-            if not n:
-                raise StoreError("المفتاح غير صالح.")
-            c = load_cfg()
-            c["itch_key"] = k
-            c["itch_user"] = n
-            save_cfg(c)
-            games = store_owned("itch", refresh=True)
-            return "✔ دخلت إلى itch.io باسم «%s»: %d لعبة" % (n, len(games))
-        txt = fields["paste"].toPlainText()
-        acc = epic_login(txt) if kind == "epic" else gog_login(txt)
+            try:
+                acc = itch_login(fields["key"].text())
+            except StoreError as ex:
+                raise StoreError("المفتاح غير صالح.") if ex.http == 401 else ex
+        else:
+            txt = fields["paste"].toPlainText()
+            acc = epic_login(txt) if kind == "epic" else gog_login(txt)
         games = store_owned(kind, refresh=True)
         return "✔ دخلت إلى %s%s: %d لعبة" % (STORE_NAMES[kind], (" باسم «%s»" % acc["name"]) if acc.get("name") else "",
                                            len(games))

@@ -1,5 +1,5 @@
 # @arabizer-part indent=0
-# ================= بيانات بطاقة المتجر (GOG وEpic): صاحب الحساب وأرقام ألعابه، ولغة التنزيل، والإصلاح =================
+# ================= بيانات بطاقة المتجر (GOG وEpic Games وitch.io): صاحب الحساب وأرقام ألعابه، ولغة التنزيل، والإصلاح =================
 # لغات ألعاب GOG كما يسميها. الأولى المعتادة: الترجمة منها أدق
 GOG_LANGS = (("en", "الإنجليزية"), ("ar", "العربية"), ("fr", "الفرنسية"), ("de", "الألمانية"), ("es", "الإسبانية"),
              ("it", "الإيطالية"), ("br", "البرتغالية"), ("ru", "الروسية"), ("pl", "البولندية"), ("tr", "التركية"),
@@ -24,14 +24,18 @@ def _gog_avatar(url):
 def store_profile_fetch(kind):
     """اسم صاحب الحساب وصورته من المنصة، ويحفظهما مع الحساب. لا يُحفظ من الرد غيرهما (فيه بريد اللاعب ورصيده).
     Epic: الاسم يصل مع كل تجديد للرمز، ولا يعطي صورة."""
-    if kind != "gog":
+    if kind not in ("gog", "itch"):
         return
     was = (store_account(kind) or {}).get("id")
-    u = _sreq("https://embed.gog.com/userData.json", headers={"Authorization": "Bearer " + _gog_token()})
+    if kind == "itch":
+        new = itch_profile()
+    else:
+        u = _sreq("https://embed.gog.com/userData.json", headers={"Authorization": "Bearer " + _gog_token()})
+        new = {"name": u.get("username"), "avatar": _gog_avatar(u.get("avatar"))}
     with _STORES_LOCK:
         cur = store_account(kind)
-        if cur and cur.get("id") == was and u.get("username"):  # لم يتبدل الحساب أثناء الطلب
-            _store_set(kind, dict(cur, name=u["username"], avatar=_gog_avatar(u.get("avatar"))))
+        if cur and cur.get("id") == was and new["name"]:  # لم يتبدل الحساب أثناء الطلب
+            _store_set(kind, dict(cur, **new))
 
 
 def store_list_time(kind):

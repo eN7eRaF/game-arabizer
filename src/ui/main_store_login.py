@@ -1,7 +1,7 @@
 # @arabizer-part indent=8
-# ================= الدخول إلى GOG وEpic Games: صفحة المنصة بإطارنا، ثم نافذة صغيرة بالحالة =================
-LOGIN_SIZE = {"gog": [620, 780], "epic": [620, 800]}  # صفحتاهما عمود واحد
-LOGIN_SITES = {"gog": ["gog.com"], "epic": ["epicgames.com"]}  # مواقع يُنسى دخولها حين يبدّل اللاعب حسابه
+# ================= الدخول إلى GOG وEpic Games وitch.io: صفحة المنصة بإطارنا، ثم نافذة صغيرة بالحالة =================
+LOGIN_SIZE = {"gog": [620, 780], "epic": [620, 800], "itch": [620, 800]}  # صفحاتها عمود واحد
+LOGIN_SITES = {"gog": ["gog.com"], "epic": ["epicgames.com"], "itch": ["itch.io"]}  # مواقع يُنسى دخولها حين يبدّل اللاعب حسابه
 
 
 def web_login_page(self, kind, on_result, on_end, on_ready=None, why="", fresh=False):
@@ -15,7 +15,7 @@ def web_login_page(self, kind, on_result, on_end, on_ready=None, why="", fresh=F
     logo = BRAND_SVG.get(BRAND_KIND.get(kind, ""))
     c = load_cfg()
     args = {"mode": "login", "kind": kind, "url": url, "title": title, "size": self.LOGIN_SIZE.get(kind, [980, 760]),
-            "net_end": kind in STORE_TOKENS, "fresh": self.LOGIN_SITES.get(kind) if fresh else None,
+            "net_end": kind in STORE_LOGINS, "fresh": self.LOGIN_SITES.get(kind) if fresh else None,
             "head": {"name": STORE_NAMES[kind], "why": why, "theme": c.get("theme", "dark"), "accent": c.get("accent"),
                      "logo": '<svg xmlns="http://www.w3.org/2000/svg" width="{s}" height="{s}" viewBox="0 0 24 24">'
                              '<path fill="{c}" d="%s"/></svg>' % logo if logo else icon % ICON_SVG["globe"],
@@ -183,7 +183,7 @@ def store_login(self, kind, then=None, swap=False):
         def job():
             acc = n = err = None
             try:
-                acc = gog_login(res["url"]) if kind == "gog" else epic_login(res["text"])
+                acc = gog_login(res["url"]) if kind == "gog" else epic_login(res["text"]) if kind == "epic" else itch_login(res["key"])
                 try:
                     n = len(store_owned(kind, True, got))
                 except Exception as ex:  # noqa — دخل فعلاً: القائمة وحدها تأخرت

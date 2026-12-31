@@ -75,7 +75,7 @@ def web_send(self, pr, **cmd):
 
 
 def web_login(self, kind):
-    """Steam وitch.io وF95zone (وGOG وEpic في store_login): صفحة الدخول الرسمية في نافذة مستقلة؛
+    """Steam وF95zone (وGOG وEpic Games وitch.io في store_login): صفحة الدخول الرسمية في نافذة مستقلة؛
     بعد الدخول (والتحقق) يُربط الحساب تلقائياً. يعيد True إن رُبط."""
     if not self.web_ready():
         return None
@@ -99,14 +99,6 @@ def web_login(self, kind):
                     c["f95_cookie"] = res["cookie"]
                     save_cfg(c)
                     state["done"] = "✔ تم الدخول إلى F95zone"
-                elif k == "itch":
-                    nm = itch_whoami(res["key"])
-                    if not nm:
-                        raise StoreError("لم أستطع التحقق من مفتاح itch.io.")
-                    c = load_cfg()
-                    c["itch_key"], c["itch_user"] = res["key"], nm
-                    save_cfg(c)
-                    state["done"] = "✔ دخلت إلى itch.io باسم «%s»: %d لعبة" % (nm, len(store_owned("itch", refresh=True)))
             except Exception as ex:  # noqa
                 state["err"] = str(ex) if isinstance(ex, StoreError) or re.search(r"[؀-ۿ]", str(ex)) else friendly_error(ex)
             self.bridge.ui.emit(loop.quit)

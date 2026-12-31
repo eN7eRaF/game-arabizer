@@ -2390,6 +2390,43 @@ def drive():
             w.store_cards_sync()
             yield 100
             assert e_.isHidden() and c_.isVisible()
+            _acc["itch"] = {"name": "Mo A", "username": "mo", "id": 5, "avatar": "", "url": "https://mo.itch.io"}  # بطاقة itch.io
+            w.store_counts_soon()
+            w.store_cards_sync()
+            i_ = w.store_cards["itch"]
+            yield from until(lambda: i_.isVisible() and "1,086" in i_.nums["games"].text())
+            assert i_.nm.text() == "Mo A" and i_.pic.letter == "M" and "itch.io" in w.platform_chip.toolTip(), i_.nm.text()
+            _e0, _err[0], _n = _err[0], None, len(_got)
+            w.store_card_fetch("itch", True)
+            yield from until(lambda: "itch" in _got[_n:] and not i_.fetching and i_.state.text() == "متصل")
+            _err[0] = _e0
+            shot(w, "itch-card")
+            _pages, _pm = [], w.platform_account_menu
+            w.platform_account_menu = lambda c_, page, at=None, first=None: _pages.append(page)
+            for k_ in ("itch", "gog"):
+                w.store_card_menu(k_)
+            w.platform_account_menu = _pm
+            assert [x_[1] for x_ in _pages] == ["https://mo.itch.io", "https://www.gog.com/u/moayad"], _pages
+            _ih = QtWidgets.QWidget()
+            _iv, _i0 = QtWidgets.QVBoxLayout(_ih), w.store_set["itch"]
+            for x_ in w.platform_section("itch"):
+                _iv.addWidget(x_)
+            _iv.addStretch(1)
+            w.store_settings_load()
+            _ih.resize(640, 480)
+            _ih.show()
+            yield 100
+            _is = w.store_set["itch"]
+            assert "Mo A" in _is.acc.text() and _is.swap.isVisible() and _is.fix.isVisible() and _is.where.isVisible(), _is.acc.text()
+            assert not hasattr(_is, "cloud") and not hasattr(_is, "lang"), "itch.io بلا حفظ سحابي ولا لغة: لا يظهر لهما خيار"
+            shot(_ih, "itch-settings")
+            w.platform_account_swap("itch")
+            assert _opened[-1] == ("swap", "itch") and "itch" in _acc, "تبديل الحساب أخرج الحالي قبل الدخول بالآخر"
+            w.store_set["itch"] = _i0
+            _ih.close()
+            _ih.deleteLater()
+            del _acc["itch"]
+            w.store_cards_sync()
             w.platform_account_swap("gog")
             assert _opened[-1] == ("swap", "gog") and "gog" in _acc, "تبديل الحساب أخرج الحالي قبل الدخول بالآخر"
             _host = QtWidgets.QWidget()
@@ -2449,7 +2486,7 @@ def drive():
             w.resize(_sz)
             w.steam_card_sync()
             w.store_cards_sync()
-        ok("✔ بطاقتا GOG وEpic Games وقسماهما في الإعدادات: الحالات الثلاث، والطي، وتبديل الحساب، والإصلاح، والخروج")
+        ok("✔ بطاقات GOG وEpic Games وitch.io وأقسامها في الإعدادات: الحالات الثلاث، والطي، وتبديل الحساب، والإصلاح، والخروج")
 
         state["step"] = "store login"  # نافذة الدخول إلى GOG وEpic بكل حالاتها، بصفحة منصة وهمية
         _sp = []  # ما يصل لعملية الصفحة: الرأس وأيقوناته، وانهيار أول مرة يعيدها بالوضع الآمن
@@ -2465,9 +2502,10 @@ def drive():
         _sp[1][2](False, 1)
         w.web_login_page("itch", _ends.append, _ends.append)
         _sp[2][1]({"result": {"kind": "itch", "key": "k"}})
-        assert _ends == ["ready", "net", {"kind": "itch", "key": "k"}] and not _sp[2][0]["net_end"], _ends
+        assert _ends == ["ready", "net", {"kind": "itch", "key": "k"}] and _sp[2][0]["net_end"], _ends
+        assert _sp[2][0]["head"]["name"] == "itch.io" and not _sp[2][0]["fresh"]
         w.__dict__.pop("web_spawn")
-        _keep = {k_: getattr(app_mod, k_) for k_ in ("gog_login", "epic_login", "store_owned", "store_account")}
+        _keep = {k_: getattr(app_mod, k_) for k_ in ("gog_login", "epic_login", "itch_login", "store_owned", "store_account")}
         _pg, _raised, _said, _err = [], [], [], [None]
         w.web_login_page = lambda kind, res, end, ready=None, why="", fresh=False: _pg.append(
             {"kind": kind, "res": res, "end": end, "ready": ready, "why": why, "pr": None}) or _pg[-1]
@@ -2489,7 +2527,7 @@ def drive():
             if _err[0]:
                 raise _err[0]
             return [{}] * 86
-        app_mod.gog_login = app_mod.epic_login = _login
+        app_mod.gog_login = app_mod.epic_login = app_mod.itch_login = _login
         app_mod.store_owned = _owned
         app_mod.store_account = lambda k_: {"name": "moayad"} if k_ == "gog" else None
 
@@ -2558,6 +2596,14 @@ def drive():
             yield from until(lambda: w._store_login is None)
             assert _said[-1][0] == "اتصل حساب moayad", _said
 
+            w.store_link_dialog("itch")  # itch.io بالنافذة نفسها
+            assert _pg[-1]["kind"] == "itch" and _st()[0] == "open" and "itch.io" in _st()[2], _st()
+            _pg[-1]["ready"]()
+            _pg[-1]["res"]({"kind": "itch", "key": "k"})
+            yield from until(lambda: _st()[0] == "done")
+            shot(w._store_login["dlg"], "login-itch")
+            w._store_login["dlg"].reject()
+
             w.store_login("epic")
             _pg[-1]["ready"]()
             _pg[-1]["end"](False)  # أغلق الصفحة بنفسه: لا رسالة
@@ -2584,7 +2630,7 @@ def drive():
             for k_, f_ in _keep.items():
                 setattr(app_mod, k_, f_)
             w.acct_info.clear()
-        ok("✔ الدخول إلى GOG وEpic: ينتظر، يجلب، نجح، فشل وسببه، خطوة Epic، وإكمال ما توقف")
+        ok("✔ الدخول إلى GOG وEpic Games وitch.io: ينتظر، يجلب، نجح، فشل وسببه، خطوة Epic، وإكمال ما توقف")
 
         state["step"] = "not installed in library"  # ألعاب الحسابات غير المثبتة داخل المكتبة
         _old = {k_: getattr(app_mod, k_) for k_ in ("store_all", "store_account", "shop_detail")}

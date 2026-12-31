@@ -15,6 +15,14 @@ UI_PLEX = {"Light": "0af9d1effbb36ff74d13c64f752c771ecb9162a451cf151c5425f4d00d4
 STAGES = ["فحص اللعبة", "تجهيز النصوص", "الترجمة", "التطبيق"]
 
 
+CFG_ACCOUNTS = ("itch_key", "itch_user", "f95_cookie", "f95_user")  # حسابات يكتبها الدخول والخروج وحدهما
+
+
+class UiCfg(dict):
+    """إعدادات الواجهة: نسخة في الذاكرة تُكتب كلها مع كل خيار. حفظها لا يمس الحسابات: كان يعيد حساباً خرج منه
+    اللاعب، ويمحو دخولاً جديداً."""
+
+
 def load_cfg():
     try:
         c = json.load(open(CFG_PATH, encoding="utf-8"))
@@ -30,6 +38,9 @@ def save_cfg(cfg, path=None):
     الملف فيه مفاتيح خدمات الترجمة وتوكن GitHub: يُنشأ بصلاحيات 0600 (صاحبه وحده) على ماك ولينكس،
     والاستبدال يصحّح صلاحيات ملف قديم كان مقروءاً للجميع."""
     path = path or CFG_PATH
+    if isinstance(cfg, UiCfg):
+        disk = load_cfg()
+        cfg = dict({k: v for k, v in cfg.items() if k not in CFG_ACCOUNTS}, **{k: disk[k] for k in CFG_ACCOUNTS if k in disk})
     try:
         data = json.dumps(cfg, ensure_ascii=False, indent=1, default=str)
         tmp = path + ".tmp"

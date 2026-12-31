@@ -541,7 +541,7 @@ def shop_detail(it):
                lang=rows.get("languages", ""), engine=rows.get("made with", ""), status=rows.get("status", ""),
                tags=[t.strip() for t in rows.get("tags", "").split(",") if t.strip()], files=None)
     out["dev"] = it.get("dev") or rows.get("author", "")
-    if _itch_key():
+    if store_account("itch"):
         try:
             ups = itch_upload_choices((itch_api("games/%s/uploads" % it["id"]) or {}).get("uploads"))
             out["files"] = [{"name": u.get("display_name") or u.get("filename") or "", "size": u.get("size") or 0,

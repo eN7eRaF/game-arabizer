@@ -1,8 +1,8 @@
 # @arabizer-part indent=8
-# ================= بطاقة حساب المتجر (GOG وEpic Games) في المكتبة (store_card.py) =================
+# ================= بطاقة حساب المتجر (GOG وEpic Games وitch.io) في المكتبة (store_card.py) =================
 # شكلها من الأساس المشترك (main_platform.py). لا يظهر فيها إلا ما تعطيه المنصة: الاسم والصورة وأرقام الألعاب
-STORE_CARDS = ("gog", "epic")
-STORE_PICS = ("gog",)  # منصات تعطي صورة الحساب. غيرها: أول حرف من الاسم
+STORE_CARDS = ("gog", "epic", "itch")
+STORE_PICS = ("gog", "itch")  # منصات تعطي صورة الحساب. غيرها: أول حرف من الاسم
 STORE_CARD_AGE = 3600  # ثوانٍ: قائمة أقدم منها تُجلب من جديد والبطاقة ظاهرة
 STORE_CARD_STATE = {"ok": ("متصل", "ok"), "bad": ("انتهت الجلسة", "warn"), "net": ("لا اتصال", "muted"), "": ("جارٍ التحقق", "muted")}
 
@@ -133,8 +133,9 @@ def store_card_fetch(self, kind, asked=False):
 
 
 def store_card_menu(self, kind, at=None):
-    name = (store_account(kind) or {}).get("name")
+    acc = store_account(kind) or {}
+    url = acc.get("url") if kind == "itch" else acc.get("name") and "https://www.gog.com/u/" + urllib.parse.quote(acc["name"])
     page = ("حسابي في Epic Games", "https://www.epicgames.com/account/personal") if kind == "epic" else \
-        ("صفحتي في " + STORE_NAMES[kind], "https://www.gog.com/u/" + urllib.parse.quote(name)) if name else None
+        ("صفحتي في " + STORE_NAMES[kind], url) if url else None
     first = ("ادخل من جديد", lambda: self.store_link_dialog(kind)) if (self.acct_info.get(kind) or ("",))[0] == "bad" else None
     self.platform_account_menu(self.store_cards[kind], page, at, first)

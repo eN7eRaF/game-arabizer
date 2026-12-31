@@ -220,7 +220,7 @@ def dl_resume(self, key):
     if jj.get("via") == "app":  # ثبّتها تطبيق ستيم: وهو من يعيد تنزيلها
         self.steam_app_install(jj)
         return
-    if jj.get("store") in STORE_TOKENS and "انتهت جلسة" in (jj.get("err") or "") and \
+    if jj.get("store") in STORE_LOGINS and "انتهت جلسة" in (jj.get("err") or "") and \
             (self.acct_info.get(jj["store"]) or ("",))[0] != "ok":  # يدخل، ثم يكمل التنزيل وحده
         self.store_login(jj["store"], then=lambda: (dl_update(key, err=None), self.dl_resume(key)))
         return

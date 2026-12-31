@@ -78,15 +78,16 @@ def stores_save(d):
 
 
 def store_account(kind):
-    """حساب منصة مرتبط: {"name": ...} أو None. itch.io وF95zone محفوظان في الإعدادات القديمة."""
-    if kind == "itch":
-        c = load_cfg()
-        return {"name": c.get("itch_user") or "", "key": c["itch_key"]} if c.get("itch_key") else None
+    """حساب منصة مرتبط: {"name": ...} أو None. F95zone في ملف الإعدادات، ومثله itch.io لمن دخل بإصدار سابق حتى يُنقل."""
     if kind == "f95":
         c = load_cfg()
         return {"name": c.get("f95_user") or ""} if c.get("f95_cookie") else None
     a = stores_load().get(kind)
-    return a if isinstance(a, dict) and a else None
+    a = a if isinstance(a, dict) and a else None
+    if kind == "itch" and not a:
+        c = load_cfg()
+        a = {"name": c.get("itch_user") or ""} if c.get("itch_key") else None
+    return a
 
 
 def _store_set(kind, acc):
@@ -120,18 +121,14 @@ def store_logout_list_only(kind):
 
 
 def store_logout(kind):
-    if kind == "itch":
-        c = load_cfg()
-        c.pop("itch_key", None)
-        c.pop("itch_user", None)
-        save_cfg(c)
-    elif kind == "f95":
+    if kind == "f95":
         f95_logout()
-    elif kind in STORE_TOKENS:
+    elif kind in STORE_LOGINS:
         with _STORES_LOCK:
             _store_gen[kind] = _store_gen.get(kind, 0) + 1  # تجديد جارٍ الآن لا يعيد الحساب بعد الخروج
             _store_access.pop(kind, None)
             _store_set(kind, None)
+            kind == "itch" and _itch_cfg_forget()
         secret_delete(kind)
     else:
         _store_set(kind, None)
@@ -139,10 +136,14 @@ def store_logout(kind):
         steamcmd_logout()
         steam_agent_logout()
         steam_profile_forget()
-    for f in (_owned_cache(kind), os.path.join(CACHE_DIR, "itch_owned.json") if kind == "itch" else ""):
+    _owned_forget(kind)
+
+
+def _owned_forget(kind):
+    """يحذف قائمة ألعاب الحساب المحفوظة: خرج، أو دخل حساب آخر."""
+    for f in (_owned_cache(kind), kind == "itch" and os.path.join(CACHE_DIR, "itch_owned.json")):
         try:
-            if f:
-                os.remove(f)
+            f and os.remove(f)
         except OSError:
             pass
 
@@ -431,7 +432,7 @@ def _steam_owned(acc):
 # ---------- رموز GOG وEpic ----------
 _store_access = {}  # {المنصة: (رمز الوصول، وقت انتهائه)} في الذاكرة فقط
 _store_gen = {}  # يزيد مع كل دخول وخروج: رد تجديد بدأ قبله يُهمل
-_STORE_LOCK = {"epic": threading.Lock(), "gog": threading.Lock()}  # تجديد واحد في الوقت نفسه: الرمز القديم يبطل بعده
+_STORE_LOCK = {"epic": threading.Lock(), "gog": threading.Lock(), "itch": threading.Lock()}  # تجديد واحد في الوقت نفسه: الرمز القديم يبطل بعده
 
 
 def _epic_oauth(form):
@@ -444,6 +445,7 @@ def _gog_oauth(form):
 
 
 STORE_TOKENS = {"epic": _epic_oauth, "gog": _gog_oauth}
+STORE_LOGINS = tuple(STORE_TOKENS) + ("itch",)  # منصات يدخلها اللاعب بنافذة store_login، وسرّها في store_secret.py
 
 
 def _store_keep(kind, r, old=None, gen=None):
@@ -454,10 +456,7 @@ def _store_keep(kind, r, old=None, gen=None):
             _store_gen[kind] = _store_gen.get(kind, 0) + 1
             was, now = (store_account(kind) or {}).get("id"), r.get("account_id") or r.get("user_id")
             if was and str(was) != str(now):  # حساب آخر: قائمة السابق لا تظهر له
-                try:
-                    os.remove(_owned_cache(kind))
-                except OSError:
-                    pass
+                _owned_forget(kind)
         elif gen != _store_gen.get(kind, 0):
             raise StoreError("لم تدخل بحسابك في %s بعد." % STORE_NAMES[kind])  # خرج أثناء التجديد
         acc = dict(old or {})
@@ -529,6 +528,66 @@ def store_secrets_move():
             if a.get("access"):
                 _store_access.setdefault(kind, (a["access"], float(a.get("expires") or 0)))
             _store_set(kind, {k: v for k, v in a.items() if k not in ("access", "refresh", "expires")})
+    _itch_secret_move()
+
+
+# ---------- حساب itch.io ----------
+def _itch_cfg_forget():
+    c = load_cfg()
+    if "itch_key" in c or "itch_user" in c:
+        c.pop("itch_key", None)
+        c.pop("itch_user", None)
+        save_cfg(c)
+
+
+def itch_profile(key=None):
+    """صاحب المفتاح، بلا غير ما تعرضه البطاقة (في الرد أكثر منه)."""
+    d = itch_api("profile", key) or {}
+    u = d.get("user") or {}
+    if not u.get("id"):
+        raise StoreError("انتهت جلسة itch.io. ادخل من جديد." if d.get("errors") else "رد itch.io ناقص.", http=401 if d.get("errors") else 0)
+    pic = str(u.get("still_cover_url") or u.get("cover_url") or "")
+    return {"name": u.get("display_name") or u.get("username") or "", "username": u.get("username") or "", "id": u["id"],
+            "avatar": pic if pic.startswith("https://") else "", "url": u.get("url") or ""}
+
+
+def itch_login(key):
+    """يدخل بمفتاح الحساب بعد أن يقبله itch.io. الحساب السابق يبقى إن رُفض."""
+    key = (key or "").strip()
+    if not key:
+        raise StoreError("الصق المفتاح أولاً.")
+    acc = itch_profile(key)
+    with _STORE_LOCK["itch"], _STORES_LOCK:
+        was = store_account("itch")
+        if was and was.get("id") != acc["id"]:
+            _owned_forget("itch")
+        try:
+            secret_save("itch", key)
+        except OSError as ex:
+            _diag("itch secret save: %r" % ex)
+            raise StoreError("تعذر حفظ الدخول على جهازك. تأكد من المساحة الفارغة ثم حاول من جديد.")
+        _store_set("itch", acc)
+        _store_access["itch"] = (key, float("inf"))
+        _itch_cfg_forget()
+    return acc
+
+
+def _itch_secret_move():
+    """مفتاح من دخل بإصدار سابق: من ملف الإعدادات إلى سلسلة المفاتيح، بشروط store_secrets_move نفسها."""
+    with _STORE_LOCK["itch"], _STORES_LOCK:
+        key = (load_cfg().get("itch_key") or "").strip()
+        if not key:
+            return
+        try:
+            secret_save("itch", key)
+            if secret_load("itch") != key:
+                raise OSError("القراءة لا تطابق")
+        except (OSError, StoreError) as ex:
+            _diag("itch secret move: %r" % ex)
+            return
+        _store_set("itch", store_account("itch"))
+        _store_access["itch"] = (key, float("inf"))
+        _itch_cfg_forget()
 
 
 # ---------- Epic ----------
@@ -705,6 +764,8 @@ def _itch_pages(path, field, per=200, limit=50):
     out, page = [], 1
     while page <= limit:
         d = itch_api("%s%spage=%d&per_page=%d" % (path, "&" if "?" in path else "?", page, per)) or {}
+        if d.get("errors"):  # مفتاح مرفوض برد 200: ليس قائمة فارغة
+            raise StoreError("itch.io: %s" % d["errors"])
         xs = d.get(field) or []
         out += xs
         if len(xs) < int(d.get("per_page") or per) or not xs:
