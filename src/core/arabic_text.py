@@ -212,6 +212,10 @@ def code_intact(src, tr):
     return True
 
 
+# قوس حماية بقي في الرد وليس رقم وسم ولا مسرد (⟦G1⟧ يُفك بعده): «ضعيف⟦weak⟧» ظهرت مربعين في Loren
+_STRAY_TOKEN = re.compile(r"⟦(?!\s*G\s*\d+\s*⟧)")
+
+
 def restore_tokens(text, toks):
     found = set()
 
@@ -227,7 +231,7 @@ def restore_tokens(text, toks):
         if new == out:
             break
         out = new
-    if len(found) != len(toks):
+    if len(found) != len(toks) or _STRAY_TOKEN.search(out):
         return None
     return out
 

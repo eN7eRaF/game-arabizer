@@ -3324,6 +3324,115 @@ class TessAutoInstall(unittest.TestCase):
             APP.tesseract_binary, APP._tesseract_install = old_bin, old_inst
 
 
+class RenpyOldScreens(unittest.TestCase):
+    """تقرير Loren (Ren'Py 6.99.10، 2026-12-31): أغلب القوائم بقيت إنجليزية، ومربعات بعد «لا» ومكان ⟦weak⟧."""
+
+    def _rep(self, mem, tags=None, live=None):
+        import textwrap
+        ns = types.SimpleNamespace
+        src = APP.RENPY_SCRIPT
+        block = textwrap.dedent(src[src.index("    # <screens>"):src.index("    # </screens>")])
+        cfg = ns(replace_text=None, custom_text_tags=dict(tags or {}))
+        asked = []
+        g = {"_ar_re": re, "_ar_map": dict(mem), "_ar_text": str, "config": cfg, "_ar_pending": set(), "_ar_req": object(),
+             "_ar_time": time, "_ar_state": {"down": 0.0}, "_ar_ui_ok": lambda s: any(c.isalpha() for c in s),
+             "_ar_spawn": lambda f, s: asked.append(s), "_ar_bg": None, "_ar_fail": lambda w, e: self.fail("%s: %r" % (w, e)),
+             "_ar_clean": lambda t: t, "_ar_tr": lambda s, lv: mem.get(s) or mem.get(" ".join(s.split())) or s}
+        exec(block, g)
+        return cfg, asked
+
+    def test_old_renpy_calls_replace_text_only_with_a_custom_tag(self):
+        cfg, _ = self._rep({})
+        self.assertTrue(cfg.custom_text_tags)
+        (tag, fn), = cfg.custom_text_tags.items()
+        self.assertEqual(fn(tag, "", [(1, "x")]), [(1, "x")])
+        own = {"wave": len}
+        self.assertEqual(self._rep({}, own)[0].custom_text_tags, own)  # للعبة وسومها: لا يلزم وسمنا
+
+    def test_screen_pieces_find_their_translation(self):
+        """Ren'Py يمرر كل قطعة بين الوسوم والأسطر وحدها، وبعد وضع قيم المتغيرات."""
+        cfg, asked = self._rep({
+            "{size=18}Auto Assign{/size}": "{size=18}توزيع تلقائي{/size}", "Battle Statistics\n": "إحصائيات المعركة\n",
+            "Price: [price]": "السعر: [price]", "Quantity: %d": "الكمية: %d", "Type: [kind]": "النوع: [kind]",
+            "Normal": "عادي", "Discount: ": "الخصم: ", "Hello there, [name].": "مرحباً يا [name].", "[a] of [b]": "[a] من [b]"})
+        rep = cfg.replace_text
+        self.assertEqual(rep("Auto Assign"), "توزيع تلقائي")
+        self.assertEqual(rep("Battle Statistics"), "إحصائيات المعركة")
+        self.assertEqual(rep("Price: 13"), "السعر: 13")
+        self.assertEqual(rep("Quantity: 2"), "الكمية: 2")
+        self.assertEqual(rep("Type: Normal"), "النوع: عادي")
+        self.assertEqual(rep("Discount: "), "الخصم: ")
+        self.assertEqual(rep("Discount: 3"), "الخصم: 3")
+        self.assertEqual(rep("3 of 5"), "3 من 5")
+        self.assertEqual(asked, [])
+        self.assertEqual(rep("Unknown thing"), "Unknown thing")
+        self.assertEqual(rep("Unknown thing"), "Unknown thing")
+        self.assertEqual(asked, ["Unknown thing"])
+
+    def test_invisible_marks_never_reach_the_old_font(self):
+        import textwrap
+        src = APP.RENPY_SCRIPT
+        block = textwrap.dedent(src[src.index("    # <laam_alef>"):src.index("    # </laam_alef>")])
+        text = types.SimpleNamespace(log2vis=lambda s, d: (s + "\ufeff", d))
+        mod = types.ModuleType("renpy.text.text")
+        mod.log2vis = text.log2vis
+        pk, tx = types.ModuleType("renpy"), types.ModuleType("renpy.text")
+        pk.text, tx.text = tx, mod
+        with mock.patch.dict(sys.modules, {"renpy": pk, "renpy.text": tx, "renpy.text.text": mod}):
+            exec(block, {"_ar_diag": lambda m: self.fail(m), "_ar_text": str})
+        self.assertEqual(mod.log2vis("\ufefb", 1), ("\ufefb", 1))
+        g = {"_ar_re": re}
+        exec(textwrap.dedent(src[src.index("    _AR_MARKS ="):src.index("    def _ar_tr(")]), g)
+        self.assertEqual(g["_ar_clean"]("مرّةً \u200b\u200bأخرى\u200f"), "مرة أخرى")
+
+    def _code(self, code):
+        got = []
+        o = type("PyCode", (APP._PDummy,), {})(code)
+        APP.rpyc_strings([o], got.append)
+        return got
+
+    CODE = '''
+class Shop(object):
+    """Keeps the shop state."""
+    def __init__(self):
+        # "Not Shown" in a comment
+        self.tab = "weapons"
+        self.stats = [("Damage", 1), ("HPRegen", 0)]
+        self.icon = "images/shop/Big Sword.png"
+        if self.tab == "x and y":
+            renpy.jump("shop_label")
+dagger = Item("Standard Curved Dagger", 'It\\'s light.\\nIt is "sharp".', color="#ffcc00", key="DAGGER_1")
+line = "A long description " \\
+    "in two pieces."
+label = u"Price: %d gold" % price
+'''
+
+    def test_texts_inside_game_code(self):
+        want = ["Damage", "HPRegen", "Standard Curved Dagger", 'It\'s light.\nIt is "sharp".',
+                "A long description in two pieces.", "Price: %d gold"]
+        self.assertEqual(self._code(self.CODE), want)
+        got = []
+        APP._renpy_scan_text("init python:\n" + "\n".join("    " + x for x in self.CODE.split("\n")) +
+                             '\nlabel start:\n    $ note = "Bag is full"\n    "Hello."\n', got.append)
+        self.assertEqual(sorted(APP._renpy_unescape(g) if g == "Hello." else g for g in got),
+                         sorted(want + ["Bag is full", "Hello."]))
+
+    def test_one_literal_is_kept_as_the_game_sees_it(self):
+        self.assertEqual(self._code('"Battle Statistics\\n"'), ["Battle Statistics\n"])
+        self.assertEqual(self._code('_("critic")'), ["critic"])
+
+    def test_leftover_brackets_are_not_a_translation(self):
+        self.assertIsNone(APP.restore_tokens("ضعيف⟦weak⟧", []))
+        self.assertIsNone(APP.restore_tokens("⟦0⟧ ضعيف⟦weak⟧", ["{b}"]))
+        self.assertEqual(APP.restore_tokens("⟦0⟧ ⟦G1⟧ هنا", ["{b}"]), "{b} ⟦G1⟧ هنا")
+        root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, root, True)
+        with open(os.path.join(root, "arabizer_ar.json"), "w", encoding="utf-8") as f:
+            json.dump({"weak": "ضعيف⟦weak⟧", "i_loren deadly": "⟦i_loren⟧ قاتلة", "Attack": "هجوم", "⟦x⟧ a": "⟦x⟧ أ"}, f)
+        with mock.patch.object(APP, "_game_cache_path", lambda g: os.path.join(root, "none.json")):
+            self.assertEqual(APP.renpy_load_memory({"game_dir": root}), {"weak": "ضعيف", "Attack": "هجوم", "⟦x⟧ a": "⟦x⟧ أ"})
+
+
 class RenpyWordOrder(unittest.TestCase):
     """Unveiling the Unknown (Ren'Py 8.2.2): «الكلمات معكوسة تبدأ من اليسار» — فحص الترتيب فشل (لا render_to_surface)
     فعكسنا الكلمات فوق ترتيب Ren'Py نفسه. بلا فحص: نتبع config.rtl."""
