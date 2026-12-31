@@ -512,9 +512,9 @@ def toggle_renpy_script(self, p, enable):
 def report_ui(self, p, note=None, after=None):
     """تقرير مشكلة: بدون وصف (من قائمة اللعبة) يفتح نموذج «الإبلاغ عن مشكلة» في الإعدادات بهذه اللعبة؛
     في الشاشة الكبيرة (يد التحكم بلا لوحة مفاتيح) أو مع وصف جاهز يُنشأ التقرير ويُرفع مباشرة."""
-    if note is None and not BIGMODE["on"] and "support" in getattr(self, "set_secs", {}) \
+    if note is None and not BIGMODE["on"] and "help" in getattr(self, "set_secs", {}) \
             and getattr(self, "rep_ui", None):
-        self.show_settings("support")
+        self.show_settings("help")
         self.report_form_game(p)
         return
     try:
@@ -560,7 +560,7 @@ def report_ui(self, p, note=None, after=None):
         self, "الإبلاغ عن مشكلة",
         "جهّزت ملف التقرير وفتحت مكانه:\n%s\n\nأرفقه في المحادثة كما هو. "
         "لا يحتوي مفاتيحك السرية (API).\n\n"
-        "تقدر تخلي التقارير ترتفع تلقائياً إلى GitHub من: الإعدادات ← عام ← رفع التقارير." % os.path.basename(out))
+        "لترتفع تقاريرك إلى GitHub وحدها: %s ← رفع التقارير إلى GitHub." % (os.path.basename(out), settings_path("help")))
 
 
 def native_js_failure(self, p, proc, fatal, logp):

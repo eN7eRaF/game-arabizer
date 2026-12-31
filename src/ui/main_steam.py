@@ -139,7 +139,7 @@ def launch_tick(self):
             pass
     if not off and secs >= 40 and w["text"] in (STEAM_STATES["starting"], STEAM_STATES["connecting"]):
         self.statusBar().showMessage("Steam يحتاج حتى دقيقة في أول تشغيل بعد فتح الجهاز. «أبقِ Steam جاهزاً» في "
-                                     "الإعدادات ← Steam يختصرها.", 5000)
+                                     + settings_path("steam") + " يختصرها.", 5000)
 
 def launch_cancel(self, p):
     """ضغط الزر أثناء الانتظار: True إن كان إلغاءً."""

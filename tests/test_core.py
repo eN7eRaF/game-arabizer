@@ -17362,7 +17362,7 @@ class UIText(unittest.TestCase):
         root = os.path.join(H.REPO, "src")
         for d, _dirs, fs in os.walk(root):
             for f in fs:
-                if not f.endswith(".py") or f == "patch_notes.py":  # الملاحظات القديمة تبقى كما كُتبت
+                if not f.endswith(".py") or f in ("patch_notes.py", "settings_map.py"):  # الملاحظات القديمة كما كُتبت، وكلمات البحث بالعربية
                     continue
                 src = _read(os.path.join(d, f))
                 try:
@@ -17391,6 +17391,67 @@ class UIText(unittest.TestCase):
     def test_saved_values_unchanged(self):
         """المصدر المحفوظ في مكتبة اللاعب لا يتغير، ويُعرض بالاسم الجديد."""
         self.assertTrue(any(s == "تطبيقات الماك" for w, s in self.strings() if w.replace(os.sep, "/").startswith("library/versions_discovery")))
+
+
+class SettingsMap(unittest.TestCase):
+    """إعادة ترتيب الإعدادات (5.196.0): لا خيار يضيع، ولا زر ولا مفتاح قديم يفقد مكانه."""
+    # كل صف في 5.195.2 ← اسمه الآن (None: لم يتغير)
+    ROWS = {
+        "الخدمة": None, "مفتاح API": None, "المنطقة (Region)": None, "النموذج": None, "عنوان الخدمة": None, "النموذج المحلي": None,
+        "اختبار الاتصال": None, "التشغيل عبر": None, "نسخة Proton": None, "تطبيق آخر": None, "المكتشف على جهازك": None,
+        "تثبيت أو إصلاح Wine": "إصلاح Wine", "مفتاح SteamGridDB": None, "تحديث أغلفة كل الألعاب": None,
+        "الترجمة أثناء اللعب": "حالة الترجمة أثناء اللعب", "بلا تلطيف": None, "ترجم بسرعة أولاً، ثم حسّن": "ترجمة سريعة ثم تحسين",
+        "حسّن تلقائياً بعد Google وMicrosoft": "التحسين التلقائي", "ترتيب خدمات الذكاء الاصطناعي": None,
+        "ترجم ملفات Unity مقدماً": "ترجمة ملفات Unity مسبقاً", "Google أثناء اللعب": None, "لغة اللعبة الأصلية": None,
+        "لعبة لم تتعرّب كما ينبغي؟": "الإبلاغ عن مشكلة", "طول السطر": None, "حذف التشكيل": None,
+        "وضع الشاشة الكبيرة": "الشاشة الكبيرة", "المظهر": None, "لون التمييز": None, "أصوات الواجهة": None, "إضاءة الغلاف": None,
+        "تمديد الشريط الجانبي عند الوقوف عليه": "تمديد الشريط الجانبي", "الصفحة عند فتح البرنامج": None,
+        "بطاقة «آخر ما لعبت»": None, "شكل صفحة اللعبة": None, "تشغيل المقطع تلقائياً": None, "جولة الترحيب": None, "الإصدار": None,
+        "التحديث التلقائي": None, "إعادة التعريب بعد تحديث اللعبة": None, "مجلد بيانات البرنامج": None,
+        "إرسال تقارير الأخطاء تلقائياً": None, "رفع التقارير إلى GitHub": None, "مزامنة التعريبات بين أجهزتك": None,
+        "الحفظ السحابي": None, "منطقة التنزيل": None, "تفعيل مفتاح لعبة": None, "إخفاء ألعابك المخفية": None,
+        "إصلاح بيانات Steam": None, "حسابك في ": None, "مكان التثبيت": None, "لغة الألعاب": None, "إصلاح بيانات ": None,
+        "فحص التحديث": None, "صفحة المشروع": None, "الإبلاغ عن مشكلة": None, "سجلات البرنامج": None, "حالة Steam": None,
+        "أبقِ Steam جاهزاً": None, "مسح الذاكرة المؤقتة": "تنظيف المؤقت كله", "إعادة ضبط الإعدادات": None,
+        "ملاحظات التحديث": None, "التقارير السابقة": None}
+    KEYS = ("ambient auto_rearabize auto_refine auto_update big_mode faithful fast_first gh_report_token lib_recent live_fast "
+            "media_autoplay rail_hover sgdb_key start_page telemetry tr_sync ui_sounds unity_prefill win_proton win_runner "
+            "win_runner_app steam_hide gog_lang steam_keep_ready accent game_layout wrap strip source_lang").split()
+    OLD_SECTIONS = ("translate display big general accounts steam gog epic updates notes windows storage support about").split()
+
+    def ui(self):
+        return [s for w, s in UIText.strings() if w.replace(os.sep, "/").startswith("ui/") or "settings_map" in w]
+
+    def test_every_old_option_is_still_there(self):
+        have = set(self.ui())
+        self.assertEqual([o for o, n in self.ROWS.items() if (n or o) not in have], [], "خيار كان في الإعدادات ولم يعد فيها")
+        self.assertEqual([k for k in self.KEYS if k not in have], [], "خيار لم تعد الواجهة تكتبه")
+
+    def test_every_key_opens_a_section(self):
+        names = dict(APP.SETTINGS_SECTIONS)
+        for k in self.OLD_SECTIONS + list(names) + list(APP.SETTINGS_PLATFORMS):
+            self.assertTrue(APP.settings_path(k).startswith("الإعدادات ← "), k)
+        self.assertEqual(APP.settings_path("steam"), "الإعدادات ← المنصات ← Steam")
+        self.assertEqual(APP.settings_path("accounts"), "الإعدادات ← المنصات")
+        self.assertEqual(APP.settings_path("notes"), "الإعدادات ← البرنامج والتحديثات ← ملاحظات التحديث")
+        self.assertEqual(set(APP.SETTINGS_PLATFORMS), set(APP.STORE_NAMES), "منصة بلا مكان في الإعدادات")
+
+    def test_buttons_name_real_sections(self):
+        known = set(dict(APP.SETTINGS_SECTIONS)) | set(APP.SETTINGS_PLATFORMS) | set(APP.SETTINGS_PAGES)
+        src = _read(os.path.join(H.REPO, "arabizer.py"))
+        used = set(re.findall(r"(?:show_settings|settings_open|settings_path)\(\"(\w+)\"", src))
+        self.assertGreater(len(used), 5)
+        self.assertEqual(used - known, set(), "زر أو رسالة تشير إلى قسم غير موجود")
+
+    def test_paths_come_from_one_place(self):
+        """مكان الإعداد في الرسائل من settings_path، فلا يبقى اسم قسم قديم في رسالة."""
+        self.assertEqual(["%s  %s" % (w, s[:80]) for w, s in UIText.strings() if "الإعدادات ←" in s], [])
+
+    def test_search_words(self):
+        n = APP.settings_norm
+        for ar, en in (("ستيم", "Steam"), ("ستيم دك", "Steam Deck"), ("ويندوز", "ألعاب Windows"), ("جوجل", "Google أثناء اللعب"),
+                       ("أغلفه"[:3], "أغلفة"), ("لينكس", "Linux"), ("الماك", "Mac"), ("التَّشكيل", "حذف التشكيل")):
+            self.assertIn(n(ar), n("\u200f" + en))
 
 
 if __name__ == "__main__":

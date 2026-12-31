@@ -272,7 +272,7 @@ def platform_card_fetch(self, c, work, sync, asked=False):
     threading.Thread(target=job, daemon=True).start()
 
 
-def platform_account_menu(self, c, page=None, at=None, settings=("إعدادات الحسابات", "accounts"), first=None):
+def platform_account_menu(self, c, page=None, at=None, first=None):
     """قائمة زر الحساب. page: (النص، الرابط) لصفحة اللاعب في المنصة، إن كانت لها صفحة. first: (النص، الفعل) قبل البقية."""
     at = at or c.sw
     m = QtWidgets.QMenu(self)
@@ -285,7 +285,7 @@ def platform_account_menu(self, c, page=None, at=None, settings=("إعدادات
     m.addSeparator()
     if page:
         m.addAction(page[0], lambda: self.open_url(page[1]))
-    m.addAction(settings[0], lambda: self.show_settings(settings[1]))
+    m.addAction("إعدادات " + STORE_NAMES[c.kind], lambda: self.show_settings(c.kind))
     m.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
     m.popup(at.mapToGlobal(QtCore.QPoint(0, at.height() + 6)))
 
@@ -297,7 +297,7 @@ def platform_account_swap(self, kind):
         return
     if QtWidgets.QMessageBox.question(
             self, "حساب " + STORE_NAMES[kind], "يخرج البرنامج من «%s» ثم تدخل بالحساب الآخر.\nألعابك المثبتة وتعريبها يبقيان كما هما."
-            % self.platform_cards[kind].nm.text()) != QtWidgets.QMessageBox.StandardButton.Yes:
+            % ((store_account(kind) or {}).get("name") or STORE_NAMES[kind])) != QtWidgets.QMessageBox.StandardButton.Yes:
         return
     store_logout(kind)
     self.acct_info.pop(kind, None)

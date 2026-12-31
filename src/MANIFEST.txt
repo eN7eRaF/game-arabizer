@@ -40,6 +40,7 @@ library/youtube.py
 library/versions_discovery.py
 library/store_secret.py
 library/stores.py
+library/settings_map.py
 library/steam_agent.py
 library/storage.py
 library/downloads.py
@@ -136,6 +137,7 @@ ui/main_store_game.py
 ui/main_store_cloud.py
 ui/main_epic.py
 ui/main_store_play.py
+ui/main_platform_settings.py
 ui/main_store_settings.py
 ui/main_steam_chat.py
 ui/main_steam_exit.py
@@ -152,6 +154,7 @@ ui/install_dialog.py
 ui/main_web.py
 ui/main_store_login.py
 ui/main_pages.py
+ui/main_settings.py
 ui/main_dialogs.py
 ui/main_settings_extra.py
 ui/main_nav.py

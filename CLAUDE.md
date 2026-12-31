@@ -46,6 +46,7 @@ python3 ../game-arabizer/tools/report_summary.py reports/<الجهاز>/<الت�
 - **اقتصاد التوكنز**: سجلات الألعاب والتقارير كبيرة — `grep`/`tail`/`head` لا قراءة كاملة. البحث الواسع لـ
   `cavecrew-investigator` أو `caveman-explore`. من الملف الطويل الجزء المطلوب فقط.
 - أيقونة البرنامج وصور Steam: `tools/make_icons.py` يرسمها من علامة «ع» الذهبية (لا تُعدَّل يدوياً).
+- نصوص الواجهة وأسماء المنصات ومكان كل خيار جديد: `docs/project/UI-TEXT.md`، و`test_core` (`UIText` و`SettingsMap`) يرفض المخالف.
 - نظافة الكود: `python3 tools/code_health.py` (بعد البناء) يسرد التعريفات غير المذكورة، والتكرار، و`import` والمتغيرات
   غير المستخدمة، بمكانها في `src/`. راجع كل سطر قبل الحذف.
 - وحدات الواجهة داخل `qt_gui()` أو الصنف `Main` بلا إزاحة، وأول سطر `# @arabizer-part indent=4` أو `indent=8`؛

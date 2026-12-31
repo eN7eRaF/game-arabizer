@@ -278,6 +278,14 @@ def repolish(w):
     w.style().unpolish(w)
     w.style().polish(w)
 
+def set_off(w, why, off):
+    """يخفي عنصراً لسبب ويظهره حين تزول أسبابه كلها (بلا حساب، لا يطابق البحث…): سبب لا يلغي سبباً آخر."""
+    if not hasattr(w, "off_why"):
+        w.off_why = set()
+    (w.off_why.add if off else w.off_why.discard)(why)
+    w.setVisible(not w.off_why)
+
+
 def set_tone(w, tone=None):
     """لون نص من لغة التصميم: ok / bad / warn / accent / muted، أو None للون العادي. يتبع المظهر الفاتح والداكن."""
     t = tone or ""

@@ -35,7 +35,7 @@ def _steamwin_request(appid, change):
 def _steamwin_review(path, appid, change, doing, progress, step, sleep):
     """يغلق ستيم، ويكتب الطلب، ويشغّله، وينتظر حتى تعود اللعبة «مثبتة كاملة». يعيد حجم ما نُزّل بالبايت."""
     if not steamwin_logged_in():
-        raise RuntimeError("ادخل في Steam أولاً من «الإعدادات ← الحسابات».")
+        raise RuntimeError("ادخل في Steam أولاً من «%s»." % settings_path("steam"))
     step("⏳ أعيد تشغيل Steam في الخلفية…")
     steamwin_shutdown()
     steamwin_adopt(path, appid)

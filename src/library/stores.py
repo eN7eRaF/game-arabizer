@@ -6,7 +6,6 @@
 # رمز الدخول (refresh) في سلسلة المفاتيح أو ملف خاص (store_secret.py)، ورمز الوصول في الذاكرة فقط. وفي stores.json اسم الحساب ورقمه.
 STORES_FILE = os.path.join(CACHE_DIR, "stores.json")
 STORE_ORDER = ("steam", "epic", "gog", "itch")
-ACCT_KINDS = STORE_ORDER + ("f95",)
 STORE_NAMES = {"steam": "Steam", "epic": "Epic Games", "gog": "GOG", "itch": "itch.io", "f95": "F95zone"}
 STORE_ART_DIR = os.path.join(CACHE_DIR, "store_art")
 STORE_OS = {"windows": "Windows", "mac": "macOS", "linux": "Linux"}

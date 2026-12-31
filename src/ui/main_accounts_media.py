@@ -52,51 +52,6 @@ def import_page_url(self, p, url):
     threading.Thread(target=job, daemon=True).start()
 
 # ---------------- الحسابات ----------------
-def accounts_refresh(self):
-    """يحدّث حالة الحسابات في الإعدادات (يتحقق من الإنترنت في الخلفية)."""
-    rows = getattr(self, "acct_rows", None) or {}
-    for kind, (st, b) in rows.items():
-        acc = store_account(kind)
-        try:
-            t_ = ("⏳ جارٍ التحقق..." if kind in ("f95", "itch") else
-                  "✔ متصل" + (" باسم: %s" % acc["name"] if acc.get("name") else "")) if acc else "لم تدخل بعد"
-            if kind == "steam" and acc and sys.platform == "darwin":  # الدخول الموحّد: حالة تحميل ألعاب ويندوز
-                t_ += "\nتنزيل ألعاب Windows: " + ("جاهز" if steamcmd_user() else "يطلب الدخول عند أول تنزيل")
-            st.setText(t_)
-            b.setText("خروج" if acc else "دخول")
-        except RuntimeError:
-            return
-    c = load_cfg()
-
-    def job():
-        res = {}
-        if c.get("f95_cookie"):
-            try:
-                n = f95_whoami()
-                res["f95"] = "✔ متصل باسم: %s" % n if n else "⚠ انتهت الجلسة، ادخل من جديد"
-            except Exception as ex:  # noqa
-                _diag("F95 whoami: %r" % ex)
-                res["f95"] = "⚠ " + (("لا يمكن الوصول إلى f95zone.to من شبكتك الآن (قد يكون محجوباً لديك، "
-                                      "جرّب مع VPN). جلسة الدخول ما زالت محفوظة.")
-                                     if re.search(r"nodename|servname|getaddrinfo|Name or service|reset by peer", str(ex))
-                                     else friendly_error(ex))
-        if c.get("itch_key"):
-            try:
-                n = itch_whoami()
-                res["itch"] = "✔ متصل باسم: %s" % n if n else "⚠ المفتاح غير صالح"
-            except Exception as ex:  # noqa
-                res["itch"] = "⚠ المفتاح غير صالح أو تعذر الاتصال: %s" % friendly_error(ex)
-
-        def apply():
-            for k, t in res.items():
-                try:
-                    rows[k][0].setText(t)
-                except (RuntimeError, KeyError):
-                    pass
-        self.bridge.ui.emit(apply)
-    if c.get("f95_cookie") or c.get("itch_key"):
-        threading.Thread(target=job, daemon=True).start()
-
 def account_toggle(self, kind):
     """زر الحساب في الإعدادات: ربط أو تسجيل خروج."""
     if store_account(kind):
@@ -112,10 +67,6 @@ def account_toggle(self, kind):
         self.store_link_dialog(kind)
 
 def accounts_after_link(self):
-    try:
-        self.accounts_refresh()
-    except (RuntimeError, AttributeError):
-        pass
     self.accounts_check(force=True)
     self.steam_card_sync()
     self.steam_card_tick()

@@ -1,43 +1,38 @@
 # @arabizer-part indent=8
-# ================= الإعدادات ← ستيم =================
-def steam_section(self):
-    """بطاقات القسم. ما يخص ستيم لويندوز يظهر إن كان مثبتاً، وما يخص الحساب يظهر دائماً. القيم تُقرأ في الخلفية عند فتحه."""
-    srow, here = self.set_srow, steamwin_installed()
+# ================= الإعدادات ← المنصات ← Steam =================
+def steam_groups(self):
+    """صفوف Steam لقالب platform_section. ما يخص Steam لنظام Windows يظهر إن كان مثبتاً. القيم تُقرأ في الخلفية عند فتح القسم."""
+    srow = self.set_srow
     self.steam_set = s = types.SimpleNamespace(loading=False)
-    out = []
-    if here:
-        out.append(self.set_group("Steam لنظام Windows", self.steam_rows()))
-        s.cloud = Switch()
-        s.cloud.setObjectName("steamCloud")
-        s.cloud.setChecked(True)
-        s.cloud.toggled.connect(self.steam_cloud_toggle)
-        s.region = QtWidgets.QComboBox()
-        s.region.setObjectName("steamRegion")
-        s.region.setMinimumWidth(220)
-        s.region.setMaxVisibleItems(14)
-        s.region.currentIndexChanged.connect(self.steam_region_pick)
-        s.region_note = label("خادم Steam الذي تنزل منه ألعابك. الأقرب إليك أسرع غالباً. إن كان التنزيل بطيئاً فجرّب غيره.", "setDesc", True)
-        out.append(self.set_group("الحفظ والتنزيل", [
-            srow("الحفظ السحابي", "ينقل حفظ ألعابك بين أجهزتك عبر Steam. هذا خيار حسابك نفسه: ما تختاره هنا يصل إلى أجهزتك الأخرى.",
-                 s.cloud),
-            srow("منطقة التنزيل", s.region_note, s.region)]))
-        for w in (s.cloud, s.region):
-            w.setEnabled(False)
-    rows = [srow("تفعيل مفتاح لعبة", "مفتاح اشتريته أو وصلك هدية: تُضاف لعبته إلى حسابك وتظهر في المكتبة.",
-                 button("تفعيل", "pillBtn", self.steam_key_dialog))]
-    if here:
-        s.hide = Switch()
-        s.hide.setObjectName("steamHide")
-        s.hide.setChecked(load_cfg().get("steam_hide", True) is not False)
-        s.hide.toggled.connect(self.steam_hide_toggle)
-        s.hide_note = label("ما أخفيته في مكتبة Steam لا يظهر هنا بين ألعابك غير المثبتة.", "setDesc", True)
-        rows.append(srow("إخفاء ألعابك المخفية", s.hide_note, s.hide))
-    out.append(self.set_group("ألعاب حسابك", rows))
-    if here:
-        s.fix_note = label(self.STEAM_FIX_NOTE % "", "setDesc", True)
-        s.fix = button("إصلاح", "pillBtn", self.steam_repair_ui)
-        out.append(self.set_group("إن واجهت مشكلة", [srow("إصلاح بيانات Steam", s.fix_note, s.fix)]))
-    return out
+    key = srow("تفعيل مفتاح لعبة", "مفتاح اشتريته أو وصلك هدية: تُضاف لعبته إلى حسابك وتظهر في المكتبة.",
+               button("تفعيل", "pillBtn", self.steam_key_dialog))
+    if not steamwin_installed():
+        return {"own": [key]}
+    s.cloud = Switch()
+    s.cloud.setObjectName("steamCloud")
+    s.cloud.setChecked(True)
+    s.cloud.toggled.connect(self.steam_cloud_toggle)
+    s.region = QtWidgets.QComboBox()
+    s.region.setObjectName("steamRegion")
+    s.region.setMinimumWidth(220)
+    s.region.setMaxVisibleItems(14)
+    s.region.currentIndexChanged.connect(self.steam_region_pick)
+    for w in (s.cloud, s.region):
+        w.setEnabled(False)
+    s.hide = Switch()
+    s.hide.setObjectName("steamHide")
+    s.hide.setChecked(load_cfg().get("steam_hide", True) is not False)
+    s.hide.toggled.connect(self.steam_hide_toggle)
+    s.hide_note = label("ما أخفيته في مكتبة Steam لا يظهر هنا بين ألعابك غير المثبتة.", "setDesc", True)
+    s.fix_note = label(self.STEAM_FIX_NOTE % "", "setDesc", True)
+    s.fix = button("إصلاح", "pillBtn", self.steam_repair_ui)
+    return {
+        "install": [srow("منطقة التنزيل", "خادم Steam الذي تنزل منه ألعابك. الأقرب إليك أسرع غالباً. إن كان التنزيل بطيئاً "
+                         "فجرّب غيره.", s.region)],
+        "cloud": [srow("الحفظ السحابي", "ينقل حفظ ألعابك بين أجهزتك عبر Steam. هذا خيار حسابك نفسه: ما تختاره هنا يصل إلى "
+                       "أجهزتك الأخرى.", s.cloud)],
+        "own": self.steam_rows() + [key, srow("إخفاء ألعابك المخفية", s.hide_note, s.hide)],
+        "fix": [srow("إصلاح بيانات Steam", s.fix_note, s.fix)]}
 
 STEAM_FIX_NOTE = ("إن لم تظهر ألعابك، أو علق Steam عند البدء. يحذف بياناته المؤقتة%s وينزّلها من جديد. لا يمس حسابك ولا "
                   "حفظك ولا ألعابك.")
@@ -172,7 +167,7 @@ def steam_key_dialog(self):
                 for w in (e, ok, no):
                     w.setEnabled(True)
                 ok.setText("تفعيل")
-                say("انتهى دخولك إلى Steam. ادخل من جديد من الإعدادات ← الحسابات." if err == "LOGIN" else err)
+                say("انتهى دخولك إلى Steam. ادخل من جديد من %s." % settings_path("steam") if err == "LOGIN" else err)
                 return
             d.accept()
             self.toast("فُعّل المفتاح", "أُضيفت إلى حسابك: %s" % "، ".join(n for n in names if n) if any(names) else

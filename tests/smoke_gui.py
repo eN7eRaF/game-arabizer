@@ -2368,9 +2368,10 @@ def drive():
             w.acct_info["epic"] = ("ok", "Moayad E")
             _eh = QtWidgets.QWidget()
             _ev, _e0 = QtWidgets.QVBoxLayout(_eh), w.store_set["epic"]
-            for x_ in w.store_section("epic"):
+            for x_ in w.platform_section("epic"):
                 _ev.addWidget(x_)
             _ev.addStretch(1)
+            w.store_settings_load()
             _eh.resize(640, 620)
             _eh.show()
             yield 100
@@ -2391,9 +2392,10 @@ def drive():
             _host = QtWidgets.QWidget()
             _hv = QtWidgets.QVBoxLayout(_host)
             _s0 = w.store_set["gog"]
-            for x_ in w.store_section("gog"):
+            for x_ in w.platform_section("gog"):
                 _hv.addWidget(x_)
             _hv.addStretch(1)
+            w.store_settings_load()
             _host.resize(640, 620)
             _host.show()
             yield 100
@@ -3518,8 +3520,8 @@ def drive():
         w.toast = lambda *a_, **k_: _said.append(a_)
         _host = QtWidgets.QWidget()
         try:
-            _hv = QtWidgets.QVBoxLayout(_host)
-            for c_ in w.steam_section():
+            _hv, _sm0 = QtWidgets.QVBoxLayout(_host), (w.store_set["steam"], w.steam_set)
+            for c_ in w.platform_section("steam"):
                 _hv.addWidget(c_)
             w.steam_timer.stop()
             _s = w.steam_set
@@ -3570,6 +3572,7 @@ def drive():
             assert any("Portal" in str(x_) for x_ in _said), _said
         finally:
             _host.close()
+            w.store_set["steam"], w.steam_set = _sm0
             QtWidgets.QMessageBox.question, w.toast = _q0, _toast0
             for k_, v_ in _keep.items():
                 setattr(app_mod, k_, v_)
@@ -4183,8 +4186,8 @@ def drive():
         assert not w.set_stack.findChildren(QtWidgets.QFormLayout), "في الإعدادات نموذج قديم بدل الصفوف الموحّدة"
         _h2 = [l_.text() for l_ in w.set_stack.findChildren(QtWidgets.QLabel) if l_.objectName() == "setH2"]
         assert not _h2, "عناوين مجموعات بمقاس مختلف في الإعدادات: %s" % _h2
-        for k_, (st_, b_) in w.acct_rows.items():
-            assert st_.parent().objectName() == "setRow" and b_.parent().objectName() == "setRow", "حساب %s ليس صفاً موحّداً" % k_
+        for k_, s_ in w.store_set.items():
+            assert s_.acc.parent().objectName() == "setRow" and w.set_blocks[k_][0].isAncestorOf(s_.enter), "حساب %s ليس صفاً موحّداً" % k_
         for x_ in (w.prov, w.key, w.model_cb, w.base_e, w.region_e, w.local_cb, w.sgdb_e):
             assert w.prov_rows.get(x_) is not None or x_ is w.sgdb_e, "حقل خدمة الترجمة ليس في صف موحّد"
         w.prov_radios["other"].click()
@@ -4197,7 +4200,7 @@ def drive():
         w.prov_radios["google"].click()
         yield 100
         assert not [r_ for r_ in set(w.prov_rows.values()) if r_.isVisible()], "صفوف خدمة أخرى ظاهرة مع Google"
-        for k_ in ("accounts", "windows", "storage"):
+        for k_ in list(w.set_nav) + list(app_mod.SETTINGS_PLATFORMS):
             if k_ in w.set_secs:
                 w.show_settings(k_)
                 yield 250
@@ -4221,7 +4224,6 @@ def drive():
         w.tel_cb.setChecked(True)
         yield 100
         # ملاحظات التحديث: قسم بعد «التحديثات»، فيه الإصدار الحالي بنوعه
-        assert "notes" in w.set_secs, "قسم «ملاحظات التحديث» غير موجود"
         w.show_settings("notes")
         yield 300
         _vis = [l_.text() for l_ in w.findChildren(QtWidgets.QLabel) if l_.isVisible()]
@@ -4248,30 +4250,82 @@ def drive():
         for t_ in list(w._toasts):
             t_.dismiss()
         ok("✔ بطاقة ما الجديد بعد التحديث")
-        for key in ("translate", "general", "big", "updates", "storage", "about"):
-            assert key in w.set_secs, "قسم «%s» غير موجود في الإعدادات" % key
+        # كل مفتاح جديد وقديم يفتح قسمه، والزر المختار في القائمة زر ذلك القسم
+        _names = dict(app_mod.SETTINGS_SECTIONS)
+        for key, want in [(k_, k_) for k_ in w.set_nav] + [("display", "translate"), ("general", "look"), ("big", "look"),
+                                                           ("accounts", "platforms"), ("steam", "platforms"), ("gog", "platforms"),
+                                                           ("epic", "platforms"), ("updates", "app"), ("notes", "app"),
+                                                           ("about", "app"), ("support", "help")]:
             w.show_settings(key)
-            yield 300
+            yield 120
+            assert w.set_nav[want].isChecked(), "«%s» لم يفتح قسم «%s»" % (key, _names[want])
+            if key in app_mod.SETTINGS_PLATFORMS:
+                assert w.set_plat == key and w.plat_boxes[key].isVisible() and w.plat_seg.btns[key].isChecked(), key
+                assert sum(b_.isVisible() for b_ in w.plat_boxes.values()) == 1, "أكثر من منصة ظاهرة"
+        w.show_settings("notes")
+        yield 200
+        w.set_nav["app"].click()  # القسم نفسه مفتوح على الملاحظات: الضغط يرجع إليه
+        yield 200
+        assert w.set_stack.currentIndex() == w.set_index["app"], "لا رجوع من ملاحظات التحديث"
+        # كل مفتاح تشغيل يكتب خياره القديم نفسه، قيمة صح أو خطأ
+        _rows = {f_.title: f_ for f_ in w.set_stack.findChildren(QtWidgets.QFrame, "setRow")}
+        for t_, k_ in (("بلا تلطيف", "faithful"), ("التحسين التلقائي", "auto_refine"), ("إعادة التعريب بعد تحديث اللعبة", "auto_rearabize"),
+                       ("مزامنة التعريبات بين أجهزتك", "tr_sync"), ("حذف التشكيل", "strip"), ("ترجمة سريعة ثم تحسين", "fast_first"),
+                       ("Google أثناء اللعب", "live_fast"), ("ترجمة ملفات Unity مسبقاً", "unity_prefill"),
+                       ("بطاقة «آخر ما لعبت»", "lib_recent"), ("تشغيل المقطع تلقائياً", "media_autoplay"), ("إضاءة الغلاف", "ambient"),
+                       ("تمديد الشريط الجانبي", "rail_hover"), ("أصوات الواجهة", "ui_sounds"), ("التحديث التلقائي", "auto_update"),
+                       ("إرسال تقارير الأخطاء تلقائياً", "telemetry")):
+            sw_ = _rows[t_].findChild(QtWidgets.QCheckBox)
+            was_ = sw_.isChecked()
+            sw_.setChecked(not was_)
+            assert app_mod.load_cfg().get(k_) is (not was_), "«%s» لا يكتب %s" % (t_, k_)
+            sw_.setChecked(was_)
+            assert app_mod.load_cfg().get(k_) is was_, t_
         # أدوات الوصول (VoiceOver) «تبدّل» زر القسم بدل نقره: يجب أن تتغير الصفحة أيضاً
         navb = [b_ for b_ in w.findChildren(QtWidgets.QPushButton) if b_.objectName() == "setNavBtn"
-                and b_.text().strip() == "حول"]
-        assert navb, "زر «حول» غير موجود"
+                and b_.text().strip() == "البرنامج والتحديثات"]
+        assert navb, "زر «البرنامج والتحديثات» غير موجود"
         w.show_settings("general")
         yield 200
         navb[0].toggle()
         yield 300
         h1 = [l_.text() for l_ in w.findChildren(QtWidgets.QLabel) if l_.objectName() == "setH1" and l_.isVisible()]
-        assert "حول" in h1, "تبديل زر القسم لم يغيّر الصفحة: %s" % h1
+        assert "البرنامج والتحديثات" in h1, "تبديل زر القسم لم يغيّر الصفحة: %s" % h1
         # البحث في الإعدادات: يبقي الأقسام المطابقة وينتقل لأولها
         w.set_find.setText("التحديث التلقائي")
         yield 300
         h1 = [l_.text() for l_ in w.findChildren(QtWidgets.QLabel) if l_.objectName() == "setH1" and l_.isVisible()]
-        assert "التحديثات" in h1, "البحث لم ينتقل لقسم «التحديثات»: %s" % h1
+        assert "البرنامج والتحديثات" in h1, "البحث لم ينتقل لقسم «البرنامج والتحديثات»: %s" % h1
         vis = [b_.text().strip() for b_ in w.findChildren(QtWidgets.QPushButton)
                if b_.objectName() == "setNavBtn" and b_.isCheckable() and b_.isVisible()]
-        assert "التحديثات" in vis and "التخزين" not in vis, "فلترة الأقسام لا تعمل: %s" % vis
+        assert "البرنامج والتحديثات" in vis and "التخزين" not in vis, "فلترة الأقسام لا تعمل: %s" % vis
+        for q_, sec_, plat_ in (("ستيم", "platforms", "steam"), ("Steam", "platforms", "steam"), ("ويندوز", "windows", None),
+                                ("Windows", "windows", None), ("منطقة التنزيل", "platforms", "steam"), ("لغة الألعاب", "platforms", "gog")):
+            if sec_ not in w.set_nav or q_ == "منطقة التنزيل" and not hasattr(w.steam_set, "region"):
+                continue
+            w.set_find.setText("")
+            w.show_settings("translate")
+            w.set_find.setText(q_)
+            yield 150
+            assert w.set_nav[sec_].isChecked() and w.set_stack.isVisible(), "البحث عن «%s» لم يصل إلى «%s»" % (q_, sec_)
+            assert plat_ is None or w.set_plat == plat_ and w.plat_boxes[plat_].isVisible(), (q_, w.set_plat)
+            assert plat_ is None or any(not b_.isHidden() for b_ in w.set_blocks[plat_]), "نتيجة بحث فارغة: %s" % q_
+        w.set_find.setText("سرعة القراءة")  # خيار في صفحة «ترجمة الشاشة»: البحث يدل عليها
+        yield 150
+        assert w.set_else.isVisible() and w.set_none.isHidden() and "سرعة القراءة" in w.set_else.said.text()
+        w.set_find.setText("قثصضق")
+        yield 150
+        assert w.set_none.isVisible() and not w.set_stack.isVisible() and w.set_else.isHidden()
         w.set_find.setText("")
         yield 200
+        assert w.set_stack.isVisible() and all(b_.isVisible() for b_ in w.set_nav.values()) and w.set_none.isHidden()
+        w.show_settings("gog")
+        yield 200
+        for l_ in w.set_stack.currentWidget().findChildren(QtWidgets.QLabel):  # ما يبدأ بكلمة إنجليزية يبقى من اليمين
+            if l_.isVisible() and l_.objectName() in ("setTitle", "setDesc", "setGroup") and re.match("[A-Za-z]", l_.text()) and \
+                    app_mod.has_arabic(l_.text()):
+                assert QtWidgets.QLabel.text(l_).startswith("\u200f"), "نص يبدأ بالإنجليزية ينقلب: %s" % l_.text()
+        ok("✔ الإعدادات: كل مفتاح قديم يصل، وكل خيار يكتب قيمته، والبحث بالعربية والإنجليزية")
         t_end = time.time() + 30
         while w.stor_ui.get("data") is None:
             assert time.time() < t_end, "حساب المساحة لم ينتهِ: %s" % w.stor_ui["status"].text()
@@ -5288,7 +5342,7 @@ def drive():
         pad.direction(0, 1)
         yield 300
         assert pad.cur is nb_[1] and nb_[1].isChecked() and w.set_stack.currentIndex() == 1, "الأسهم لا تفتح القسم"
-        w.set_secs["general"]()  # قسم كثير الخيارات (ترجمة الشاشة انتقلت إلى صفحتها)
+        w.set_secs["look"]()  # قسم كثير الخيارات
         yield 300
         pad._set(next(b_ for b_ in nb_ if b_.isChecked()))
         pad.direction(-1, 0)
@@ -5318,6 +5372,21 @@ def drive():
         pad.back()
         yield 200
         assert pad.cur is nb_[1] and w.pages.currentIndex() == 3, "B لا يرجع من الخيار إلى الأقسام"
+        w.set_secs["steam"]()  # شريط المنصات بيد التحكم: من القسم إليه، ثم يساراً وA تفتح المنصة
+        yield 300
+        pad._set(w.set_nav["platforms"])
+        pad.direction(-1, 0)
+        yield 250
+        assert pad.cur is w.plat_seg.btns["steam"], "يد التحكم لا تصل إلى شريط المنصات: %s" % pad.cur
+        pad.direction(-1, 0)
+        yield 250
+        assert pad.cur is w.plat_seg.btns["gog"], pad.cur
+        pad.activate() if hasattr(pad, "activate") else pad.cur.click()
+        yield 250
+        assert w.set_plat == "gog" and w.plat_boxes["gog"].isVisible(), "A على المنصة لا تفتحها"
+        w.show_settings("help")
+        yield 250
+        assert w.report_now.isVisible(), "لا إرسال مباشر للتقرير في الشاشة الكبيرة"
         sw_ = next(c_ for c_ in w.findChildren(QtWidgets.QCheckBox) if c_.property("bare"))
         assert sw_.t == (1.0 if sw_.isChecked() else 0.0), "المفتاح لا يعكس حالته: %s" % sw_.t
         p_ = w.set_pill  # خلفية القسم المختار تنزلق وتستقر عليه
@@ -5331,7 +5400,7 @@ def drive():
         nav_ = sorted((b_.geometry() for b_ in w.findChildren(QtWidgets.QPushButton, "setNavBtn") if b_.isVisible()),
                       key=lambda g_: g_.y())
         if w.height() >= 780:
-            assert len(nav_) > 8 and all(a_.bottom() < b_.top() for a_, b_ in zip(nav_, nav_[1:])), \
+            assert len(nav_) >= 7 and all(a_.bottom() < b_.top() for a_, b_ in zip(nav_, nav_[1:])), \
                 "أقسام الإعدادات متراكبة في الشاشة الكبيرة: %s" % [(g_.y(), g_.height()) for g_ in nav_]
         n_ = w.statusBar()
         n_.showMessage("رسالة طويلة")

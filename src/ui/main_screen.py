@@ -176,7 +176,8 @@ def build_screen_page(self):
     outer.addWidget(sa, 1)
     v.addWidget(label("ترجمة الشاشة", "pageH1"))
     try:
-        v.addWidget(self.build_screen_settings(self.set_row, self.set_card))
+        self.screen_card = self.build_screen_settings(self.set_row, self.set_card)
+        v.addWidget(self.screen_card)
     except Exception as ex:  # noqa — خطأ في القسم لا يمنع فتح البرنامج
         print("screen page:", ex)
         v.addWidget(label("تعذر عرض إعدادات ترجمة الشاشة.", "muted"))
@@ -231,8 +232,8 @@ def screen_ready(self, then=None):
         QtWidgets.QMessageBox.warning(
             self, "ترجمة الشاشة",
             "الطبقة الشفافة تحتاج X11، والبرنامج يعمل الآن بـ Wayland (لم يتوفر XWayland أو تعذر تشغيله).\n"
-            "أغلق البرنامج وافتحه من جديد؛ وإن تكررت الرسالة ارفع تقريراً من الإعدادات ← «الإبلاغ عن مشكلة».\n"
-            "في Steam Deck: ترجمة الشاشة تعمل أيضاً في وضع الألعاب.")
+            "أغلق البرنامج وافتحه من جديد؛ وإن تكررت الرسالة ارفع تقريراً من %s.\n"
+            "في Steam Deck: ترجمة الشاشة تعمل أيضاً في وضع الألعاب." % settings_path("help"))
         return None
     if sys.platform == "darwin" and mac_screen_access() is False:
         mac_screen_access(request=True)
@@ -345,7 +346,7 @@ def _screen_gamescope(self, capture=None):
         screen_log("gamescope: %s" % e)
         QtWidgets.QMessageBox.warning(self, "ترجمة الشاشة",
                                       "لم أستطع الوصول لصورة الشاشة في وضع الألعاب:\n%s\n\n"
-                                      "ارفع تقريراً من الإعدادات ← «الإبلاغ عن مشكلة» ليصلني السبب." % e)
+                                      "ارفع تقريراً من %s ليصلني السبب." % (e, settings_path("help")))
         return None, None
     scr = QtGui.QGuiApplication.primaryScreen()
     g = scr.geometry()

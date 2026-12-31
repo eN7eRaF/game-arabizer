@@ -936,7 +936,7 @@ def refine_toggle(self, p, on):
         ai = is_ai_provider(cfg.get("provider"))
         self.toast("فعّلت تحسين الترجمة لـ " + nm,
                    ("يبدأ في الخلفية بـ " + provider_spec(cfg.get("provider"))["name"]) if ai else
-                   "اختر خدمة ذكاء اصطناعي من الإعدادات ← الترجمة ليبدأ التحسين.", "ok", (), 6000)
+                   "اختر خدمة ذكاء اصطناعي من %s ليبدأ التحسين." % settings_path("translate"), "ok", (), 6000)
         QtCore.QTimer.singleShot(500, self.resume_refines)
     try:
         self.ops_refresh()

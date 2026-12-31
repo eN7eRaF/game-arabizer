@@ -238,7 +238,7 @@ def _steamwin_launch(root, appid, log, step, patience, stuck, cancelled, offline
     else:
         if phase == "waiting":
             raise RuntimeError("Steam لم يستجب خلال %d دقائق (حالته: %s). تحقق من اتصالك بالإنترنت، ثم أوقف Steam من "
-                               "الإعدادات ← Steam واضغط «العب» من جديد." % (patience // 60, steamwin_session()[1]))
+                               "%s، واضغط «العب» من جديد." % (patience // 60, steamwin_session()[1], settings_path("steam")))
     return proc
 
 

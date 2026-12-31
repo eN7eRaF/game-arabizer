@@ -1,15 +1,11 @@
 # @arabizer-part indent=8
-# ================= الإعدادات: «التخزين» و«حول» (بأسلوب GameHub) =================
-def build_storage_section(self, srow, rows_card):
-    """ملخص المساحة بشريط ملوّن ودليل ألوان، ثم تنظيف المؤقت، ثم بطاقة لكل لعبة معرّبة."""
-    box = QtWidgets.QWidget()
-    v = QtWidgets.QVBoxLayout(box)
-    v.setContentsMargins(0, 0, 0, 0)
-    v.setSpacing(18)
+# ================= الإعدادات: «التخزين» وملاحظات التحديث والتقارير =================
+def settings_storage(self):
+    """المساحة بشريط ملوّن ودليل ألوان، ثم تنظيف المؤقت، ثم بطاقة لكل لعبة معرّبة، ثم مجلد البيانات."""
+    group, srow = self.set_group, self.set_srow
     sumc = QtWidgets.QFrame()
-    sumc.setObjectName("setCard")
     sl = QtWidgets.QVBoxLayout(sumc)
-    sl.setContentsMargins(0, 0, 0, 0)
+    sl.setContentsMargins(0, DS_SPACE[2], 0, 0)
     sl.setSpacing(14)
     top = QtWidgets.QHBoxLayout()
     top.addWidget(label("إجمالي ما يأخذه البرنامج", "setDesc"))
@@ -22,32 +18,29 @@ def build_storage_section(self, srow, rows_card):
     legend = QtWidgets.QWidget()
     lf = FlowLayout(legend, 16)
     sl.addWidget(legend)
-    v.addWidget(sumc)
 
-    clean_rows = []
-    for k, (title, desc) in STORAGE_CLEAN.items():
-        clean_rows.append(srow(title, desc,
-                               button("تنظيف", "pillBtn", lambda k=k: self.storage_clean_ui(k))))
-    v.addWidget(label("تنظيف", "setGroup"))
-    v.addWidget(rows_card(clean_rows))
-
-    gh = QtWidgets.QHBoxLayout()
-    gh.addWidget(label("الألعاب المعرّبة", "setGroup"))
-    gh.addStretch(1)
-    gh.addWidget(button("إعادة الحساب", "pillBtn", lambda: self.storage_refresh(force=True)))
-    v.addLayout(gh)
+    gamesw = QtWidgets.QWidget()
+    gv = QtWidgets.QVBoxLayout(gamesw)
+    gv.setContentsMargins(0, DS_SPACE[2], 0, 0)
     status = label("جارٍ حساب المساحة…", "muted")
     status.setAlignment(Qt.AlignmentFlag.AlignCenter)
-    v.addWidget(status)
+    gv.addWidget(status)
     grid_w = QtWidgets.QWidget()
     grid = QtWidgets.QGridLayout(grid_w)
     grid.setContentsMargins(0, 0, 0, 0)
     grid.setSpacing(14)
     grid.setColumnStretch(0, 1)
     grid.setColumnStretch(1, 1)
-    v.addWidget(grid_w)
+    gv.addWidget(grid_w)
     self.stor_ui = dict(total=total, bar=bar, legend=legend, lf=lf, status=status, grid=grid, gen=0, data=None)
-    return box
+    return [
+        group("المساحة", [sumc]),
+        group("التنظيف", [srow(title, desc + ".", button("تنظيف", "pillBtn", lambda k=k: self.storage_clean_ui(k)))
+                          for k, (title, desc) in STORAGE_CLEAN.items()],
+              button("تنظيف المؤقت كله", "pillBtn", self.cache_clear_ui)),
+        group("الألعاب المعرّبة", [gamesw], button("إعادة الحساب", "pillBtn", lambda: self.storage_refresh(force=True))),
+        group("الملفات على جهازك", [srow("مجلد بيانات البرنامج", "ذاكرة الترجمة والأغلفة والسجلات محفوظة هنا على جهازك.", button(
+            "فتح", "pillBtn", lambda: self.open_folder(CACHE_DIR)))])]
 
 
 def storage_refresh(self, force=False):
@@ -93,7 +86,7 @@ def storage_render(self, data):
             n = data["kinds"].get(k, 0)
             if not n:
                 continue
-            lb = QtWidgets.QLabel('<span style="color:%s">●</span>&nbsp; %s&nbsp; <b>%s</b>' % (col, name, fmt_size(n)))
+            lb = QtWidgets.QLabel('<span style="color:%s">●</span>&nbsp; %s&nbsp; <b>%s</b>' % (col, name, "\u2068%s\u2069" % fmt_size(n)))
             lb.setObjectName("setDesc")
             lf.addWidget(lb)
         grid = ui["grid"]
@@ -161,7 +154,7 @@ def storage_clean_ui(self, kind):
     threading.Thread(target=job, daemon=True).start()
 
 
-def build_patch_notes_section(self, srow, rows_card):
+def build_patch_notes_section(self):
     """«ملاحظات التحديث»: صف لكل إصدار — رقمه وتاريخه، نوعه (تحديث كبير / إصلاح سريع)، وما تغيّر."""
     rows = []
     for n in PATCH_NOTES:
@@ -181,8 +174,8 @@ def build_patch_notes_section(self, srow, rows_card):
             tl.addWidget(label("إصدارك الحالي", "badge"))
         big = patch_kind(n) == "big"
         tl.addWidget(label("تحديث كبير" if big else "إصلاح سريع", "badgeBig" if big else "badge"))
-        rows.append(srow("%s · %s" % (n.get("v"), when), text, tags))
-    return rows_card(rows)
+        rows.append(self.set_row("%s · %s" % (n.get("v"), when), text, tags))
+    return self.set_card(rows)
 
 
 def show_update_card(self, seen):
@@ -202,52 +195,12 @@ def show_update_card(self, seen):
     return (getattr(self, "_toasts", None) or [None])[-1]
 
 
-def build_about_section(self, srow, rows_card):
-    box = QtWidgets.QWidget()
-    v = QtWidgets.QVBoxLayout(box)
-    v.setContentsMargins(0, 0, 0, 0)
-    v.setSpacing(16)
-    head = QtWidgets.QVBoxLayout()
-    head.setSpacing(6)
-    ic = QtWidgets.QLabel()
-    try:
-        ic.setPixmap(QtWidgets.QApplication.instance().windowIcon().pixmap(72, 72))
-    except Exception:  # noqa
-        pass
-    ic.setAlignment(Qt.AlignmentFlag.AlignCenter)
-    head.addWidget(ic)
-    nm = label("معرّب الألعاب", "setH1")
-    nm.setAlignment(Qt.AlignmentFlag.AlignCenter)
-    head.addWidget(nm)
-    vv = label("الإصدار %s" % VERSION, "setDesc")
-    vv.setAlignment(Qt.AlignmentFlag.AlignCenter)
-    head.addWidget(vv)
-    v.addLayout(head)
-    repo = "https://github.com/%s" % SHARED_REPO
-    v.addWidget(rows_card([
-        srow("فحص التحديث", "يتحدث البرنامج تلقائياً، وهذا يفحص الآن",
-             button("فحص", "pillBtn", self.check_update_now)),
-        srow("صفحة المشروع", "الكود والإصدارات على GitHub",
-             button("فتح", "pillBtn", lambda: QtGui.QDesktopServices.openUrl(QtCore.QUrl(repo)))),
-        srow("الإبلاغ عن مشكلة", "تقرير فيه السجلات ومعلومات الجهاز، بدون مفاتيحك السرية",
-             button("إنشاء تقرير", "pillBtn", lambda: self.report_ui(None))),
-        srow("سجلات البرنامج", "مجلد السجلات وتقارير الرجوع التلقائي",
-             button("فتح", "pillBtn", lambda: self.open_folder(os.path.join(CACHE_DIR, "logs")))),
-    ]))
-    return box
-
-
 def build_support_section(self):
     """«الإبلاغ عن مشكلة» مثل Feedback في GameHub: اللعبة، نوع المشكلة، وصف بعدّاد، صور، ثم سجل التقارير.
     الوصف والصور تدخل التقرير نفسه فأعرف المشكلة من أول قراءة."""
-    box = QtWidgets.QWidget()
-    v = QtWidgets.QVBoxLayout(box)
-    v.setContentsMargins(0, 0, 0, 0)
-    v.setSpacing(18)
     card = QtWidgets.QFrame()
-    card.setObjectName("setCard")
     fl = QtWidgets.QVBoxLayout(card)
-    fl.setContentsMargins(0, 0, 0, 0)
+    fl.setContentsMargins(0, DS_SPACE[2], 0, 0)
     fl.setSpacing(10)
     fl.addWidget(label("اللعبة", "setTitle"))
     game_cb = QtWidgets.QComboBox()
@@ -277,7 +230,7 @@ def build_support_section(self):
     shot_btn.setVisible(not gamescope_session())  # وضع الألعاب: نافذة واحدة ظاهرة؛ Steam + R1 يصوّر اللعبة
     irow.addWidget(shot_btn)
     irow.addWidget(imgs_lbl, 1)
-    irow.addWidget(button("مسح", "link", lambda: self.report_form_clear_images()))
+    irow.addWidget(button("إزالة", "link", lambda: self.report_form_clear_images()))
     fl.addLayout(irow)
     srow_ = QtWidgets.QHBoxLayout()
     hint = label("يُرفق تلقائياً: سجلات البرنامج ومعلومات الجهاز واللعبة، بدون مفاتيحك السرية.", "setDesc", True)
@@ -286,19 +239,10 @@ def build_support_section(self):
     send.setEnabled(False)
     srow_.addWidget(send)
     fl.addLayout(srow_)
-    v.addWidget(card)
-
-    hh = QtWidgets.QHBoxLayout()
-    hh.addWidget(label("التقارير السابقة", "setGroup"))
-    hh.addStretch(1)
-    hh.addWidget(button("فتح المجلد", "pillBtn", lambda: self.open_folder(os.path.join(CACHE_DIR, "reports"))))
-    v.addLayout(hh)
     hist = QtWidgets.QFrame()
-    hist.setObjectName("setCard")
     hl = QtWidgets.QVBoxLayout(hist)
     hl.setContentsMargins(0, 8, 0, 8)
     hl.setSpacing(0)
-    v.addWidget(hist)
 
     def _changed():
         n = len(desc.toPlainText())
@@ -317,7 +261,9 @@ def build_support_section(self):
     game_cb.currentIndexChanged.connect(lambda *_: self.report_form_autoshots())
     self.report_form_games()
     self.report_history()
-    return box
+    return [self.set_group("الإبلاغ عن مشكلة", [card]),
+            self.set_group("التقارير السابقة", [hist], button("فتح المجلد", "pillBtn", lambda: self.open_folder(
+                os.path.join(CACHE_DIR, "reports"))))]
 
 
 def report_form_games(self, select=None):
@@ -584,9 +530,9 @@ def ai_order_dialog(self):
 
 
 def cache_clear_ui(self):
-    """مسح الذاكرة المؤقتة: الصور والمقاطع والتنزيلات والسجلات القديمة (تُعاد عند الحاجة)."""
+    """«تنظيف المؤقت كله»: الصور والمقاطع والتنزيلات والسجلات القديمة (تُعاد عند الحاجة)."""
     r = QtWidgets.QMessageBox.question(
-        self, "مسح الذاكرة المؤقتة",
+        self, "تنظيف المؤقت كله",
         "يُحذف المؤقت فقط: صور ومقاطع صفحات الألعاب، ملفات التنزيل المستخدمة، والسجلات الأقدم من 7 أيام.\n\n"
         "لا تُمس ترجماتك ولا ألعابك ولا الأغلفة التي اخترتها بنفسك. متابعة؟")
     if r != QtWidgets.QMessageBox.StandardButton.Yes:
@@ -594,27 +540,6 @@ def cache_clear_ui(self):
 
     def job():
         freed = sum(storage_clean(k) for k in ("media", "downloads", "logs"))
-        self.bridge.ui.emit(lambda: (self.toast("✔ مُسحت الذاكرة المؤقتة", "حُرّرت %s" % fmt_size(freed)),
+        self.bridge.ui.emit(lambda: (self.toast("✔ نُظّف المؤقت كله", "حُرّرت %s" % fmt_size(freed)),
                                      self.storage_refresh(force=True)))
     threading.Thread(target=job, daemon=True).start()
-
-
-def danger_card(self, srow):
-    """ما لا يُتراجع عنه، آخر «التخزين»: مسح المؤقت وإعادة ضبط الإعدادات."""
-    box = QtWidgets.QWidget()
-    bl = QtWidgets.QVBoxLayout(box)
-    bl.setContentsMargins(0, 0, 0, 0)
-    bl.setSpacing(10)
-    c = QtWidgets.QFrame()
-    c.setObjectName("dangerCard")
-    cl = QtWidgets.QVBoxLayout(c)
-    cl.setContentsMargins(0, 0, 0, 0)
-    cl.setSpacing(0)
-    for t, d, bt, cb in (
-            ("مسح الذاكرة المؤقتة", "الصور والمقاطع والتنزيلات والسجلات القديمة — تُعاد عند الحاجة",
-             "مسح", self.cache_clear_ui),
-            ("إعادة ضبط الإعدادات", "يرجع كل الإعدادات لقيمها الأصلية؛ مكتبتك وترجماتك ومفاتيحك تبقى",
-             "إعادة ضبط", self.settings_reset_ui)):
-        cl.addWidget(srow(t, d, button(bt, "dangerPill", cb)))
-    bl.addWidget(c)
-    return box
