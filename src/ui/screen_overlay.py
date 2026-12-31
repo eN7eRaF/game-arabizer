@@ -3,6 +3,9 @@
 # ترجمة الشاشة: طبقة شفافة فوق نافذة اللعبة تعرض العربية مكان النص الأصلي
 # (القراءة والذاكرة والنوافذ في screen/screen_core.py)
 # ---------------------------------------------------------------
+SCREEN_BUSY = 14  # تفاوت الألوان حول النص الذي لا يصلح معه المحو (قِيس على صور اللعبة: اللوحات أقل، والرسوم أكثر)
+
+
 class ScreenOverlay(QtWidgets.QWidget):
     """نافذة بلا إطار، شفافة، لا تستقبل الفأرة ولا التركيز، فوق كل النوافذ."""
 
@@ -22,9 +25,10 @@ class ScreenOverlay(QtWidgets.QWidget):
             self.setAttribute(_aw)  # الماك يخفي نوافذ الأدوات حين تكون اللعبة في المقدمة
         self.setWindowTitle("Game Arabizer Overlay")
         self.items = []
+        self.away = False  # اللاعب في برنامج آخر: لا يُرسم شيء حتى يعود للعبة
         self.alpha = 0.9
-        self.adapt = True  # الصندوق بلون خلفية النص في اللعبة، والترجمة بلون النص الأصلي
-        self.calm = True   # الحوار في صندوق داكن واسع بخط أكبر وسطر تلميح («السهل الممتنع»)، والقوائم في مكانها
+        self.adapt = True  # ألوان اللعبة نفسها (خلفية النص ولونه)، وإلا صندوق أسود
+        self.blend = True  # «جزء من اللعبة»: يُمحى الأصل وتُكتب العربية مكانه. وإلا صندوق بلون اللعبة دائماً
         self.status = ""
         self.status_until = 0.0
         self.native_done = False
@@ -128,6 +132,11 @@ class ScreenOverlay(QtWidgets.QWidget):
             except Exception:  # noqa
                 pass
 
+    def set_away(self, on):
+        if on != self.away:
+            self.away = on
+            self.update()
+
     def flash(self, text, ms=3500):
         self.status = text or ""
         self.status_until = time.time() + ms / 1000.0
@@ -135,145 +144,274 @@ class ScreenOverlay(QtWidgets.QWidget):
         self.update()
 
     def set_items(self, items):
-        """items: [(x, y, w, h, lh, n, text, look)] بإحداثيات الطبقة. look: من text_look (أو None = صندوق داكن)."""
-        out = []
-        W, H = max(1, self.width()), max(1, self.height())
-        base = QtGui.QFont(QtWidgets.QApplication.font())
-        base.setWeight(QtGui.QFont.Weight.DemiBold)
-        cols = menu_columns(items)
-        for i_, (x, y, w, h, lh, n, text, look) in enumerate(items):
-            col = cols.get(i_)
-            if col:
-                w, x, lh = w + x - col[0], col[0], col[1]
-            patch = None
-            if look:  # تدرّج صغير يُمدَّد بنعومة على مساحة الصندوق
-                patch = QtGui.QImage(len(look["bg"][0]), 2, QtGui.QImage.Format.Format_RGB32)
-                for j, line in enumerate(look["bg"]):
-                    for i, c in enumerate(line):
-                        patch.setPixelColor(i, j, QtGui.QColor(*c))
-            pad = max(3.0, lh * 0.16)
-            r = QtCore.QRectF(x - pad, y - pad, w + 2 * pad, h + 2 * pad)
-            short = n == 1 and len(text) < 40
-            side = Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignAbsolute  # قائمة: من حافة اللعبة نفسها
-            flags = int((side if col else Qt.AlignmentFlag.AlignHCenter if short else Qt.AlignmentFlag.AlignRight)
-                        | Qt.AlignmentFlag.AlignVCenter | Qt.TextFlag.TextWordWrap)
-            size = max(11, min(int(lh * 0.82), 44))
-            f = QtGui.QFont(base)
-            need = None
-            while True:
-                f.setPixelSize(size)
-                br = QtGui.QFontMetricsF(f).boundingRect(QtCore.QRectF(0, 0, max(10.0, r.width() - 2 * pad), 1e5),
-                                                         flags, text)
-                need = br.height() + 2 * pad
-                fits = br.width() <= max(10.0, r.width() - 2 * pad)  # كلمة واحدة أعرض من الصندوق لا تُلفّ بل تُقص
-                if (fits and need <= r.height() + lh * 0.25) or size <= 11:
-                    break
-                size -= 1
-            if need > r.height():
-                r.setHeight(need)  # العربية أطول من المساحة: الصندوق يمتد للأسفل
-            if r.bottom() > H:
-                r.moveBottom(H)
-            if r.top() < 0:
-                r.moveTop(0)
-            if r.right() > W:
-                r.moveRight(W)
-            if r.left() < 0:
-                r.moveLeft(0)
-            out.append({"rect": r, "pad": pad, "font": QtGui.QFont(f), "flags": flags, "text": text,
-                        "patch": patch, "fg": QtGui.QColor(*look["fg"]) if look else None})
-        for no in set(c[2] for c in cols.values()):  # حجم خط واحد في القائمة (إلا سطراً طويلاً يحتاج أصغر بكثير)
-            fonts = [out[i]["font"] for i, c in cols.items() if c[2] == no]
-            sizes = sorted(f.pixelSize() for f in fonts)
-            one = max(sizes[0], int(sizes[len(sizes) // 2] * 0.8))
-            for f in fonts:
-                f.setPixelSize(min(f.pixelSize(), one))
-        if self.calm:
-            self._calm_box(out, cols, items)
-        self.items = out
+        """items: [(x, y, w, h, lh, n, text, look)] بإحداثيات الطبقة. look: من text_look ومعه "room" (فراغ بلون
+        الخلفية حول النص: يسار، يمين، أعلى، أسفل)، أو None = صندوق أسود."""
+        out = [None] * len(items)
+        groups = screen_groups(items)
+        for kind, g in groups:
+            self._show(items, g, kind, out)
+        for kind, g, cap in self._pairs(items, groups, out):  # نصان متجاوران بحجم واحد في اللعبة: حجم واحد هنا
+            self._show(items, g, kind, out, cap)
+        self.items = [it for it in out if it]
         self.update()
 
-    def _calm_box(self, out, cols, items):
-        """جملة الحوار (أطول نص في النصف الأسفل، ليس من قائمة): صندوق داكن يغطي الأصل كله ويتسع للعربية بخط 24."""
-        W, H = max(1, self.width()), max(1, self.height())
-        best = None
-        for i, it in enumerate(out):
-            if i in cols or len(it["text"]) < 24 or it["rect"].center().y() < H * 0.5:
-                continue
-            if best is None or len(it["text"]) > len(out[best]["text"]):
-                best = i
-        if best is None:
-            return
-        it, k = out[best], max(0.7, min(2.0, H / 900.0))
-        x, y, w, h = items[best][:4]
-        px, py = 28 * k, 20 * k
-        bw = min(W - 16.0, max(w + 2 * px, min(820 * k, W - 40.0)))
-        f = QtGui.QFont(QtWidgets.QApplication.font())
-        flags = int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignAbsolute
-                    | Qt.TextFlag.TextWordWrap)
-        hint = 13 * k + 14 * k
-        for size in range(int(24 * k), 12, -1):
-            f.setPixelSize(size)
-            th = QtGui.QFontMetricsF(f).boundingRect(QtCore.QRectF(0, 0, bw - 2 * px, 1e5), flags, it["text"]).height()
-            if th + 2 * py + hint <= H * 0.4:
-                break
-        bh = max(h + 12.0, th + 2 * py + hint)
-        r = QtCore.QRectF(x + w / 2 - bw / 2, y + h / 2 - bh / 2, bw, bh)
-        r.moveLeft(max(8.0, min(r.left(), W - bw - 8)))
-        r.moveTop(max(8.0, min(r.top(), H - bh - 8)))
-        others = [o["rect"] for j, o in enumerate(out) if j != best]
-        if any(r.intersects(o) for o in others):  # يغطي اسم المتكلم أو قائمة: نرضى بصندوق بعرض الأصل
-            r.setLeft(max(8.0, x - px))
-            r.setRight(min(W - 8.0, x + w + px))
-            if any(r.intersects(o) for o in others):
-                return
-        it.update(rect=r, pad=px, pady=py, font=f, flags=flags, patch=None, calm=k)
+    def _show(self, items, g, kind, out, cap=None):
+        looks = [items[i][7] for i in g]
+        done = None
+        if self.adapt and all(looks):
+            busy = sorted(k["busy"] for k in looks)
+            calm = busy[-1 if kind == "talk" else len(busy) // 2] <= SCREEN_BUSY and not any(k.get("moving") for k in looks)
+            if self.blend and calm:
+                done = self._lay(items, g, kind, "erase", cap)
+        if done is None:  # خلفية متحركة أو مزخرفة، أو نص لا يتسع مكانه
+            done = self._lay(items, g, kind, "box" if self.adapt and all(looks) else "dark", cap)
+        for i, it in zip(g, done):
+            out[i] = it
 
-    def _paint_calm(self, p, it):
-        k, r = it["calm"], it["rect"]
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QtGui.QColor(25, 27, 32, 235))
-        p.drawRoundedRect(r, 18 * k, 18 * k)
-        p.setFont(it["font"])
-        p.setPen(QtGui.QColor("#EBEBEB"))
-        p.drawText(r.adjusted(it["pad"], it["pady"], -it["pad"], -it["pady"]), it["flags"], it["text"])
-        f = QtGui.QFont(it["font"])
-        f.setPixelSize(max(11, int(13 * k)))
-        p.setFont(f)
-        fm = QtGui.QFontMetricsF(f)
-        p.setPen(QtGui.QColor("#727272"))
-        line = QtCore.QRectF(r.left() + it["pad"], r.bottom() - it["pady"] * 0.7 - fm.height(), r.width() - 2 * it["pad"], fm.height())
-        keys = "\u200f\u2066%s\u2069 إخفاء    \u2066%s\u2069 تحديد المنطقة" % (screen_hotkey_text(), screen_hotkey_text(SCREEN_REGION_HOTKEY))
-        p.drawText(line, int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignAbsolute | Qt.AlignmentFlag.AlignVCenter), keys)
-        cap = "ترجمة الشاشة، تُحدَّث كلما تغيّر النص"
-        if fm.horizontalAdvance(cap) + fm.horizontalAdvance(keys) + 24 < line.width():
-            p.drawText(line, int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignAbsolute | Qt.AlignmentFlag.AlignVCenter), cap)
+    @staticmethod
+    def _pairs(items, groups, out):
+        """مجموعات نصها أكبر من نص مجاور لها بارتفاع الأصل نفسه (عمودان): [(النوع، المجموعة، الحجم المشترك)]."""
+        res = []
+        for kind, g in groups:
+            top, end = items[g[0]][1], items[g[-1]][1] + items[g[-1]][3]
+            size, lh = out[g[0]]["size"], items[g[-1]][4]
+            near = [out[o[0]]["size"] for _k, o in groups if o is not g
+                    and items[o[0]][1] < end and items[o[-1]][1] + items[o[-1]][3] > top
+                    and min(lh, items[o[-1]][4]) > 0.8 * max(lh, items[o[-1]][4])]
+            cap = min(near + [size])
+            if cap < size:
+                res.append((kind, g, max(cap, int(size * 0.7))))
+        return res
+
+    @staticmethod
+    def _wrap(text, font, width):
+        """أسطر النص بهذا الخط والعرض: (التخطيط، عرض أطول سطر). كلمة أعرض من المساحة تظهر في العرض."""
+        t = QtGui.QTextLayout(text, font)
+        o = QtGui.QTextOption(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignAbsolute)
+        o.setTextDirection(Qt.LayoutDirection.RightToLeft)
+        o.setWrapMode(QtGui.QTextOption.WrapMode.WordWrap)
+        t.setTextOption(o)
+        t.beginLayout()
+        wide = 0.0
+        while True:
+            ln = t.createLine()
+            if not ln.isValid():
+                break
+            ln.setLineWidth(max(10.0, width))
+            wide = max(wide, ln.naturalTextWidth())
+        t.endLayout()
+        return t, wide
+
+    def _lay(self, items, g, kind, mode, cap=None):
+        """يرتّب مجموعة نصوص: مكان كل نص ومحاذاته وحجمه. mode: erase محو في المكان، box صندوق بلون اللعبة، dark أسود.
+        يعيد None إن لم يتسع نص مكان الأصل (erase فقط)."""
+        W, H = float(max(1, self.width())), float(max(1, self.height()))
+        its = [items[i] for i in g]
+        lhs = sorted(it[4] for it in its)
+        lh = lhs[len(lhs) // 2]
+        x0, x1 = min(it[0] for it in its), max(it[0] + it[2] for it in its)
+        room = [(it[7] or {}).get("room") or (0, 0, 0, 0) for it in its]
+        if mode != "erase":
+            room = [(0, 0, 0, 0)] * len(its)
+        wide = max(range(len(its)), key=lambda k: its[k][2])  # أعرض سطر يحدد لوحة الحوار
+        rl, rr = room[wide][0], room[wide][1]
+        same_mid = abs(2 * its[wide][0] + its[wide][2] - x0 - x1) < lh
+        mids = [(it[7] or {}).get("mid") for it in its if it[5] > 1]
+        centered = kind == "center" or (kind == "talk" and mids and all(mids)) or (kind == "talk" and mode == "erase" and rl > 1.5 * lh and abs(rl - rr) < lh and same_mid)
+        spots = []  # (يسار، يمين، المحاذاة) المساحة المتاحة للعربية: -1 يسار، 0 وسط، 1 يمين
+        for it, (l, r, _u, _d) in zip(its, room):
+            x, w = it[0], it[2]
+            if kind == "talk" and not centered:  # مرآة: بُعد العربية عن يمين اللوحة كبُعد الأصل عن يسارها
+                spots.append((x0, max(x1, its[wide][0] + its[wide][2] + rr - rl), 1))
+            elif kind == "left":  # من حافة اللعبة نفسها (المؤشر بجانبها)
+                spots.append((x0, max(x + w, min(x + w + r - 0.3 * lh, x0 + 2.0 * (x1 - x0))), -1))
+            else:
+                m = max(0.0, min(l, r, 0.5 * w + 3 * lh) - 0.3 * lh)
+                spots.append((x - m, x + w + m, 0))
+        if mode != "erase":  # الصندوق: هامش داخله، ويمتد إلى الجانبين داخل النافذة ما لم يغطِّ ترجمة أخرى
+            spots = [self._widen(items, g, it, sp, kind, lh, x0, x1) for it, sp in zip(its, spots)]
+        big = max(11, min(int(round(lh * 0.84)), cap or 80, 80))
+        res = []
+        for k, (it, (l, r, side)) in enumerate(zip(its, spots)):
+            x, y, w, h, ilh, n, text, _look = it
+            up, down = self._gaps(items, g[k], lh)
+            if mode == "erase":
+                up, down = min(up, room[k][2]), min(down, room[k][3])
+            size = big
+            low = max(11, int(big * 0.62)) if mode == "erase" else 11
+            while True:
+                f = QtGui.QFont(QtWidgets.QApplication.font())
+                f.setWeight(QtGui.QFont.Weight.DemiBold)
+                f.setPixelSize(size)
+                t, tw = self._wrap(text, f, r - l)
+                pitch = max((h - ilh) / (n - 1.0) if n > 1 else 0.0, size * 1.45)
+                c = t.lineCount()
+                if n > 1 and c > n:
+                    pitch = max(size * 1.3, min(pitch, (h + down - ilh) / max(1.0, c - 1.0)))
+                over = (c - 1) * pitch + ilh - h  # ما زاد عن ارتفاع الأصل
+                fits = tw <= r - l + 0.5 and over <= down + (up if c > n else 0) + 0.5
+                if fits or size <= low:
+                    break
+                size = max(low, size - max(1, size // 14))
+            if not fits and mode == "erase":
+                return None
+            res.append({"text": text, "size": size, "l": l, "r": r, "side": side, "n": c})
+        one = sorted(x["size"] for x in res)
+        if len(res) > 1:  # حجم واحد في المجموعة (إلا نصاً طويلاً يحتاج أصغر بكثير)
+            one = max(one[0], int(one[len(one) // 2] * 0.8))
+        else:
+            one = one[0]
+        return [self._place(items, g[k], x, min(x["size"], one), mode, lh, (W, H)) for k, x in enumerate(res)] \
+            if mode == "erase" or kind != "talk" or len(g) == 1 else \
+            self._join([self._place(items, g[k], x, min(x["size"], one), mode, lh, (W, H)) for k, x in enumerate(res)])
+
+    def _widen(self, items, g, it, spot, kind, lh, x0, x1):
+        """مساحة النص في صندوق: عرض الأصل، ويزيد إن كان الأصل قصيراً (العربية قد تكون أطول)."""
+        l, r, side = spot
+        if kind in ("talk", "left", "center"):
+            l, r = min(l, x0), max(r, x1)
+        more = max(0.0, min(10 * lh, 1.6 * (r - l)) - (r - l)) if len(it[6]) * 0.5 * lh > r - l else 0.0
+        a, b = l - (0 if side < 0 else more if side > 0 else more / 2), r + (0 if side > 0 else more if side < 0 else more / 2)
+        pad = 0.8 * lh
+        for i, o in enumerate(items):
+            if i in g or o[1] >= it[1] + it[3] + 0.3 * lh or o[1] + o[3] <= it[1] - 0.3 * lh:
+                continue
+            if o[0] >= r - 1:
+                b = max(r, min(b, o[0] - pad))
+            elif o[0] + o[2] <= l + 1:
+                a = min(l, max(a, o[0] + o[2] + pad))
+        return max(0.4 * lh, a), min(self.width() - 0.4 * lh, b), side
+
+    def _gaps(self, items, i, lh):
+        """الفراغ فوق النص وتحته حتى أقرب نص مترجم أو طرف النافذة."""
+        x, y, w, h = items[i][:4]
+        up, down = y - 2.0, self.height() - y - h - 2.0
+        for j, o in enumerate(items):
+            if j == i or o[0] >= x + w + lh or o[0] + o[2] <= x - lh:
+                continue
+            if o[1] >= y + h * 0.5:
+                down = min(down, o[1] - y - h - 0.35 * lh)
+            elif o[1] + o[3] <= y + h * 0.5:
+                up = min(up, y - o[1] - o[3] - 0.35 * lh)
+        return max(0.0, up), max(0.0, down)
+
+    def _place(self, items, i, x, size, mode, lh, win):
+        """عنصر جاهز للرسم: أسطر النص بأماكنها، والمساحة التي تغطي الأصل."""
+        ox, oy, ow, oh, ilh, n, text, look = items[i]
+        f = QtGui.QFont(QtWidgets.QApplication.font())
+        f.setWeight(QtGui.QFont.Weight.DemiBold)
+        f.setPixelSize(size)
+        l, r, side = x["l"], x["r"], x["side"]
+        t, tw = self._wrap(text, f, r - l)
+        up, down = self._gaps(items, i, lh)
+        if mode == "erase":
+            room = look.get("room") or (0, 0, 0, 0)
+            up, down = min(up, room[2]), min(down, room[3])
+        c = t.lineCount()
+        pitch = max((oh - ilh) / (n - 1.0) if n > 1 else 0.0, size * 1.45)
+        if c > 1:
+            pitch = max(size * 1.2, min(pitch, (oh + up + down - ilh) / (c - 1.0)))
+        keep = c
+        while keep > 1 and (keep - 1) * pitch + ilh > oh + up + down + 1:
+            keep -= 1  # لا مكان حتى بأصغر خط: ما لا يتسع يُختصر بثلاث نقاط ولا يغطي ما تحته
+        if keep < c or tw > r - l + 0.5:
+            cut = t.lineAt(keep - 1).textStart()
+            tail = QtGui.QFontMetricsF(f).elidedText(text[cut:], Qt.TextElideMode.ElideRight, r - l)
+            t, tw = self._wrap(text[:cut] + tail, f, r - l)
+            keep = min(keep, t.lineCount())
+        tall = (keep - 1) * pitch + ilh
+        top = oy if tall > oh or n > 1 else oy + (oh - tall) / 2.0
+        if n > 1 and keep == 1:
+            top = oy + (oh - ilh) / 2.0 if side == 0 else oy
+        top -= max(0.0, top + tall - (oy + oh + down))
+        lines, ink = [], QtCore.QRectF()
+        for k in range(keep):
+            ln = t.lineAt(k)
+            nr = ln.naturalTextRect()
+            at = r - nr.width() if side > 0 else l if side < 0 else (l + r - nr.width()) / 2.0
+            y = top + ilh / 2.0 + k * pitch - ln.height() / 2.0
+            lines.append((ln, QtCore.QPointF(at - nr.x(), y - ln.y())))
+            ink = ink.united(QtCore.QRectF(at, top + k * pitch, nr.width(), ilh))
+        pad = max(3.0, ilh * 0.2)
+        cover = QtCore.QRectF(ox, oy, ow, oh)
+        if mode == "erase":
+            rect = cover.adjusted(-pad, -pad, pad, pad)
+            patch, fg = self._patch(look["bg"], rect, pad), QtGui.QColor(*look["fg"])
+            fill = None
+        else:
+            rect = cover.united(ink).adjusted(-0.45 * lh, -0.2 * lh, 0.45 * lh, 0.2 * lh)
+            patch = None
+            fill = look["box"] if mode == "box" else None
+            fg = QtGui.QColor(*readable(look["fg"], [fill], 4.5)) if fill else QtGui.QColor(255, 255, 255)
+            fill = QtGui.QColor(*fill) if fill else None
+        rect = rect.intersected(QtCore.QRectF(0, 0, win[0], win[1]))
+        return {"text": text, "mode": mode, "rect": rect, "ink": ink, "layout": t, "lines": lines, "size": size,
+                "patch": patch, "fill": fill, "fg": fg, "shade": mode == "erase" and look["faint"], "box": rect if mode != "erase" else None}
+
+    @staticmethod
+    def _join(its):
+        """اسم المتكلم وجمله في صندوق واحد لا في قطع متراصة."""
+        r = QtCore.QRectF()
+        for it in its:
+            r = r.united(it["rect"])
+        main = max(its, key=lambda it: len(it["text"]))
+        for it in its:
+            it["rect"] = r
+            it["box"] = None
+            it["fill"] = main["fill"]
+            if main["fill"]:
+                c = main["fill"]
+                fg = it["fg"]
+                it["fg"] = QtGui.QColor(*readable((fg.red(), fg.green(), fg.blue()), [(c.red(), c.green(), c.blue())], 4.5))
+        its[0]["box"] = r
+        return its
+
+    @staticmethod
+    def _patch(bg, rect, pad):
+        """خلفية النص بلا حروفه، ممدودة بنعومة، وحوافها تذوب في اللعبة فلا يظهر لها إطار."""
+        w, h = max(1, int(round(rect.width()))), max(1, int(round(rect.height())))
+        small = QtGui.QImage(len(bg[0]), len(bg), QtGui.QImage.Format.Format_RGB32)
+        for j, line in enumerate(bg):
+            for i, c in enumerate(line):
+                small.setPixelColor(i, j, QtGui.QColor(*c))
+        img = QtGui.QImage(w, h, QtGui.QImage.Format.Format_ARGB32_Premultiplied)
+        img.fill(Qt.GlobalColor.transparent)
+        p = QtGui.QPainter(img)
+        p.setRenderHint(QtGui.QPainter.RenderHint.SmoothPixmapTransform)
+        p.drawImage(QtCore.QRectF(0, 0, w, h), small)
+        p.setCompositionMode(QtGui.QPainter.CompositionMode.CompositionMode_DestinationIn)
+        soft = 0.6 * pad
+        for x1, y1, size in ((w, 0, w), (0, h, h)):
+            gr = QtGui.QLinearGradient(0, 0, x1, y1)
+            e = min(0.45, soft / size)
+            for at, al in ((0, 0), (e, 255), (1 - e, 255), (1, 0)):
+                gr.setColorAt(at, QtGui.QColor(0, 0, 0, al))
+            p.fillRect(QtCore.QRectF(0, 0, w, h), gr)
+        p.end()
+        return img
 
     def paintEvent(self, ev):
+        if self.away:
+            return
         p = QtGui.QPainter(self)
         p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
         p.setRenderHint(QtGui.QPainter.RenderHint.TextAntialiasing)
-        bg = QtGui.QColor(25, 27, 32, int(255 * max(0.3, min(1.0, self.alpha))))
-        for it in self.items:
-            if it.get("calm"):
-                self._paint_calm(p, it)
-                continue
-            adapt = self.adapt and it["patch"] is not None
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(bg)
-            if adapt:
-                p.save()
-                clip = QtGui.QPainterPath()
-                clip.addRoundedRect(it["rect"], 6, 6)
-                p.setClipPath(clip)
-                p.setRenderHint(QtGui.QPainter.RenderHint.SmoothPixmapTransform)
+        dark = QtGui.QColor(25, 27, 32, int(255 * max(0.3, min(1.0, self.alpha))))
+        p.setPen(Qt.PenStyle.NoPen)
+        for it in self.items:  # الخلفيات أولاً: محو نص لا يمس ترجمة بجانبه
+            if it["patch"] is not None:
                 p.drawImage(it["rect"], it["patch"])
-                p.restore()
-            else:
-                p.drawRoundedRect(it["rect"], 6, 6)
-            p.setFont(it["font"])
-            p.setPen(it["fg"] if adapt else QtGui.QColor(255, 255, 255))
-            pd = it["pad"]
-            p.drawText(it["rect"].adjusted(pd, pd * 0.5, -pd, -pd * 0.5), it["flags"], it["text"])
+            elif it["box"] is not None:
+                p.setBrush(it["fill"] or dark)
+                p.drawRoundedRect(it["box"], 7, 7)
+        for it in self.items:
+            if it["shade"]:
+                p.setPen(QtGui.QColor(0, 0, 0, 150) if it["fg"].lightness() > 127 else QtGui.QColor(255, 255, 255, 150))
+                for ln, at in it["lines"]:
+                    ln.draw(p, at + QtCore.QPointF(1, 1))
+            p.setPen(it["fg"])
+            for ln, at in it["lines"]:
+                ln.draw(p, at)
         if self.status and time.time() < self.status_until:
             f = QtGui.QFont(QtWidgets.QApplication.font())
             f.setPixelSize(13)
@@ -317,14 +455,20 @@ class ScreenSession(QtCore.QObject):
         except (TypeError, ValueError):
             pass
         self.overlay.adapt = cfg.get("screen_adapt", True) is not False
-        self.overlay.calm = cfg.get("screen_adapt") is None
+        self.overlay.blend = cfg.get("screen_adapt") is None
         self.paras = []        # آخر فقرات مقروءة بإحداثيات الطبقة
         self.logos = set()     # شعارات تُركت (تُسجَّل مرة واحدة)
+        self.scene = {}        # ألوان ما خلف كل نص في آخر قراءة: هل يتحرك؟
         self.prev_keys = set()
         self.inflight = set()
         self.skip = {}         # نص فشلت ترجمته (أو بقي كما هو) ← وقت إعادة المحاولة
         self.sig = None
         self.busy = False
+        self.away = False      # نافذة برنامج آخر فوق اللعبة: لا تصوير ولا قراءة
+        self.moved = False     # مكان النافذة يُتابَع مباشرة (الماك)، فقراءة بمقاس قديم تُترك
+        self.next_at = 0.0     # لا لقطة قبل هذا الوقت
+        self.still = 0         # لقطات متتالية بلا تغيّر
+        self.reread = 6        # ثواني القراءة الاحتياطية والشاشة ثابتة
         self.alive = True
         self.misses = 0
         self.errors = 0
@@ -365,7 +509,8 @@ class ScreenSession(QtCore.QObject):
                 screen_log("gamescope: تعذر فتح الطبقة على الشاشة الأولى: %s" % e)
         self.overlay.flash("ترجمة الشاشة تعمل — %s للإيقاف" % screen_hotkey_text(), 4000)
         self.timer.start()
-        if not self.mac and self.grab is None:
+        if self.grab is None:
+            self.watch()
             self.follow.start()
         QtCore.QTimer.singleShot(60, self.tick)
 
@@ -423,14 +568,49 @@ class ScreenSession(QtCore.QObject):
             if not same_size:
                 self.paras = []  # تغيّر الحجم: المواضع القديمة لم تعد صحيحة
                 self.sig = None
+                self.reread = 6
                 self.overlay.set_items([])
         if self.mac and (w["id"] != self.win["id"] or w.get("layer") != self.win.get("layer")):
-            screen_log("النافذة: %s  مستوى %s" % (window_label(w), w.get("layer")))
+            screen_log("النافذة: %s  مستوى %s" % (window_label(dict(self.win, **w)), w.get("layer")))
         for k in ("x", "y", "w", "h") + (("id", "layer") if self.mac else ()):
             self.win[k] = w[k]
 
+    def watch(self):
+        """انتقل اللاعب إلى برنامج آخر ← تختفي الترجمة ويتوقف التصوير، ويعودان وحدهما حين يرجع للعبة."""
+        try:
+            st, w = game_view(self.win)
+        except Exception:  # noqa — لا نعرف: تبقى الترجمة كما كانت
+            st, w = "front", None
+        self.moved = w is not None
+        if st != "front":
+            self.overlay.set_away(True)  # «absent»: يكمل mac_track ليعرف هل أُغلقت أم في مساحة أخرى
+        elif w and self.mac:
+            self.place(w)
+            self._log_place()
+        away = st == "covered"
+        if away == self.away:
+            return
+        self.away = away
+        screen_log("برنامج آخر فوق اللعبة: توقفت القراءة" if away else "عاد اللاعب للعبة")
+        if not away:  # تظهر الترجمة مع أول لقطة (apply)، فلا يظهر نص مشهد مضى
+            self.next_at = 0.0
+            self.tick()
+
+    def _log_place(self):
+        """الماك: هل وضع النظام الطبقة حيث طلبنا؟ يُسجَّل المكانان مع كل تغيّر (ملء الشاشة)."""
+        g = self.overlay.geometry()
+        want = (g.x(), g.y(), g.width(), g.height())
+        if want == getattr(self, "_placed", None):
+            return
+        self._placed = want
+        real = [(o["x"], o["y"], o["w"], o["h"]) for o in _MacWindows.list() if o["pid"] == os.getpid() and o["layer"] >= 1000]
+        screen_log("مكان الطبقة: طلبنا %s، وعلى الشاشة %s" % (want, real))
+
     def follow_window(self):
         if not self.alive:
+            return
+        self.watch()
+        if self.mac:
             return
         try:
             w = window_by_id(self.win["id"])
@@ -474,7 +654,7 @@ class ScreenSession(QtCore.QObject):
                 self.overlay.setWindowOpacity(1.0)
 
     def tick(self):
-        if not self.alive or self.busy:
+        if not self.alive or self.busy or self.away or time.time() < self.next_at:
             return
         self.busy = True
         geom = dict(self.win)
@@ -495,20 +675,38 @@ class ScreenSession(QtCore.QObject):
             return
         threading.Thread(target=self._work, args=(img, geom), daemon=True).start()
 
+    def mac_shot(self, w):
+        """(صورة نافذة اللعبة بمقاسها، ما قُصّ من أعلاها)."""
+        mac_capture(w["id"], self.tmp)
+        img = QtGui.QImage(self.tmp)
+        if img.isNull():
+            raise RuntimeError("صورة النافذة فارغة")
+        top = shot_extra_top(img.width(), img.height(), w["w"], w["h"])
+        size = (img.width(), img.height(), w["w"], w["h"], top)
+        if size != getattr(self, "_shot_size", None):
+            self._shot_size = size
+            screen_log("اللقطة %dx%d للنافذة %dx%d، زائد من أعلى %d" % size)
+        return (img.copy(0, top, img.width(), img.height() - top) if top else img), top
+
     def _work_mac(self):
         try:
             t0 = time.time()
             w, st = mac_track(self.win)
-            if not w:
-                self.main.bridge.ui.emit(lambda: self._mac_missing(st))
+            for _try in range(3):
+                if not w:
+                    self.main.bridge.ui.emit(lambda: self._mac_missing(st))
+                    return
+                t1 = time.time()
+                img, top = self.mac_shot(w)
+                self.t_last_cap = (t1 - t0, time.time() - t1)
+                was = w
+                w, st = mac_track(was)  # تغيّر مقاسها أثناء التصوير (دخول ملء الشاشة): لقطة بمقاس وإحداثيات بآخر
+                if w and all(w[k] == was[k] for k in ("id", "w", "h")):
+                    break
+            else:
+                self.main.bridge.ui.emit(lambda: self._later(300))
                 return
-            t1 = time.time()
-            mac_capture(w["id"], self.tmp)
-            self.t_last_cap = (t1 - t0, time.time() - t1)
-            img = QtGui.QImage(self.tmp)
-            if img.isNull():
-                raise RuntimeError("صورة النافذة فارغة")
-            self._work(img, w, saved=True)
+            self._work(img, w, saved=not top)
         except Exception as e:  # noqa
             self.main.bridge.ui.emit(lambda e=e: (setattr(self, "busy", False), self.fail(e)))
 
@@ -530,6 +728,10 @@ class ScreenSession(QtCore.QObject):
             self._work(img, geom)
         except Exception as e:  # noqa
             self.main.bridge.ui.emit(lambda e=e: (setattr(self, "busy", False), self.fail(e)))
+
+    def _later(self, ms):
+        self.busy = False
+        QtCore.QTimer.singleShot(ms, self.tick)
 
     def _mac_missing(self, st="gone"):
         self.busy = False
@@ -581,12 +783,83 @@ class ScreenSession(QtCore.QObject):
             m = max(2.0, p["lh"] * ky * 0.2)
             r = QtCore.QRectF(p["x"] * kx - m, p["y"] * ky - m, p["w"] * kx + 2 * m, p["h"] * ky + 2 * m)
             r = r.toAlignedRect().intersected(img.rect())
-            w, h = min(120, r.width()), min(48, r.height())
-            if w < 8 or h < 8:
+            w, h = min(96, r.width()), min(40, r.height())
+            if w < 16 or h < 8:
                 return None
-            return text_look(self._pixels(img, r, w, h), w, h, max(1, int(round(m * h / r.height()))))
+            k = text_look(self._pixels(img, r, w, h), w, h, max(1, int(round(m * h / r.height()))))
+            if k:
+                k["room"] = [v + m for v in self._room(img, r, k["bg"])]
+            return k
         except Exception:  # noqa — التلوين تحسين فقط: يبقى الصندوق الداكن
             return None
+
+    def _relook(self, img, geom):
+        """النص كما هو وخلفيته تغيّرت قليلاً (مؤشر الفأرة ابتعد عن زر): ألوان المحو من جديد بلا قراءة، وإلا None."""
+        old = self.paras
+        d = 1.0 if self.mac else self._dpr()
+        kx, ky = img.width() / max(1.0, geom["w"] / d), img.height() / max(1.0, geom["h"] / d)
+        new, moved = [], False
+        for p in old:
+            a = p.get("look")
+            b = self._look(img, p, kx, ky) if a and not a.get("moving") else None
+            if b and look_moved(a, b, 6):
+                moved = True
+                u, v, w, h = b["room"]
+                b.update(room=(u / kx, v / kx, w / ky, h / ky), mid=a.get("mid"))
+                p = dict(p, look=b)
+            new.append(p)
+        if not moved:
+            return None
+        clamp_rooms(new)
+        return old, new
+
+    @staticmethod
+    def _room(img, r, bg):
+        """الفراغ بلون الخلفية حول النص (يسار، يمين، أعلى، أسفل) ببكسلات الصورة: حدود لوحة الحوار أو الزر."""
+        out = []
+        step = max(2, r.height() // 12)
+        mean = lambda cs: tuple(sum(c[i] for c in cs) // len(cs) for i in range(3))  # noqa: E731
+        edges = (mean([ln[0] for ln in bg]), mean([ln[-1] for ln in bg]), mean(bg[0]), mean(bg[-1]))
+        L, T, R, B = r.x(), r.y(), r.x() + r.width(), r.y() + r.height()
+        zones = ((0, T, L, r.height()), (R, T, img.width() - R, r.height()),
+                 (L, max(0, T - 4 * r.height()), r.width(), min(T, 4 * r.height())),
+                 (L, B, r.width(), min(img.height() - B, 4 * r.height())))
+        for k, ((x, y, w, h), base) in enumerate(zip(zones, edges)):
+            n = (w if k < 2 else h) // step
+            if n < 1:
+                out.append(w if k < 2 else h)
+                continue
+            s = img.copy(x, y, w, h)
+            turn = {0: 90, 1: 90, 2: 0, 3: 0}[k]
+            m = 5 if k < 2 else 12
+            s = s.scaled(*((n, m) if k < 2 else (m, n)), Qt.AspectRatioMode.IgnoreAspectRatio,
+                         Qt.TransformationMode.SmoothTransformation)
+            if turn:  # الأعمدة صفوفاً: القراءة صفاً صفاً من طرف النص
+                s = s.transformed(QtGui.QTransform().rotate(turn))
+            if k in (0, 2):
+                s = s.transformed(QtGui.QTransform().scale(1, -1))
+            s = s.convertToFormat(QtGui.QImage.Format.Format_RGB888)
+            bpl, raw = s.bytesPerLine(), bytes(s.constBits())
+            px = b"".join(raw[j * bpl:j * bpl + s.width() * 3] for j in range(s.height()))
+            out.append(free_run(px, s.height(), s.width(), base) * step)
+        return out
+
+    def _settle(self, paras):
+        """خلفية تتغير وراء نص ثابت في ثلاث قراءات متتالية: لعبة تتحرك وراءه. صندوق بلون ثابت لا يومض."""
+        now = time.time()
+        for p in paras:
+            k = p.get("look")
+            if not k:
+                continue
+            old = self.scene.get((screen_norm(p["src"]), int(p["y"] // max(1.0, 2 * p["lh"]))))
+            n = 0
+            if old:
+                n = old["n"] if old["n"] >= 3 else old["n"] + 1 if look_moved(old["look"], k) else 0
+            if n >= 3:
+                p["look"] = dict(k, moving=True, box=old["box"], fg=old["fg"])
+            self.scene[(screen_norm(p["src"]), int(p["y"] // max(1.0, 2 * p["lh"])))] = {
+                "look": k, "n": n, "box": old["box"] if n >= 3 else k["box"], "fg": old["fg"] if n >= 3 else k["fg"], "t": now}
+        self.scene = {a: b for a, b in self.scene.items() if now - b["t"] < 20}
 
     def _work(self, img, geom, saved=False):
         """خيط خلفي: هل تغيّرت الصورة؟ ← قراءة النص ← فقرات بإحداثيات الطبقة.
@@ -604,15 +877,18 @@ class ScreenSession(QtCore.QObject):
                 bpl = small.bytesPerLine()  # صفوف Qt مبطّنة لمضاعف 4 بايت
                 raw = bytes(small.constBits())[:small.sizeInBytes()]
                 sig += b"".join(raw[y * bpl:y * bpl + sw] for y in range(sh))
-            # لم يتغير شيء ← لا قراءة، إلا كل 6 ثوانٍ احتياطاً (تغيّر دقيق لا يكشفه المصغّر)
-            if not screen_changed(self.sig, sig) and time.time() - getattr(self, "t_last_read", 0) < 6:
-                self.main.bridge.ui.emit(lambda: self.apply(geom, None, sig))
+            # لم يتغير شيء ← لا قراءة، إلا كل 6 ثوانٍ احتياطاً (تغيّر دقيق لا يكشفه المصغّر)، وتتباعد إن لم تجد جديداً
+            changed = screen_changed(self.sig, sig)
+            if not changed and time.time() - getattr(self, "t_last_read", 0) < self.reread:
+                now = self._relook(img, geom) if sig != self.sig else None
+                self.main.bridge.ui.emit(lambda: self.apply(geom, None, sig, look=now))
                 return
             self.t_last_read = time.time()
             d = 1.0 if self.mac else self._dpr()
             sx = (geom["w"] / d) / float(max(1, img.width()))
             sy = (geom["h"] / d) / float(max(1, img.height()))
             out = []
+            shown = mac_displays() if self.mac else []
             t_ocr = time.time()
             for (ox, oy, _w, _h), part in zip(rects, parts):
                 src = part
@@ -625,6 +901,9 @@ class ScreenSession(QtCore.QObject):
                 if not (saved and whole and f == 1.0):
                     src.save(self.tmp, "PNG")
                 paras = ocr_image(self.tmp, self.backend, self.src_lang)
+                if self.mac and whole:
+                    paras = [p for p in paras if not in_title_bar(
+                        dict(p, x=p["x"] * sx, y=p["y"] * sy, w=p["w"] * sx, h=p["h"] * sy), geom["w"], geom["h"], shown)]
                 paras = [self._no_icon(src, p) for p in paras]
                 if whole:  # المنطقة التي حددها المستخدم تُترجم كما هي
                     logos = [p for p in paras if is_logo(p, paras, src.height())]
@@ -634,23 +913,36 @@ class ScreenSession(QtCore.QObject):
                             screen_log("شعار تُرك كما هو: %s" % p["text"][:60])
                     paras = [p for p in paras if p not in logos]
                 kx, ky = part.width() / float(max(1, src.width())), part.height() / float(max(1, src.height()))
+                for p in paras:
+                    p["look"] = self._look(part, p, kx, ky)
+                    if p["look"]:
+                        a, b, c, d_ = p["look"]["room"]
+                        p["look"].update(room=(a * sx, b * sx, c * sy, d_ * sy), mid=p.get("mid"))
                 out += [{"src": p["text"], "x": (ox + p["x"] * kx) * sx, "y": (oy + p["y"] * ky) * sy,
                          "w": p["w"] * kx * sx, "h": p["h"] * ky * sy, "lh": p["lh"] * ky * sy, "n": p["n"],
-                         "look": self._look(part, p, kx, ky)}
+                         "look": p["look"]}
                         for p in paras]
+            clamp_rooms(out)
             self.t_last_ocr = time.time() - t_ocr
-            self.main.bridge.ui.emit(lambda: self.apply(geom, out, sig))
+            self.main.bridge.ui.emit(lambda: self.apply(geom, out, sig, changed))
         except Exception as e:  # noqa
             self.main.bridge.ui.emit(lambda e=e: (setattr(self, "busy", False), self.fail(e)))
 
     # ---------- العرض والترجمة ----------
-    def apply(self, geom, paras, sig):
+    def apply(self, geom, paras, sig, changed=True, look=None):
         self.busy = False
         if not self.alive:
             return
-        gap = {700: 60, 1200: 250}.get(self.timer.interval())
-        if gap is not None:  # القراءة التالية مباشرة بعد انتهاء هذه (المؤقت حدٌّ أقصى فقط)
-            QtCore.QTimer.singleShot(gap, self.tick)
+        cap = getattr(self, "t_last_cap", None)
+        self.still = 0 if paras is not None and changed else self.still + 1
+        cost = (sum(cap) if cap else 0.0) + (getattr(self, "t_last_ocr", 0) if paras is not None else 0.0)
+        gap = screen_gap(self.timer.interval(), cost, self.still)
+        if gap is not None:  # القراءة التالية بعد هذه بمهلة على قدر ما كلّفت
+            self.next_at = time.time() + gap / 1000.0
+            QtCore.QTimer.singleShot(gap + 5, self.tick)
+        if self.mac and self.moved and geom["id"] == self.win["id"] and any(geom[k] != self.win[k] for k in ("w", "h")):
+            self.next_at = 0.0
+            return  # تغيّر مقاس النافذة أثناء القراءة: المواضع لم تعد صحيحة
         if self.mac:
             self.misses = 0
             self.place(geom)
@@ -658,11 +950,19 @@ class ScreenSession(QtCore.QObject):
         elif any(geom[k] != self.win[k] for k in ("w", "h")):
             return  # تغيّر حجم النافذة أثناء القراءة: ننتظر اللقطة القادمة
         self.errors = 0
+        if paras is None and self.sig is None:
+            return  # تغيّر المقاس أو غابت النافذة بعد هذه اللقطة: لا شيء معروض، فالتالية تُقرأ
         self.sig = sig
+        if not self.away:
+            self.overlay.set_away(False)
         if paras is None:
+            if look and look[0] is self.paras:
+                self.paras = look[1]
+                self.render()
             return
         self.n_ocr += 1
-        cap = getattr(self, "t_last_cap", None)
+        same = [screen_norm(p["src"]) for p in paras] == [screen_norm(p["src"]) for p in self.paras]
+        self.reread = min(30, self.reread * 2) if same and not changed else 6
         screen_log("قراءة %.2fث%s: %d نص" % (getattr(self, "t_last_ocr", 0), (" (نوافذ %.2fث، تصوير %.2fث)" % cap)
                                               if cap else "", len(paras)))
         self.prev_keys = {screen_norm(p["src"]) for p in paras}  # قبل الطلب: ما غاب عن الشاشة لا يُرسل
@@ -670,6 +970,7 @@ class ScreenSession(QtCore.QObject):
             k = screen_norm(p["src"])
             if self.memory.get(p["src"]) is None and k not in self.inflight and not self._skipped(k):
                 self.request(p["src"])  # فوراً من أول قراءة
+        self._settle(paras)
         self.paras = paras
         self.render()
 
@@ -731,6 +1032,8 @@ class ScreenSession(QtCore.QObject):
             return
         self.errors += 1
         self.last_err = msg
+        if not self.away:
+            self.overlay.set_away(False)  # الخطأ يُعرض في الطبقة نفسها
         if self.errors <= 3 or self.errors >= 6:  # الأخطاء تظهر في الطبقة فقط، وقد لا تظهر الطبقة نفسها: نسجّلها
             screen_log("خطأ (%d): %s" % (self.errors, msg[:300]))
         self.overlay.flash("⚠ " + msg[:140], 5000)

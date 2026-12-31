@@ -40,6 +40,7 @@ def clean_ocr(s):
     s = (s or "").replace("\u2018", "'").replace("\u2019", "'").replace("\u201c", '"').replace("\u201d", '"')
     s = re.sub(r"(\w)-\s+(\w)", r"\1\2", s)  # كلمة قُسمت بين سطرين
     s = re.sub(r"\s+", " ", s)
+    s = re.sub(r"\bO(?=u(?:i[ct]|iet|ee|al|ant|ar|esti|ot))", "Q", s)  # Quit تُقرأ Ouit في الخطوط المزخرفة
     return _OCR_JUNK_EDGE.sub("", s).strip()
 
 
@@ -116,32 +117,107 @@ def _dist(a, b):
     return max(abs(a[0] - b[0]), abs(a[1] - b[1]), abs(a[2] - b[2]))
 
 
-def text_look(px, w, h, pad, cols=8):
-    """ألوان صندوق الترجمة من صورة اللعبة نفسها. px: بكسلات RGB لمنطقة النص مع هامش pad صفوف فوقها وتحتها.
-    يعيد {"bg": [صف علوي، صف سفلي] كل صف cols ألوان (تدرّج يطابق ما حول النص)، "fg": لون النص الأصلي}، أو None."""
-    if w < cols or h < 2 * pad + 3 or len(px) < w * h * 3:
+def text_look(px, w, h, pad, cols=16, rows=4):
+    """ما يلزم لمحو النص وكتابة العربية مكانه، من صورة اللعبة نفسها. px: بكسلات RGB لمنطقة النص مع هامش pad حولها.
+    يعيد {"bg": rows صفوف كل صف cols ألوان (خلفية النص بلا حروفه)، "fg": لون النص الأصلي، "base": لون الخلفية الغالب،
+    "box": لون صندوق من ألوان ما حول النص، "faint": النص باهت فوق بعض الخلفية فيحتاج ظلاً، "busy": كم تتفاوت الألوان حول النص (0 = لون واحد أو تدرّج ناعم)}، أو None."""
+    if w < cols or h < 2 * pad + rows or len(px) < w * h * 3:
         return None
     at = [[(px[i], px[i + 1], px[i + 2]) for i in range(y * w * 3, (y + 1) * w * 3, 3)] for y in range(h)]
     inner = [c for row in at[pad:h - pad] for c in row]
     base, share = _dominant(inner)
-    bg = []
-    for rows in (at[:pad], at[h - pad:]):
-        line = []
+    side, busy = [], []
+    for band in (at[:pad], at[h - pad:]):
+        far = 0
         for k in range(cols):
-            a, b = k * w // cols, max(k * w // cols + 1, (k + 1) * w // cols)
-            seg = sorted((c for r in rows for c in r[a:b]), key=sum)
-            c = seg[len(seg) // 2] if seg else base
-            # خلفية النص لون واحد تقريباً، والهامش وقع على إطار الصندوق أو سطر مجاور: لون الخلفية هو الصحيح
-            line.append(base if share >= 0.45 and _dist(c, base) > 40 else c)
-        bg.append(line)
-    flat = bg[0] + bg[1]
-    mean = tuple(sum(c[i] for c in flat) // len(flat) for i in range(3))
+            seg = sorted((c for r in band for c in r[k * w // cols:(k + 1) * w // cols]), key=sum)
+            c = seg[len(seg) // 2]
+            side.append(c)
+            far += sum(_dist(p, c) for p in seg) / float(len(seg))
+        busy.append(far / cols)
+    mean = tuple(sum(c[i] for c in side) // len(side) for i in range(3))
+    edge = [c for band in (at[:pad], at[h - pad:]) for r in band for c in r]
+    if share < 0.6 and sum(_dist(c, base) < 40 for c in edge) < 0.12 * len(edge):
+        base = mean  # الأكثر تكراراً داخل المربع لا يظهر حوله: هو الحبر (حروف سميكة، أو نص فوق رسم) لا الخلفية
     # لون النص: الأكثر تكراراً بين البعيد عن الخلفية (حواف الحروف الممزوجة أقل من لبّها)
     d = [(min(_dist(c, mean), _dist(c, base)), c) for c in inner]
     top = max(x for x, _c in d)
     fg = _dominant([c for x, c in d if x >= max(50, top * 0.7)])[0]
-    # يجب أن يُقرأ فوق كل أجزاء التدرّج
-    return {"bg": bg, "fg": readable(fg, flat)}
+    ink = 0.6 * _dist(fg, base) if fg else 0
+    grid = []
+    for j in range(rows):
+        band = at[pad + j * (h - 2 * pad) // rows:pad + (j + 1) * (h - 2 * pad) // rows]
+        line = []
+        for k in range(cols):
+            seg = [c for r in band for c in r[k * w // cols:(k + 1) * w // cols]]
+            free = sorted((c for c in seg if not fg or _dist(c, fg) > ink), key=sum)
+            line.append(free[len(free) // 2] if len(free) * 6 >= len(seg) else None)  # خلية كلها حبر: من جيرانها
+        grid.append(line)
+    for j in range(rows):
+        for k in range(cols):
+            if grid[j][k] is None:
+                near = sorted((abs(j - y) * 2 + abs(k - x), y, x) for y in range(rows) for x in range(cols)
+                              if grid[y][x] is not None)
+                line = near and grid[near[0][1]][near[0][2]]
+                grid[j][k] = line or base
+    if min(busy) < 6:  # خلفية ناعمة: ما فوق النص وتحته أصدق من الفراغ الضيق بين حروف سميكة
+        for j in range(rows):
+            t = (j + 0.5) / rows
+            for k in range(cols):
+                a, b = side[k], side[cols + k]
+                if max(_dist(a, base), _dist(b, base)) < 60:
+                    grid[j][k] = tuple(int(x + (y - x) * t) for x, y in zip(a, b))
+                elif _dist(grid[j][k], base) > 60 and share > 0.45:
+                    grid[j][k] = base
+    flat = sorted((c for line in grid for c in line), key=sum)
+    mid = flat[len(flat) // 2]
+    if fg is None or contrast(fg, mid) < 2.0:  # اللعبة نفسها تعرضه بهذا اللون: لا يُغيَّر إلا إن كان باهتاً حقاً
+        fg = readable(fg, flat)
+    end = 0 if _lum(fg) > _lum(mean) else 255
+    box = base
+    for t in (0.45, 0.6, 0.75) if min(busy) >= 6 else ():  # لون الرسم نفسه، أغمق أو أفتح بقدر ما يُقرأ النص فوقه
+        box = tuple(int(v + (end - v) * t) for v in mean)
+        if contrast(fg, box) >= 4.5:
+            break
+    return {"bg": grid, "fg": fg, "base": base, "box": box, "busy": min(busy), "faint": min(contrast(fg, c) for c in flat) < 3.0}
+
+
+def free_run(px, n, m, base, near=30):
+    """كم خلية متتالية من البداية بلون الخلفية نفسه (تدرّج ناعم مسموح) قبل إطار أو رسم أو نص آخر.
+    px: بكسلات RGB، n خلية مرتبة من طرف النص إلى الخارج، في كل خلية m عيّنة."""
+    last = [base] * m
+    for i in range(n):
+        now = [tuple(px[(i * m + j) * 3:(i * m + j) * 3 + 3]) for j in range(m)]
+        if any(_dist(a, b) > near or _dist(a, base) > 3 * near for a, b in zip(now, last)):
+            return i
+        last = now
+    return n
+
+
+def clamp_rooms(paras):
+    """الفراغ حول كل نص ينتهي في منتصف ما بينه وبين النص الذي بجانبه، ولو كانت خلفيتهما واحدة (شاشة بعمودين)."""
+    for p in paras:
+        k = p.get("look")
+        if not k:
+            continue
+        left, right, up, down = k["room"]
+        for q in paras:
+            if q is p or q["y"] >= p["y"] + p["h"] + min(down, p["lh"]) or q["y"] + q["h"] <= p["y"] - 0.2 * p["lh"]:
+                continue
+            gap = 0.25 * min(p["lh"], q["lh"])
+            if q["x"] >= p["x"] + p["w"]:
+                right = min(right, max(0.0, (q["x"] - p["x"] - p["w"]) / 2.0 - gap))
+            elif q["x"] + q["w"] <= p["x"]:
+                left = min(left, max(0.0, (p["x"] - q["x"] - q["w"]) / 2.0 - gap))
+        k["room"] = (left, right, up, down)
+
+
+def look_moved(a, b, far=18):
+    """الخلفية نفسها تغيّرت خلف نص ثابت؟ (لعبة تتحرك وراءه)."""
+    if not a or not b:
+        return False
+    ds = [_dist(x, y) for p, q in zip(a["bg"], b["bg"]) for x, y in zip(p, q)]
+    return sum(ds) / float(len(ds)) > far
 
 
 def readable(fg, bgs, need=3.0):
@@ -215,27 +291,67 @@ def is_logo(p, paras, img_h):
     return bool(rest) and p["lh"] > 0.07 * img_h and p["lh"] > 2.2 * rest[len(rest) // 2]
 
 
-def menu_columns(items):
-    """عناصر قائمة متجاورة بحافة يسار واحدة: يعيد {رقم العنصر: (x المشترك، ارتفاع السطر المشترك، رقم القائمة)}.
-    مربعات OCR تختلف ارتفاعاً حسب الحروف (Close / Options) فيختلف حجم الخط بين سطر وآخر بلا داعٍ."""
-    idx = sorted((i for i, it in enumerate(items) if it[5] == 1), key=lambda i: items[i][1])
-    groups = []
-    for i in idx:
-        x, y, _w, h, lh = items[i][:5]
-        for g in groups:
-            px, py, _pw, ph, plh = items[g[-1]][:5]
-            m = max(lh, plh)
-            if abs(x - px) < 0.5 * m and min(lh, plh) > 0.6 * m and 0 <= y - py < 3.5 * m:
-                g.append(i)
-                break
-        else:
-            groups.append([i])
-    out = {}
-    for no, g in enumerate(groups):
-        if len(g) > 1:
-            lhs = sorted(items[i][4] for i in g)
-            for i in g:
-                out[i] = (min(items[k][0] for k in g), lhs[len(lhs) // 2], no)
+def _is_sentence(it):
+    """جملة (حوار أو وصف) لا عنصر قائمة."""
+    t = it[6].rstrip()
+    return it[5] > 1 or len(t) >= 40 or (len(t.split()) >= 3 and t.endswith((".", "!", "?", "؟", "…", "»", '"')))
+
+
+def screen_groups(items):
+    """النصوص التي تُعرض كأنها قطعة واحدة: [(النوع، [أرقام العناصر من الأعلى])]، وكل عنصر في مجموعة واحدة.
+      talk    جمل متتالية بحافة يسار واحدة، وفوقها اسم المتكلم إن كان على الخلفية نفسها
+      left    قائمة بحافة يسار واحدة        center  قائمة حول محور واحد
+      row     عناصر في صف واحد              one     نص وحده"""
+    order = sorted(range(len(items)), key=lambda i: (items[i][1], items[i][0]))
+
+    def rel(a, b, gap):
+        """b تحت a مباشرة: أي حافة تجمعهما؟"""
+        ax, ay, aw, ah, alh = items[a][:5]
+        x, y, w, _h, lh = items[b][:5]
+        m = max(lh, alh)
+        if min(lh, alh) <= 0.6 * m or not -0.3 * m <= y - (ay + ah) < gap * m:
+            return set()
+        return {k for k, d in (("left", x - ax), ("center", x + w / 2.0 - ax - aw / 2.0)) if abs(d) < 0.5 * m}
+
+    def chains(idx, gap):
+        out = []
+        for i in idx:
+            for g in sorted(out, key=lambda g: -items[g[1][-1]][1] - items[g[1][-1]][3]):  # الأقرب فوقه أولاً
+                common = g[0] & rel(g[1][-1], i, gap)
+                if common:
+                    g[0] = common
+                    g[1].append(i)
+                    break
+            else:
+                out.append([{"left", "center"}, [i]])
+        return out
+
+    talk = [g[1] for g in chains([i for i in order if _is_sentence(items[i])], 1.5)]
+    short = [i for i in order if not _is_sentence(items[i])]
+    menus = [g for g in chains(short, 2.5) if len(g[1]) > 1]
+    left = [i for i in short if not any(i in g[1] for g in menus)]
+    out = []
+    for g in talk:
+        first, name = items[g[0]], None
+        for i in left:  # اسم المتكلم: سطر قصير واحد فوق الجملة، لا قائمة ولا لوحة بلون آخر
+            x, y, _w, h, lh = items[i][:5]
+            a, b = items[i][7], first[7]
+            if -0.3 * lh <= first[1] - (y + h) < 1.5 * lh and abs(x - first[0]) < 2 * lh and \
+                    (not a or not b or _dist(a["base"], b["base"]) < 30):
+                name = i
+        if name is not None:
+            left.remove(name)
+            g.insert(0, name)
+        out.append(("talk", g))
+    for kinds, g in menus:
+        out.append(("left" if "left" in kinds else "center", g))
+    while left:
+        i = left.pop(0)
+        x, y, w, h, lh = items[i][:5]
+        row = [k for k in left if abs(items[k][1] + items[k][3] / 2.0 - y - h / 2.0) < 0.5 * lh
+               and min(lh, items[k][4]) > 0.6 * max(lh, items[k][4])]
+        left = [k for k in left if k not in row]
+        out.append(("row" if row else "one", [i] + row))
     return out
 
 
@@ -258,10 +374,28 @@ def _continues(prev, nxt):
     return " " not in a and len(a) >= 12 and not a.isascii()  # الصينية/اليابانية بلا مسافات
 
 
+def _join_row(ls):
+    """سطر واحد قرأه القارئ قطعاً متجاورة: قطعة واحدة، وإلا تُرجم وسط الجملة وحده وكُتب فوقها."""
+    out = []
+    for ln in sorted((dict(l) for l in ls), key=lambda l: l["x"]):
+        for p in out:
+            lh = min(p["h"], ln["h"])
+            if abs(p["y"] + p["h"] / 2.0 - ln["y"] - ln["h"] / 2.0) < 0.3 * lh and lh > 0.7 * max(p["h"], ln["h"]) \
+                    and -0.3 * lh < ln["x"] - p["x"] - p["w"] < 0.6 * lh:
+                y2 = max(p["y"] + p["h"], ln["y"] + ln["h"])
+                p["y"] = min(p["y"], ln["y"])
+                p["w"], p["h"] = ln["x"] + ln["w"] - p["x"], y2 - p["y"]
+                p["text"] = p["text"].strip() + " " + ln["text"].strip()
+                break
+        else:
+            out.append(ln)
+    return out
+
+
 def merge_lines(lines):
     """يجمع أسطر OCR المتتالية في فقرات (جملة الحوار على سطرين تُترجم كجملة واحدة).
     lines: [{"text","x","y","w","h"}] بإحداثيات الصورة. يعيد الفقرات بالشكل نفسه مع lh (ارتفاع السطر) وn."""
-    ls = sorted((dict(l) for l in lines if (l.get("text") or "").strip()), key=lambda l: (l["y"], l["x"]))
+    ls = sorted(_join_row(l for l in lines if (l.get("text") or "").strip()), key=lambda l: (l["y"], l["x"]))
     paras = []
     for ln in ls:
         best = None
@@ -273,6 +407,8 @@ def merge_lines(lines):
                 continue
             if not _continues(last["text"], ln["text"]):  # عناصر قائمة متتالية لا تُدمج
                 continue
+            if gap > 0.55 * lh and ln["text"].strip()[0].isupper() and not last["text"].strip().endswith((",", "-")):
+                continue  # رسالتان متباعدتان كل منهما تبدأ بحرف كبير (شاشة Loren): ليستا جملة التفّت
             if abs(ln["h"] - last["h"]) > 0.45 * lh:  # خط مختلف الحجم = عنصر آخر
                 continue
             ov = min(p["x"] + p["w"], ln["x"] + ln["w"]) - max(p["x"], ln["x"])
@@ -300,8 +436,17 @@ def merge_lines(lines):
             else:
                 txt = (txt + " " + t) if txt else t
         out.append({"text": clean_ocr(txt), "x": p["x"], "y": p["y"], "w": p["w"], "h": p["h"],
-                    "lh": sum(l["h"] for l in p["lines"]) / float(len(p["lines"])), "n": len(p["lines"])})
+                    "lh": sum(l["h"] for l in p["lines"]) / float(len(p["lines"])), "n": len(p["lines"]),
+                    "mid": _centred(p["lines"])})
     return out
+
+
+def _centred(ls):
+    """أسطر الفقرة حول محور واحد (نص في الوسط) لا من حافة واحدة."""
+    lh = max(l["h"] for l in ls)
+    c = [l["x"] + l["w"] / 2.0 for l in ls]
+    x = [l["x"] for l in ls]
+    return len(ls) > 1 and max(c) - min(c) < 0.6 * lh and max(x) - min(x) > 1.0 * lh
 
 
 # ---------------- Tesseract (لينكس / ستيم دك، واحتياط على ويندوز) ----------------
@@ -1140,6 +1285,59 @@ def _mac_raw_windows():
     return raw or []
 
 
+class _MacWindows:
+    """قائمة النوافذ من CoreGraphics مباشرة (جزء من الألف من الثانية)، بلا انتظار الأداة وهي تقرأ لقطة:
+    يُعرف بها فوراً أن اللاعب انتقل إلى برنامج آخر. بلا أسماء ولا عناوين."""
+    _inst = None
+
+    def __init__(self):
+        import ctypes as C
+        lib = "/System/Library/Frameworks/%s.framework/%s"
+
+        class Rect(C.Structure):
+            _fields_ = [("x", C.c_double), ("y", C.c_double), ("w", C.c_double), ("h", C.c_double)]
+        self.C, self.Rect = C, Rect
+        self.cg = C.cdll.LoadLibrary(lib % ("CoreGraphics", "CoreGraphics"))
+        self.cf = C.cdll.LoadLibrary(lib % ("CoreFoundation", "CoreFoundation"))
+        for f, res, args in ((self.cg.CGWindowListCopyWindowInfo, C.c_void_p, [C.c_uint32, C.c_uint32]),
+                             (self.cg.CGRectMakeWithDictionaryRepresentation, C.c_bool, [C.c_void_p, C.c_void_p]),
+                             (self.cf.CFArrayGetCount, C.c_long, [C.c_void_p]),
+                             (self.cf.CFArrayGetValueAtIndex, C.c_void_p, [C.c_void_p, C.c_long]),
+                             (self.cf.CFDictionaryGetValue, C.c_void_p, [C.c_void_p, C.c_void_p]),
+                             (self.cf.CFNumberGetValue, C.c_bool, [C.c_void_p, C.c_long, C.c_void_p]),
+                             (self.cf.CFRelease, None, [C.c_void_p])):
+            f.restype, f.argtypes = res, args
+        self.keys = {k: C.c_void_p.in_dll(self.cg, "kCGWindow" + n) for k, n in (
+            ("id", "Number"), ("pid", "OwnerPID"), ("layer", "Layer"), ("alpha", "Alpha"), ("b", "Bounds"))}
+
+    def _num(self, d, k):
+        v, x = self.cf.CFDictionaryGetValue(d, self.keys[k]), self.C.c_double()
+        return x.value if v and self.cf.CFNumberGetValue(v, 13, self.C.byref(x)) else 0.0  # kCFNumberDoubleType
+
+    def read(self):
+        arr = self.cg.CGWindowListCopyWindowInfo(17, 0)  # الظاهرة على الشاشة، بلا عناصر سطح المكتب
+        if not arr:
+            return []
+        out = []
+        try:
+            for i in range(self.cf.CFArrayGetCount(arr)):
+                d, r = self.cf.CFArrayGetValueAtIndex(arr, i), self.Rect()
+                b = self.cf.CFDictionaryGetValue(d, self.keys["b"])
+                if not b or not self.cg.CGRectMakeWithDictionaryRepresentation(b, self.C.byref(r)):
+                    continue
+                w = {k: int(self._num(d, k)) for k in ("id", "pid", "layer")}
+                out.append(dict(w, alpha=self._num(d, "alpha"), x=int(r.x), y=int(r.y), w=int(r.w), h=int(r.h)))
+        finally:
+            self.cf.CFRelease(arr)
+        return out
+
+    @classmethod
+    def list(cls):
+        if cls._inst is None:
+            cls._inst = cls()
+        return cls._inst.read()
+
+
 def mac_displays():
     """مقاسات الشاشات المتصلة بالنقاط: [(عرض، ارتفاع)]."""
     import ctypes as C
@@ -1341,6 +1539,14 @@ class _X11:
         out.sort(key=lambda w: 0 if w["id"] == active else 1)
         return out
 
+    def active(self):
+        """النافذة النشطة، أو None (لا مدير نوافذ، أو تطبيق Wayland لا يراه X11)."""
+        with self.lock:
+            wid = (self.prop(self.root, "_NET_ACTIVE_WINDOW") or [0])[0]
+            g = self._geometry(wid) if wid else None
+            return {"id": int(wid), "pid": int((self.prop(wid, "_NET_WM_PID") or [0])[0]),
+                    "x": g[0], "y": g[1], "w": g[2], "h": g[3]} if g else None
+
     def set_cardinal(self, win, name, value):
         """خاصية رقمية على نافذتنا (مثل GAMESCOPE_EXTERNAL_OVERLAY كي يعرضها وضع الألعاب في ستيم دك)."""
         C = self.C
@@ -1349,6 +1555,32 @@ class _X11:
             self.x.XChangeProperty(self.d, win, self.atom(name), self.atom("CARDINAL"), 32, 0, C.cast(v, C.c_void_p),
                                    1)
             self.x.XFlush(self.d)
+
+
+def _win32_active():
+    """النافذة النشطة على ويندوز بحدودها كلها، أو None."""
+    import ctypes
+    from ctypes import wintypes as W
+    u = ctypes.windll.user32
+    u.GetForegroundWindow.restype = W.HWND
+    hwnd, rc, pid = u.GetForegroundWindow(), W.RECT(), W.DWORD()
+    if not hwnd or u.IsIconic(W.HWND(hwnd)) or not u.GetWindowRect(W.HWND(hwnd), ctypes.byref(rc)):
+        return None
+    u.GetWindowThreadProcessId(W.HWND(hwnd), ctypes.byref(pid))
+    return {"id": int(hwnd), "pid": int(pid.value), "x": rc.left, "y": rc.top, "w": rc.right - rc.left,
+            "h": rc.bottom - rc.top}
+
+
+def game_view(win):
+    """(حال اللعبة كما في game_in_front، نافذتها الآن إن عُرفت). خفيفة: تُستدعى ثلاث مرات في الثانية.
+    ويندوز ولينكس: النافذة النشطة وحدها، فوقها طبقات شفافة لبرامج أخرى (NVIDIA وDiscord) لا تحجب شيئاً."""
+    if sys.platform == "darwin":
+        wins = _MacWindows.list()
+        if not wins:
+            return "front", None
+        return game_in_front(win, wins, os.getpid()), next((w for w in wins if w["id"] == win["id"]), None)
+    act = _win32_active() if os.name == "nt" else _X11.get().active()
+    return game_in_front(win, [act, dict(win)] if act else [dict(win)]), None
 
 
 def _win32_windows():
@@ -1427,6 +1659,52 @@ def window_by_id(wid, wins=None):
         if w["id"] == wid:
             return w
     return None
+
+
+def _over(a, b):
+    """نصيب النافذة b الذي تغطيه a (0..1)."""
+    w = min(a["x"] + a["w"], b["x"] + b["w"]) - max(a["x"], b["x"])
+    h = min(a["y"] + a["h"], b["y"] + b["h"]) - max(a["y"], b["y"])
+    return max(0, w) * max(0, h) / float(max(1, b["w"] * b["h"]))
+
+
+def game_in_front(win, wins, me=0):
+    """هل اللعبة هي ما يراه اللاعب؟ "front" نعم، "covered" فوقها نافذة برنامج آخر، "absent" ليست على الشاشة.
+    wins: من الأمام للخلف. نوافذ النظام الشفافة (الـ Dock، شريط القوائم، طبقتنا) لا تُحسب."""
+    covered = False
+    for w in wins:
+        if w["id"] == win["id"] or (w["pid"] == win.get("pid") and w["w"] >= 200 and w["h"] >= 150):
+            return "covered" if covered else "front"
+        lay = w.get("layer") or 0
+        if w["pid"] == win.get("pid") or not 0 <= lay < 20 or (lay and w["pid"] == me) or w.get("alpha", 1) < 0.05:
+            continue
+        if _over(w, win) >= (0.5 if lay else 0.05):  # المستويات فوق الصفر: لوحات صغيرة عائمة (فيديو مصغّر، إشعار)
+            covered = True
+    return "absent"
+
+
+def shot_extra_top(iw, ih, w, h):
+    """صفوف زائدة أعلى لقطة النافذة. الماك بملء الشاشة يصوّر معها شريط العنوان المخفي فوقها (نافذة ملحقة)،
+    فتصير اللقطة أطول من النافذة، ويقع كل نص تحت مكانه."""
+    extra = ih - int(round(h * iw / float(max(1, w))))
+    return extra if 2 <= extra <= ih * 0.2 else 0
+
+
+def in_title_bar(p, w, h, displays):
+    """نص شريط عنوان النافذة على الماك (اللقطة تشمله) وليس من اللعبة. p والمقاسات بالنقاط."""
+    return p["n"] == 1 and p["y"] + p["h"] <= 32 and abs(p["x"] + p["w"] / 2.0 - w / 2.0) <= w * 0.1 \
+        and not _covers_display({"w": w, "h": h}, displays)
+
+
+def screen_gap(interval, cost, still):
+    """المهلة قبل اللقطة التالية (جزء من الألف من الثانية)، أو None (المؤقت وحده). cost: ثواني آخر لقطة وقراءتها،
+    فالجهاز المثقل يُصوَّر أقل. still: لقطات متتالية لم يتغير فيها شيء."""
+    base = {700: 60, 1200: 250}.get(interval)
+    if base is None:
+        return None
+    fast = base < 100
+    calm = 0 if still < 3 else (200 if fast else 600) if still < 20 else (400 if fast else 1000)
+    return int(min(3000, max(base, calm, cost * (500 if fast else 1000))))
 
 
 def descendant_pids(pid):

@@ -563,7 +563,7 @@ def build_screen_settings(self, srow, rows_card):
             self.screen.timer.setInterval(spd_vals[i][0])
     spd.currentIndexChanged.connect(_spd)
     bgc = QtWidgets.QComboBox()
-    bg_vals = [("calm", "تلقائية: الحوار داكن، والقوائم بلون اللعبة"), (None, "بلون خلفية النص في اللعبة"), (1.0, "سوداء معتمة"), (0.9, "سوداء شبه معتمة"),
+    bg_vals = [("blend", "تلقائية: كأنها جزء من اللعبة"), (None, "صندوق بلون اللعبة"), (1.0, "سوداء معتمة"), (0.9, "سوداء شبه معتمة"),
                (0.7, "سوداء شفافة قليلاً")]
     for _v, t_ in bg_vals:
         bgc.addItem(t_)
@@ -578,7 +578,7 @@ def build_screen_settings(self, srow, rows_card):
         save_cfg(cfg)
         if getattr(self, "screen", None) is not None:
             self.screen.overlay.adapt = i <= 1
-            self.screen.overlay.calm = i == 0
+            self.screen.overlay.blend = i == 0
             self.screen.overlay.alpha = float(cfg.get("screen_alpha", 0.9))
             self.screen.render()
     bgc.currentIndexChanged.connect(_bg)
@@ -636,8 +636,7 @@ def screen_region_ui(self, p=None):
     try:
         if s.mac:
             w = window_by_id(s.win["id"]) or s.win
-            mac_capture(w["id"], s.tmp)
-            img = QtGui.QImage(s.tmp)
+            img = s.mac_shot(w)[0]
         else:
             img = s._grab_qt()
     except Exception as e:  # noqa

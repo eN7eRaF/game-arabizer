@@ -10604,7 +10604,7 @@ class AdaptiveOverlay(unittest.TestCase):
     def test_solid_box(self):
         for bg, fg in (((20, 30, 90), (255, 255, 255)), ((235, 220, 180), (70, 40, 20)), ((0, 0, 0), (255, 220, 0))):
             k = self.look(lambda x, y: bg, fg)
-            self.assertEqual(set(k["bg"][0] + k["bg"][1]), {bg})
+            self.assertEqual(set(c for line in k["bg"] for c in line), {bg})
             self.assertEqual(k["fg"], fg)
 
     def test_gradient_follows_sides(self):
@@ -10615,12 +10615,40 @@ class AdaptiveOverlay(unittest.TestCase):
     def test_frame_line_ignored(self):
         # إطار أبيض فوق النص مباشرة (صندوق حوار ضيق): الخلفية تبقى لون الصندوق
         k = self.look(lambda x, y: (250, 250, 250) if y < self.P else (20, 30, 90), (255, 255, 255))
-        self.assertEqual(k["bg"][0], [(20, 30, 90)] * 8)
+        self.assertEqual(set(c for line in k["bg"] for c in line), {(20, 30, 90)})
 
     def test_text_always_readable(self):
         k = self.look(lambda x, y: (128, 128, 128), (150, 150, 150))  # نص باهت في اللعبة
         self.assertGreaterEqual(min(APP.contrast(k["fg"], c) for c in k["bg"][0] + k["bg"][1]), 3.0)
         self.assertIsNone(APP.text_look(b"", 0, 0, 1))
+
+    def test_text_erased_under_thick_letters(self):
+        """حروف سميكة تملأ معظم المساحة (FINAL FANTASY VI): الخلفية تُؤخذ من فوق النص وتحته، لا أثر رمادي مكانه."""
+        k = self.look(lambda x, y: (255, 255, 255), (0, 0, 0), fill=2)
+        self.assertEqual(set(c for line in k["bg"] for c in line), {(255, 255, 255)})
+        self.assertEqual(k["fg"], (0, 0, 0))
+
+    def test_busy_art_gets_game_coloured_box(self):
+        import random
+        rnd = random.Random(1)
+        art = [[(rnd.choice((110, 170, 230)), rnd.choice((50, 90)), 30) for _x in range(self.W)] for _y in range(self.H)]
+        k = self.look(lambda x, y: art[y][x], (255, 255, 255), fill=3)
+        flat = self.look(lambda x, y: (10 + x, 20, 40), (255, 255, 255))
+        self.assertGreater(k["busy"], 20)
+        self.assertLess(flat["busy"], 6)
+        self.assertGreater(k["box"][0], k["box"][2] + 40)  # من لون الرسم (برتقالي) لا أسود
+        self.assertGreaterEqual(APP.contrast(k["fg"], k["box"]), 4.5)
+
+    def test_moving_scene(self):
+        a, b = self.look(lambda x, y: (20, 30, 90), (255,) * 3), self.look(lambda x, y: (90, 30, 90), (255,) * 3)
+        self.assertTrue(APP.look_moved(a, b))
+        self.assertFalse(APP.look_moved(a, self.look(lambda x, y: (24, 32, 88), (255,) * 3)))
+
+    def test_free_run_stops_at_frame(self):
+        px = bytes([20, 30, 90] * 5 * 6 + [250, 250, 250] * 5 + [20, 30, 90] * 5 * 3)
+        self.assertEqual(APP.free_run(px, 10, 5, (20, 30, 90)), 6)
+        drift = b"".join(bytes([20 + i * 4, 30, 90] * 5) for i in range(10))
+        self.assertEqual(APP.free_run(drift, 10, 5, (20, 30, 90)), 10)
 
 
 class OverlayMenus(unittest.TestCase):
@@ -10671,13 +10699,85 @@ class OverlayMenus(unittest.TestCase):
         self.assertEqual(APP.readable((255, 210, 0), [(0, 0, 90)]), (255, 210, 0))
         self.assertGreaterEqual(APP.contrast(APP.readable(None, [(0, 0, 0)]), (0, 0, 0)), 3.0)
 
-    def test_menu_columns(self):
-        it = [(912, 790, 170, 36, 36, 1, "أ", None), (913, 862, 97, 30, 30, 1, "ب", None),
-              (911, 936, 117, 46, 46, 1, "ج", None), (300, 900, 97, 36, 36, 1, "د", None),
-              (912, 1020, 400, 90, 45, 2, "فقرة", None)]
-        c = APP.menu_columns(it)
-        self.assertEqual(sorted(c), [0, 1, 2])
-        self.assertEqual(set(c.values()), {(911, 36, c[0][2])})
+    @staticmethod
+    def it(x, y, w, h, text="خيار", n=1, base=(0, 0, 0)):
+        return (x, y, w, h, h / float(n), n, text, {"base": base})
+
+    def test_menu_groups(self):
+        it = [self.it(912, 790, 170, 36), self.it(913, 862, 97, 30), self.it(911, 936, 117, 46), self.it(300, 900, 97, 36)]
+        self.assertEqual(sorted(APP.screen_groups(it)), [("left", [0, 1, 2]), ("one", [3])])
+        mid = [self.it(600 - w / 2, 300 + k * 60, w, 30) for k, w in enumerate((160, 90, 220))]
+        self.assertEqual(APP.screen_groups(mid), [("center", [0, 1, 2])])
+        row = [self.it(40 + k * 420, 1440, 140 + k * 20, 34 + k) for k in range(4)]  # أزرار أسفل شاشة Loren
+        self.assertEqual(APP.screen_groups(row), [("row", [0, 1, 2, 3])])
+
+    def test_dialogue_group(self):
+        name, a, b = self.it(110, 577, 198, 36, "حارس القرية"), self.it(110, 627, 680, 31, "الشيخ ينتظرك منذ الفجر."), \
+            self.it(108, 671, 723, 35, "خذ هذا السيف وغادر القرية قبل حلول الليل.")
+        self.assertEqual(APP.screen_groups([name, a, b]), [("talk", [0, 1, 2])])
+        plate = self.it(110, 577, 198, 36, "حارس القرية", base=(200, 160, 40))  # الاسم على لوحة وحدها يبقى فوقها
+        self.assertEqual(sorted(APP.screen_groups([plate, a, b])), [("one", [0]), ("talk", [1, 2])])
+
+
+class LorenColumns(unittest.TestCase):
+    """صورة مؤيد من Loren (5.180.1، اختيار أسلوب اللعب): عمودان، وترجمة الأيسر امتدت فوق الأيمن لأن خلفيتهما واحدة."""
+
+    def para(self, x, y, w, h, n=1, room=(140, 1000, 20, 20)):
+        return {"src": "x", "x": x, "y": y, "w": w, "h": h, "lh": h / n, "n": n, "look": {"room": room}}
+
+    def test_free_space_ends_at_the_other_column(self):
+        a = self.para(145, 560, 710, 100, 2, (145, 1140, 20, 60))
+        b = self.para(1145, 560, 710, 100, 2, (1140, 145, 20, 60))
+        far = self.para(300, 900, 1400, 40)
+        APP.clamp_rooms([a, b, far, dict(self.para(900, 580, 60, 30), look=None)])  # نص بلا ألوان يحدّ أيضاً
+        self.assertEqual(a["look"]["room"][0], 145)
+        self.assertLess(a["look"]["room"][1], 45 / 2.0 + 1)
+        self.assertLess(b["look"]["room"][0], 185 / 2.0 + 1)
+        self.assertEqual(far["look"]["room"], (140, 1000, 20, 20))
+        a, b = self.para(145, 560, 710, 100, 2, (145, 1140, 20, 60)), self.para(1145, 560, 710, 100, 2, (1140, 145, 20, 60))
+        APP.clamp_rooms([a, b])
+        self.assertLess(855 + a["look"]["room"][1], 1145 - b["look"]["room"][0])  # لا يلتقيان
+
+    def test_centred_paragraph_is_known(self):
+        ls = [{"text": "Characters gain a new skill point", "x": 200, "y": 560, "w": 600, "h": 40},
+              {"text": "every two levels", "x": 350, "y": 610, "w": 300, "h": 40}]
+        self.assertTrue(APP.merge_lines(ls)[0]["mid"])
+        ls[1]["x"] = 200
+        self.assertFalse(APP.merge_lines(ls)[0]["mid"])
+
+    def test_short_line_joins_the_line_above_it_not_the_button(self):
+        it = lambda t, y, lh, w=300: (1500 - w / 2.0, y, w, lh, lh, 1, t, None)  # noqa: E731
+        items = [it("التكتيكات", 300, 60, 260), it("الشخصيات تبدأ ب", 440, 34), it("خمس مهارات معروفة", 490, 38)]
+        self.assertEqual(sorted(g for _k, g in APP.screen_groups(items)), [[0], [1, 2]])
+
+
+class LorenNotices(unittest.TestCase):
+    """صورة مؤيد من Loren The Amazon Princess: رسالتان في شاشة البداية جُمعتا جملة واحدة وظهرتا مربعاً أسود."""
+
+    def test_far_notices_stay_apart(self):
+        ls = [{"text": "Expansion: Castle Of N'Mar activated", "x": 670, "y": 742, "w": 1270, "h": 76},
+              {"text": "Game full version activated", "x": 838, "y": 876, "w": 936, "h": 74}]
+        self.assertEqual([p["text"] for p in APP.merge_lines(ls)], [l["text"] for l in ls])
+
+    def test_wrapped_dialogue_still_joined(self):
+        ls = [{"text": "I will go with you to see", "x": 100, "y": 600, "w": 500, "h": 30},
+              {"text": "Mary in the old castle.", "x": 100, "y": 642, "w": 460, "h": 30}]
+        self.assertEqual(len(APP.merge_lines(ls)), 1)
+
+    def test_split_row_is_one_line(self):
+        """السطر الثالث قُرئ ثلاث قطع: كانت الوسطى تُترجم وحدها وتُكتب فوق الفقرة."""
+        ls = [{"text": "Visuals and story elements are", "x": 290, "y": 540, "w": 900, "h": 70},
+              {"text": "still being refined, and some", "x": 457, "y": 627, "w": 857, "h": 71},
+              {"text": "are", "x": 330, "y": 630, "w": 100, "h": 66},
+              {"text": "things might be incomplete.", "x": 1340, "y": 625, "w": 800, "h": 72}]
+        self.assertEqual([p["text"] for p in APP.merge_lines(ls)],
+                         ["Visuals and story elements are are still being refined, and some things might be incomplete."])
+        shop = [{"text": "Potion", "x": 100, "y": 100, "w": 120, "h": 30}, {"text": "Shield", "x": 300, "y": 100, "w": 120, "h": 30}]
+        self.assertEqual(len(APP.merge_lines(shop)), 2)
+
+    def test_quit_misread(self):
+        self.assertEqual(APP.clean_ocr("Ouit"), "Quit")  # من سجل اللعبة: ظهرت «أويت»
+        self.assertEqual(APP.clean_ocr("Our Outfit Ouch"), "Our Outfit Ouch")
 
 
 class MacFullscreenWindow(unittest.TestCase):
@@ -10714,6 +10814,60 @@ class MacFullscreenWindow(unittest.TestCase):
     def test_overlay_above_game(self):
         self.assertEqual([APP.mac_overlay_level(n) for n in (0, 26, None)], [1000] * 3)
         self.assertEqual(APP.mac_overlay_level(2147483629), 2147483630)
+
+
+class ScreenGameInFront(unittest.TestCase):
+    """ملاحظات مؤيد (5.180.0): الترجمة تبقى فوق البرامج الأخرى، وتنزل عن النص بملء الشاشة، وتثقل الجهاز."""
+    GAME = {"id": 5, "pid": 7, "x": 0, "y": 30, "w": 1400, "h": 780}
+
+    def w(self, id_, pid, layer=0, x=0, y=30, w=1400, h=780, alpha=1.0):
+        return {"id": id_, "pid": pid, "layer": layer, "x": x, "y": y, "w": w, "h": h, "alpha": alpha}
+
+    def see(self, *wins):
+        return APP.game_in_front(self.GAME, list(wins), me=1)
+
+    def test_other_program_over_game(self):
+        g = self.w(5, 7)
+        self.assertEqual(self.see(self.w(2, 9), g), "covered")
+        self.assertEqual(self.see(self.w(2, 9, x=900, y=300, w=900, h=700), g), "covered")
+        self.assertEqual(self.see(self.w(2, 1), g), "covered")  # نافذة البرنامج نفسه
+        self.assertEqual(self.see(g, self.w(2, 9)), "front")
+
+    def test_system_and_overlay_windows_do_not_hide_it(self):
+        g = self.w(5, 7)
+        over = [self.w(1, 99, 2147483630, h=28), self.w(2, 1, 1000), self.w(3, 50, 20, y=0, h=881),
+                self.w(4, 50, 8, x=1100, w=260, h=250), self.w(6, 7, 0, y=0, h=44), self.w(8, 9, alpha=0.0),
+                self.w(9, 9, x=1390, w=600), self.w(10, 9, x=1500, w=600)]
+        self.assertEqual(self.see(*over, g), "front")
+        self.assertEqual(self.see(*over), "absent")  # مساحة أخرى أو مصغّرة
+        self.assertEqual(self.see(self.w(2, 9)), "absent")  # أُغلقت وخلفها متصفح: لا تُحسب مغطاة فتبقى الجلسة إلى الأبد
+        self.assertEqual(self.see(self.w(77, 7, 26, y=0, h=881)), "front")  # نافذة جديدة لملء الشاشة
+
+    def test_fullscreen_shot_has_hidden_title_bar(self):
+        E = APP.shot_extra_top
+        self.assertEqual(E(2816, 1850, 1408, 881), 88)  # ماك مؤيد: 44 نقطة فوق النافذة
+        self.assertEqual(E(2816, 1762, 1408, 881), 0)
+        self.assertEqual(E(2816, 1572, 1408, 786), 0)
+        self.assertEqual(E(1024, 812, 1024, 768), 44)
+        self.assertEqual(E(2816, 1763, 1408, 881), 0)  # تقريب
+        self.assertEqual(E(2816, 1762, 1408, 500), 0)  # مقاسان لا يتطابقان: ليس شريط عنوان
+
+    def test_title_bar_is_not_game_text(self):
+        T, D = APP.in_title_bar, [(1408, 881)]
+        p = {"n": 1, "x": 620, "y": 7, "w": 170, "h": 15}
+        self.assertTrue(T(p, 1408, 786, D))
+        self.assertFalse(T(p, 1408, 881, D))  # ملء الشاشة: لا شريط
+        self.assertFalse(T(dict(p, x=20), 1408, 786, D))
+        self.assertFalse(T(dict(p, y=30), 1408, 786, D))
+
+    def test_gap_follows_cost_and_calm(self):
+        G = APP.screen_gap
+        self.assertEqual(G(1200, 0.2, 0), 250)
+        self.assertEqual(G(1200, 1.5, 0), 1500)  # جهاز مثقل: لا يعمل أكثر من نصف الوقت
+        self.assertEqual(G(1200, 9, 0), 3000)
+        self.assertEqual((G(1200, 0.2, 3), G(1200, 0.2, 20)), (600, 1000))
+        self.assertEqual((G(700, 0.1, 0), G(700, 0.1, 3)), (60, 200))
+        self.assertIsNone(G(3000, 1, 0))
 
 
 class GamescopeOverlayDisplay(unittest.TestCase):
