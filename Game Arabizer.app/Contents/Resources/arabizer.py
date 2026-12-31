@@ -34,7 +34,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.181.0"
+VERSION = "5.182.0"
 
 PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل عند الفتح، ويُغلق البرنامج بعد انتهائها (اختصار Steam)
 # ---------------- ملاحظات التحديث (قسم «ملاحظات التحديث» في الإعدادات) ----------------
@@ -43,6 +43,11 @@ PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل ع
 # النوع من رقم الإصدار: آخر رقم 0 ← «تحديث كبير»، وغيره ← «إصلاح سريع» (يُغيَّر بـ "kind" عند الحاجة).
 
 PATCH_NOTES = [
+    {"v": "5.182.0", "date": "2026-12-31", "items": [
+        "ترجمة الشاشة على لينكس وستيم دك: قارئ جديد أدق للإنجليزية، ويقرأ اليابانية أيضاً. يُثبَّت وحده في الخلفية، ويجرّبه البرنامج على جهازك أولاً: إن لم يعمل أو كان أبطأ بكثير بقي القارئ السابق",
+        "حين يتغير سطر الحوار وحده يُقرأ صندوقه لا الشاشة كلها، فتصل الترجمة أسرع",
+        "القارئ يعطي اللعبة الأولوية على المعالج، وتعود ذاكرته لجهازك حين توقف ترجمة الشاشة. وإن تعطل لا يتعطل البرنامج معه",
+        "على ويندوز يعمل القارئ الجديد حين تكون لغة اللعبة غير مثبتة في ويندوز"]},
     {"v": "5.181.0", "date": "2026-12-31", "items": [
         "ألعاب GOG التي تثبّتها من البرنامج: حفظك ينتقل بين أجهزتك عبر حسابك في GOG. ينزل قبل اللعب ويُرفع بعد أن تغلق اللعبة، في الألعاب التي تدعم الحفظ السحابي",
         "إن تغيّر الحفظ على جهازين سألك البرنامج أيهما يبقى، ولا يستبدل شيئاً قبل جوابك. وكل حفظ يُستبدل تُحفظ منه نسخة على جهازك",
@@ -42673,17 +42678,21 @@ _WIN_LANG = {"auto": "en-US", "en": "en-US", "ja": "ja", "zh": "zh-Hans", "zh-CN
              "tr": "tr", "nl": "nl"}
 
 
-class _WinOcr(object):
-    """عملية PowerShell واحدة تبقى تعمل: محرك Windows OCR يُحمَّل مرة واحدة لا مع كل لقطة."""
+class _LineTool(object):
+    """أداة قراءة تبقى تعمل في عملية وحدها: طلب JSON في سطر، ورده في سطر. النموذج يُحمَّل مرة لا مع كل لقطة،
+    وتعليقها أو انهيارها لا يمس البرنامج. الوارث يعطي الاسم وأمر التشغيل (_open)."""
+    NAME = ""
+    RENEW = None  # عدد الطلبات التي تُستبدل العملية بعدها
     _inst = None
     _lock = threading.Lock()
 
     @classmethod
     def call(cls, req, timeout=30):
         with cls._lock:
-            if cls._inst is None or cls._inst.p.poll() is not None or cls._inst.n >= 500:
+            if cls._inst is None or cls._inst.p.poll() is not None or (cls.RENEW and cls._inst.n >= cls.RENEW):
                 if cls._inst is not None:
                     cls._inst.close()
+                cls._inst = None
                 cls._inst = cls()
             h = cls._inst
             try:
@@ -42693,18 +42702,24 @@ class _WinOcr(object):
                 cls._inst = None
                 raise
 
+    @classmethod
+    def shut(cls):
+        """يوقف الأداة ويعيد ذاكرتها للجهاز؛ أول طلب بعده يشغّلها من جديد."""
+        with cls._lock:
+            if cls._inst is not None:
+                cls._inst.close()
+                cls._inst = None
+
+    def _open(self):
+        """(الأمر، ملف الأخطاء، إعدادات Popen)"""
+        raise NotImplementedError
+
     def __init__(self):
         import subprocess
         import queue
-        os.makedirs(SCREEN_DIR, exist_ok=True)
-        fp = os.path.join(SCREEN_DIR, "win_ocr.ps1")
-        with open(fp, "w", encoding="utf-8-sig") as f:
-            f.write(WIN_OCR_PS)
-        self.errf = os.path.join(SCREEN_DIR, "win_ocr.err")
+        cmd, self.errf, kw = self._open()
         with open(self.errf, "wb") as ef:
-            self.p = subprocess.Popen(["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
-                                       "-File", fp], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=ef,
-                                      creationflags=_NOWIN)
+            self.p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=ef, **kw)
         self.q = queue.Queue()
         self.n = 0
         threading.Thread(target=self._read, daemon=True).start()
@@ -42714,7 +42729,7 @@ class _WinOcr(object):
             first = None
         if not first or not first.get("ready"):
             self.close()
-            raise RuntimeError("قارئ النصوص المدمج في ويندوز لم يبدأ: " + self._err())
+            raise RuntimeError("%s لم يبدأ: %s" % (self.NAME, self._err()))
         self.langs = first.get("langs") or []
 
     def _err(self):
@@ -42725,11 +42740,12 @@ class _WinOcr(object):
             return ""
 
     def _read(self):
-        for ln in iter(self.p.stdout.readline, b""):
-            try:
-                self.q.put(json.loads(ln.decode("utf-8-sig", "replace")))
-            except ValueError:
-                pass
+        with self.p.stdout as f:
+            for ln in iter(f.readline, b""):
+                try:
+                    self.q.put(json.loads(ln.decode("utf-8-sig", "replace")))
+                except ValueError:
+                    pass
         self.q.put(None)
 
     def _call(self, req, timeout):
@@ -42740,18 +42756,35 @@ class _WinOcr(object):
         try:
             r = self.q.get(timeout=timeout)
         except queue.Empty:
-            raise RuntimeError("قارئ النصوص في ويندوز لم يستجب")
+            raise RuntimeError("%s لم يستجب" % self.NAME)
         if r is None:
             err = self._err()
-            screen_log("Windows OCR توقف: " + err)
-            raise RuntimeError("قارئ النصوص في ويندوز توقف: " + err)
+            screen_log("%s توقف: %s" % (self.NAME, err))
+            raise RuntimeError("%s توقف: %s" % (self.NAME, err))
         return r
 
     def close(self):
         try:
             self.p.kill()
+            self.p.wait(5)
+            self.p.stdin.close()
         except Exception:  # noqa
             pass
+
+
+class _WinOcr(_LineTool):
+    """Windows OCR المدمج عبر PowerShell."""
+    NAME = "قارئ النصوص المدمج في ويندوز"
+    RENEW = 500
+    _lock = threading.Lock()
+
+    def _open(self):
+        os.makedirs(SCREEN_DIR, exist_ok=True)
+        fp = os.path.join(SCREEN_DIR, "win_ocr.ps1")
+        with open(fp, "w", encoding="utf-8-sig") as f:
+            f.write(WIN_OCR_PS)
+        return (["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", fp],
+                os.path.join(SCREEN_DIR, "win_ocr.err"), {"creationflags": _NOWIN})
 
 
 def ocr_windows(png, src_lang="auto"):
@@ -42773,89 +42806,237 @@ def ocr_windows(png, src_lang="auto"):
     return out
 
 
-# ---------------- RapidOCR (لينكس / ستيم دك): نماذج PaddleOCR بـ onnxruntime على المعالج ----------------
+# ---------------- RapidOCR (لينكس / ستيم دك، واحتياط ويندوز): نماذج PaddleOCR بـ onnxruntime على المعالج ----------------
 # أدق من Tesseract على نصوص الألعاب ولا «يرى» كلاماً في الخلفيات (تقارير ستيم دك: «Sol le»، «GAIDE HIKE»).
-# يُثبَّت مرة واحدة تلقائياً في الخلفية (نحو 80 ميغابايت)، وTesseract احتياط إن تعذّر.
-RAPID_PKG = "rapidocr_onnxruntime==1.2.3"
-RAPID_DEPS = ("onnxruntime", "opencv-python-headless", "pyclipper", "shapely", "six", "pyyaml", "Pillow", "numpy")
+# قارئان جنباً إلى جنب: "v6" (PP-OCRv6 small، يقرأ اليابانية أيضاً) و"v3" السابق. يُثبَّتان في الخلفية، ثم يقيسهما الجهاز
+# نفسه (rapid_probe): الجديد لا يُستخدم حتى يقرأ صورة الفحص هنا وبسرعة مقبولة، وإلا بقي السابق. وTesseract بعدهما.
+RAPID_PKGS = {"v6": "rapidocr==3.10.1", "v3": "rapidocr_onnxruntime==1.2.3"}
+RAPID_DEPS = ("onnxruntime", "opencv-python-headless", "pyclipper", "shapely", "six", "pyyaml", "Pillow", "numpy",
+              "omegaconf", "colorlog", "tqdm", "requests")
 RAPID_MIN_SCORE = 0.6
-_RAPID = {}
+RAPID_SLOWER = 1.5  # الجديد أبطأ من السابق على هذا الجهاز بأكثر من هذا ← يبقى السابق
+_RAPID = {"fails": 0}
 _RAPID_LOCK = threading.Lock()
+
+# عملية القارئ. أولويتها منخفضة فاللعبة قبلها، ولا تعمل إلا والترجمة تعمل (نحو 330 ميغابايت تعود للجهاز بعدها).
+RAPID_PY = r'''
+import json, os, sys, time
+kind, threads = sys.argv[1], int(sys.argv[2])
+out = os.fdopen(os.dup(1), "w", encoding="utf-8", newline="\n")
+os.dup2(2, 1)  # ما تطبعه المكتبات لا يختلط بالردود
+try:
+    os.nice(10)
+    with open("/proc/self/autogroup", "w") as f:  # لينكس يوزّع المعالج على المجموعات أولاً، فأولوية العملية وحدها لا تكفي
+        f.write("10")
+except Exception:
+    pass
+
+
+def send(o):
+    out.write(json.dumps(o) + "\n")
+    out.flush()
+
+
+if kind == "v6":
+    import logging
+    logging.disable(logging.CRITICAL)
+    from rapidocr import RapidOCR
+    eng = RapidOCR(params={"Global.use_cls": False, "Det.limit_type": "max", "Det.limit_side_len": 960,
+                           "EngineConfig.onnxruntime.intra_op_num_threads": threads})
+
+    def read(img):
+        r = eng(img)
+        return [] if r.boxes is None else [[b.tolist(), t, float(s)] for b, t, s in zip(r.boxes, r.txts, r.scores)]
+else:
+    from rapidocr_onnxruntime import RapidOCR
+    eng = RapidOCR()
+
+    def read(img):
+        return [[[[float(x), float(y)] for x, y in b], t, float(s)] for b, t, s in (eng(img)[0] or [])]
+
+
+def probe():
+    import cv2
+    import numpy as np
+    img = np.full((800, 1280, 3), (52, 38, 30), np.uint8)
+    rows = ["New Game", "Load Game", "Options", "Quit"]
+    for i, t in enumerate(rows):
+        cv2.putText(img, t, (980, 90 + 60 * i), cv2.FONT_HERSHEY_SIMPLEX, 1.0, (240, 240, 240), 2, cv2.LINE_AA)
+    for i, t in enumerate(["Welcome to the village, traveler.", "The elder has been waiting for you."]):
+        cv2.putText(img, t, (90, 640 + 50 * i), cv2.FONT_HERSHEY_SIMPLEX, 1.0, (240, 240, 240), 2, cv2.LINE_AA)
+    secs = []
+    for _ in range(4):
+        t0 = time.time()
+        got = read(img)
+        secs.append(time.time() - t0)
+    return {"text": " ".join(x[1] for x in got), "sec": sorted(secs[1:])[1]}
+
+
+send({"ready": True})
+for ln in sys.stdin:
+    try:
+        q = json.loads(ln)
+        send(probe() if q["cmd"] == "probe" else {"lines": read(q["path"])})
+    except Exception as e:
+        send({"error": "%s: %s" % (type(e).__name__, str(e)[-300:])})
+'''
 
 
 def _rapid_dir():
     return os.path.join(CACHE_DIR, "rapidocr")
 
 
-def rapidocr_available():
+def rapid_installed(kind):
+    """هل القارئ مثبّت بمكتباته؟ (لا يعني أنه يعمل: rapid_probe)"""
     import importlib.util
     try:
-        return all(importlib.util.find_spec(m) is not None for m in ("rapidocr_onnxruntime", "onnxruntime", "cv2"))
+        return all(importlib.util.find_spec(m) is not None
+                   for m in (RAPID_PKGS[kind].split("==")[0], "onnxruntime", "cv2"))
     except (ImportError, ValueError):
         return False
 
 
-def rapidocr_install(progress=None, log=print):
-    """يثبّت RapidOCR (بلا opencv الكاملة: نسخة headless تكفي وأصغر). يرفع خطأ إن فشل."""
+def _rapid_state():
+    """نتيجة القياس على هذا الجهاز {"pkg","cpu","ver","use","v6","v3"}، أو {} إن لم يُقس أو تغيّر القارئ أو المعالج."""
+    try:
+        with open(os.path.join(_rapid_dir(), "reader.json"), encoding="utf-8") as f:
+            st = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    ok = isinstance(st, dict) and st.get("pkg") == RAPID_PKGS["v6"] and st.get("cpu") == os.cpu_count()
+    return st if ok else {}
+
+
+def _rapid_save(st):
+    os.makedirs(_rapid_dir(), exist_ok=True)
+    fp = os.path.join(_rapid_dir(), "reader.json")
+    with open(fp + ".tmp", "w", encoding="utf-8") as f:
+        json.dump(st, f, ensure_ascii=False)
+    os.replace(fp + ".tmp", fp)
+
+
+def rapid_kind():
+    """القارئ المستخدم: "v6" بعد أن يثبت على هذا الجهاز، وإلا "v3" السابق إن كان مثبّتاً، وإلا None."""
+    if _rapid_state().get("use") == "v6" and rapid_installed("v6"):
+        return "v6"
+    return "v3" if rapid_installed("v3") else None
+
+
+def rapidocr_available():
+    return rapid_kind() is not None
+
+
+def rapidocr_install(log=print):
+    """يثبّت القارئين (بلا opencv الكاملة: نسخة headless تكفي وأصغر). يرفع خطأ إن فشل، ولا يمس ما كان مثبّتاً."""
     import importlib
     import subprocess
     with _RAPID_LOCK:
-        if rapidocr_available():
+        need = [k for k in ("v6", "v3") if not rapid_installed(k)]
+        if not need:
             return True
-        steps = [[RAPID_PKG, "--no-deps"], list(RAPID_DEPS)]
-        for i, pk in enumerate(steps):
-            if progress:
-                progress(i, len(steps))
+        for pk in [list(RAPID_DEPS)] + [[RAPID_PKGS[k], "--no-deps"] for k in need]:
             log("تجهيز قارئ الشاشة: %s" % " ".join(p for p in pk if not p.startswith("-")))
             r = subprocess.run([sys.executable, "-m", "pip", "install", "--quiet", "--disable-pip-version-check"] + pk,
                                capture_output=True, text=True, creationflags=_NOWIN)
             if r.returncode != 0:
                 raise RuntimeError("تعذر تثبيت قارئ الشاشة: %s" % (r.stderr or r.stdout)[-300:])
         importlib.invalidate_caches()
-        if progress:
-            progress(len(steps), len(steps))
-        if not rapidocr_available():
+        if not all(rapid_installed(k) for k in need):
             raise RuntimeError("ثُبّت قارئ الشاشة لكنه لم يعمل")
         return True
 
 
+def rapid_pick(v6, v3):
+    """أي القارئين يُستخدم؟ v6/v3: رد الفحص {"text","sec"} أو {"error"}. الجديد يلزمه أن يقرأ صورة الفحص كلها."""
+    def good(r):
+        t = re.sub(r"\W+", "", (r or {}).get("text") or "").lower()
+        return all(w in t for w in ("loadgame", "options", "village", "waitingforyou"))
+    if not good(v6):
+        return "v3"
+    return "v3" if good(v3) and v6["sec"] > RAPID_SLOWER * v3["sec"] else "v6"
+
+
+def rapid_probe():
+    """يقيس القارئين على هذا الجهاز مرة واحدة ويحفظ أيهما يُستخدم. قياس رفض الجديد يُعاد مع إصدار جديد من البرنامج.
+    True إن صار الجديد هو المستخدم الآن."""
+    st = _rapid_state()
+    if not rapid_installed("v6") or st.get("use") == "v6" or st.get("ver") == VERSION:
+        return False
+    st = {"pkg": RAPID_PKGS["v6"], "cpu": os.cpu_count(), "ver": VERSION}
+    for k in ("v6", "v3"):
+        tool = None
+        try:
+            if not rapid_installed(k):
+                raise RuntimeError("غير مثبّت")
+            tool = _RapidReader(k)  # عملية للقياس وحده: لا تمس جلسة ترجمة تعمل
+            st[k] = tool._call({"cmd": "probe"}, 90)
+        except Exception as e:  # noqa — قارئ لا يعمل هنا: الآخر
+            st[k] = {"error": str(e)[-300:]}
+        finally:
+            if tool is not None:
+                tool.close()
+    st["use"] = rapid_pick(st["v6"], st["v3"])
+    _rapid_save(st)
+    screen_log("قياس القارئ على هذا الجهاز (%s نواة): %s ← %s" % (st["cpu"], "، ".join(
+        "%s %s" % (k, "%.2fث" % st[k]["sec"] if "sec" in st[k] else st[k].get("error")) for k in ("v6", "v3")), st["use"]))
+    return st["use"] == "v6"
+
+
 def rapidocr_auto_install(log=print):
-    """لينكس / ستيم دك وويندوز: يثبّت RapidOCR في الخلفية مرة واحدة (إعادة المحاولة بعد 6 ساعات). True إن ثُبّت الآن."""
-    if not (sys.platform.startswith("linux") or os.name == "nt") or rapidocr_available():
+    """لينكس / ستيم دك وويندوز: يثبّت القارئ في الخلفية ويقيسه (إعادة المحاولة بعد 6 ساعات). True إن صار قارئ أدق جاهزاً الآن."""
+    if not (sys.platform.startswith("linux") or os.name == "nt"):
         return False
-    mark = os.path.join(_rapid_dir(), "auto_install.json")
-    try:
-        with open(mark, encoding="utf-8") as f:
-            st = json.load(f)
-    except (OSError, ValueError):
-        st = {}
-    if time.time() - float(st.get("last") or 0) < TESS_AUTO_RETRY:
-        return False
-    os.makedirs(_rapid_dir(), exist_ok=True)
-    st = {"last": time.time(), "fails": int(st.get("fails") or 0)}
-    try:
-        rapidocr_install(log=log)
-        st["ok"] = True
-        return True
-    except Exception as e:  # noqa
-        st["fails"] += 1
-        st["error"] = str(e)[:300]
-        log("تثبيت RapidOCR تلقائياً: %s" % e)
-        return False
-    finally:
+    had = rapidocr_available()
+    if not (rapid_installed("v6") and rapid_installed("v3")):
+        mark = os.path.join(_rapid_dir(), "auto_install.json")
+        try:
+            with open(mark, encoding="utf-8") as f:
+                st = json.load(f)
+        except (OSError, ValueError):
+            st = {}
+        if time.time() - float(st.get("last") or 0) < TESS_AUTO_RETRY and st.get("pkg") == RAPID_PKGS["v6"]:
+            return False
+        os.makedirs(_rapid_dir(), exist_ok=True)
+        st = {"last": time.time(), "fails": int(st.get("fails") or 0), "pkg": RAPID_PKGS["v6"]}
+        try:
+            rapidocr_install(log=log)
+            st["ok"] = True
+        except Exception as e:  # noqa
+            st["fails"] += 1
+            st["error"] = str(e)[:300]
+            log("تثبيت RapidOCR تلقائياً: %s" % e)
         try:
             with open(mark, "w", encoding="utf-8") as f:
                 json.dump(st, f)
         except OSError:
             pass
+    try:
+        return rapid_probe() or (not had and rapidocr_available())
+    except OSError as e:
+        log("قياس قارئ الشاشة: %s" % e)
+        return False
 
 
-def _rapid_engine():
-    with _RAPID_LOCK:
-        if "e" not in _RAPID:
-            from rapidocr_onnxruntime import RapidOCR
-            _RAPID["e"] = RapidOCR()
-        return _RAPID["e"]
+class _RapidReader(_LineTool):
+    """قارئ RapidOCR في عملية وحده."""
+    NAME = "قارئ الشاشة RapidOCR"
+    _lock = threading.Lock()
+
+    def __init__(self, kind=None):
+        self.kind = kind or rapid_kind() or "v3"
+        super().__init__()
+
+    def _open(self):
+        os.makedirs(_rapid_dir(), exist_ok=True)
+        fp = os.path.join(_rapid_dir(), "reader.py")
+        with open(fp + ".tmp%d" % threading.get_ident(), "w", encoding="utf-8") as f:
+            f.write(RAPID_PY)
+        os.replace(f.name, fp)
+        # 4 خيوط على الأكثر (نصف معالج ستيم دك)، وتقديم اللعبة على القارئ بالأولوية لا بتقليلها أكثر
+        cmd = [sys.executable, fp, self.kind, str(min(4, os.cpu_count() or 4))]
+        # ويندوز: 0x4000 أولوية أقل من العادية
+        kw = {"creationflags": _NOWIN | 0x4000} if os.name == "nt" else {"start_new_session": True}
+        return cmd, os.path.join(_rapid_dir(), "reader-%s.err" % self.kind), kw
 
 
 def parse_rapidocr(res, min_score=RAPID_MIN_SCORE):
@@ -42879,8 +43060,66 @@ def parse_rapidocr(res, min_score=RAPID_MIN_SCORE):
 
 
 def ocr_rapid(png):
-    res, _el = _rapid_engine()(png)
-    return parse_rapidocr(res)
+    """يقرأ بالقارئ المستخدم. فشل الجديد (تعليق أو انهيار) ← هذه اللقطة بالسابق، وفشلان متتاليان ← السابق من الآن."""
+    kind = rapid_kind()
+    try:
+        r = _RapidReader.call({"cmd": "ocr", "path": os.path.abspath(png)})
+        if r.get("error"):
+            raise RuntimeError("RapidOCR: %s" % r["error"])
+        _RAPID["fails"] = 0
+    except Exception as e:  # noqa
+        if kind != "v6" or not rapid_installed("v3"):
+            raise
+        _RAPID["fails"] += 1
+        screen_log("القارئ الجديد ← السابق: %s" % e)
+        if _RAPID["fails"] >= 2:
+            _rapid_save(dict(_rapid_state(), use="v3", ver=VERSION, v6={"error": str(e)[-300:]}))
+            _RapidReader.shut()
+            return ocr_rapid(png)
+        tool = _RapidReader("v3")
+        try:
+            r = tool._call({"cmd": "ocr", "path": os.path.abspath(png)}, 30)
+        finally:
+            tool.close()
+        if r.get("error"):
+            raise RuntimeError("RapidOCR: %s" % r["error"])
+    return parse_rapidocr(r.get("lines"))
+
+
+def changed_zone(old, new, w, h, paras):
+    """الجزء الذي تغيّر من الشاشة (x، y، عرض، ارتفاع) ليُقرأ وحده، أو None إن لزمت قراءة الشاشة كلها.
+    old/new المصغّرتان (screen_changed) عند آخر قراءة والآن، وparas ما قُرئ حينها. كل فقرة إما داخله كاملة أو خارجه كاملة."""
+    sw, sh = SCREEN_SIG_SIZE
+    if not old or len(old) != sw * sh or len(new) != len(old):
+        return None
+    hit = [i for i in range(len(new)) if abs(old[i] - new[i]) > 2]
+    if not hit:
+        return None
+    lhs = sorted(p["lh"] for p in paras)
+    pad = max(16.0, 0.02 * h, lhs[len(lhs) // 2] if lhs else 0)
+    xs, ys = [i % sw for i in hit], [i // sw for i in hit]
+    a, b = min(xs) * w / float(sw) - pad, min(ys) * h / float(sh) - pad
+    c, d = (max(xs) + 1) * w / float(sw) + pad, (max(ys) + 1) * h / float(sh) + pad
+    left = list(paras)
+    grown = True
+    while grown:
+        grown = False
+        for p in list(left):
+            m = max(pad, p["lh"])
+            if p["x"] - m < c and p["x"] + p["w"] + m > a and p["y"] - m < d and p["y"] + p["h"] + m > b:
+                a, b = min(a, p["x"] - m), min(b, p["y"] - m)
+                c, d = max(c, p["x"] + p["w"] + m), max(d, p["y"] + p["h"] + m)
+                left.remove(p)
+                grown = True
+    a, b, c, d = int(max(0, a)), int(max(0, b)), int(min(w, c)), int(min(h, d))
+    return (a, b, c - a, d - b) if (c - a) * (d - b) <= 0.5 * w * h else None
+
+
+def zone_merge(paras, zone, fresh):
+    """ما قُرئ سابقاً خارج الجزء، مع ما قُرئ الآن داخله (بإحداثيات الجزء)."""
+    x, y, w, h = zone
+    keep = [p for p in paras if p["x"] + p["w"] <= x or p["x"] >= x + w or p["y"] + p["h"] <= y or p["y"] >= y + h]
+    return sorted(keep + [dict(p, x=p["x"] + x, y=p["y"] + y) for p in fresh], key=lambda p: (p["y"], p["x"]))
 
 
 def screen_backend():
@@ -51451,6 +51690,8 @@ def qt_gui():
             self.inflight = set()
             self.skip = {}         # نص فشلت ترجمته (أو بقي كما هو) ← وقت إعادة المحاولة
             self.sig = None
+            self.last = None       # آخر قراءة: مصغّرتها ومقاسها ونصوصها (changed_zone)
+            self.t_full = 0.0      # وقت آخر قراءة للشاشة كلها
             self.busy = False
             self.away = False      # نافذة برنامج آخر فوق اللعبة: لا تصوير ولا قراءة
             self.moved = False     # مكان النافذة يُتابَع مباشرة (الماك)، فقراءة بمقاس قديم تُترك
@@ -51478,7 +51719,8 @@ def qt_gui():
             if is_ai_provider(prov) and cfg.get("live_fast", True):
                 prov = cfg.get("live_fast_provider", "google") + " (بدل %s أثناء اللعب)" % prov
             screen_log("— بدء: %s | قراءة: %s | الترجمة: %s | لغة: %s" % (
-                window_label(self.win), self.backend, prov, self.src_lang))
+                window_label(self.win), "%s %s" % (self.backend, rapid_kind()) if self.backend == "rapidocr" else self.backend,
+                prov, self.src_lang))
             self.place(self.win)
             self.accessory = False
             if QtGui.QGuiApplication.platformName() == "cocoa":
@@ -51510,6 +51752,8 @@ def qt_gui():
             self.follow.stop()
             self.tr.close()
             self.memory.save()
+            if self.backend in ("rapidocr", "winocr"):  # في الخلفية: قد تكون قراءة جارية
+                threading.Thread(target=_RapidReader.shut, daemon=True).start()
             try:
                 self.overlay.remote_stop()
                 self.overlay.hide()
@@ -51849,6 +52093,15 @@ def qt_gui():
                     "look": k, "n": n, "box": old["box"] if n >= 3 else k["box"], "fg": old["fg"] if n >= 3 else k["fg"], "t": now}
             self.scene = {a: b for a, b in self.scene.items() if now - b["t"] < 20}
 
+        def _zone(self, img, sig):
+            """الجزء المتغير وحده للقارئ الذي يعمل على المعالج (لينكس وستيم دك): صندوق الحوار لا الشاشة كلها.
+        والشاشة كلها كل 10 ثوانٍ، فلا يبقى خطأ قراءة قديم."""
+            last = self.last
+            if self.backend != "rapidocr" or self.sig is None or not last or time.time() - self.t_full > 10 \
+                    or last["size"] != (img.width(), img.height()):
+                return None
+            return changed_zone(last["sig"], sig, img.width(), img.height(), last["paras"])
+
         def _work(self, img, geom, saved=False):
             """خيط خلفي: هل تغيّرت الصورة؟ ← قراءة النص ← فقرات بإحداثيات الطبقة.
         مع مناطق محددة: تُقرأ كل منطقة وحدها ويُتجاهل الباقي (أسرع، ولا تُقرأ أرقام القتال والواجهة)."""
@@ -51878,21 +52131,32 @@ def qt_gui():
                 out = []
                 shown = mac_displays() if self.mac else []
                 t_ocr = time.time()
+                v6 = self.backend == "rapidocr" and rapid_kind() == "v6"
+                zone = self._zone(img, sig) if whole and changed else None
                 for (ox, oy, _w, _h), part in zip(rects, parts):
                     src = part
                     f = 1.0
                     # Tesseract يقرأ الخط الصغير أفضل مكبّراً، والمنطقة الصغيرة تُكبَّر لكل المحركات
-                    if (self.backend in ("tesseract", "winocr") and part.height() < 900) or (not whole and part.height() < 300):
+                    if zone:
+                        src = part.copy(QtCore.QRect(*zone))
+                    elif (self.backend in ("tesseract", "winocr") and part.height() < 900) or (
+                            not whole and part.height() < 300 and not v6):
                         f = 2.0
                         src = part.scaled(int(part.width() * f), int(part.height() * f), Qt.AspectRatioMode.KeepAspectRatio,
                                           Qt.TransformationMode.SmoothTransformation)
-                    if not (saved and whole and f == 1.0):
+                    if not (saved and whole and f == 1.0) or zone:
                         src.save(self.tmp, "PNG")
                     paras = ocr_image(self.tmp, self.backend, self.src_lang)
                     if self.mac and whole:
                         paras = [p for p in paras if not in_title_bar(
                             dict(p, x=p["x"] * sx, y=p["y"] * sy, w=p["w"] * sx, h=p["h"] * sy), geom["w"], geom["h"], shown)]
                     paras = [self._no_icon(src, p) for p in paras]
+                    if zone:
+                        paras = zone_merge(self.last["paras"], zone, paras)
+                        src = part
+                    if whole and f == 1.0:
+                        self.last = {"sig": sig, "size": (img.width(), img.height()), "paras": paras}
+                        self.t_full = self.t_full if zone else time.time()
                     if whole:  # المنطقة التي حددها المستخدم تُترجم كما هي
                         logos = [p for p in paras if is_logo(p, paras, src.height())]
                         for p in logos:
@@ -51912,9 +52176,13 @@ def qt_gui():
                             for p in paras]
                 clamp_rooms(out)
                 self.t_last_ocr = time.time() - t_ocr
+                self.part_read = zone and 100 * zone[2] * zone[3] // (img.width() * img.height())
                 self.main.bridge.ui.emit(lambda: self.apply(geom, out, sig, changed))
             except Exception as e:  # noqa
                 self.main.bridge.ui.emit(lambda e=e: (setattr(self, "busy", False), self.fail(e)))
+            finally:
+                if not self.alive and self.backend in ("rapidocr", "winocr"):
+                    _RapidReader.shut()  # توقفت الجلسة أثناء القراءة: لا تبقى عملية القارئ بعدها
 
         # ---------- العرض والترجمة ----------
         def apply(self, geom, paras, sig, changed=True, look=None):
@@ -51951,8 +52219,10 @@ def qt_gui():
             self.n_ocr += 1
             same = [screen_norm(p["src"]) for p in paras] == [screen_norm(p["src"]) for p in self.paras]
             self.reread = min(30, self.reread * 2) if same and not changed else 6
-            screen_log("قراءة %.2fث%s: %d نص" % (getattr(self, "t_last_ocr", 0), (" (نوافذ %.2fث، تصوير %.2fث)" % cap)
-                                                  if cap else "", len(paras)))
+            part = getattr(self, "part_read", None)
+            screen_log("قراءة %.2fث%s%s: %d نص" % (
+                getattr(self, "t_last_ocr", 0), " (%d%% من الشاشة)" % part if part else "",
+                (" (نوافذ %.2fث، تصوير %.2fث)" % cap) if cap else "", len(paras)))
             self.prev_keys = {screen_norm(p["src"]) for p in paras}  # قبل الطلب: ما غاب عن الشاشة لا يُرسل
             for p in paras:
                 k = screen_norm(p["src"])
@@ -72589,7 +72859,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 40), ('core/startup_guard.py', 751), ('core/telemetry.py', 1034), ('core/safe_archive.py', 1307), ('core/arabic_text.py', 1454), ('engines/formats_basic.py', 1935), ('engines/renpy_qsp_formats.py', 2566), ('engines/rgss_formats.py', 3306), ('engines/twine_tyrano_godot_formats.py', 4521), ('engines/more_engines.py', 4910), ('engines/web_story.py', 5715), ('engines/gamemaker.py', 5940), ('engines/system4.py', 6520), ('engines/electron_js.py', 6959), ('engines/pgmmv.py', 7445), ('translation/translator.py', 7785), ('engines/presets_detect.py', 8995), ('engines/html_unreal_wolf.py', 9520), ('engines/wolf_archive3.py', 11279), ('engines/godot_kirikiri.py', 11419), ('engines/artemis.py', 12277), ('engines/libgdx_java.py', 12603), ('platform/install_patches.py', 13290), ('engines/unity_infile.py', 14535), ('engines/fonts_live_hooks.py', 16526), ('engines/ue4ss_vtable_427.py', 19154), ('engines/ue4ss_compat.py', 19796), ('engines/ue_live_fonts.py', 20044), ('engines/ue_live_edit.py', 20302), ('engines/renpy_runtime.py', 20561), ('engines/renpy_web.py', 21805), ('translation/original_mode.py', 21909), ('translation/names_live_server.py', 22088), ('translation/controller.py', 22861), ('library/library.py', 24038), ('library/covers_sgdb.py', 25068), ('library/youtube.py', 26223), ('library/versions_discovery.py', 26365), ('library/store_secret.py', 26968), ('library/stores.py', 27049), ('library/steam_agent.py', 28399), ('library/storage.py', 28629), ('library/downloads.py', 28821), ('library/steam_app.py', 29489), ('library/steamcmd.py', 29530), ('library/dl_engine.py', 29850), ('library/gog_files.py', 30285), ('library/gog_cloud.py', 31016), ('library/game_versions.py', 31577), ('library/shops.py', 31755), ('library/shop_front.py', 32336), ('runners/wine_nwjs.py', 32452), ('runners/rpgm_plugin_names.py', 33458), ('runners/wine_packages.py', 33565), ('runners/graphics.py', 34053), ('runners/wine_base.py', 34222), ('runners/steam_windows.py', 34340), ('runners/steam_library.py', 35090), ('runners/steam_verify.py', 35205), ('runners/steam_session.py', 35281), ('runners/steam_quiet.py', 35563), ('runners/steam_exit.py', 35608), ('runners/steam_offline.py', 35690), ('runners/steam_cloud.py', 35766), ('runners/steam_settings.py', 35860), ('library/steam_profile.py', 36088), ('library/store_card.py', 36269), ('library/steam_local.py', 36344), ('library/install_options.py', 36500), ('library/steam_uninstall.py', 36720), ('runners/qsp_mkxp.py', 36812), ('runners/godot_runner.py', 38159), ('runners/love_nw_runner.py', 38301), ('runners/electron_runner.py', 38482), ('support/reports.py', 38648), ('support/fd_watch.py', 39463), ('launch/plan.py', 39551), ('launch/needs.py', 39775), ('launch/session.py', 39833), ('launch/profile.py', 39907), ('launch/fallback.py', 40020), ('engines/renpy_sdk_xunity.py', 40058), ('translation/arabize_game.py', 40510), ('translation/chat_refine.py', 41157), ('translation/game_glossary.py', 41314), ('screen/screen_core.py', 41796), ('screen/screen_translate.py', 44356), ('ui/cli.py', 44503), ('ui/tk_gui.py', 44573), ('ui/design_tokens.py', 45138), ('ui/nav_map.py', 45187), ('ui/qt_config.py', 45217), ('ui/qt_start.py', 45765), ('ui/widgets_basic.py', 45951), ('ui/widgets_pages.py', 48053), ('ui/widgets_shop.py', 50009), ('ui/widgets_dl.py', 50418), ('ui/widgets_platform.py', 50510), ('bigscreen/big_shelf.py', 50668), ('ui/screen_overlay.py', 50986), ('ui/web_portal.py', 52139), ('ui/main_window.py', 52190), ('bigscreen/main_bigscreen.py', 52557), ('ui/main_library.py', 52701), ('ui/main_lib_owned.py', 53517), ('ui/main_game_page.py', 53676), ('ui/main_game_sections.py', 54363), ('ui/main_game_layouts.py', 54629), ('ui/main_game_settings.py', 54844), ('ui/main_game_quality.py', 54955), ('ui/main_operations.py', 55122), ('ui/main_downloads.py', 56543), ('ui/main_dl_library.py', 57273), ('ui/main_dl_app.py', 57456), ('ui/main_game_update.py', 57543), ('ui/main_play.py', 57796), ('ui/main_steam.py', 58775), ('ui/main_platform.py', 58925), ('ui/main_steam_settings.py', 59274), ('ui/main_steam_card.py', 59460), ('ui/main_store_card.py', 59690), ('ui/main_store_game.py', 59827), ('ui/main_store_cloud.py', 59962), ('ui/main_store_settings.py', 60180), ('ui/main_steam_chat.py', 60277), ('ui/main_steam_exit.py', 60362), ('ui/main_steam_game.py', 60399), ('ui/launch_panel.py', 60732), ('ui/main_screen.py', 60821), ('update/main_update.py', 61501), ('ui/main_accounts_media.py', 61629), ('ui/main_stores.py', 62416), ('ui/main_shops.py', 63370), ('ui/main_shop_front.py', 63902), ('ui/main_shop_game.py', 64036), ('ui/install_dialog.py', 64217), ('ui/main_web.py', 64490), ('ui/main_store_login.py', 64733), ('ui/main_pages.py', 64972), ('ui/main_dialogs.py', 66103), ('ui/main_settings_extra.py', 66149), ('ui/main_nav.py', 66768), ('ui/main_jobs.py', 67053), ('ui/main_chat_refine.py', 67875), ('ui/main_glossary.py', 68048), ('ui/main_editor.py', 68206), ('ui/main_shared.py', 68597), ('bigscreen/gamepad.py', 68912), ('ui/qt_run.py', 70141), ('update/runtime_update.py', 70316), ('update/web_login_head.py', 70626), ('update/web_helper.py', 70738), ('update/steam_chat.py', 71297), ('update/sync.py', 71485), ('library/shared_library.py', 71715), ('update/icons.py', 72131), ('update/launch.py', 72593)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 40), ('core/startup_guard.py', 756), ('core/telemetry.py', 1039), ('core/safe_archive.py', 1312), ('core/arabic_text.py', 1459), ('engines/formats_basic.py', 1940), ('engines/renpy_qsp_formats.py', 2571), ('engines/rgss_formats.py', 3311), ('engines/twine_tyrano_godot_formats.py', 4526), ('engines/more_engines.py', 4915), ('engines/web_story.py', 5720), ('engines/gamemaker.py', 5945), ('engines/system4.py', 6525), ('engines/electron_js.py', 6964), ('engines/pgmmv.py', 7450), ('translation/translator.py', 7790), ('engines/presets_detect.py', 9000), ('engines/html_unreal_wolf.py', 9525), ('engines/wolf_archive3.py', 11284), ('engines/godot_kirikiri.py', 11424), ('engines/artemis.py', 12282), ('engines/libgdx_java.py', 12608), ('platform/install_patches.py', 13295), ('engines/unity_infile.py', 14540), ('engines/fonts_live_hooks.py', 16531), ('engines/ue4ss_vtable_427.py', 19159), ('engines/ue4ss_compat.py', 19801), ('engines/ue_live_fonts.py', 20049), ('engines/ue_live_edit.py', 20307), ('engines/renpy_runtime.py', 20566), ('engines/renpy_web.py', 21810), ('translation/original_mode.py', 21914), ('translation/names_live_server.py', 22093), ('translation/controller.py', 22866), ('library/library.py', 24043), ('library/covers_sgdb.py', 25073), ('library/youtube.py', 26228), ('library/versions_discovery.py', 26370), ('library/store_secret.py', 26973), ('library/stores.py', 27054), ('library/steam_agent.py', 28404), ('library/storage.py', 28634), ('library/downloads.py', 28826), ('library/steam_app.py', 29494), ('library/steamcmd.py', 29535), ('library/dl_engine.py', 29855), ('library/gog_files.py', 30290), ('library/gog_cloud.py', 31021), ('library/game_versions.py', 31582), ('library/shops.py', 31760), ('library/shop_front.py', 32341), ('runners/wine_nwjs.py', 32457), ('runners/rpgm_plugin_names.py', 33463), ('runners/wine_packages.py', 33570), ('runners/graphics.py', 34058), ('runners/wine_base.py', 34227), ('runners/steam_windows.py', 34345), ('runners/steam_library.py', 35095), ('runners/steam_verify.py', 35210), ('runners/steam_session.py', 35286), ('runners/steam_quiet.py', 35568), ('runners/steam_exit.py', 35613), ('runners/steam_offline.py', 35695), ('runners/steam_cloud.py', 35771), ('runners/steam_settings.py', 35865), ('library/steam_profile.py', 36093), ('library/store_card.py', 36274), ('library/steam_local.py', 36349), ('library/install_options.py', 36505), ('library/steam_uninstall.py', 36725), ('runners/qsp_mkxp.py', 36817), ('runners/godot_runner.py', 38164), ('runners/love_nw_runner.py', 38306), ('runners/electron_runner.py', 38487), ('support/reports.py', 38653), ('support/fd_watch.py', 39468), ('launch/plan.py', 39556), ('launch/needs.py', 39780), ('launch/session.py', 39838), ('launch/profile.py', 39912), ('launch/fallback.py', 40025), ('engines/renpy_sdk_xunity.py', 40063), ('translation/arabize_game.py', 40515), ('translation/chat_refine.py', 41162), ('translation/game_glossary.py', 41319), ('screen/screen_core.py', 41801), ('screen/screen_translate.py', 44595), ('ui/cli.py', 44742), ('ui/tk_gui.py', 44812), ('ui/design_tokens.py', 45377), ('ui/nav_map.py', 45426), ('ui/qt_config.py', 45456), ('ui/qt_start.py', 46004), ('ui/widgets_basic.py', 46190), ('ui/widgets_pages.py', 48292), ('ui/widgets_shop.py', 50248), ('ui/widgets_dl.py', 50657), ('ui/widgets_platform.py', 50749), ('bigscreen/big_shelf.py', 50907), ('ui/screen_overlay.py', 51225), ('ui/web_portal.py', 52409), ('ui/main_window.py', 52460), ('bigscreen/main_bigscreen.py', 52827), ('ui/main_library.py', 52971), ('ui/main_lib_owned.py', 53787), ('ui/main_game_page.py', 53946), ('ui/main_game_sections.py', 54633), ('ui/main_game_layouts.py', 54899), ('ui/main_game_settings.py', 55114), ('ui/main_game_quality.py', 55225), ('ui/main_operations.py', 55392), ('ui/main_downloads.py', 56813), ('ui/main_dl_library.py', 57543), ('ui/main_dl_app.py', 57726), ('ui/main_game_update.py', 57813), ('ui/main_play.py', 58066), ('ui/main_steam.py', 59045), ('ui/main_platform.py', 59195), ('ui/main_steam_settings.py', 59544), ('ui/main_steam_card.py', 59730), ('ui/main_store_card.py', 59960), ('ui/main_store_game.py', 60097), ('ui/main_store_cloud.py', 60232), ('ui/main_store_settings.py', 60450), ('ui/main_steam_chat.py', 60547), ('ui/main_steam_exit.py', 60632), ('ui/main_steam_game.py', 60669), ('ui/launch_panel.py', 61002), ('ui/main_screen.py', 61091), ('update/main_update.py', 61771), ('ui/main_accounts_media.py', 61899), ('ui/main_stores.py', 62686), ('ui/main_shops.py', 63640), ('ui/main_shop_front.py', 64172), ('ui/main_shop_game.py', 64306), ('ui/install_dialog.py', 64487), ('ui/main_web.py', 64760), ('ui/main_store_login.py', 65003), ('ui/main_pages.py', 65242), ('ui/main_dialogs.py', 66373), ('ui/main_settings_extra.py', 66419), ('ui/main_nav.py', 67038), ('ui/main_jobs.py', 67323), ('ui/main_chat_refine.py', 68145), ('ui/main_glossary.py', 68318), ('ui/main_editor.py', 68476), ('ui/main_shared.py', 68867), ('bigscreen/gamepad.py', 69182), ('ui/qt_run.py', 70411), ('update/runtime_update.py', 70586), ('update/web_login_head.py', 70896), ('update/web_helper.py', 71008), ('update/steam_chat.py', 71567), ('update/sync.py', 71755), ('library/shared_library.py', 71985), ('update/icons.py', 72401), ('update/launch.py', 72863)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)
