@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        v: [head]
+        v: [noac, nopatch]
         n: [1, 2, 3, 4, 5, 6, 7, 8]
     env:
       PYTHONUTF8: 1
@@ -19,17 +19,29 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          ref: ${{ matrix.v == 'main' && '7374f4e505c90734173c7a90c1f9c737b290dc13' || github.sha }}
+          ref: e16161bd9fb5e9ea49c437e9b121ac587a316a45
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
       - run: python -m pip install -q PySide6-Essentials
       - shell: bash
         run: |
-          if [ "${{ matrix.v }}" = nodwm ]; then
-            sed -i 's/if os.name == "nt" else _X11.get().hidden(win\["id"\]))/if False else False)/; s/(_win32_hidden(win\["id"\]) if False/(False if False/' arabizer.py
-            grep -n 'if False else False' arabizer.py
-          fi
+          python - "${{ matrix.v }}" <<'PY'
+          import sys
+          p='tests/smoke_gui.py'; s=open(p,encoding='utf-8').read()
+          a=s.index('        # حماية ضد الغش: سؤال واحد'); b=s.index('ok("✔ ترجمة الشاشة: تنبيه واحد'); b=s.index(chr(10),b)+1
+          if sys.argv[1]=='noac':
+              s=s[:a]+s[b:]
+          else:
+              m=s[a:b].replace('QtWidgets.QApplication.applicationState = staticmethod(lambda: Qt.ApplicationState.ApplicationActive)','pass').replace('QtWidgets.QApplication.applicationState = app_state_','pass')
+              s=s[:a]+m+s[b:]
+              q='arabizer.py'; t=open(q,encoding='utf-8').read()
+              c='QtWidgets.QApplication.applicationState() == Qt.ApplicationState.ApplicationActive:'
+              k=t.index('guard and not from_hotkey'); n=t.index(c,k); t=t[:n]+'True:'+t[n+len(c):]
+              open(q,'w',encoding='utf-8').write(t)
+          open(p,'w',encoding='utf-8').write(s)
+          PY
+          git diff --stat
           rc=0; python tests/smoke_gui.py drive > out.txt 2>&1 || rc=$?
           tail -25 out.txt
           echo "RC=$rc"
