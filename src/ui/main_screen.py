@@ -636,8 +636,7 @@ def screen_region_ui(self, p=None):
     try:
         if s.mac:
             w = window_by_id(s.win["id"]) or s.win
-            mac_capture(w["id"], s.tmp)
-            img = QtGui.QImage(s.tmp)
+            img = s.mac_shot(w)[0]
         else:
             img = s._grab_qt()
     except Exception as e:  # noqa

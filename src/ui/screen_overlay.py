@@ -25,6 +25,7 @@ class ScreenOverlay(QtWidgets.QWidget):
             self.setAttribute(_aw)  # الماك يخفي نوافذ الأدوات حين تكون اللعبة في المقدمة
         self.setWindowTitle("Game Arabizer Overlay")
         self.items = []
+        self.away = False  # اللاعب في برنامج آخر: لا يُرسم شيء حتى يعود للعبة
         self.alpha = 0.9
         self.adapt = True  # ألوان اللعبة نفسها (خلفية النص ولونه)، وإلا صندوق أسود
         self.blend = True  # «جزء من اللعبة»: يُمحى الأصل وتُكتب العربية مكانه. وإلا صندوق بلون اللعبة دائماً
@@ -130,6 +131,11 @@ class ScreenOverlay(QtWidgets.QWidget):
                 mac_overlay_window(int(self.winId()), front_only=True, layer=layer)
             except Exception:  # noqa
                 pass
+
+    def set_away(self, on):
+        if on != self.away:
+            self.away = on
+            self.update()
 
     def flash(self, text, ms=3500):
         self.status = text or ""
@@ -363,6 +369,8 @@ class ScreenOverlay(QtWidgets.QWidget):
         return img
 
     def paintEvent(self, ev):
+        if self.away:
+            return
         p = QtGui.QPainter(self)
         p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
         p.setRenderHint(QtGui.QPainter.RenderHint.TextAntialiasing)
@@ -434,6 +442,11 @@ class ScreenSession(QtCore.QObject):
         self.skip = {}         # نص فشلت ترجمته (أو بقي كما هو) ← وقت إعادة المحاولة
         self.sig = None
         self.busy = False
+        self.away = False      # نافذة برنامج آخر فوق اللعبة: لا تصوير ولا قراءة
+        self.moved = False     # مكان النافذة يُتابَع مباشرة (الماك)، فقراءة بمقاس قديم تُترك
+        self.next_at = 0.0     # لا لقطة قبل هذا الوقت
+        self.still = 0         # لقطات متتالية بلا تغيّر
+        self.reread = 6        # ثواني القراءة الاحتياطية والشاشة ثابتة
         self.alive = True
         self.misses = 0
         self.errors = 0
@@ -474,7 +487,8 @@ class ScreenSession(QtCore.QObject):
                 screen_log("gamescope: تعذر فتح الطبقة على الشاشة الأولى: %s" % e)
         self.overlay.flash("ترجمة الشاشة تعمل — %s للإيقاف" % screen_hotkey_text(), 4000)
         self.timer.start()
-        if not self.mac and self.grab is None:
+        if self.grab is None:
+            self.watch()
             self.follow.start()
         QtCore.QTimer.singleShot(60, self.tick)
 
@@ -532,14 +546,38 @@ class ScreenSession(QtCore.QObject):
             if not same_size:
                 self.paras = []  # تغيّر الحجم: المواضع القديمة لم تعد صحيحة
                 self.sig = None
+                self.reread = 6
                 self.overlay.set_items([])
         if self.mac and (w["id"] != self.win["id"] or w.get("layer") != self.win.get("layer")):
-            screen_log("النافذة: %s  مستوى %s" % (window_label(w), w.get("layer")))
+            screen_log("النافذة: %s  مستوى %s" % (window_label(dict(self.win, **w)), w.get("layer")))
         for k in ("x", "y", "w", "h") + (("id", "layer") if self.mac else ()):
             self.win[k] = w[k]
 
+    def watch(self):
+        """انتقل اللاعب إلى برنامج آخر ← تختفي الترجمة ويتوقف التصوير، ويعودان وحدهما حين يرجع للعبة."""
+        try:
+            st, w = game_view(self.win)
+        except Exception:  # noqa — لا نعرف: تبقى الترجمة كما كانت
+            st, w = "front", None
+        self.moved = w is not None
+        if st != "front":
+            self.overlay.set_away(True)  # «absent»: يكمل mac_track ليعرف هل أُغلقت أم في مساحة أخرى
+        elif w and self.mac:
+            self.place(w)
+        away = st == "covered"
+        if away == self.away:
+            return
+        self.away = away
+        screen_log("برنامج آخر فوق اللعبة: توقفت القراءة" if away else "عاد اللاعب للعبة")
+        if not away:  # تظهر الترجمة مع أول لقطة (apply)، فلا يظهر نص مشهد مضى
+            self.next_at = 0.0
+            self.tick()
+
     def follow_window(self):
         if not self.alive:
+            return
+        self.watch()
+        if self.mac:
             return
         try:
             w = window_by_id(self.win["id"])
@@ -583,7 +621,7 @@ class ScreenSession(QtCore.QObject):
                 self.overlay.setWindowOpacity(1.0)
 
     def tick(self):
-        if not self.alive or self.busy:
+        if not self.alive or self.busy or self.away or time.time() < self.next_at:
             return
         self.busy = True
         geom = dict(self.win)
@@ -604,20 +642,38 @@ class ScreenSession(QtCore.QObject):
             return
         threading.Thread(target=self._work, args=(img, geom), daemon=True).start()
 
+    def mac_shot(self, w):
+        """(صورة نافذة اللعبة بمقاسها، ما قُصّ من أعلاها)."""
+        mac_capture(w["id"], self.tmp)
+        img = QtGui.QImage(self.tmp)
+        if img.isNull():
+            raise RuntimeError("صورة النافذة فارغة")
+        top = shot_extra_top(img.width(), img.height(), w["w"], w["h"])
+        size = (img.width(), img.height(), w["w"], w["h"], top)
+        if size != getattr(self, "_shot_size", None):
+            self._shot_size = size
+            screen_log("اللقطة %dx%d للنافذة %dx%d، زائد من أعلى %d" % size)
+        return (img.copy(0, top, img.width(), img.height() - top) if top else img), top
+
     def _work_mac(self):
         try:
             t0 = time.time()
             w, st = mac_track(self.win)
-            if not w:
-                self.main.bridge.ui.emit(lambda: self._mac_missing(st))
+            for _try in range(3):
+                if not w:
+                    self.main.bridge.ui.emit(lambda: self._mac_missing(st))
+                    return
+                t1 = time.time()
+                img, top = self.mac_shot(w)
+                self.t_last_cap = (t1 - t0, time.time() - t1)
+                was = w
+                w, st = mac_track(was)  # تغيّر مقاسها أثناء التصوير (دخول ملء الشاشة): لقطة بمقاس وإحداثيات بآخر
+                if w and all(w[k] == was[k] for k in ("id", "w", "h")):
+                    break
+            else:
+                self.main.bridge.ui.emit(lambda: self._later(300))
                 return
-            t1 = time.time()
-            mac_capture(w["id"], self.tmp)
-            self.t_last_cap = (t1 - t0, time.time() - t1)
-            img = QtGui.QImage(self.tmp)
-            if img.isNull():
-                raise RuntimeError("صورة النافذة فارغة")
-            self._work(img, w, saved=True)
+            self._work(img, w, saved=not top)
         except Exception as e:  # noqa
             self.main.bridge.ui.emit(lambda e=e: (setattr(self, "busy", False), self.fail(e)))
 
@@ -639,6 +695,10 @@ class ScreenSession(QtCore.QObject):
             self._work(img, geom)
         except Exception as e:  # noqa
             self.main.bridge.ui.emit(lambda e=e: (setattr(self, "busy", False), self.fail(e)))
+
+    def _later(self, ms):
+        self.busy = False
+        QtCore.QTimer.singleShot(ms, self.tick)
 
     def _mac_missing(self, st="gone"):
         self.busy = False
@@ -764,8 +824,9 @@ class ScreenSession(QtCore.QObject):
                 bpl = small.bytesPerLine()  # صفوف Qt مبطّنة لمضاعف 4 بايت
                 raw = bytes(small.constBits())[:small.sizeInBytes()]
                 sig += b"".join(raw[y * bpl:y * bpl + sw] for y in range(sh))
-            # لم يتغير شيء ← لا قراءة، إلا كل 6 ثوانٍ احتياطاً (تغيّر دقيق لا يكشفه المصغّر)
-            if not screen_changed(self.sig, sig) and time.time() - getattr(self, "t_last_read", 0) < 6:
+            # لم يتغير شيء ← لا قراءة، إلا كل 6 ثوانٍ احتياطاً (تغيّر دقيق لا يكشفه المصغّر)، وتتباعد إن لم تجد جديداً
+            changed = screen_changed(self.sig, sig)
+            if not changed and time.time() - getattr(self, "t_last_read", 0) < self.reread:
                 self.main.bridge.ui.emit(lambda: self.apply(geom, None, sig))
                 return
             self.t_last_read = time.time()
@@ -773,6 +834,7 @@ class ScreenSession(QtCore.QObject):
             sx = (geom["w"] / d) / float(max(1, img.width()))
             sy = (geom["h"] / d) / float(max(1, img.height()))
             out = []
+            shown = mac_displays() if self.mac else []
             t_ocr = time.time()
             for (ox, oy, _w, _h), part in zip(rects, parts):
                 src = part
@@ -785,6 +847,9 @@ class ScreenSession(QtCore.QObject):
                 if not (saved and whole and f == 1.0):
                     src.save(self.tmp, "PNG")
                 paras = ocr_image(self.tmp, self.backend, self.src_lang)
+                if self.mac and whole:
+                    paras = [p for p in paras if not in_title_bar(
+                        dict(p, x=p["x"] * sx, y=p["y"] * sy, w=p["w"] * sx, h=p["h"] * sy), geom["w"], geom["h"], shown)]
                 paras = [self._no_icon(src, p) for p in paras]
                 if whole:  # المنطقة التي حددها المستخدم تُترجم كما هي
                     logos = [p for p in paras if is_logo(p, paras, src.height())]
@@ -804,18 +869,25 @@ class ScreenSession(QtCore.QObject):
                          "look": p["look"]}
                         for p in paras]
             self.t_last_ocr = time.time() - t_ocr
-            self.main.bridge.ui.emit(lambda: self.apply(geom, out, sig))
+            self.main.bridge.ui.emit(lambda: self.apply(geom, out, sig, changed))
         except Exception as e:  # noqa
             self.main.bridge.ui.emit(lambda e=e: (setattr(self, "busy", False), self.fail(e)))
 
     # ---------- العرض والترجمة ----------
-    def apply(self, geom, paras, sig):
+    def apply(self, geom, paras, sig, changed=True):
         self.busy = False
         if not self.alive:
             return
-        gap = {700: 60, 1200: 250}.get(self.timer.interval())
-        if gap is not None:  # القراءة التالية مباشرة بعد انتهاء هذه (المؤقت حدٌّ أقصى فقط)
-            QtCore.QTimer.singleShot(gap, self.tick)
+        cap = getattr(self, "t_last_cap", None)
+        self.still = 0 if paras is not None and changed else self.still + 1
+        cost = (sum(cap) if cap else 0.0) + (getattr(self, "t_last_ocr", 0) if paras is not None else 0.0)
+        gap = screen_gap(self.timer.interval(), cost, self.still)
+        if gap is not None:  # القراءة التالية بعد هذه بمهلة على قدر ما كلّفت
+            self.next_at = time.time() + gap / 1000.0
+            QtCore.QTimer.singleShot(gap + 5, self.tick)
+        if self.mac and self.moved and geom["id"] == self.win["id"] and any(geom[k] != self.win[k] for k in ("w", "h")):
+            self.next_at = 0.0
+            return  # تغيّر مقاس النافذة أثناء القراءة: المواضع لم تعد صحيحة
         if self.mac:
             self.misses = 0
             self.place(geom)
@@ -823,11 +895,16 @@ class ScreenSession(QtCore.QObject):
         elif any(geom[k] != self.win[k] for k in ("w", "h")):
             return  # تغيّر حجم النافذة أثناء القراءة: ننتظر اللقطة القادمة
         self.errors = 0
+        if paras is None and self.sig is None:
+            return  # تغيّر المقاس أو غابت النافذة بعد هذه اللقطة: لا شيء معروض، فالتالية تُقرأ
         self.sig = sig
+        if not self.away:
+            self.overlay.set_away(False)
         if paras is None:
             return
         self.n_ocr += 1
-        cap = getattr(self, "t_last_cap", None)
+        same = [screen_norm(p["src"]) for p in paras] == [screen_norm(p["src"]) for p in self.paras]
+        self.reread = min(30, self.reread * 2) if same and not changed else 6
         screen_log("قراءة %.2fث%s: %d نص" % (getattr(self, "t_last_ocr", 0), (" (نوافذ %.2fث، تصوير %.2fث)" % cap)
                                               if cap else "", len(paras)))
         self.prev_keys = {screen_norm(p["src"]) for p in paras}  # قبل الطلب: ما غاب عن الشاشة لا يُرسل
@@ -897,6 +974,8 @@ class ScreenSession(QtCore.QObject):
             return
         self.errors += 1
         self.last_err = msg
+        if not self.away:
+            self.overlay.set_away(False)  # الخطأ يُعرض في الطبقة نفسها
         if self.errors <= 3 or self.errors >= 6:  # الأخطاء تظهر في الطبقة فقط، وقد لا تظهر الطبقة نفسها: نسجّلها
             screen_log("خطأ (%d): %s" % (self.errors, msg[:300]))
         self.overlay.flash("⚠ " + msg[:140], 5000)

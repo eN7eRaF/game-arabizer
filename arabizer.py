@@ -34,7 +34,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.180.0"
+VERSION = "5.180.1"
 
 PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل عند الفتح، ويُغلق البرنامج بعد انتهائها (اختصار Steam)
 # ---------------- ملاحظات التحديث (قسم «ملاحظات التحديث» في الإعدادات) ----------------
@@ -43,6 +43,11 @@ PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل ع
 # النوع من رقم الإصدار: آخر رقم 0 ← «تحديث كبير»، وغيره ← «إصلاح سريع» (يُغيَّر بـ "kind" عند الحاجة).
 
 PATCH_NOTES = [
+    {"v": "5.180.1", "date": "2026-12-31", "items": [
+        "ترجمة الشاشة تختفي حين تنتقل إلى برنامج آخر، ويتوقف معها التصوير والقراءة، وتعود وحدها حين ترجع للعبة",
+        "أُصلح: على الماك بملء الشاشة كانت الترجمة أنزل من النص الأصلي، فتظهر رؤوس حروفه فوقها",
+        "أخف على الجهاز: كلما طال التصوير والقراءة تباعدت اللقطات، وتتباعد أيضاً حين لا يتغير شيء على الشاشة",
+        "اسم اللعبة في شريط عنوان النافذة على الماك لم يعد يُترجم"]},
     {"v": "5.180.0", "date": "2026-12-31", "items": [
         "ترجمة الشاشة صارت كأنها جزء من اللعبة: يُمحى النص الأصلي وتُكتب العربية مكانه، بلون نص اللعبة وقريباً من حجمه، ومن يمين صندوق الحوار",
         "فوق الرسوم المزدحمة والخلفيات المتحركة تظهر الترجمة في صندوق بلون اللعبة يغطي الأصل كله، على قدر النص",
@@ -42459,6 +42464,59 @@ def _mac_raw_windows():
     return raw or []
 
 
+class _MacWindows:
+    """قائمة النوافذ من CoreGraphics مباشرة (جزء من الألف من الثانية)، بلا انتظار الأداة وهي تقرأ لقطة:
+    يُعرف بها فوراً أن اللاعب انتقل إلى برنامج آخر. بلا أسماء ولا عناوين."""
+    _inst = None
+
+    def __init__(self):
+        import ctypes as C
+        lib = "/System/Library/Frameworks/%s.framework/%s"
+
+        class Rect(C.Structure):
+            _fields_ = [("x", C.c_double), ("y", C.c_double), ("w", C.c_double), ("h", C.c_double)]
+        self.C, self.Rect = C, Rect
+        self.cg = C.cdll.LoadLibrary(lib % ("CoreGraphics", "CoreGraphics"))
+        self.cf = C.cdll.LoadLibrary(lib % ("CoreFoundation", "CoreFoundation"))
+        for f, res, args in ((self.cg.CGWindowListCopyWindowInfo, C.c_void_p, [C.c_uint32, C.c_uint32]),
+                             (self.cg.CGRectMakeWithDictionaryRepresentation, C.c_bool, [C.c_void_p, C.c_void_p]),
+                             (self.cf.CFArrayGetCount, C.c_long, [C.c_void_p]),
+                             (self.cf.CFArrayGetValueAtIndex, C.c_void_p, [C.c_void_p, C.c_long]),
+                             (self.cf.CFDictionaryGetValue, C.c_void_p, [C.c_void_p, C.c_void_p]),
+                             (self.cf.CFNumberGetValue, C.c_bool, [C.c_void_p, C.c_long, C.c_void_p]),
+                             (self.cf.CFRelease, None, [C.c_void_p])):
+            f.restype, f.argtypes = res, args
+        self.keys = {k: C.c_void_p.in_dll(self.cg, "kCGWindow" + n) for k, n in (
+            ("id", "Number"), ("pid", "OwnerPID"), ("layer", "Layer"), ("alpha", "Alpha"), ("b", "Bounds"))}
+
+    def _num(self, d, k):
+        v, x = self.cf.CFDictionaryGetValue(d, self.keys[k]), self.C.c_double()
+        return x.value if v and self.cf.CFNumberGetValue(v, 13, self.C.byref(x)) else 0.0  # kCFNumberDoubleType
+
+    def read(self):
+        arr = self.cg.CGWindowListCopyWindowInfo(17, 0)  # الظاهرة على الشاشة، بلا عناصر سطح المكتب
+        if not arr:
+            return []
+        out = []
+        try:
+            for i in range(self.cf.CFArrayGetCount(arr)):
+                d, r = self.cf.CFArrayGetValueAtIndex(arr, i), self.Rect()
+                b = self.cf.CFDictionaryGetValue(d, self.keys["b"])
+                if not b or not self.cg.CGRectMakeWithDictionaryRepresentation(b, self.C.byref(r)):
+                    continue
+                w = {k: int(self._num(d, k)) for k in ("id", "pid", "layer")}
+                out.append(dict(w, alpha=self._num(d, "alpha"), x=int(r.x), y=int(r.y), w=int(r.w), h=int(r.h)))
+        finally:
+            self.cf.CFRelease(arr)
+        return out
+
+    @classmethod
+    def list(cls):
+        if cls._inst is None:
+            cls._inst = cls()
+        return cls._inst.read()
+
+
 def mac_displays():
     """مقاسات الشاشات المتصلة بالنقاط: [(عرض، ارتفاع)]."""
     import ctypes as C
@@ -42660,6 +42718,14 @@ class _X11:
         out.sort(key=lambda w: 0 if w["id"] == active else 1)
         return out
 
+    def active(self):
+        """النافذة النشطة، أو None (لا مدير نوافذ، أو تطبيق Wayland لا يراه X11)."""
+        with self.lock:
+            wid = (self.prop(self.root, "_NET_ACTIVE_WINDOW") or [0])[0]
+            g = self._geometry(wid) if wid else None
+            return {"id": int(wid), "pid": int((self.prop(wid, "_NET_WM_PID") or [0])[0]),
+                    "x": g[0], "y": g[1], "w": g[2], "h": g[3]} if g else None
+
     def set_cardinal(self, win, name, value):
         """خاصية رقمية على نافذتنا (مثل GAMESCOPE_EXTERNAL_OVERLAY كي يعرضها وضع الألعاب في ستيم دك)."""
         C = self.C
@@ -42668,6 +42734,32 @@ class _X11:
             self.x.XChangeProperty(self.d, win, self.atom(name), self.atom("CARDINAL"), 32, 0, C.cast(v, C.c_void_p),
                                    1)
             self.x.XFlush(self.d)
+
+
+def _win32_active():
+    """النافذة النشطة على ويندوز بحدودها كلها، أو None."""
+    import ctypes
+    from ctypes import wintypes as W
+    u = ctypes.windll.user32
+    u.GetForegroundWindow.restype = W.HWND
+    hwnd, rc, pid = u.GetForegroundWindow(), W.RECT(), W.DWORD()
+    if not hwnd or u.IsIconic(W.HWND(hwnd)) or not u.GetWindowRect(W.HWND(hwnd), ctypes.byref(rc)):
+        return None
+    u.GetWindowThreadProcessId(W.HWND(hwnd), ctypes.byref(pid))
+    return {"id": int(hwnd), "pid": int(pid.value), "x": rc.left, "y": rc.top, "w": rc.right - rc.left,
+            "h": rc.bottom - rc.top}
+
+
+def game_view(win):
+    """(حال اللعبة كما في game_in_front، نافذتها الآن إن عُرفت). خفيفة: تُستدعى ثلاث مرات في الثانية.
+    ويندوز ولينكس: النافذة النشطة وحدها، فوقها طبقات شفافة لبرامج أخرى (NVIDIA وDiscord) لا تحجب شيئاً."""
+    if sys.platform == "darwin":
+        wins = _MacWindows.list()
+        if not wins:
+            return "front", None
+        return game_in_front(win, wins, os.getpid()), next((w for w in wins if w["id"] == win["id"]), None)
+    act = _win32_active() if os.name == "nt" else _X11.get().active()
+    return game_in_front(win, [act, dict(win)] if act else [dict(win)]), None
 
 
 def _win32_windows():
@@ -42746,6 +42838,51 @@ def window_by_id(wid, wins=None):
         if w["id"] == wid:
             return w
     return None
+
+
+def _over(a, b):
+    """نصيب النافذة b الذي تغطيه a (0..1)."""
+    w = min(a["x"] + a["w"], b["x"] + b["w"]) - max(a["x"], b["x"])
+    h = min(a["y"] + a["h"], b["y"] + b["h"]) - max(a["y"], b["y"])
+    return max(0, w) * max(0, h) / float(max(1, b["w"] * b["h"]))
+
+
+def game_in_front(win, wins, me=0):
+    """هل اللعبة هي ما يراه اللاعب؟ "front" نعم، "covered" فوقها نافذة برنامج آخر، "absent" ليست على الشاشة.
+    wins: من الأمام للخلف. نوافذ النظام الشفافة (الـ Dock، شريط القوائم، طبقتنا) لا تُحسب."""
+    for w in wins:
+        if w["id"] == win["id"] or (w["pid"] == win.get("pid") and w["w"] >= 200 and w["h"] >= 150):
+            return "front"
+        lay = w.get("layer") or 0
+        if w["pid"] == win.get("pid") or not 0 <= lay < 20 or (lay and w["pid"] == me) or w.get("alpha", 1) < 0.05:
+            continue
+        if _over(w, win) >= (0.5 if lay else 0.05):  # المستويات فوق الصفر: لوحات صغيرة عائمة (فيديو مصغّر، إشعار)
+            return "covered"
+    return "absent"
+
+
+def shot_extra_top(iw, ih, w, h):
+    """صفوف زائدة أعلى لقطة النافذة. الماك بملء الشاشة يصوّر معها شريط العنوان المخفي فوقها (نافذة ملحقة)،
+    فتصير اللقطة أطول من النافذة، ويقع كل نص تحت مكانه."""
+    extra = ih - int(round(h * iw / float(max(1, w))))
+    return extra if 2 <= extra <= ih * 0.2 else 0
+
+
+def in_title_bar(p, w, h, displays):
+    """نص شريط عنوان النافذة على الماك (اللقطة تشمله) وليس من اللعبة. p والمقاسات بالنقاط."""
+    return p["n"] == 1 and p["y"] + p["h"] <= 32 and abs(p["x"] + p["w"] / 2.0 - w / 2.0) <= w * 0.1 \
+        and not _covers_display({"w": w, "h": h}, displays)
+
+
+def screen_gap(interval, cost, still):
+    """المهلة قبل اللقطة التالية (جزء من الألف من الثانية)، أو None (المؤقت وحده). cost: ثواني آخر لقطة وقراءتها،
+    فالجهاز المثقل يُصوَّر أقل. still: لقطات متتالية لم يتغير فيها شيء."""
+    base = {700: 60, 1200: 250}.get(interval)
+    if base is None:
+        return None
+    fast = base < 100
+    calm = 0 if still < 3 else (200 if fast else 600) if still < 20 else (400 if fast else 1000)
+    return int(min(3000, max(base, calm, cost * (500 if fast else 1000))))
 
 
 def descendant_pids(pid):
@@ -50223,6 +50360,7 @@ def qt_gui():
                 self.setAttribute(_aw)  # الماك يخفي نوافذ الأدوات حين تكون اللعبة في المقدمة
             self.setWindowTitle("Game Arabizer Overlay")
             self.items = []
+            self.away = False  # اللاعب في برنامج آخر: لا يُرسم شيء حتى يعود للعبة
             self.alpha = 0.9
             self.adapt = True  # ألوان اللعبة نفسها (خلفية النص ولونه)، وإلا صندوق أسود
             self.blend = True  # «جزء من اللعبة»: يُمحى الأصل وتُكتب العربية مكانه. وإلا صندوق بلون اللعبة دائماً
@@ -50328,6 +50466,11 @@ def qt_gui():
                     mac_overlay_window(int(self.winId()), front_only=True, layer=layer)
                 except Exception:  # noqa
                     pass
+
+        def set_away(self, on):
+            if on != self.away:
+                self.away = on
+                self.update()
 
         def flash(self, text, ms=3500):
             self.status = text or ""
@@ -50561,6 +50704,8 @@ def qt_gui():
             return img
 
         def paintEvent(self, ev):
+            if self.away:
+                return
             p = QtGui.QPainter(self)
             p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
             p.setRenderHint(QtGui.QPainter.RenderHint.TextAntialiasing)
@@ -50632,6 +50777,11 @@ def qt_gui():
             self.skip = {}         # نص فشلت ترجمته (أو بقي كما هو) ← وقت إعادة المحاولة
             self.sig = None
             self.busy = False
+            self.away = False      # نافذة برنامج آخر فوق اللعبة: لا تصوير ولا قراءة
+            self.moved = False     # مكان النافذة يُتابَع مباشرة (الماك)، فقراءة بمقاس قديم تُترك
+            self.next_at = 0.0     # لا لقطة قبل هذا الوقت
+            self.still = 0         # لقطات متتالية بلا تغيّر
+            self.reread = 6        # ثواني القراءة الاحتياطية والشاشة ثابتة
             self.alive = True
             self.misses = 0
             self.errors = 0
@@ -50672,7 +50822,8 @@ def qt_gui():
                     screen_log("gamescope: تعذر فتح الطبقة على الشاشة الأولى: %s" % e)
             self.overlay.flash("ترجمة الشاشة تعمل — %s للإيقاف" % screen_hotkey_text(), 4000)
             self.timer.start()
-            if not self.mac and self.grab is None:
+            if self.grab is None:
+                self.watch()
                 self.follow.start()
             QtCore.QTimer.singleShot(60, self.tick)
 
@@ -50730,14 +50881,38 @@ def qt_gui():
                 if not same_size:
                     self.paras = []  # تغيّر الحجم: المواضع القديمة لم تعد صحيحة
                     self.sig = None
+                    self.reread = 6
                     self.overlay.set_items([])
             if self.mac and (w["id"] != self.win["id"] or w.get("layer") != self.win.get("layer")):
-                screen_log("النافذة: %s  مستوى %s" % (window_label(w), w.get("layer")))
+                screen_log("النافذة: %s  مستوى %s" % (window_label(dict(self.win, **w)), w.get("layer")))
             for k in ("x", "y", "w", "h") + (("id", "layer") if self.mac else ()):
                 self.win[k] = w[k]
 
+        def watch(self):
+            """انتقل اللاعب إلى برنامج آخر ← تختفي الترجمة ويتوقف التصوير، ويعودان وحدهما حين يرجع للعبة."""
+            try:
+                st, w = game_view(self.win)
+            except Exception:  # noqa — لا نعرف: تبقى الترجمة كما كانت
+                st, w = "front", None
+            self.moved = w is not None
+            if st != "front":
+                self.overlay.set_away(True)  # «absent»: يكمل mac_track ليعرف هل أُغلقت أم في مساحة أخرى
+            elif w and self.mac:
+                self.place(w)
+            away = st == "covered"
+            if away == self.away:
+                return
+            self.away = away
+            screen_log("برنامج آخر فوق اللعبة: توقفت القراءة" if away else "عاد اللاعب للعبة")
+            if not away:  # تظهر الترجمة مع أول لقطة (apply)، فلا يظهر نص مشهد مضى
+                self.next_at = 0.0
+                self.tick()
+
         def follow_window(self):
             if not self.alive:
+                return
+            self.watch()
+            if self.mac:
                 return
             try:
                 w = window_by_id(self.win["id"])
@@ -50781,7 +50956,7 @@ def qt_gui():
                     self.overlay.setWindowOpacity(1.0)
 
         def tick(self):
-            if not self.alive or self.busy:
+            if not self.alive or self.busy or self.away or time.time() < self.next_at:
                 return
             self.busy = True
             geom = dict(self.win)
@@ -50802,20 +50977,38 @@ def qt_gui():
                 return
             threading.Thread(target=self._work, args=(img, geom), daemon=True).start()
 
+        def mac_shot(self, w):
+            """(صورة نافذة اللعبة بمقاسها، ما قُصّ من أعلاها)."""
+            mac_capture(w["id"], self.tmp)
+            img = QtGui.QImage(self.tmp)
+            if img.isNull():
+                raise RuntimeError("صورة النافذة فارغة")
+            top = shot_extra_top(img.width(), img.height(), w["w"], w["h"])
+            size = (img.width(), img.height(), w["w"], w["h"], top)
+            if size != getattr(self, "_shot_size", None):
+                self._shot_size = size
+                screen_log("اللقطة %dx%d للنافذة %dx%d، زائد من أعلى %d" % size)
+            return (img.copy(0, top, img.width(), img.height() - top) if top else img), top
+
         def _work_mac(self):
             try:
                 t0 = time.time()
                 w, st = mac_track(self.win)
-                if not w:
-                    self.main.bridge.ui.emit(lambda: self._mac_missing(st))
+                for _try in range(3):
+                    if not w:
+                        self.main.bridge.ui.emit(lambda: self._mac_missing(st))
+                        return
+                    t1 = time.time()
+                    img, top = self.mac_shot(w)
+                    self.t_last_cap = (t1 - t0, time.time() - t1)
+                    was = w
+                    w, st = mac_track(was)  # تغيّر مقاسها أثناء التصوير (دخول ملء الشاشة): لقطة بمقاس وإحداثيات بآخر
+                    if w and all(w[k] == was[k] for k in ("id", "w", "h")):
+                        break
+                else:
+                    self.main.bridge.ui.emit(lambda: self._later(300))
                     return
-                t1 = time.time()
-                mac_capture(w["id"], self.tmp)
-                self.t_last_cap = (t1 - t0, time.time() - t1)
-                img = QtGui.QImage(self.tmp)
-                if img.isNull():
-                    raise RuntimeError("صورة النافذة فارغة")
-                self._work(img, w, saved=True)
+                self._work(img, w, saved=not top)
             except Exception as e:  # noqa
                 self.main.bridge.ui.emit(lambda e=e: (setattr(self, "busy", False), self.fail(e)))
 
@@ -50837,6 +51030,10 @@ def qt_gui():
                 self._work(img, geom)
             except Exception as e:  # noqa
                 self.main.bridge.ui.emit(lambda e=e: (setattr(self, "busy", False), self.fail(e)))
+
+        def _later(self, ms):
+            self.busy = False
+            QtCore.QTimer.singleShot(ms, self.tick)
 
         def _mac_missing(self, st="gone"):
             self.busy = False
@@ -50962,8 +51159,9 @@ def qt_gui():
                     bpl = small.bytesPerLine()  # صفوف Qt مبطّنة لمضاعف 4 بايت
                     raw = bytes(small.constBits())[:small.sizeInBytes()]
                     sig += b"".join(raw[y * bpl:y * bpl + sw] for y in range(sh))
-                # لم يتغير شيء ← لا قراءة، إلا كل 6 ثوانٍ احتياطاً (تغيّر دقيق لا يكشفه المصغّر)
-                if not screen_changed(self.sig, sig) and time.time() - getattr(self, "t_last_read", 0) < 6:
+                # لم يتغير شيء ← لا قراءة، إلا كل 6 ثوانٍ احتياطاً (تغيّر دقيق لا يكشفه المصغّر)، وتتباعد إن لم تجد جديداً
+                changed = screen_changed(self.sig, sig)
+                if not changed and time.time() - getattr(self, "t_last_read", 0) < self.reread:
                     self.main.bridge.ui.emit(lambda: self.apply(geom, None, sig))
                     return
                 self.t_last_read = time.time()
@@ -50971,6 +51169,7 @@ def qt_gui():
                 sx = (geom["w"] / d) / float(max(1, img.width()))
                 sy = (geom["h"] / d) / float(max(1, img.height()))
                 out = []
+                shown = mac_displays() if self.mac else []
                 t_ocr = time.time()
                 for (ox, oy, _w, _h), part in zip(rects, parts):
                     src = part
@@ -50983,6 +51182,9 @@ def qt_gui():
                     if not (saved and whole and f == 1.0):
                         src.save(self.tmp, "PNG")
                     paras = ocr_image(self.tmp, self.backend, self.src_lang)
+                    if self.mac and whole:
+                        paras = [p for p in paras if not in_title_bar(
+                            dict(p, x=p["x"] * sx, y=p["y"] * sy, w=p["w"] * sx, h=p["h"] * sy), geom["w"], geom["h"], shown)]
                     paras = [self._no_icon(src, p) for p in paras]
                     if whole:  # المنطقة التي حددها المستخدم تُترجم كما هي
                         logos = [p for p in paras if is_logo(p, paras, src.height())]
@@ -51002,18 +51204,25 @@ def qt_gui():
                              "look": p["look"]}
                             for p in paras]
                 self.t_last_ocr = time.time() - t_ocr
-                self.main.bridge.ui.emit(lambda: self.apply(geom, out, sig))
+                self.main.bridge.ui.emit(lambda: self.apply(geom, out, sig, changed))
             except Exception as e:  # noqa
                 self.main.bridge.ui.emit(lambda e=e: (setattr(self, "busy", False), self.fail(e)))
 
         # ---------- العرض والترجمة ----------
-        def apply(self, geom, paras, sig):
+        def apply(self, geom, paras, sig, changed=True):
             self.busy = False
             if not self.alive:
                 return
-            gap = {700: 60, 1200: 250}.get(self.timer.interval())
-            if gap is not None:  # القراءة التالية مباشرة بعد انتهاء هذه (المؤقت حدٌّ أقصى فقط)
-                QtCore.QTimer.singleShot(gap, self.tick)
+            cap = getattr(self, "t_last_cap", None)
+            self.still = 0 if paras is not None and changed else self.still + 1
+            cost = (sum(cap) if cap else 0.0) + (getattr(self, "t_last_ocr", 0) if paras is not None else 0.0)
+            gap = screen_gap(self.timer.interval(), cost, self.still)
+            if gap is not None:  # القراءة التالية بعد هذه بمهلة على قدر ما كلّفت
+                self.next_at = time.time() + gap / 1000.0
+                QtCore.QTimer.singleShot(gap + 5, self.tick)
+            if self.mac and self.moved and geom["id"] == self.win["id"] and any(geom[k] != self.win[k] for k in ("w", "h")):
+                self.next_at = 0.0
+                return  # تغيّر مقاس النافذة أثناء القراءة: المواضع لم تعد صحيحة
             if self.mac:
                 self.misses = 0
                 self.place(geom)
@@ -51021,11 +51230,16 @@ def qt_gui():
             elif any(geom[k] != self.win[k] for k in ("w", "h")):
                 return  # تغيّر حجم النافذة أثناء القراءة: ننتظر اللقطة القادمة
             self.errors = 0
+            if paras is None and self.sig is None:
+                return  # تغيّر المقاس أو غابت النافذة بعد هذه اللقطة: لا شيء معروض، فالتالية تُقرأ
             self.sig = sig
+            if not self.away:
+                self.overlay.set_away(False)
             if paras is None:
                 return
             self.n_ocr += 1
-            cap = getattr(self, "t_last_cap", None)
+            same = [screen_norm(p["src"]) for p in paras] == [screen_norm(p["src"]) for p in self.paras]
+            self.reread = min(30, self.reread * 2) if same and not changed else 6
             screen_log("قراءة %.2fث%s: %d نص" % (getattr(self, "t_last_ocr", 0), (" (نوافذ %.2fث، تصوير %.2fث)" % cap)
                                                   if cap else "", len(paras)))
             self.prev_keys = {screen_norm(p["src"]) for p in paras}  # قبل الطلب: ما غاب عن الشاشة لا يُرسل
@@ -51095,6 +51309,8 @@ def qt_gui():
                 return
             self.errors += 1
             self.last_err = msg
+            if not self.away:
+                self.overlay.set_away(False)  # الخطأ يُعرض في الطبقة نفسها
             if self.errors <= 3 or self.errors >= 6:  # الأخطاء تظهر في الطبقة فقط، وقد لا تظهر الطبقة نفسها: نسجّلها
                 screen_log("خطأ (%d): %s" % (self.errors, msg[:300]))
             self.overlay.flash("⚠ " + msg[:140], 5000)
@@ -60283,8 +60499,7 @@ def qt_gui():
             try:
                 if s.mac:
                     w = window_by_id(s.win["id"]) or s.win
-                    mac_capture(w["id"], s.tmp)
-                    img = QtGui.QImage(s.tmp)
+                    img = s.mac_shot(w)[0]
                 else:
                     img = s._grab_qt()
             except Exception as e:  # noqa
@@ -71437,7 +71652,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 40), ('core/startup_guard.py', 728), ('core/telemetry.py', 1011), ('core/safe_archive.py', 1284), ('core/arabic_text.py', 1431), ('engines/formats_basic.py', 1912), ('engines/renpy_qsp_formats.py', 2540), ('engines/rgss_formats.py', 3280), ('engines/twine_tyrano_godot_formats.py', 4495), ('engines/more_engines.py', 4884), ('engines/web_story.py', 5689), ('engines/gamemaker.py', 5914), ('engines/system4.py', 6494), ('engines/electron_js.py', 6933), ('engines/pgmmv.py', 7419), ('translation/translator.py', 7759), ('engines/presets_detect.py', 8969), ('engines/html_unreal_wolf.py', 9494), ('engines/wolf_archive3.py', 11253), ('engines/godot_kirikiri.py', 11393), ('engines/artemis.py', 12251), ('engines/libgdx_java.py', 12577), ('platform/install_patches.py', 13264), ('engines/unity_infile.py', 14509), ('engines/fonts_live_hooks.py', 16500), ('engines/ue4ss_vtable_427.py', 19128), ('engines/ue4ss_compat.py', 19770), ('engines/ue_live_fonts.py', 20018), ('engines/ue_live_edit.py', 20276), ('engines/renpy_runtime.py', 20535), ('engines/renpy_web.py', 21779), ('translation/original_mode.py', 21883), ('translation/names_live_server.py', 22062), ('translation/controller.py', 22829), ('library/library.py', 24006), ('library/covers_sgdb.py', 25036), ('library/youtube.py', 26191), ('library/versions_discovery.py', 26333), ('library/store_secret.py', 26936), ('library/stores.py', 27017), ('library/steam_agent.py', 28367), ('library/storage.py', 28597), ('library/downloads.py', 28789), ('library/steam_app.py', 29457), ('library/steamcmd.py', 29498), ('library/dl_engine.py', 29818), ('library/gog_files.py', 30253), ('library/game_versions.py', 30984), ('library/shops.py', 31162), ('library/shop_front.py', 31743), ('runners/wine_nwjs.py', 31859), ('runners/rpgm_plugin_names.py', 32865), ('runners/wine_packages.py', 32972), ('runners/graphics.py', 33460), ('runners/wine_base.py', 33629), ('runners/steam_windows.py', 33747), ('runners/steam_library.py', 34497), ('runners/steam_verify.py', 34612), ('runners/steam_session.py', 34688), ('runners/steam_quiet.py', 34970), ('runners/steam_exit.py', 35015), ('runners/steam_offline.py', 35097), ('runners/steam_cloud.py', 35173), ('runners/steam_settings.py', 35267), ('library/steam_profile.py', 35495), ('library/store_card.py', 35676), ('library/steam_local.py', 35751), ('library/install_options.py', 35907), ('library/steam_uninstall.py', 36127), ('runners/qsp_mkxp.py', 36219), ('runners/godot_runner.py', 37566), ('runners/love_nw_runner.py', 37708), ('runners/electron_runner.py', 37889), ('support/reports.py', 38055), ('support/fd_watch.py', 38870), ('launch/plan.py', 38958), ('launch/needs.py', 39182), ('launch/session.py', 39240), ('launch/profile.py', 39314), ('launch/fallback.py', 39427), ('engines/renpy_sdk_xunity.py', 39465), ('translation/arabize_game.py', 39917), ('translation/chat_refine.py', 40564), ('translation/game_glossary.py', 40721), ('screen/screen_core.py', 41203), ('screen/screen_translate.py', 43570), ('ui/cli.py', 43717), ('ui/tk_gui.py', 43787), ('ui/design_tokens.py', 44352), ('ui/nav_map.py', 44401), ('ui/qt_config.py', 44431), ('ui/qt_start.py', 44979), ('ui/widgets_basic.py', 45165), ('ui/widgets_pages.py', 47267), ('ui/widgets_shop.py', 49223), ('ui/widgets_dl.py', 49632), ('ui/widgets_platform.py', 49724), ('bigscreen/big_shelf.py', 49882), ('ui/screen_overlay.py', 50200), ('ui/web_portal.py', 51212), ('ui/main_window.py', 51263), ('bigscreen/main_bigscreen.py', 51634), ('ui/main_library.py', 51778), ('ui/main_lib_owned.py', 52594), ('ui/main_game_page.py', 52753), ('ui/main_game_sections.py', 53436), ('ui/main_game_layouts.py', 53702), ('ui/main_game_settings.py', 53917), ('ui/main_game_quality.py', 54028), ('ui/main_operations.py', 54195), ('ui/main_downloads.py', 55616), ('ui/main_dl_library.py', 56346), ('ui/main_dl_app.py', 56529), ('ui/main_game_update.py', 56616), ('ui/main_play.py', 56869), ('ui/main_steam.py', 57845), ('ui/main_platform.py', 57995), ('ui/main_steam_settings.py', 58344), ('ui/main_steam_card.py', 58530), ('ui/main_store_card.py', 58760), ('ui/main_store_game.py', 58897), ('ui/main_store_settings.py', 59031), ('ui/main_steam_chat.py', 59118), ('ui/main_steam_exit.py', 59203), ('ui/main_steam_game.py', 59240), ('ui/launch_panel.py', 59560), ('ui/main_screen.py', 59649), ('update/main_update.py', 60330), ('ui/main_accounts_media.py', 60458), ('ui/main_stores.py', 61245), ('ui/main_shops.py', 62199), ('ui/main_shop_front.py', 62731), ('ui/main_shop_game.py', 62865), ('ui/install_dialog.py', 63046), ('ui/main_web.py', 63319), ('ui/main_store_login.py', 63562), ('ui/main_pages.py', 63801), ('ui/main_dialogs.py', 64932), ('ui/main_settings_extra.py', 64978), ('ui/main_nav.py', 65597), ('ui/main_jobs.py', 65882), ('ui/main_chat_refine.py', 66704), ('ui/main_glossary.py', 66877), ('ui/main_editor.py', 67054), ('ui/main_shared.py', 67445), ('bigscreen/gamepad.py', 67760), ('ui/qt_run.py', 68989), ('update/runtime_update.py', 69164), ('update/web_login_head.py', 69474), ('update/web_helper.py', 69586), ('update/steam_chat.py', 70145), ('update/sync.py', 70333), ('library/shared_library.py', 70563), ('update/icons.py', 70979), ('update/launch.py', 71441)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 40), ('core/startup_guard.py', 733), ('core/telemetry.py', 1016), ('core/safe_archive.py', 1289), ('core/arabic_text.py', 1436), ('engines/formats_basic.py', 1917), ('engines/renpy_qsp_formats.py', 2545), ('engines/rgss_formats.py', 3285), ('engines/twine_tyrano_godot_formats.py', 4500), ('engines/more_engines.py', 4889), ('engines/web_story.py', 5694), ('engines/gamemaker.py', 5919), ('engines/system4.py', 6499), ('engines/electron_js.py', 6938), ('engines/pgmmv.py', 7424), ('translation/translator.py', 7764), ('engines/presets_detect.py', 8974), ('engines/html_unreal_wolf.py', 9499), ('engines/wolf_archive3.py', 11258), ('engines/godot_kirikiri.py', 11398), ('engines/artemis.py', 12256), ('engines/libgdx_java.py', 12582), ('platform/install_patches.py', 13269), ('engines/unity_infile.py', 14514), ('engines/fonts_live_hooks.py', 16505), ('engines/ue4ss_vtable_427.py', 19133), ('engines/ue4ss_compat.py', 19775), ('engines/ue_live_fonts.py', 20023), ('engines/ue_live_edit.py', 20281), ('engines/renpy_runtime.py', 20540), ('engines/renpy_web.py', 21784), ('translation/original_mode.py', 21888), ('translation/names_live_server.py', 22067), ('translation/controller.py', 22834), ('library/library.py', 24011), ('library/covers_sgdb.py', 25041), ('library/youtube.py', 26196), ('library/versions_discovery.py', 26338), ('library/store_secret.py', 26941), ('library/stores.py', 27022), ('library/steam_agent.py', 28372), ('library/storage.py', 28602), ('library/downloads.py', 28794), ('library/steam_app.py', 29462), ('library/steamcmd.py', 29503), ('library/dl_engine.py', 29823), ('library/gog_files.py', 30258), ('library/game_versions.py', 30989), ('library/shops.py', 31167), ('library/shop_front.py', 31748), ('runners/wine_nwjs.py', 31864), ('runners/rpgm_plugin_names.py', 32870), ('runners/wine_packages.py', 32977), ('runners/graphics.py', 33465), ('runners/wine_base.py', 33634), ('runners/steam_windows.py', 33752), ('runners/steam_library.py', 34502), ('runners/steam_verify.py', 34617), ('runners/steam_session.py', 34693), ('runners/steam_quiet.py', 34975), ('runners/steam_exit.py', 35020), ('runners/steam_offline.py', 35102), ('runners/steam_cloud.py', 35178), ('runners/steam_settings.py', 35272), ('library/steam_profile.py', 35500), ('library/store_card.py', 35681), ('library/steam_local.py', 35756), ('library/install_options.py', 35912), ('library/steam_uninstall.py', 36132), ('runners/qsp_mkxp.py', 36224), ('runners/godot_runner.py', 37571), ('runners/love_nw_runner.py', 37713), ('runners/electron_runner.py', 37894), ('support/reports.py', 38060), ('support/fd_watch.py', 38875), ('launch/plan.py', 38963), ('launch/needs.py', 39187), ('launch/session.py', 39245), ('launch/profile.py', 39319), ('launch/fallback.py', 39432), ('engines/renpy_sdk_xunity.py', 39470), ('translation/arabize_game.py', 39922), ('translation/chat_refine.py', 40569), ('translation/game_glossary.py', 40726), ('screen/screen_core.py', 41208), ('screen/screen_translate.py', 43707), ('ui/cli.py', 43854), ('ui/tk_gui.py', 43924), ('ui/design_tokens.py', 44489), ('ui/nav_map.py', 44538), ('ui/qt_config.py', 44568), ('ui/qt_start.py', 45116), ('ui/widgets_basic.py', 45302), ('ui/widgets_pages.py', 47404), ('ui/widgets_shop.py', 49360), ('ui/widgets_dl.py', 49769), ('ui/widgets_platform.py', 49861), ('bigscreen/big_shelf.py', 50019), ('ui/screen_overlay.py', 50337), ('ui/web_portal.py', 51428), ('ui/main_window.py', 51479), ('bigscreen/main_bigscreen.py', 51850), ('ui/main_library.py', 51994), ('ui/main_lib_owned.py', 52810), ('ui/main_game_page.py', 52969), ('ui/main_game_sections.py', 53652), ('ui/main_game_layouts.py', 53918), ('ui/main_game_settings.py', 54133), ('ui/main_game_quality.py', 54244), ('ui/main_operations.py', 54411), ('ui/main_downloads.py', 55832), ('ui/main_dl_library.py', 56562), ('ui/main_dl_app.py', 56745), ('ui/main_game_update.py', 56832), ('ui/main_play.py', 57085), ('ui/main_steam.py', 58061), ('ui/main_platform.py', 58211), ('ui/main_steam_settings.py', 58560), ('ui/main_steam_card.py', 58746), ('ui/main_store_card.py', 58976), ('ui/main_store_game.py', 59113), ('ui/main_store_settings.py', 59247), ('ui/main_steam_chat.py', 59334), ('ui/main_steam_exit.py', 59419), ('ui/main_steam_game.py', 59456), ('ui/launch_panel.py', 59776), ('ui/main_screen.py', 59865), ('update/main_update.py', 60545), ('ui/main_accounts_media.py', 60673), ('ui/main_stores.py', 61460), ('ui/main_shops.py', 62414), ('ui/main_shop_front.py', 62946), ('ui/main_shop_game.py', 63080), ('ui/install_dialog.py', 63261), ('ui/main_web.py', 63534), ('ui/main_store_login.py', 63777), ('ui/main_pages.py', 64016), ('ui/main_dialogs.py', 65147), ('ui/main_settings_extra.py', 65193), ('ui/main_nav.py', 65812), ('ui/main_jobs.py', 66097), ('ui/main_chat_refine.py', 66919), ('ui/main_glossary.py', 67092), ('ui/main_editor.py', 67269), ('ui/main_shared.py', 67660), ('bigscreen/gamepad.py', 67975), ('ui/qt_run.py', 69204), ('update/runtime_update.py', 69379), ('update/web_login_head.py', 69689), ('update/web_helper.py', 69801), ('update/steam_chat.py', 70360), ('update/sync.py', 70548), ('library/shared_library.py', 70778), ('update/icons.py', 71194), ('update/launch.py', 71656)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)

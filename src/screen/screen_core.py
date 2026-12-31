@@ -1258,6 +1258,59 @@ def _mac_raw_windows():
     return raw or []
 
 
+class _MacWindows:
+    """قائمة النوافذ من CoreGraphics مباشرة (جزء من الألف من الثانية)، بلا انتظار الأداة وهي تقرأ لقطة:
+    يُعرف بها فوراً أن اللاعب انتقل إلى برنامج آخر. بلا أسماء ولا عناوين."""
+    _inst = None
+
+    def __init__(self):
+        import ctypes as C
+        lib = "/System/Library/Frameworks/%s.framework/%s"
+
+        class Rect(C.Structure):
+            _fields_ = [("x", C.c_double), ("y", C.c_double), ("w", C.c_double), ("h", C.c_double)]
+        self.C, self.Rect = C, Rect
+        self.cg = C.cdll.LoadLibrary(lib % ("CoreGraphics", "CoreGraphics"))
+        self.cf = C.cdll.LoadLibrary(lib % ("CoreFoundation", "CoreFoundation"))
+        for f, res, args in ((self.cg.CGWindowListCopyWindowInfo, C.c_void_p, [C.c_uint32, C.c_uint32]),
+                             (self.cg.CGRectMakeWithDictionaryRepresentation, C.c_bool, [C.c_void_p, C.c_void_p]),
+                             (self.cf.CFArrayGetCount, C.c_long, [C.c_void_p]),
+                             (self.cf.CFArrayGetValueAtIndex, C.c_void_p, [C.c_void_p, C.c_long]),
+                             (self.cf.CFDictionaryGetValue, C.c_void_p, [C.c_void_p, C.c_void_p]),
+                             (self.cf.CFNumberGetValue, C.c_bool, [C.c_void_p, C.c_long, C.c_void_p]),
+                             (self.cf.CFRelease, None, [C.c_void_p])):
+            f.restype, f.argtypes = res, args
+        self.keys = {k: C.c_void_p.in_dll(self.cg, "kCGWindow" + n) for k, n in (
+            ("id", "Number"), ("pid", "OwnerPID"), ("layer", "Layer"), ("alpha", "Alpha"), ("b", "Bounds"))}
+
+    def _num(self, d, k):
+        v, x = self.cf.CFDictionaryGetValue(d, self.keys[k]), self.C.c_double()
+        return x.value if v and self.cf.CFNumberGetValue(v, 13, self.C.byref(x)) else 0.0  # kCFNumberDoubleType
+
+    def read(self):
+        arr = self.cg.CGWindowListCopyWindowInfo(17, 0)  # الظاهرة على الشاشة، بلا عناصر سطح المكتب
+        if not arr:
+            return []
+        out = []
+        try:
+            for i in range(self.cf.CFArrayGetCount(arr)):
+                d, r = self.cf.CFArrayGetValueAtIndex(arr, i), self.Rect()
+                b = self.cf.CFDictionaryGetValue(d, self.keys["b"])
+                if not b or not self.cg.CGRectMakeWithDictionaryRepresentation(b, self.C.byref(r)):
+                    continue
+                w = {k: int(self._num(d, k)) for k in ("id", "pid", "layer")}
+                out.append(dict(w, alpha=self._num(d, "alpha"), x=int(r.x), y=int(r.y), w=int(r.w), h=int(r.h)))
+        finally:
+            self.cf.CFRelease(arr)
+        return out
+
+    @classmethod
+    def list(cls):
+        if cls._inst is None:
+            cls._inst = cls()
+        return cls._inst.read()
+
+
 def mac_displays():
     """مقاسات الشاشات المتصلة بالنقاط: [(عرض، ارتفاع)]."""
     import ctypes as C
@@ -1459,6 +1512,14 @@ class _X11:
         out.sort(key=lambda w: 0 if w["id"] == active else 1)
         return out
 
+    def active(self):
+        """النافذة النشطة، أو None (لا مدير نوافذ، أو تطبيق Wayland لا يراه X11)."""
+        with self.lock:
+            wid = (self.prop(self.root, "_NET_ACTIVE_WINDOW") or [0])[0]
+            g = self._geometry(wid) if wid else None
+            return {"id": int(wid), "pid": int((self.prop(wid, "_NET_WM_PID") or [0])[0]),
+                    "x": g[0], "y": g[1], "w": g[2], "h": g[3]} if g else None
+
     def set_cardinal(self, win, name, value):
         """خاصية رقمية على نافذتنا (مثل GAMESCOPE_EXTERNAL_OVERLAY كي يعرضها وضع الألعاب في ستيم دك)."""
         C = self.C
@@ -1467,6 +1528,32 @@ class _X11:
             self.x.XChangeProperty(self.d, win, self.atom(name), self.atom("CARDINAL"), 32, 0, C.cast(v, C.c_void_p),
                                    1)
             self.x.XFlush(self.d)
+
+
+def _win32_active():
+    """النافذة النشطة على ويندوز بحدودها كلها، أو None."""
+    import ctypes
+    from ctypes import wintypes as W
+    u = ctypes.windll.user32
+    u.GetForegroundWindow.restype = W.HWND
+    hwnd, rc, pid = u.GetForegroundWindow(), W.RECT(), W.DWORD()
+    if not hwnd or u.IsIconic(W.HWND(hwnd)) or not u.GetWindowRect(W.HWND(hwnd), ctypes.byref(rc)):
+        return None
+    u.GetWindowThreadProcessId(W.HWND(hwnd), ctypes.byref(pid))
+    return {"id": int(hwnd), "pid": int(pid.value), "x": rc.left, "y": rc.top, "w": rc.right - rc.left,
+            "h": rc.bottom - rc.top}
+
+
+def game_view(win):
+    """(حال اللعبة كما في game_in_front، نافذتها الآن إن عُرفت). خفيفة: تُستدعى ثلاث مرات في الثانية.
+    ويندوز ولينكس: النافذة النشطة وحدها، فوقها طبقات شفافة لبرامج أخرى (NVIDIA وDiscord) لا تحجب شيئاً."""
+    if sys.platform == "darwin":
+        wins = _MacWindows.list()
+        if not wins:
+            return "front", None
+        return game_in_front(win, wins, os.getpid()), next((w for w in wins if w["id"] == win["id"]), None)
+    act = _win32_active() if os.name == "nt" else _X11.get().active()
+    return game_in_front(win, [act, dict(win)] if act else [dict(win)]), None
 
 
 def _win32_windows():
@@ -1545,6 +1632,51 @@ def window_by_id(wid, wins=None):
         if w["id"] == wid:
             return w
     return None
+
+
+def _over(a, b):
+    """نصيب النافذة b الذي تغطيه a (0..1)."""
+    w = min(a["x"] + a["w"], b["x"] + b["w"]) - max(a["x"], b["x"])
+    h = min(a["y"] + a["h"], b["y"] + b["h"]) - max(a["y"], b["y"])
+    return max(0, w) * max(0, h) / float(max(1, b["w"] * b["h"]))
+
+
+def game_in_front(win, wins, me=0):
+    """هل اللعبة هي ما يراه اللاعب؟ "front" نعم، "covered" فوقها نافذة برنامج آخر، "absent" ليست على الشاشة.
+    wins: من الأمام للخلف. نوافذ النظام الشفافة (الـ Dock، شريط القوائم، طبقتنا) لا تُحسب."""
+    for w in wins:
+        if w["id"] == win["id"] or (w["pid"] == win.get("pid") and w["w"] >= 200 and w["h"] >= 150):
+            return "front"
+        lay = w.get("layer") or 0
+        if w["pid"] == win.get("pid") or not 0 <= lay < 20 or (lay and w["pid"] == me) or w.get("alpha", 1) < 0.05:
+            continue
+        if _over(w, win) >= (0.5 if lay else 0.05):  # المستويات فوق الصفر: لوحات صغيرة عائمة (فيديو مصغّر، إشعار)
+            return "covered"
+    return "absent"
+
+
+def shot_extra_top(iw, ih, w, h):
+    """صفوف زائدة أعلى لقطة النافذة. الماك بملء الشاشة يصوّر معها شريط العنوان المخفي فوقها (نافذة ملحقة)،
+    فتصير اللقطة أطول من النافذة، ويقع كل نص تحت مكانه."""
+    extra = ih - int(round(h * iw / float(max(1, w))))
+    return extra if 2 <= extra <= ih * 0.2 else 0
+
+
+def in_title_bar(p, w, h, displays):
+    """نص شريط عنوان النافذة على الماك (اللقطة تشمله) وليس من اللعبة. p والمقاسات بالنقاط."""
+    return p["n"] == 1 and p["y"] + p["h"] <= 32 and abs(p["x"] + p["w"] / 2.0 - w / 2.0) <= w * 0.1 \
+        and not _covers_display({"w": w, "h": h}, displays)
+
+
+def screen_gap(interval, cost, still):
+    """المهلة قبل اللقطة التالية (جزء من الألف من الثانية)، أو None (المؤقت وحده). cost: ثواني آخر لقطة وقراءتها،
+    فالجهاز المثقل يُصوَّر أقل. still: لقطات متتالية لم يتغير فيها شيء."""
+    base = {700: 60, 1200: 250}.get(interval)
+    if base is None:
+        return None
+    fast = base < 100
+    calm = 0 if still < 3 else (200 if fast else 600) if still < 20 else (400 if fast else 1000)
+    return int(min(3000, max(base, calm, cost * (500 if fast else 1000))))
 
 
 def descendant_pids(pid):

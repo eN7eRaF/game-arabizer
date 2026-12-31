@@ -74,6 +74,8 @@ def game():
         elif c == "text":
             w.n = 1
             w.update()
+        elif c == "inactive":  # Wine يعيد النافذة إلى المستوى العادي حين يخرج اللاعب منها
+            level(0)
         elif c == "minimize":
             level(0)
             w.hide()
@@ -92,6 +94,19 @@ def game():
     threading.Thread(target=rd, daemon=True).start()
     app.exec()
     os._exit(0)
+
+
+def other():
+    """برنامج آخر ينتقل إليه اللاعب: نافذة عادية فوق اللعبة."""
+    from PySide6 import QtWidgets
+    app = QtWidgets.QApplication([])
+    w = QtWidgets.QWidget()
+    w.setWindowTitle("Other App")
+    w.resize(800, 600)
+    w.show()
+    w.raise_()
+    w.activateWindow()
+    app.exec()
 
 
 def main():
@@ -130,10 +145,23 @@ def main():
         b, g = s.overlay.items[0]["rect"], s.overlay.geometry()
         c = img.pixelColor(int((g.x() + b.left() + 8) * k), int((g.y() + b.center().y()) * k))
         c = (c.red(), c.green(), c.blue())
-        if match:
-            o = img.pixelColor(int((g.x() + b.left() + 8) * k), int((g.y() + b.bottom() + 40) * k))
+        if match:  # حول الترجمة لون اللعبة وحده: لا إطار، ولا رؤوس حروف الأصل فوقها أو تحتها (غطاء في غير مكانه)
+            o = img.pixelColor(int((g.x() + b.left() + 8) * k), int((g.y() + b.bottom() + 60) * k))
             o = (o.red(), o.green(), o.blue())
-            return True if max(abs(i - j) for i, j in zip(c, o)) <= 6 else "الصندوق %s واللعبة %s" % (c, o)
+            r = b.united(s.overlay.items[0]["ink"])
+            odd = []
+            for y in range(int((g.y() + b.top() - 34) * k), int((g.y() + b.bottom() + 34) * k)):
+                if g.y() + r.top() <= y / k <= g.y() + r.bottom():
+                    continue
+                for x in range(int((g.x() + 60) * k), int((g.x() + b.right() + 60) * k), 2):
+                    q = img.pixelColor(x, y)
+                    if max(abs(i - j) for i, j in zip((q.red(), q.green(), q.blue()), o)) > 12:
+                        odd.append((round(x / k), round(y / k), q.name()))
+            edge = img.pixelColor(int((g.x() + b.left() + 8) * k), int((g.y() + b.top() + 3) * k))
+            edge = (edge.red(), edge.green(), edge.blue())
+            if max(abs(i - j) for i, j in zip(edge, o)) > 6:
+                return "الصندوق %s واللعبة %s" % (edge, o)
+            return True if not odd else "الأصل ظاهر حول الترجمة %s: %d نقطة، أولها %s" % (b, len(odd), odd[:3])
         return True if max(c) < 90 else "لون الشاشة مكان الترجمة %s (لون اللعبة %s)" % (c, GAME_BG)
 
     def until(f, sec):
@@ -195,6 +223,39 @@ def main():
                 print("[%s] لون الخلفية التلقائي: %s" % (mode, v), flush=True)
                 if v is not True:
                     bad("لون الخلفية التلقائي لا يطابق اللعبة: %s" % v)
+            for ext in ("png", "jpg", "tiff"):  # كلفة صيغ اللقطة
+                fp, t0 = os.path.join(home, "t." + ext), time.time()
+                for _ in range(5):
+                    subprocess.run(["screencapture", "-x", "-o", "-t", ext, "-l%d" % s.win["id"], fp], capture_output=True)
+                t1 = time.time()
+                for _ in range(5):
+                    img = QtGui.QImage(fp)
+                print("[%s] %s: تصوير %.3fث، فتح %.3fث، %dx%d، %d بايت" % (
+                    mode, ext, (t1 - t0) / 5, (time.time() - t1) / 5, img.width(), img.height(),
+                    os.path.getsize(fp) if os.path.isfile(fp) else 0), flush=True)
+            if mode == "wine":  # انتقل اللاعب إلى برنامج آخر فوق اللعبة ثم عاد
+                st = APP.game_view(s.win)
+                if st[0] != "front" or not st[1] or st[1]["w"] != s.win["w"]:
+                    bad("اللعبة في المقدمة ولم تُعرف: %s" % (st,))
+                tell("inactive")
+                yield 800
+                o = subprocess.Popen([sys.executable, os.path.abspath(__file__), "other"], stdin=subprocess.PIPE)
+                try:
+                    yield from until(lambda: s.overlay.away, 20)
+                    n = s.n_ocr
+                    if not s.overlay.away or not s.away:
+                        bad("الترجمة بقيت فوق برنامج آخر: %s" % (APP._MacWindows.list()[:8],))
+                    yield 3000
+                    if s.n_ocr > n + 1:
+                        bad("القراءة مستمرة واللاعب في برنامج آخر")
+                finally:
+                    o.kill()
+                    o.wait()
+                tell("wine")
+                yield from until(lambda: not s.overlay.away, 15)
+                print("[%s] برنامج آخر فوقها ثم رجوع: %s" % (mode, not s.overlay.away), flush=True)
+                if s.overlay.away or not s.overlay.items:
+                    bad("الترجمة لم تعد بعد إغلاق البرنامج الآخر")
             if mode == "wine":  # خرج من اللعبة مؤقتاً (⌘Tab / مساحة أخرى) ثم عاد
                 tell("minimize")
                 yield 8000
@@ -261,4 +322,4 @@ def main():
 
 
 if __name__ == "__main__":
-    game() if sys.argv[1:2] == ["game"] else main()
+    {"game": game, "other": other}.get("".join(sys.argv[1:2]), main)()

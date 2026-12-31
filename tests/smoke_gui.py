@@ -3312,6 +3312,28 @@ def drive():
             s_._settle(ps_)
             assert ps_[0]["look"]["box"] == last_, "لون الصندوق يومض مع الحركة"
             s_.render()
+            # انتقل اللاعب إلى برنامج آخر: تختفي الترجمة ويتوقف التصوير، وتعود مع أول لقطة بعد رجوعه
+            gv_ = app_mod.game_view
+            try:
+                app_mod.game_view = lambda win: ("covered", None)
+                s_.watch()
+                while s_.busy:
+                    yield 50
+                yield 400
+                n0_ = len(ocr_calls)
+                im_ = s_.overlay.grab().toImage().convertToFormat(QtGui.QImage.Format.Format_ARGB32)
+                assert not any(bytes(im_.constBits())), "الترجمة ما زالت فوق برنامج آخر"
+                yield 2000
+                assert len(ocr_calls) == n0_, "القراءة مستمرة واللاعب خارج اللعبة"
+                app_mod.game_view = lambda win: ("front", None)
+                s_.watch()
+                t_end = time.time() + 15
+                while s_.overlay.away or len(s_.overlay.items) < 2:
+                    assert time.time() < t_end, "الترجمة لم تعد بعد الرجوع للعبة"
+                    yield 100
+                assert len(ocr_calls) > n0_
+            finally:
+                app_mod.game_view = gv_
             if rnd == 2:
                 assert s_.n_tr == 0, "المرة الثانية يجب أن تأتي الترجمات من الذاكرة المحفوظة"
             yield 300

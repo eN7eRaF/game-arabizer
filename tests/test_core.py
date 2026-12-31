@@ -10784,6 +10784,59 @@ class MacFullscreenWindow(unittest.TestCase):
         self.assertEqual(APP.mac_overlay_level(2147483629), 2147483630)
 
 
+class ScreenGameInFront(unittest.TestCase):
+    """ملاحظات مؤيد (5.180.0): الترجمة تبقى فوق البرامج الأخرى، وتنزل عن النص بملء الشاشة، وتثقل الجهاز."""
+    GAME = {"id": 5, "pid": 7, "x": 0, "y": 30, "w": 1400, "h": 780}
+
+    def w(self, id_, pid, layer=0, x=0, y=30, w=1400, h=780, alpha=1.0):
+        return {"id": id_, "pid": pid, "layer": layer, "x": x, "y": y, "w": w, "h": h, "alpha": alpha}
+
+    def see(self, *wins):
+        return APP.game_in_front(self.GAME, list(wins), me=1)
+
+    def test_other_program_over_game(self):
+        g = self.w(5, 7)
+        self.assertEqual(self.see(self.w(2, 9), g), "covered")
+        self.assertEqual(self.see(self.w(2, 9, x=900, y=300, w=900, h=700), g), "covered")
+        self.assertEqual(self.see(self.w(2, 1), g), "covered")  # نافذة البرنامج نفسه
+        self.assertEqual(self.see(g, self.w(2, 9)), "front")
+
+    def test_system_and_overlay_windows_do_not_hide_it(self):
+        g = self.w(5, 7)
+        over = [self.w(1, 99, 2147483630, h=28), self.w(2, 1, 1000), self.w(3, 50, 20, y=0, h=881),
+                self.w(4, 50, 8, x=1100, w=260, h=250), self.w(6, 7, 0, y=0, h=44), self.w(8, 9, alpha=0.0),
+                self.w(9, 9, x=1390, w=600), self.w(10, 9, x=1500, w=600)]
+        self.assertEqual(self.see(*over, g), "front")
+        self.assertEqual(self.see(*over), "absent")  # مساحة أخرى أو مصغّرة
+        self.assertEqual(self.see(self.w(77, 7, 26, y=0, h=881)), "front")  # نافذة جديدة لملء الشاشة
+
+    def test_fullscreen_shot_has_hidden_title_bar(self):
+        E = APP.shot_extra_top
+        self.assertEqual(E(2816, 1850, 1408, 881), 88)  # ماك مؤيد: 44 نقطة فوق النافذة
+        self.assertEqual(E(2816, 1762, 1408, 881), 0)
+        self.assertEqual(E(2816, 1572, 1408, 786), 0)
+        self.assertEqual(E(1024, 812, 1024, 768), 44)
+        self.assertEqual(E(2816, 1763, 1408, 881), 0)  # تقريب
+        self.assertEqual(E(2816, 1762, 1408, 500), 0)  # مقاسان لا يتطابقان: ليس شريط عنوان
+
+    def test_title_bar_is_not_game_text(self):
+        T, D = APP.in_title_bar, [(1408, 881)]
+        p = {"n": 1, "x": 620, "y": 7, "w": 170, "h": 15}
+        self.assertTrue(T(p, 1408, 786, D))
+        self.assertFalse(T(p, 1408, 881, D))  # ملء الشاشة: لا شريط
+        self.assertFalse(T(dict(p, x=20), 1408, 786, D))
+        self.assertFalse(T(dict(p, y=30), 1408, 786, D))
+
+    def test_gap_follows_cost_and_calm(self):
+        G = APP.screen_gap
+        self.assertEqual(G(1200, 0.2, 0), 250)
+        self.assertEqual(G(1200, 1.5, 0), 1500)  # جهاز مثقل: لا يعمل أكثر من نصف الوقت
+        self.assertEqual(G(1200, 9, 0), 3000)
+        self.assertEqual((G(1200, 0.2, 3), G(1200, 0.2, 20)), (600, 1000))
+        self.assertEqual((G(700, 0.1, 0), G(700, 0.1, 3)), (60, 200))
+        self.assertIsNone(G(3000, 1, 0))
+
+
 class GamescopeOverlayDisplay(unittest.TestCase):
     """ستيم دك (وضع الألعاب): gamescope يعرض الطبقة الخارجية من شاشة X الأولى فقط. البرنامج على شاشة أخرى ← تُفتح
     الطبقة في عملية على الشاشة الأولى، وواجهة Steam (التطبيق 769) لا تُقرأ."""
