@@ -1738,9 +1738,11 @@ def drive():
         with open(os.path.join(_gd3, "index.html"), "w") as _f:
             _f.write("<html></html>")
         _asked, _got = [], []
+        _answer = threading.Event()  # الرد في الخيط الآخر لا يسبق بناء الصفحة: كان الفحص يفشل أحياناً
 
         def _areq(url, **k_):
             _asked.append(url)
+            _answer.wait(30)
             if url.endswith("/sessions"):
                 return {"time_sum": 754}
             return {"items": [{"name": "Goal %d" % n_, "description": "Do %d" % n_, "visible": n_ != 7,
@@ -1769,6 +1771,7 @@ def drive():
             w.go(0)  # الخطوة السابقة تركت صفحة إعدادات لعبة، ومنها لا تنتقل open_game إلى صفحة اللعبة
             w.open_game(_gd3)
             assert _facts() and "وقت اللعب في GOG" not in _facts() and "إنجازات GOG" not in _facts()  # قبل الجواب: لا رقم وهمي
+            _answer.set()
             _all = lambda: {"إنجازات GOG", "وقت اللعب في GOG", "13 ساعة"} <= set(_facts()) and any("3 من 8" in x for x in _facts())  # noqa: E731
             yield from until(_all)
             assert _all(), _facts()
@@ -1785,6 +1788,7 @@ def drive():
             shot(_d, "gog-play-dialog")
             _d.close()
         finally:
+            _answer.set()
             for n_, f_ in _keep.items():
                 setattr(app_mod, n_, f_)
             app_mod.lib_remove(_gd3)
