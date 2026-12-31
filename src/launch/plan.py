@@ -136,8 +136,10 @@ def _start_html_app(t):
 
 
 def start_plan(plan, entry):
-    """ينفّذ خطة بلا needs ولا error. يعيد Popen، أو None حين يشغّلها برنامج آخر."""
+    """ينفّذ خطة بلا needs ولا error. يعيد Popen، أو None حين يشغّلها برنامج آخر.
+    entry["store_args"]: وسائط من المتجر لهذه المرة وحدها، فيها دخول اللاعب: لا تُكتب في سجل."""
     import subprocess
+    more = list(entry.get("store_args") or [])
     how, k, t = plan["how"], plan["kind"], plan["target"]
     cwd = os.path.dirname(t) if t else None
     if k == "gamehub":
@@ -163,9 +165,9 @@ def start_plan(plan, entry):
     if k == "app":
         fix_exec_bits(os.path.join(t, "Contents"))  # ألعاب نُزّلت قبل 5.84.1 فقدت صلاحية التشغيل
         mac_unquarantine_app(t)
-        return subprocess.Popen(["open", "-W", t])
+        return subprocess.Popen(["open", "-W", t] + (["--args"] + more if more else []))
     if k == "exe":
-        return subprocess.Popen([t], cwd=cwd)
+        return subprocess.Popen([t] + more, cwd=cwd)
     if k == "renpy_sdk":
         return run_renpy_sdk(t, find_renpy_sdk(how.get("ver")))
     if k == "qnav":
@@ -194,7 +196,7 @@ def start_plan(plan, entry):
             _start_html_app(t)
         return run_nwjs(t, find_nwjs())
     if k == "win":
-        return run_windows_exe(t, plan["runner"], plan["tool"], entry.get("path"))
+        return run_windows_exe(t, plan["runner"], plan["tool"], entry.get("path"), more)
     if k in ("sh", "bin"):
         try:
             os.chmod(t, os.stat(t).st_mode | 0o111)
@@ -203,7 +205,7 @@ def start_plan(plan, entry):
         fix_exec_bits(entry.get("path") or cwd)  # المحرك الذي يشغّله السكربت (Ren'Py lib/…) أيضاً
         if k == "sh" and os.path.basename(t) == "run_bepinex.sh":
             return bepinex_launch(t, entry)
-        return subprocess.Popen(["bash", t] if k == "sh" else [t], cwd=cwd)
+        return subprocess.Popen((["bash", t] if k == "sh" else [t]) + more, cwd=cwd)
     raise RuntimeError("طريقة تشغيل غير معروفة")
 
 

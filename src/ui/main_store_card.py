@@ -50,8 +50,7 @@ def store_cards_sync(self):
         t = store_list_time(kind)
         c.sub.setText("\u200f" + ("حُدّثت القائمة: " if key in ("ok", "") else "آخر قائمة محفوظة: ") + fmt_ago(t) if t else "")
         c.sub.setVisible(bool(t))
-        c.note.setText("\u200f" + {"bad": "ألعابك المثبتة تعمل كالمعتاد. ادخل من جديد " + (
-                                       "لتحديث قائمة ألعابك." if kind == "epic" else "لتنزيل الألعاب وتحديثها."),
+        c.note.setText("\u200f" + {"bad": "ألعابك المثبتة تعمل كالمعتاد. ادخل من جديد لتنزيل الألعاب وتحديثها.",
                                    "net": "تعذر الوصول إلى %s الآن. نعيد المحاولة وحدنا." % nm}.get(key, ""))
         c.note.setVisible(key in ("bad", "net"))
         c.again.setVisible(key == "bad")

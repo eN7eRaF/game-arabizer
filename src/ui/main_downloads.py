@@ -476,6 +476,8 @@ def dl_row(self, j):
             act("تحديث", lambda: self.dl_update_game(key), "تحميل النسخة الأحدث وتثبيتها فوق الحالية", gold=True)
         if ok:
             act("إعادة التثبيت", lambda: self.dl_reinstall_ui(key), "من الملف المحمّل، دون تحميل", name="dlReinstall")
+        elif j.get("epic_files") and os.path.isdir(j.get("dest") or ""):
+            pass  # تحديثها والتحقق منها: المرحلة السابعة
         elif j.get("gog_files") and os.path.isdir(j.get("dest") or ""):
             act("تحقق وأصلح", lambda: self.store_verify_ui(j["dest"]), "يفحص ملفات اللعبة وينزّل التالف والناقص منها وحده")
         else:
@@ -484,7 +486,7 @@ def dl_row(self, j):
             ico("folder", "فتح مجلد اللعبة", lambda: self.open_folder(j["dest"]))
         more = ico("dots", "خيارات أخرى")
         m = QtWidgets.QMenu(more)
-        m.addAction("فحص وجود نسخة أحدث", lambda: self.dl_check_updates_ui([key]))
+        j.get("epic_files") or m.addAction("فحص وجود نسخة أحدث", lambda: self.dl_check_updates_ui([key]))
         if ok:
             m.addAction("حذف الملف المحمّل (توفير المساحة)", lambda: self.dl_delete_archive(key))
             m.addAction("إظهار الملف المحمّل", lambda: self.open_folder(dl_archive_dir(j["store"], j["title"])))

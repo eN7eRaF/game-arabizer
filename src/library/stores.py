@@ -483,8 +483,8 @@ def _store_login(kind, code, **extra):
         return _store_keep(kind, STORE_TOKENS[kind](dict(extra, grant_type="authorization_code", code=code)))
 
 
-def _store_token(kind):
-    """رمز وصول صالح. لا يقول «انتهت الجلسة» إلا إن رفضت المنصة الرمز نفسه (400 أو 401)؛ ما عداه عطل مؤقت."""
+def _store_token(kind, left=0):
+    """رمز وصول صالح (left: ثوانٍ تبقى له على الأقل). لا يقول «انتهت الجلسة» إلا إن رفضت المنصة الرمز نفسه (400 أو 401)؛ ما عداه عطل مؤقت."""
     nm = STORE_NAMES[kind]
     with _STORE_LOCK[kind]:
         with _STORES_LOCK:
@@ -492,7 +492,7 @@ def _store_token(kind):
         if not a:
             raise StoreError("حساب %s غير مرتبط" % nm)
         tok, exp = _store_access.get(kind) or (a.get("access"), float(a.get("expires") or 0))
-        if tok and time.time() < exp:
+        if tok and time.time() + left < exp:
             return tok
         ref = a.get("refresh") or secret_load(kind)
         ended = "انتهت جلسة %s. ادخل من جديد." % nm
@@ -963,27 +963,12 @@ def store_add_to_library(g):
 
 
 def store_install_uri(g):
-    """رابط يفتح نافذة التثبيت في برنامج المنصة نفسها (Steam / Epic / GOG Galaxy)."""
-    if g["store"] == "steam":
-        return "steam://install/%s" % g["id"]
-    if g["store"] == "epic" and g.get("ns") and g.get("catalog"):
-        return "com.epicgames.launcher://apps/%s%%3A%s%%3A%s?action=install" % (g["ns"], g["catalog"], g["id"])
-    return None
-
-
-def store_launcher_present(kind):
-    if kind == "steam":
-        return steam_app_here()
-    if kind == "epic":
-        return any(os.path.exists(p) for p in ("/Applications/Epic Games Launcher.app", r"C:\Program Files (x86)\Epic Games",
-                                                r"C:\Program Files\Epic Games"))
-    if kind == "gog":
-        return any(os.path.exists(p) for p in ("/Applications/GOG Galaxy.app", r"C:\Program Files (x86)\GOG Galaxy"))
-    return False
+    """رابط يفتح نافذة تثبيت اللعبة في ستيم."""
+    return "steam://install/%s" % g["id"] if g["store"] == "steam" else None
 
 
 def store_games_dir(kind):
-    return os.path.join(os.path.expanduser("~"), "Games", {"gog": "GOG", "itch": "itch", "f95": "F95zone", "steam": "Steam"}.get(kind, kind))
+    return os.path.join(os.path.expanduser("~"), "Games", {"gog": "GOG", "epic": "Epic", "itch": "itch", "f95": "F95zone", "steam": "Steam"}.get(kind, kind))
 
 
 def _safe_dirname(t):
@@ -1386,4 +1371,5 @@ def uninstall_game(entry, keep_files=False):
         if any(os.path.abspath(v) == target for v in (d.get("installs") or {}).values()):
             d["installs"] = {k: v for k, v in d["installs"].items() if os.path.abspath(v) != target}
             stores_save(d)
+    epic_forget_gone()
     return "trashed", target

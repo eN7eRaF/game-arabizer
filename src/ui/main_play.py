@@ -43,7 +43,7 @@ def play(self, p, skip_upd=False, part_ok=False):
                 self.start_job(p)
                 return
             self._upd_skip = skipped | {p}  # لا نسأل مرة ثانية في هذه الجلسة
-    if self.store_cloud_before(p, lambda: self.play(p, True, True)):
+    if self.store_cloud_before(p, lambda: self.play(p, True, True)) or self.epic_before(p, lambda: self.play(p, True, True)):
         return
     try:  # تبديل «بلغتها الأصلية / بالعربية» من إصدار سابق ترك ملفات اللعبة ناقصة (ألعاب WOLF): تُكمَل قبل التشغيل
         for _br in find_backups(p):
@@ -90,7 +90,7 @@ def play(self, p, skip_upd=False, part_ok=False):
                               "Behaviour": XUNITY_BEHAVIOUR})
         except Exception:  # noqa
             pass
-    proc, err = launch_game(e)
+    proc, err = launch_game(dict(e, store_args=self.epic_args_take(p)))
     if need_spec(err)[0]:
         self.resolve_need(p, err)
         return
