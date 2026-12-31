@@ -236,7 +236,7 @@ def glossary_search(root, terms, stop=None):
         _diag("glossary wikidata: %r" % ex)
         ok = False
     try:
-        about = card_text_clean(wiki_intro(found.get("page")))
+        about = card_text_clean(intro_story(wiki_intro(found.get("page"))))
     except Exception as ex:  # noqa
         _diag("glossary wikipedia: %r" % ex)
     for slug in wiki_slugs(name, found["wikis"]):

@@ -30,6 +30,16 @@ def card_text_clean(s, room=500):
     return out
 
 
+_STORY_RX = re.compile(r"\b(?:set in|sets? (?:on|during)|takes? place|story|plot|follows?|centers?|centres?|narrative|protagonist|"
+                       r"world of|players? (?:controls?|assumes?|takes?)|theme[sd]?|humou?r|tone|war|kingdom|empire|rebel\w*)\b", re.I)
+
+
+def intro_story(s):
+    """من مقدمة ويكيبيديا: الجملة الأولى (نوع اللعبة) وما يحكي قصتها وعالمها، بلا المبيعات والأجهزة والمطوّرين."""
+    xs = re.split(r"(?<=[.!?])\s+|\n+", s or "")
+    return " ".join(xs[:1] + [x for x in xs[1:] if _STORY_RX.search(x)])
+
+
 def game_tone(texts):
     """نبرة اللعبة كما هي في نصوصها الإنجليزية: قائمة أوصاف، أو فارغة."""
     texts = [t.replace("’", "'") for t in texts if t]

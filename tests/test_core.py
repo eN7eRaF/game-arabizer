@@ -7391,6 +7391,13 @@ class GameCard(_RefineCase):
         self.assertNotIn("18", c["about"])
         self.assertIn("frozen kingdom", self.prompt())
 
+    def test_long_intro_keeps_the_story_not_the_sales(self):
+        """مقدمة FINAL FANTASY VI تبدأ بمن أخرجها وعلى أي جهاز: أول 500 حرف منها لا تقول شيئاً عن عالمها."""
+        got = APP.intro_story("Tiny Quest is a 1994 role-playing game by Tiny Co. It is the sixth entry in the series. "
+                              "Set in a frozen kingdom, the story follows a rebel band. It was ported to many consoles and sold well.")
+        self.assertEqual(got, "Tiny Quest is a 1994 role-playing game by Tiny Co. "
+                              "Set in a frozen kingdom, the story follows a rebel band.")
+
     def test_offline_card_uses_the_store_text_or_the_game_alone(self):
         c = self.build()
         self.assertEqual((c["about"], c["src"]), ("", ""))
