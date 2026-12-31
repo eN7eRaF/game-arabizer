@@ -564,6 +564,7 @@ class ScreenSession(QtCore.QObject):
             self.overlay.set_away(True)  # «absent»: يكمل mac_track ليعرف هل أُغلقت أم في مساحة أخرى
         elif w and self.mac:
             self.place(w)
+            self._log_place()
         away = st == "covered"
         if away == self.away:
             return
@@ -572,6 +573,16 @@ class ScreenSession(QtCore.QObject):
         if not away:  # تظهر الترجمة مع أول لقطة (apply)، فلا يظهر نص مشهد مضى
             self.next_at = 0.0
             self.tick()
+
+    def _log_place(self):
+        """الماك: هل وضع النظام الطبقة حيث طلبنا؟ يُسجَّل المكانان مع كل تغيّر (ملء الشاشة)."""
+        g = self.overlay.geometry()
+        want = (g.x(), g.y(), g.width(), g.height())
+        if want == getattr(self, "_placed", None):
+            return
+        self._placed = want
+        real = [(o["x"], o["y"], o["w"], o["h"]) for o in _MacWindows.list() if o["pid"] == os.getpid() and o["layer"] >= 1000]
+        screen_log("مكان الطبقة: طلبنا %s، وعلى الشاشة %s" % (want, real))
 
     def follow_window(self):
         if not self.alive:

@@ -155,7 +155,7 @@ def main():
                     continue
                 for x in range(int((g.x() + 60) * k), int((g.x() + b.right() + 60) * k), 2):
                     q = img.pixelColor(x, y)
-                    if max(abs(i - j) for i, j in zip((q.red(), q.green(), q.blue()), o)) > 12:
+                    if q.red() > 60:  # نص اللعبة أبيض وخلفيتها بلا أحمر (ظل نافذة نظام فوقها ليس خطأ)
                         odd.append((round(x / k), round(y / k), q.name()))
             edge = img.pixelColor(int((g.x() + b.left() + 8) * k), int((g.y() + b.top() + 3) * k))
             edge = (edge.red(), edge.green(), edge.blue())
@@ -223,16 +223,6 @@ def main():
                 print("[%s] لون الخلفية التلقائي: %s" % (mode, v), flush=True)
                 if v is not True:
                     bad("لون الخلفية التلقائي لا يطابق اللعبة: %s" % v)
-            for ext in ("png", "jpg", "tiff"):  # كلفة صيغ اللقطة
-                fp, t0 = os.path.join(home, "t." + ext), time.time()
-                for _ in range(5):
-                    subprocess.run(["screencapture", "-x", "-o", "-t", ext, "-l%d" % s.win["id"], fp], capture_output=True)
-                t1 = time.time()
-                for _ in range(5):
-                    img = QtGui.QImage(fp)
-                print("[%s] %s: تصوير %.3fث، فتح %.3fث، %dx%d، %d بايت" % (
-                    mode, ext, (t1 - t0) / 5, (time.time() - t1) / 5, img.width(), img.height(),
-                    os.path.getsize(fp) if os.path.isfile(fp) else 0), flush=True)
             if mode == "wine":  # انتقل اللاعب إلى برنامج آخر فوق اللعبة ثم عاد
                 st = APP.game_view(s.win)
                 if st[0] != "front" or not st[1] or st[1]["w"] != s.win["w"]:
