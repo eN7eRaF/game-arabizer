@@ -1,0 +1,36 @@
+name: تجربة مؤقتة — رمز الخروج على ويندوز
+on:
+  push:
+    branches: [claude/project-thread-4pz0pk]
+jobs:
+  exit:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        v: [main, head, nodwm]
+        n: [1, 2, 3, 4, 5]
+    env:
+      PYTHONUTF8: 1
+      QT_QPA_PLATFORM: offscreen
+      PYTHONFAULTHANDLER: 1
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: ${{ matrix.v == 'main' && '7374f4e' || github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -q PySide6-Essentials
+      - shell: bash
+        run: |
+          if [ "${{ matrix.v }}" = nodwm ]; then
+            sed -i 's/if os.name == "nt" else _X11.get().hidden(win\["id"\]))/if False else False)/; s/(_win32_hidden(win\["id"\]) if False/(False if False/' arabizer.py
+            grep -n 'if False else False' arabizer.py
+          fi
+          rc=0; python tests/smoke_gui.py drive > out.txt 2>&1 || rc=$?
+          tail -25 out.txt
+          echo "RC=$rc"
+          exit $rc
