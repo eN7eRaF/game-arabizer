@@ -5269,7 +5269,8 @@ def drive():
     if deleted:
         print("::warning::%d خطأ «عنصر أُغلق قبل مؤقّته» (يتجاهلها البرنامج):%%0A%s"
               % (len(deleted), deleted[0].replace("\n", "%0A")[:1500]), flush=True)
-    print("✔ فحص الواجهة كاملاً نجح (%.0f ث)" % (time.time() - state["t"]))
+    # flush: بلا تفريغ يضيع السطر مع os._exit، فلا يُعرف من السجل هل انتهت العملية بخطأ قبل النجاح أم بعده
+    print("✔ فحص الواجهة كاملاً نجح (%.0f ث)" % (time.time() - state["t"]), flush=True)
 
 
 if __name__ == "__main__":

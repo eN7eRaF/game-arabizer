@@ -115,7 +115,8 @@ jobs:
         run: |
           if [ "$RUNNER_OS" = Linux ]; then
             sudo apt-get install -y -qq --fix-missing xvfb openbox x11-xserver-utils libxcb-cursor0 libxcb-icccm4 \
-              libxcb-keysyms1 libxcb-xinerama0 libxkbcommon-x11-0 >/dev/null
+              libxcb-keysyms1 libxcb-xinerama0 libxkbcommon-x11-0 libxcb-shape0 libxcb-util1 libxcb-xkb1 libxcb-randr0 \
+              libxcb-image0 libxcb-render-util0 libxcb-sync1 libxcb-xfixes0 libxcb-shm0 libx11-xcb1 >/dev/null
           fi
           python tests/test_screen_window.py
       - name: ترجمة الشاشة — لغة اللعبة تُعرف وحدها (اليابانية والكورية بنموذجها)

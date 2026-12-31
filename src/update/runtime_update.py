@@ -181,7 +181,7 @@ def _quit_fast(rc=0, grace=4.0):
     ونمهل الباقي قليلاً ثم تُنهى العملية."""
     from concurrent.futures import ThreadPoolExecutor
     for o in gc.get_objects():
-        if isinstance(o, ThreadPoolExecutor):
+        if issubclass(type(o), ThreadPoolExecutor):  # لا isinstance: وكيل ضعيف مات صاحبه يرفع خطأ
             try:
                 o.shutdown(wait=False, cancel_futures=True)
             except Exception:  # noqa

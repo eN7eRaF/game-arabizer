@@ -14679,6 +14679,16 @@ class QuitDoesNotDrainPools(unittest.TestCase):
         r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=30)
         self.assertEqual(r.returncode, 3, r.stderr[-800:])
 
+    def test_exit_survives_dead_weak_proxy(self):
+        """المرور على كائنات الذاكرة يصادف وكيلاً ضعيفاً مات صاحبه: isinstance عليه خطأ، فيظهر «حدث خطأ» عند الإغلاق."""
+        code = ("import sys,weakref; sys.path.insert(0,%r); import harness as H; H.fresh_home(); A=H.load_app();\n"
+                "class T: pass\n"
+                "t=T(); p=weakref.proxy(t); del t\n"
+                "A._exit_after_gui(A._quit_fast(4))")
+        code = code % os.path.dirname(os.path.abspath(__file__))
+        r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=30)
+        self.assertEqual(r.returncode, 4, r.stderr[-800:])
+
     def test_exit_does_not_wait_for_interpreter_teardown(self):
         """جهاز المستخدم 5.152.0 ← 5.152.2: بعد التحديث فُتح الإصدار الجديد وبقي القديم مفتوحاً معه. النافذة أُغلقت
         (CLEAN_EXIT في السجل) لكن العملية علقت في تفكيك بايثون، وهناك لا تعمل مهلة _quit_fast: خيطها الخفي يتوقف مع
