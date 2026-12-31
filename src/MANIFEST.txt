@@ -48,7 +48,9 @@ library/steamcmd.py
 library/dl_engine.py
 library/gog_files.py
 library/epic_files.py
+library/cloud_sync.py
 library/gog_cloud.py
+library/epic_cloud.py
 library/gog_play.py
 library/game_versions.py
 library/shops.py

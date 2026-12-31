@@ -45,7 +45,8 @@ def play(self, p, skip_upd=False, part_ok=False):
             self._upd_skip = skipped | {p}  # لا نسأل مرة ثانية في هذه الجلسة
     if self.store_files_hold(p, lambda: self.play(p, True, True)):
         return
-    if self.store_cloud_before(p, lambda: self.play(p, True, True)) or self.epic_before(p, lambda: self.play(p, True, True)):
+    if self.store_cloud_before(p, lambda: self.play(p, True, True)) or \
+            self.epic_before(p, lambda: (self._cloud_ok.update({p: time.time()}), self.play(p, True, True))):  # زامن قبل الدخول، فلا يعيدها
         return
     try:  # تبديل «بلغتها الأصلية / بالعربية» من إصدار سابق ترك ملفات اللعبة ناقصة (ألعاب WOLF): تُكمَل قبل التشغيل
         for _br in find_backups(p):

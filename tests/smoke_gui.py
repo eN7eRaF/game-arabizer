@@ -1683,7 +1683,7 @@ def drive():
 
         state["step"] = "epic game"  # لعبة Epic: من زرها في المتاجر إلى المكتبة، ثم التشغيل بدخول اللاعب. بلا إنترنت
         _er = {n_: getattr(app_mod, n_) for n_ in ("epic_files_run", "epic_launch_args", "epic_game_for", "store_account", "epic_latest_ver",
-                                                   "launch_game", "plan_launch")}
+                                                   "launch_game", "plan_launch", "epic_cloud_has", "cloud_sync", "cloud_probe")}
         _ed, _ea, _el, _et = [], [], [], w.toast
         _eg = {"key": "epic:Smoke", "store": "epic", "id": "Smoke", "title": "Smoke Epic", "works": ["windows"], "url": None, "image": None}
 
@@ -1737,6 +1737,24 @@ def drive():
                 _el[-1][1].returncode = 0
                 yield from until(lambda: _ed[0] not in w.sessions and _ed[0] not in getattr(w, "launching", ()))
             assert not _ea and any("بلا دخول إلى Epic" in x_ for x_ in _said_e), _said_e
+            _ec = []  # الحفظ السحابي: ينزل قبل اللعب، ويُرفع بعده، ثم التشغيل بدخول اللاعب كما هو
+
+            def _esync(gid, e_, root_, keep=None, busy=None, stop=None, say=None):
+                _ec.append((gid, len(_el)))
+                app_mod._cloud_state_set(gid, ok=True, t=time.time())
+                return {"state": "ok", "n": 0, "backup": None}
+            app_mod.epic_cloud_has, app_mod.cloud_sync = lambda a_: True, _esync
+            app_mod.cloud_probe = lambda gid, e_, r_: app_mod._cloud_state_set(gid, ok=True)
+            _ea[:], _n = [(["-AUTH_PASSWORD=S2"], "")], len(_el)
+            w.play(_ed[0], True, True)
+            yield from until(lambda: len(_el) > _n)
+            assert _ec == [("epic-Smoke", _n)] and _el[-1][0] == ["-AUTH_PASSWORD=S2"], (_ec, _el)
+            _el[-1][1].returncode = 0
+            yield from until(lambda: len(_ec) == 2 and not w._cloud_busy and _ed[0] not in w.sessions)
+            assert len(_ec) == 2 and "آخر مزامنة" in w.store_cloud_text(_ed[0]), (_ec, w.store_cloud_text(_ed[0]))
+            w.store_cloud_toggle("epic", False)
+            assert w.store_cloud_job(_ed[0]) is None and app_mod.store_cloud_on("gog")
+            w.store_cloud_toggle("epic", True)
             app_mod.epic_latest_ver = lambda j_: "1.5"  # نسخة أحدث: تنبيهها في صفحة اللعبة، ولا تُفتح وملفاتها تتبدل
             assert app_mod.dl_check_updates(["epic:Smoke"]) == ["epic:Smoke"]
             w.open_game(_ed[0])
@@ -1775,7 +1793,7 @@ def drive():
         ok("✔ لعبة Epic: التثبيت من زرها، وإضافتها إلى المكتبة، والتشغيل بدخول اللاعب وبلا إنترنت")
 
         state["step"] = "gog cloud saves"  # الحفظ السحابي لألعاب GOG: قبل اللعب وبعده، والاختيار عند الاختلاف. بلا إنترنت
-        _keep = {k: getattr(app_mod, k) for k in ("gog_cloud_sync", "gog_cloud_probe", "store_account", "launch_game", "plan_launch")}
+        _keep = {k: getattr(app_mod, k) for k in ("cloud_sync", "cloud_probe", "store_account", "launch_game", "plan_launch")}
         _gd2 = os.path.join(app_mod.store_games_dir("gog"), "Smoke Cloud")
         os.makedirs(_gd2, exist_ok=True)
         with open(os.path.join(_gd2, "index.html"), "w") as _f:
@@ -1799,8 +1817,8 @@ def drive():
                 raise r_
             app_mod._cloud_state_set(gid, ok=True, t=time.time(), need="conflict" if r_["state"] == "conflict" else None)
             return r_
-        app_mod.gog_cloud_sync = _sync
-        app_mod.gog_cloud_probe = lambda gid, e_, r_: app_mod._cloud_state_set(gid, ok=True)
+        app_mod.cloud_sync = _sync
+        app_mod.cloud_probe = lambda gid, e_, r_: app_mod._cloud_state_set(gid, ok=True)
         app_mod.store_account = lambda k_: {"name": "moayad"} if k_ == "gog" else _keep["store_account"](k_)
         app_mod.launch_game = lambda e_: (_runs.append(_Game()) or _runs[-1], None)
         app_mod.plan_launch = lambda e_: {"needs": [], "error": None, "kind": "win"}
@@ -1861,9 +1879,9 @@ def drive():
             shot(w, "gog-cloud-settings")
             _b.click()
             yield from until(lambda: len(_calls) == 9 and not w._cloud_busy)
-            w.gog_cloud_toggle(False)  # أوقفه اللاعب: لا مزامنة ولا سطر
+            w.store_cloud_toggle("gog", False)  # أوقفه اللاعب: لا مزامنة ولا سطر
             assert w.store_cloud_text(_gd2) == "" and not w.store_cloud_before(_gd2, lambda: None)
-            w.gog_cloud_toggle(True)
+            w.store_cloud_toggle("gog", True)
         finally:
             _down.set()
             w.sessions.pop(_gd2, None)
@@ -1874,7 +1892,7 @@ def drive():
         ok("✔ الحفظ السحابي لألعاب GOG: قبل اللعب وبعده، والاختيار بين حفظين، والعطل لا يمنع اللعب")
 
         state["step"] = "gog playtime"  # وقت اللعب والإنجازات من GOG في صفحة اللعبة. بلا إنترنت
-        _keep = {k: getattr(app_mod, k) for k in ("store_account", "_gog_token", "_sreq", "gog_cloud_info", "gog_cloud_probe",
+        _keep = {k: getattr(app_mod, k) for k in ("store_account", "_gog_token", "_sreq", "gog_cloud_info", "cloud_probe",
                                                   "fetch_media_file", "make_live_translator")}
         _gd3 = os.path.join(app_mod.store_games_dir("gog"), "Smoke Play")
         os.makedirs(_gd3, exist_ok=True)
@@ -1904,7 +1922,7 @@ def drive():
         app_mod.store_account = lambda k_: {"name": "moayad", "id": "U1"} if k_ == "gog" else _keep["store_account"](k_)
         app_mod._gog_token, app_mod._sreq, app_mod.fetch_media_file = (lambda: "T"), _areq, _pic
         app_mod.gog_cloud_info = lambda gid, os_, full=True: {"client": "C1", "locs": []}
-        app_mod.gog_cloud_probe = lambda *a_: None
+        app_mod.cloud_probe = lambda *a_: None
         app_mod.make_live_translator = lambda *a_: type("Tr", (), {"translate": lambda s_, xs: ({x: "معرّب " + x for x in xs}, 0)})()
         app_mod.dl_save({"gog:79": {"key": "gog:79", "store": "gog", "id": "79", "title": "Smoke Play", "dest": _gd3, "status": "done",
                                     "files": [], "t": time.time(), "installed_ver": "build:1|", "gog_files": True, "ver_name": "1.1"}})
@@ -2353,12 +2371,12 @@ def drive():
             for x_ in w.store_section("epic"):
                 _ev.addWidget(x_)
             _ev.addStretch(1)
-            _eh.resize(640, 420)
+            _eh.resize(640, 620)
             _eh.show()
             yield 100
             _es = w.store_set["epic"]
             assert "Moayad E" in _es.acc.text() and _es.swap.isVisible() and _es.fix.isVisible(), _es.acc.text()
-            assert not hasattr(_es, "lang") and not hasattr(_es, "cloud"), "خيار من GOG في قسم Epic"
+            assert not hasattr(_es, "lang") and _es.cloud.isChecked(), "خيار من GOG في قسم Epic، أو بلا حفظ سحابي"
             assert _es.where.isVisible() and "Epic" in _es.where.text(), _es.where.text()
             shot(_eh, "epic-settings")
             w.store_set["epic"] = _e0

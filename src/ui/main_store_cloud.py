@@ -1,15 +1,15 @@
 # @arabizer-part indent=8
-# ================= الحفظ السحابي لألعاب GOG: قبل اللعب وبعده، والاختيار بين حفظين، وحالته في صفحة اللعبة =================
-# المزامنة نفسها في src/library/gog_cloud.py. لا إشعار حين تنجح: حالتها في صفحة اللعبة. ولا تمنع اللعب إن تعطلت.
-STORE_CLOUD_WAIT = 30  # ثوانٍ ننتظر فيها ردّ GOG قبل اللعب. بعدها تبدأ اللعبة بحفظ الجهاز
+# ================= الحفظ السحابي لألعاب GOG وEpic Games: قبل اللعب وبعده، والاختيار بين حفظين، وحالته في صفحة اللعبة =================
+# المزامنة نفسها في src/library/cloud_sync.py. لا إشعار حين تنجح: حالتها في صفحة اللعبة. ولا تمنع اللعب إن تعطلت.
+STORE_CLOUD_WAIT = 30  # ثوانٍ ننتظر فيها ردّ المتجر قبل اللعب. بعدها تبدأ اللعبة بحفظ الجهاز
 
 
 def store_cloud_job(self, p):
-    """سجل اللعبة إن كان حفظها يُزامَن من هنا: ثبّتها البرنامج من GOG، والحساب مرتبط، والخيار مفعّل. وإلا None."""
-    if not gog_cloud_on() or not store_account("gog"):
+    """سجل اللعبة إن كان حفظها يُزامَن من هنا: ثبّتها البرنامج من متجرها، والحساب مرتبط، والخيار مفعّل. وإلا None."""
+    j = gog_job_for(p) or epic_job_for(p)
+    if not j or not store_cloud_on(j["store"]) or not store_account(j["store"]) or not os.path.isdir(j.get("dest") or ""):
         return None
-    j = gog_job_for(p)
-    return j if j and os.path.isdir(j.get("dest") or "") else None
+    return j if j["store"] == "gog" or epic_cloud_has(str(j["id"])) else None
 
 
 def store_cloud_playing(self, p):
@@ -39,14 +39,14 @@ def store_cloud_before(self, p, then):
     if time.time() - ok.pop(p, 0) < 600:  # زامن للتو، أو اختار اللاعب اللعب بلا مزامنة
         return False
     j = self.store_cloud_job(p)
-    st = gog_cloud_state(j["id"]) if j else {}
+    st = cloud_state(cloud_key(j)) if j else {}
     if not j or p in getattr(self, "launching", ()):
         return False
     if st.get("ok") is False and any(time.time() - x["t"] < GOG_CLOUD_INFO_AGE for x in (st.get("info") or {}).values()):
         return False
     e = lib_get(p) or {}
     stop, moving, ended = threading.Event(), [], []
-    self.play_hold(p, "يزامن حفظك مع GOG", stop)
+    self.play_hold(p, "يزامن حفظك مع " + STORE_NAMES[j["store"]], stop)
 
     def say(text):
         moving.append(1)
@@ -74,13 +74,13 @@ def store_cloud_before(self, p, then):
         r = err = None
         try:
             if not plan_launch(e)["needs"]:  # ينقصها ما يُثبَّت أولاً: يعود التشغيل إلى هنا بعده
-                r = gog_cloud_sync(j["id"], e, j["dest"], stop=stop.is_set, say=say, busy=lambda: self.store_cloud_playing(p))
+                r = cloud_sync(cloud_key(j), e, j["dest"], stop=stop.is_set, say=say, busy=lambda: self.store_cloud_playing(p))
         except StoreError as ex:
             err = str(ex)
         self.bridge.ui.emit(lambda: finish(r, err))
     threading.Thread(target=job, daemon=True).start()
     QtCore.QTimer.singleShot(self.STORE_CLOUD_WAIT * 1000, lambda: moving or stop.is_set() or finish(
-        None, "لم يرد GOG في الوقت المناسب.", True))
+        None, "لم يرد %s في الوقت المناسب." % STORE_NAMES[j["store"]], True))
     return True
 
 
@@ -88,7 +88,7 @@ def store_cloud_after(self, p, tell=False):
     """يرفع الحفظ بعد إغلاق اللعبة، في الخلفية. tell: طلبه اللاعب بنفسه فتُقال له النتيجة."""
     j = self.store_cloud_job(p)
     now = self.__dict__.setdefault("_cloud_busy", set())
-    if not j or p in now or (not tell and gog_cloud_state(j["id"]).get("ok") is False):
+    if not j or p in now or (not tell and cloud_state(cloud_key(j)).get("ok") is False):
         return
     now.add(p)
     e = lib_get(p) or {}
@@ -96,14 +96,14 @@ def store_cloud_after(self, p, tell=False):
     def job():
         r = err = None
         try:
-            r = gog_cloud_sync(j["id"], e, j["dest"], busy=lambda: self.store_cloud_playing(p))
+            r = cloud_sync(cloud_key(j), e, j["dest"], busy=lambda: self.store_cloud_playing(p))
         except StoreError as ex:
             err = str(ex)
         self.bridge.ui.emit(lambda: done(r, err))
 
     def done(r, err):
         now.discard(p)
-        name = e.get("name") or game_name(p)
+        name, shop = e.get("name") or game_name(p), STORE_NAMES[j["store"]]
         state = (r or {}).get("state")
         if state == "conflict":
             if tell:
@@ -112,13 +112,13 @@ def store_cloud_after(self, p, tell=False):
                 self.toast("حفظ «%s» مختلف في السحابة" % name, "تغيّر على جهاز آخر أيضاً. لم يُستبدل شيء.", "warn",
                            [("اختر الحفظ", lambda: self.store_cloud_pick(p, r))], 20000)
         elif tell:
-            text = err or {"up": "رُفع حفظك إلى GOG.", "down": "نزل حفظك من GOG.", "ok": "حفظك هنا وفي GOG متطابق.",
+            text = err or {"up": "رُفع حفظك إلى %s." % shop, "down": "نزل حفظك من %s." % shop, "ok": "حفظك هنا وفي %s متطابق." % shop,
                            "none": "لا يعرف البرنامج مكان حفظ هذه اللعبة بعد."}[state]
             self.toast("الحفظ السحابي", text, "warn" if err or state == "none" else "ok")
         elif err:
             self.statusBar().showMessage("لم يُرفع حفظ «%s»: %s" % (name, err), 10000)
         elif state == "up":
-            self.statusBar().showMessage("رُفع حفظ «%s» إلى GOG." % name, 6000)
+            self.statusBar().showMessage("رُفع حفظ «%s» إلى %s." % (name, shop), 6000)
         self.store_cloud_shown(p)
     threading.Thread(target=job, daemon=True).start()
 
@@ -147,8 +147,8 @@ def store_cloud_pick(self, p, r, then=None):
                            actions=[("افتح المجلد", lambda: self.open_folder(back))])
             self.store_cloud_shown(p)
             play()
-        self.install_runtime_ui(lambda _pr, _st: got.append(gog_cloud_sync(
-            j["id"], e, j["dest"], keep, busy=lambda: self.store_cloud_playing(p))), "الحفظ السحابي",
+        self.install_runtime_ui(lambda _pr, _st: got.append(cloud_sync(
+            cloud_key(j), e, j["dest"], keep, busy=lambda: self.store_cloud_playing(p))), "الحفظ السحابي",
             "⏳ ينسخ حفظك احتياطياً ثم يزامنه…", ok, title="الحفظ السحابي")
 
     def play():
@@ -164,7 +164,7 @@ def store_cloud_pick(self, p, r, then=None):
 def store_cloud_text(self, p):
     """حالة الحفظ السحابي بجملة، أو "" إن لم يكن للعبة حفظ سحابي."""
     j = self.store_cloud_job(p)
-    st = gog_cloud_state(j["id"]) if j else {}
+    st = cloud_state(cloud_key(j)) if j else {}
     if not st.get("ok"):
         return ""
     if st.get("need") == "conflict":
@@ -176,20 +176,20 @@ def store_cloud_text(self, p):
 
 
 def store_cloud_probe(self, p):
-    """أول مرة تُفتح فيها صفحة اللعبة: هل لها حفظ سحابي؟ يُسأل GOG في الخلفية ثم يظهر سطره."""
+    """أول مرة تُفتح فيها صفحة اللعبة: هل لها حفظ سحابي؟ يُسأل المتجر في الخلفية ثم يظهر سطره."""
     j = self.store_cloud_job(p)
     seen = self.__dict__.setdefault("_cloud_probed", set())
-    if not j or p in seen or "ok" in gog_cloud_state(j["id"]):
+    if not j or p in seen or "ok" in cloud_state(cloud_key(j)):
         return
     seen.add(p)
     e = lib_get(p) or {}
 
     def job():
         try:
-            gog_cloud_probe(j["id"], e, j["dest"])
+            cloud_probe(cloud_key(j), e, j["dest"])
         except Exception as ex:  # noqa — يُسأل ثانية في التشغيل القادم للبرنامج أو عند اللعب
             _diag("gog cloud probe: %r" % ex)
-        if gog_cloud_state(j["id"]).get("ok"):
+        if cloud_state(cloud_key(j)).get("ok"):
             self.bridge.ui.emit(lambda: self.store_cloud_shown(p))
     threading.Thread(target=job, daemon=True).start()
 
@@ -200,8 +200,8 @@ def store_cloud_row(self, p, j):
     if not text:
         self.store_cloud_probe(p)
         return None
-    back = gog_cloud_backups(j["id"])
-    now = button("اختر الحفظ…" if gog_cloud_state(j["id"]).get("need") == "conflict" else "زامن الآن", "pillBtn",
+    back = cloud_backups(cloud_key(j))
+    now = button("اختر الحفظ…" if cloud_state(cloud_key(j)).get("need") == "conflict" else "زامن الآن", "pillBtn",
                  lambda: self.store_cloud_now(p))
     now.setAccessibleName("storeCloudNow")
     return self.set_row("الحفظ السحابي", "\u200f" + text + ". ينزل قبل اللعب ويُرفع بعده.", self.set_ctl(*(
@@ -212,13 +212,14 @@ def store_cloud_now(self, p):
     if self.store_cloud_playing(p):
         self.toast("اللعبة تعمل الآن", "يُزامن حفظها وحده بعد أن تغلقها.", "warn")
         return
-    self.statusBar().showMessage("يزامن حفظك مع GOG…", 20000)
+    j = self.store_cloud_job(p)
+    self.statusBar().showMessage("يزامن حفظك مع %s…" % STORE_NAMES[j["store"]] if j else "", 20000)
     self.store_cloud_after(p, True)
 
 
-def gog_cloud_toggle(self, on):
+def store_cloud_toggle(self, kind, on):
     c = load_cfg()
-    c["gog_cloud"] = cfg["gog_cloud"] = bool(on)
+    c[kind + "_cloud"] = cfg[kind + "_cloud"] = bool(on)
     save_cfg(c)
 
 

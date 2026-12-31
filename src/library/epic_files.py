@@ -8,7 +8,7 @@ LEGENDARY_VER = "0.21.1"
 EPIC_OTHERS = {"ubisoftconnect": "Ubisoft Connect", "origin": "EA app", "the ea app": "EA app"}
 EPIC_HOME = os.path.join(CACHE_DIR, "epic")
 _EPIC_TOOL_LOCK, _EPIC_SES_LOCK = threading.Lock(), threading.Lock()
-_epic_runs = [0]  # عمليات تعمل الآن: رمز الوصول يُحذف بعد آخرها
+_epic_runs = {}  # {مجلد الأداة: عمليات تعمل فيه الآن}: رمز الوصول يُحذف بعد آخرها
 
 # الأب يغلق أنبوب الإدخال (إيقاف، أو أُغلق البرنامج) فتتوقف العملية وأبناؤها: وإلا بقي التنزيل يعمل وحده
 _EPIC_BOOT = """
@@ -63,8 +63,8 @@ def epic_tool(say=None):
         return d
 
 
-def _epic_session_file(offline):
-    """يكتب دخول الأداة: رمز وصول صالح نصف ساعة على الأقل، بلا رمز تجديد. offline: الاسم والرقم وحدهما."""
+def _epic_session_file(offline, cfg):
+    """يكتب دخول الأداة في مجلدها cfg: رمز وصول صالح نصف ساعة على الأقل، بلا رمز تجديد. offline: الاسم والرقم وحدهما."""
     import datetime
     tok, exp = "", 0
     if not offline:
@@ -72,26 +72,28 @@ def _epic_session_file(offline):
         exp = _store_access["epic"][1]
     acc = store_account("epic") or {}
     when = datetime.datetime.fromtimestamp(exp, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
-    os.makedirs(_epic_cfg(), exist_ok=True)
-    ini = _epic_cfg("config.ini")
+    os.makedirs(cfg, exist_ok=True)
+    ini = os.path.join(cfg, "config.ini")
     if not os.path.isfile(ini):
         _write_text(ini, "[Legendary]\ndisable_update_check = true\ndisable_update_notice = true\n")
-    tmp = _epic_cfg("user.json.new")
+    tmp = os.path.join(cfg, "user.json.new")
     with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as f:
         json.dump({"access_token": tok, "refresh_token": "", "expires_at": when, "account_id": acc.get("id") or "",
                    "displayName": acc.get("name") or ""}, f)
-    os.replace(tmp, _epic_cfg("user.json"))
+    os.replace(tmp, os.path.join(cfg, "user.json"))
 
 
-def epic_run(args, on_line=None, stop=None, offline=False, timeout=None, on_out=None):
-    """يشغّل الأداة حتى تنتهي. يعيد (رمز الخروج، الناتج، السجل). on_line: كل سطر من السجل، وon_out: من الناتج. DlStopped إن أوقفه اللاعب."""
+def epic_run(args, on_line=None, stop=None, offline=False, timeout=None, on_out=None, cfg=None):
+    """يشغّل الأداة حتى تنتهي. يعيد (رمز الخروج، الناتج، السجل). on_line: كل سطر من السجل، وon_out: من الناتج.
+    cfg: مجلد آخر للأداة غير مجلد التثبيت. DlStopped إن أوقفه اللاعب."""
     import subprocess
-    tool = epic_tool()
-    env = dict(os.environ, PYTHONPATH=tool, PYTHONUNBUFFERED="1", PYTHONUTF8="1", LEGENDARY_CONFIG_PATH=_epic_cfg())
+    tool, tz = epic_tool(), {"TZ": "UTC0"} if cfg else {}  # أسماء نسخ الحفظ أوقات بتوقيت غرينتش
+    cfg = cfg or _epic_cfg()
+    env = dict(os.environ, PYTHONPATH=tool, PYTHONUNBUFFERED="1", PYTHONUTF8="1", LEGENDARY_CONFIG_PATH=cfg, **tz)
     out, err, t0 = [], [], time.time()
     with _EPIC_SES_LOCK:
-        _epic_session_file(offline)
-        _epic_runs[0] += 1
+        _epic_session_file(offline, cfg)
+        _epic_runs[cfg] = _epic_runs.get(cfg, 0) + 1
     try:
         p = subprocess.Popen([sys.executable, "-c", _EPIC_BOOT] + args, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                              stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace", creationflags=_NOWIN,
@@ -132,10 +134,10 @@ def epic_run(args, on_line=None, stop=None, offline=False, timeout=None, on_out=
         return p.returncode, out, err
     finally:
         with _EPIC_SES_LOCK:
-            _epic_runs[0] -= 1
-            if not _epic_runs[0]:
+            _epic_runs[cfg] -= 1
+            if not _epic_runs[cfg]:
                 try:
-                    os.remove(_epic_cfg("user.json"))
+                    os.remove(os.path.join(cfg, "user.json"))
                 except OSError:
                     pass
 

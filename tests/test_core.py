@@ -13567,7 +13567,7 @@ class GogCloud(unittest.TestCase):
         for n, v in (("CACHE_DIR", self.tmp), ("_cloud_secret", {}), ("_gog_token", lambda: "MAIN"), ("_sreq", self._token),
                      ("store_account", lambda k: {"name": "m", "id": "U1"}), ("secret_load", lambda k: "MAINREF"),
                      ("gog_build", lambda pid, os_: {"link": "meta"}), ("gog_json", self._json), ("_cloud_http", self._http),
-                     ("gog_cloud_where", lambda e, r, make=False: ("windows", dict(APP._cloud_user_dirs(self.home), INSTALL=r)))):
+                     ("cloud_where", lambda e, r, make=False: ("windows", dict(APP._cloud_user_dirs(self.home), INSTALL=r)))):
             p_ = mock.patch.object(APP, n, v)
             p_.start()
             self.addCleanup(p_.stop)
@@ -13639,7 +13639,7 @@ class GogCloud(unittest.TestCase):
 
     def _sync(self, **kw):
         self.log.clear()
-        return APP.gog_cloud_sync("7", {"path": self.root}, self.root, **kw)
+        return APP.cloud_sync("7", {"path": self.root}, self.root, **kw)
 
     def _writes(self):
         return [x for x in self.log if x[0] in ("PUT", "DELETE")]
@@ -13658,7 +13658,7 @@ class GogCloud(unittest.TestCase):
         r = self._sync()
         self.assertEqual((r["state"], self._writes()), ("up", [("PUT", "inst/s1.dat")]))
         self.assertEqual(self._files(r["backup"]), {"cloud/inst/s1.dat": "s1"})  # نسخة السحابة السابقة محفوظة
-        self.assertNotIn("SEC", json.dumps(APP.gog_cloud_state("7")))
+        self.assertNotIn("SEC", json.dumps(APP.cloud_state("7")))
 
     def test_download_to_new_device_and_newer_cloud(self):
         self._there("docs/x/1.sav", "cloud one")
@@ -13671,11 +13671,11 @@ class GogCloud(unittest.TestCase):
         with self.assertRaisesRegex(APP.StoreError, "تعمل الآن"):  # لا يُستبدل حفظ لعبة تعمل
             self._sync(busy=lambda: True)
         self.assertEqual(self._files(self.docs), {"x/1.sav": "cloud one"})
-        self.assertEqual(APP.gog_cloud_state("7")["need"], "retry")
+        self.assertEqual(APP.cloud_state("7")["need"], "retry")
         r = self._sync()
         self.assertEqual((r["state"], self._files(self.docs)), ("down", {"x/1.sav": "cloud two"}))
         self.assertEqual(self._files(r["backup"]), {"device/docs/x/1.sav": "cloud one"})
-        self.assertEqual((self._writes(), APP.gog_cloud_state("7")["need"]), ([], None))
+        self.assertEqual((self._writes(), APP.cloud_state("7")["need"]), ([], None))
         self.assertIn("other/z", self.cloud)
 
     def test_same_content_is_not_a_conflict(self):
@@ -13701,11 +13701,11 @@ class GogCloud(unittest.TestCase):
         r = self._sync()
         self.assertEqual((r["state"], r["here"], r["cloud"]), ("conflict", 1_700_009_001, APP._cloud_time("2026-12-21T10:00:00Z")))
         self.assertEqual((dict(self.cloud), self._files(self.docs)), before)
-        self.assertEqual(APP.gog_cloud_state("7")["need"], "conflict")
+        self.assertEqual(APP.cloud_state("7")["need"], "conflict")
         self.fail[("GET", "")] = APP.StoreError("net")
         with self.assertRaises(APP.StoreError):
             self._sync()
-        self.assertEqual(APP.gog_cloud_state("7")["need"], "conflict")  # عطل لا ينسي الاختلاف
+        self.assertEqual(APP.cloud_state("7")["need"], "conflict")  # عطل لا ينسي الاختلاف
 
     def test_keep_here(self):
         self._conflict()
@@ -13727,12 +13727,12 @@ class GogCloud(unittest.TestCase):
     def test_player_choice_backups_are_never_pruned(self):
         self._conflict()
         kept = self._sync(keep="here")["backup"]
-        for i in range(APP.GOG_CLOUD_KEEP + 4):
+        for i in range(APP.CLOUD_KEEP + 4):
             self._put(self.docs, "1.sav", "v%d" % i, 1_700_010_000 + i)
             last = self._sync()["backup"]
         base = os.path.dirname(kept)
         self.assertTrue(os.path.isdir(kept) and os.path.isdir(last))
-        self.assertEqual(len([n for n in os.listdir(base) if n.endswith(" auto")]), APP.GOG_CLOUD_KEEP)
+        self.assertEqual(len([n for n in os.listdir(base) if n.endswith(" auto")]), APP.CLOUD_KEEP)
 
     def test_deleting_one_save_spreads_but_an_empty_folder_restores(self):
         self._put(self.docs, "1.sav", "1")
@@ -13856,15 +13856,15 @@ class GogCloud(unittest.TestCase):
             self.assertIsNone(APP.gog_cloud_dirs([["ok", "<?DOCUMENTS?>/fine"], ["s", bad]], w), bad)
         self._put(self.docs, "1.sav", "x")
         self.config["content"]["Windows"]["cloudStorage"]["enabled"] = False
-        self.assertEqual((self._sync()["state"], APP.gog_cloud_state("7")["ok"], self.log), ("none", False, []))
+        self.assertEqual((self._sync()["state"], APP.cloud_state("7")["ok"], self.log), ("none", False, []))
         self.config["content"]["Windows"]["cloudStorage"] = {"enabled": True, "locations": []}
         i = APP.gog_cloud_info("8", "windows")
         self.assertEqual(i["locs"][0][0], "__default")
         self.assertEqual(APP.gog_cloud_info("9", "osx")["locs"], [])  # لا إعداد للماك
         APP._cloud_state_set("5", ok=False)
-        self.assertIs(APP.gog_cloud_state("5")["ok"], False)
-        with mock.patch.object(APP, "GOG_CLOUD_REV", 99):  # إصدار يعرف أماكن أكثر: «لا نعرف مكانه» القديمة لا تبقى جواباً
-            self.assertNotIn("ok", APP.gog_cloud_state("5"))
+        self.assertIs(APP.cloud_state("5")["ok"], False)
+        with mock.patch.object(APP, "CLOUD_REV", 99):  # إصدار يعرف أماكن أكثر: «لا نعرف مكانه» القديمة لا تبقى جواباً
+            self.assertNotIn("ok", APP.cloud_state("5"))
 
     def test_places_by_runner(self):
         where = self.__class__._where
@@ -13892,7 +13892,7 @@ class GogCloud(unittest.TestCase):
                 self.assertIsNone(where(e, self.root), p_)
 
 
-GogCloud._where = staticmethod(APP.gog_cloud_where)
+GogCloud._where = staticmethod(APP.cloud_where)
 GogCloud._real_http = staticmethod(APP._cloud_http)
 
 
@@ -16487,6 +16487,31 @@ def main():
     with open(os.path.join(C, "seen.jsonl"), "a", encoding="utf-8") as f:
         f.write(json.dumps({"args": a, "user": u, "mode": os.stat(os.path.join(C, "user.json")).st_mode & 0o777}) + "\n")
     say = lambda t: print("[cli] INFO: " + t, file=sys.stderr, flush=True)
+    if "sync-saves" in a:  # السحابة مجلد: لكل نسخة ملف باسمها، وترتيب وصولها في أوله
+        import time as tm
+        rec, sky = load("installed.json")[a[a.index("sync-saves") + 1]], os.path.join(C, "..", "..", "..", "..", "sky")
+        have = sorted((json.load(open(os.path.join(sky, n), encoding="utf-8")), n) for n in os.listdir(sky)) if os.listdir(sky) else []
+        assert load("metadata/Fig.json") and os.environ["TZ"] == "UTC0"
+        if "--force-download" in a:
+            (_n, fs), name = have[-1]
+            say('Downloading "Fig/manifests/%s"...' % name)
+            for r, x in fs.items():
+                p = os.path.join(rec["save_path"], *r.split("/"))
+                os.makedirs(os.path.dirname(p), exist_ok=True)
+                if x == "CUT":
+                    print("[Core] ERROR: Download failed, status code: 404", file=sys.stderr)
+                open(p, "w", encoding="utf-8").write(x)
+            return say("Successfully completed savegame download.")
+        fs, new = {}, 0
+        for dp, _d, ns in os.walk(rec["save_path"]):
+            for n in ns:
+                p = os.path.join(dp, n)
+                fs[os.path.relpath(p, rec["save_path"]).replace(os.sep, "/")] = open(p, encoding="utf-8").read()
+                new = max(new, os.stat(p).st_mtime)
+        if os.path.exists(os.path.join(sky, "..", "cut")):
+            fs = {k: "CUT" for k in fs}
+        json.dump([len(have), fs], open(os.path.join(sky, tm.strftime("%Y.%m.%d-%H.%M.%S", tm.gmtime(new)) + ".manifest"), "w", encoding="utf-8"))
+        return say("Finished uploading savegame.")
     if "launch" in a:
         app = a[a.index("launch") + 1]
         if web.get("down") and "--offline" not in a:
@@ -16541,6 +16566,178 @@ def main():
                 "is_dlc": "mainGameItem" in g["meta"]}
     json.dump(ins, open(os.path.join(C, "installed.json"), "w", encoding="utf-8"))
 '''
+
+
+class EpicCloud(unittest.TestCase):
+    """الحفظ السحابي لألعاب Epic بأداة وهمية تعمل عملية حقيقية: المزامنة نفسها فحصها GogCloud، وهنا ما يخص Epic."""
+
+    def setUp(self):
+        self.tmp = os.path.realpath(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.home, self.sky = os.path.join(self.tmp, "u"), os.path.join(self.tmp, "sky")
+        self.root = os.path.join(self.tmp, "Games", "Fig")
+        self.saves = os.path.join(self.home, "Saved Games", "Fig", "acc1")
+        epic = os.path.join(self.tmp, "epic")
+        for d in (self.home, self.sky, self.root, os.path.join(epic, "config", "metadata"),
+                  os.path.join(epic, "legendary-" + APP.LEGENDARY_VER, "legendary")):
+            os.makedirs(d)
+        self.net = None
+        for n, v in (("CACHE_DIR", self.tmp), ("EPIC_HOME", epic), ("_sreq", self._list),
+                     ("_store_token", lambda kind, left=0: APP._store_access.update({kind: ("TOK", time.time() + 7200)}) or "TOK"),
+                     ("store_account", lambda k: {"name": "m", "id": "acc1"} if k == "epic" else None),
+                     ("cloud_where", lambda e, r, make=False: ("windows", dict(APP._cloud_user_dirs(self.home), INSTALL=r)))):
+            GogFiles._patch(self, n, v)
+        old = dict(APP._store_access)
+        self.addCleanup(lambda: (APP._store_access.clear(), APP._store_access.update(old)))
+        _write(os.path.join(epic, "legendary-" + APP.LEGENDARY_VER, "legendary", "cli.py"), _EPIC_STUB)
+        self.meta(CloudSaveFolder="{UserSavedGames}/Fig/{EpicID}", CloudIncludeList="*.sav,sub/", CloudExcludeList="tmp.sav")
+        _write(APP._epic_cfg("installed.json"), json.dumps({"Fig": {"app_name": "Fig", "install_path": self.root, "version": "1"}}))
+
+    def meta(self, **attrs):
+        _write(APP._epic_cfg("metadata", "Fig.json"), json.dumps({"metadata": {
+            "id": "c1", "customAttributes": {k: {"type": "STRING", "value": v} for k, v in attrs.items()}}}))
+
+    def _list(self, url, headers=None, **k):
+        self.assertTrue(url.endswith("/savesync/acc1/Fig/manifests/"), url)
+        self.assertEqual(headers["Authorization"], "bearer TOK")
+        if self.net:
+            raise self.net
+        out = {}
+        for n in os.listdir(self.sky):
+            with open(os.path.join(self.sky, n), encoding="utf-8") as f:
+                out["acc1/savesync/Fig/manifests/" + n] = {"lastModified": "2026-12-31T00:00:%02dZ" % json.load(f)[0]}
+        return {"files": out}
+
+    def _put(self, rel, text, t=1_700_000_000):
+        GogCloud._put(self, self.saves, rel, text, t)
+
+    def _files(self, d=None):
+        return GogCloud._files(self, d or self.saves)
+
+    def _there(self, files, name="2026.12.20-10.00.00"):
+        _write(os.path.join(self.sky, name + ".manifest"), json.dumps([len(os.listdir(self.sky)), files]))
+
+    def _sky(self):
+        """[(اسم النسخة، ملفاتها)] بترتيب وصولها."""
+        out = []
+        for n in os.listdir(self.sky):
+            with open(os.path.join(self.sky, n), encoding="utf-8") as f:
+                out.append((json.load(f), n[:-9]))
+        return [(n, x[1]) for x, n in sorted(out, key=lambda v: v[0][0])]
+
+    def _sync(self, **kw):
+        return APP.cloud_sync("epic-Fig", {"path": self.root}, self.root, **kw)
+
+    def _tool_runs(self):
+        p = os.path.join(APP.EPIC_HOME, "saves", "Fig", "config", "seen.jsonl")
+        if not os.path.exists(p):
+            return []
+        with open(p, encoding="utf-8") as f:
+            return [json.loads(x)["args"] for x in f]
+
+    def test_up_quiet_change_and_filters(self):
+        self.assertEqual(self._sync()["state"], "ok")  # لا حفظ في الجهتين
+        self._put("a.SAV", "one")
+        self._put("sub/x.dat", "two", 1_600_000_000)
+        for n in ("log.txt", "tmp.sav"):
+            self._put(n, "ليس حفظاً", 1_800_000_000)
+        r = self._sync()
+        self.assertEqual((r["state"], r["n"], r["backup"]), ("up", 2, None))
+        self.assertEqual(self._sky(), [("2023.11.14-22.13.20", {"a.SAV": "one", "sub/x.dat": "two"})])  # الوقت وقت آخر حفظ بتوقيت غرينتش
+        n = len(self._tool_runs())
+        self.assertEqual((self._sync()["state"], len(self._tool_runs())), ("ok", n))  # لا جديد: القائمة وحدها بلا أداة
+        self._put("a.SAV", "أقدم", 1_500_000_000)  # حفظ وقته أقدم مما في السحابة: يُرفع بوقت بعده، وإلا عدّه غيرنا قديماً
+        r = self._sync()
+        self.assertEqual((r["state"], self._files(r["backup"])), ("up", {"cloud/save/a.SAV": "one"}))
+        self.assertEqual(self._sky()[-1][1], {"a.SAV": "أقدم", "sub/x.dat": "two"})
+        self.assertGreater(self._sky()[-1][0], self._sky()[0][0])
+        for a in self._tool_runs():  # الأداة لا ترى مجلد اللعبة، ودخول اللاعب لا يبقى
+            self.assertNotIn(self.saves, a)
+        home = os.path.join(APP.EPIC_HOME, "saves", "Fig")
+        self.assertFalse(os.path.exists(os.path.join(home, "config", "user.json")))
+        self.assertNotIn("save_path", APP.epic_ours()["Fig"])
+
+    def test_down_conflict_and_choice(self):
+        self._there({"a.sav": "cloud", "sub/x": "s"})
+        with self.assertRaisesRegex(APP.StoreError, "تعمل الآن"):
+            self._put("a.sav", "")
+            os.remove(os.path.join(self.saves, "a.sav"))
+            self._sync(busy=lambda: True)
+        self.assertEqual((self._sync()["state"], self._files()), ("down", {"a.sav": "cloud", "sub/x": "s"}))
+        self._put("a.sav", "mine", 1_700_009_000)
+        self._put("log.txt", "log")
+        self._there({"a.sav": "theirs"}, "2026.12.21-10.00.00")
+        r = self._sync()
+        self.assertEqual((r["state"], r["here"], r["cloud"]), ("conflict", 1_700_009_000, APP._cloud_time("2026-12-21T10:00:00Z")))
+        self.assertEqual((self._files()["a.sav"], len(self._sky())), ("mine", 2))
+        r = self._sync(keep="cloud")
+        self.assertEqual(self._files(), {"a.sav": "theirs", "log.txt": "log"})  # ما ليس من الحفظ لا يُمس
+        self.assertEqual(self._files(r["backup"]), {"device/save/a.sav": "mine", "device/save/sub/x": "s"})
+        self._put("a.sav", "mine 2", 1_700_009_500)
+        self._there({"a.sav": "theirs 2", "b.sav": "b"}, "2026.12.22-10.00.00")
+        self.assertEqual(self._sync()["state"], "conflict")
+        r = self._sync(keep="here")
+        self.assertEqual((r["state"], self._sky()[-1][1], self._files()["a.sav"]), ("up", {"a.sav": "mine 2"}, "mine 2"))
+        self.assertEqual(self._files(r["backup"]), {"cloud/save/a.sav": "theirs 2", "cloud/save/b.sav": "b"})
+        self.assertEqual(self._sync()["state"], "ok")
+
+    def test_upload_that_did_not_arrive_is_sent_again(self):
+        self._put("a.sav", "one")
+        self._sync()
+        self._put("a.sav", "two", 1_700_000_500)
+        _write(os.path.join(self.tmp, "cut"), "")
+        with self.assertRaisesRegex(APP.StoreError, "كاملاً"):  # الأداة تقول «اكتمل» ولم يصل
+            self._sync()
+        os.remove(os.path.join(self.tmp, "cut"))
+        self.assertEqual((self._files(), APP.cloud_state("epic-Fig")["need"]), ({"a.sav": "two"}, "retry"))
+        r = self._sync()  # ليس اختلافاً: الناقصة نسختنا نحن
+        self.assertEqual((r["state"], self._sky()[-1][1], self._files(r["backup"])), ("up", {"a.sav": "two"}, {"cloud/save/a.sav": "one"}))
+        self.assertIsNone(APP.cloud_state("epic-Fig").get("sending"))
+        self._there({"a.sav": "CUT"}, "2027.01.01-00.00.00")  # ناقصة من جهاز آخر: لا تُستبدل ولا يُستبدل بها
+        with self.assertRaisesRegex(APP.StoreError, "ناقص"):
+            self._sync()
+        self.assertEqual((self._files(), len(self._sky())), ({"a.sav": "two"}, 4))
+
+    def test_errors_keep_everything(self):
+        self._put("a.sav", "one")
+        for ex, say in ((APP.StoreError("HTTP 503", http=503), "سحابة Epic"), (APP.StoreError("انتهت جلسة Epic Games. ادخل من جديد."), "انتهت جلسة")):
+            self.net = ex
+            with self.assertRaisesRegex(APP.StoreError, say):
+                self._sync()
+        self.net = None
+        with self.assertRaisesRegex(APP.StoreError, "أُوقفت"):
+            self._sync(stop=lambda: True)
+        self._put("a.sav", "")
+        with self.assertRaisesRegex(APP.StoreError, "فارغة"):
+            self._sync()
+        self.assertEqual((self._sky(), self._files()), ([], {"a.sav": ""}))
+
+    def test_places(self):
+        w = dict(APP._cloud_user_dirs(self.home), INSTALL=self.root)
+
+        def at(folder, os_="windows", where=w, **more):
+            self.meta(**dict({"CloudSaveFolder_MAC" if os_ == "osx" else "CloudSaveFolder": folder}, **more))
+            return (APP.epic_cloud_dirs("Fig", os_, where) or {}).get("save")
+        u = lambda *x: os.path.join(self.home, *x)  # noqa: E731
+        with mock.patch.object(os.path, "expanduser", lambda p: self.home if p == "~" else p):
+            self.assertEqual(at("{AppData}/../LocalLow\\Dev/Game/"), u("AppData", "LocalLow", "Dev", "Game"))
+            self.assertEqual(at("{UserDir}/My Games/X"), u("Documents", "My Games", "X"))
+            self.assertEqual(at("{UserProfile}/x/{EpicID}"), u("x", "acc1"))
+            self.assertEqual(at("{InstallDir}/Saves"), os.path.join(self.root, "Saves"))
+            self.assertEqual(at("{InstallDir}", CloudIncludeList="save*.dat"), self.root)
+            for bad in ("{AppData}", "{AppData}/..", "{UserDir}/.", "{UserProfile}/AppData", "{UserProfile}/../other", "{UserDir}/../../x",
+                        "{InstallDir}", "{InstallDir}/../x", "{New}/x", "{AppData}/%X%/y", "C:/x", "Saves", ""):
+                self.assertIsNone(at(bad), bad)
+            self.assertIsNone(at("{InstallDir}", CloudIncludeList="*.*"))
+            self.assertIsNone(at("{AppData}/x", where={"INSTALL": self.root}))  # لعبة بمشغّل أصلي: مجلدها وحده معروف
+            m = {"INSTALL": self.root, "HOME": self.home, "DOCUMENTS": u("Documents"), "APPLICATION_SUPPORT": u("Library", "Application Support")}
+            self.assertEqual(at("{AppData}/Loop", "osx", m), u("Library", "Application Support", "Loop"))
+            self.assertIsNone(at("{UserLibrary}", "osx", m))
+        self.meta(CloudSaveFolder="{AppData}/x")
+        self.assertIsNone(APP.epic_cloud_dirs("Fig", "osx", m))  # نسخة الماك بلا حفظ سحابي
+        self.assertTrue(APP.epic_cloud_has("Fig"))
+        self.meta()
+        self.assertFalse(APP.epic_cloud_has("Fig") or APP.epic_cloud_has("None"))
 
 
 class EpicFiles(unittest.TestCase):
