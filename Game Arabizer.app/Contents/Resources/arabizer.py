@@ -34,7 +34,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.186.0"
+VERSION = "5.187.0"
 
 PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل عند الفتح، ويُغلق البرنامج بعد انتهائها (اختصار Steam)
 # ---------------- ملاحظات التحديث (قسم «ملاحظات التحديث» في الإعدادات) ----------------
@@ -43,6 +43,10 @@ PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل ع
 # النوع من رقم الإصدار: آخر رقم 0 ← «تحديث كبير»، وغيره ← «إصلاح سريع» (يُغيَّر بـ "kind" عند الحاجة).
 
 PATCH_NOTES = [
+    {"v": "5.187.0", "date": "2026-12-31", "items": [
+        "ترجمة الشاشة تعرف لغة اللعبة وحدها من ملفاتها ومن حروف الشاشة، وتحفظها لكل لعبة. لا تختار شيئاً من الإعدادات",
+        "اليابانية والكورية تُقرآن على الماك وويندوز ولينكس وستيم دك بلا إعداد. نموذج الكورية يُنزَّل وحده أول مرة تظهر لعبة كورية",
+        "الجملة اليابانية المقسومة على سطرين تصل الترجمة كاملة، والأجوبة القصيرة مثل 「はい。」 لا تُترك"]},
     {"v": "5.186.0", "date": "2026-12-31", "items": [
         "بطاقة لكل لعبة يقرؤها الذكاء الاصطناعي قبل أن يحسّن ترجمتها: عن ماذا تتحدث، ونبرة حوارها كما هي في نصوصها، ومن شخصية ومن مكان",
         "تُبنى وحدها مع قاموس اللعبة عند تعريبها أول مرة. ولعبة عرّبتها من قبل تُبنى بطاقتها من نصوصها حين تُحسَّن",
@@ -42274,7 +42278,8 @@ _TESS_LANG = {"auto": "eng", "en": "eng", "ja": "jpn", "zh": "chi_sim", "zh-CN":
 _VISION_LANG = {"auto": ["en-US"], "en": ["en-US"], "ja": ["ja-JP", "en-US"], "zh": ["zh-Hans", "en-US"],
                 "zh-CN": ["zh-Hans", "en-US"], "zh-TW": ["zh-Hant", "en-US"], "ko": ["ko-KR", "en-US"],
                 "ru": ["ru-RU", "en-US"], "fr": ["fr-FR"], "de": ["de-DE"], "es": ["es-ES"], "it": ["it-IT"],
-                "pt": ["pt-BR"], "uk": ["uk-UA"], "vi": ["vi-VT"]}
+                "pt": ["pt-BR"], "uk": ["uk-UA"], "vi": ["vi-VT"],
+                "detect": ["en-US", "ja-JP", "ko-KR", "zh-Hans"]}  # يعرف اللغة بنفسه (macOS 13 فأحدث): screen_look
 
 
 def tess_lang(src):
@@ -42304,6 +42309,8 @@ def ocr_worth(s):
     t = (s or "").strip()
     if not t or has_arabic(t):
         return False
+    if _CJK_RX.search(t):  # 「はい。」: أكثرها علامات، وهي جواب كامل
+        t = re.sub(r"[\u3000-\u303f\uff01-\uff0f\uff1a-\uff1f\u30fb]", "", t)
     letters = sum(1 for c in t if c.isalpha())
     if letters < 2:
         return False
@@ -42662,6 +42669,14 @@ def _continues(prev, nxt):
     return " " not in a and len(a) >= 12 and not a.isascii()  # الصينية/اليابانية بلا مسافات
 
 
+_NO_SPACE = r"[\u3000-\u30ff\u3400-\u9fff\uff00-\uffef]"
+
+
+def _join_text(a, b):
+    """نصان متتاليان من جملة واحدة. اليابانية والصينية بلا مسافات: المسافة وسط الكلمة تفسد ترجمتها."""
+    return a + ("" if re.match(_NO_SPACE, a[-1:]) and re.match(_NO_SPACE, b[:1]) else " ") + b
+
+
 def _join_row(ls):
     """سطر واحد قرأه القارئ قطعاً متجاورة: قطعة واحدة، وإلا تُرجم وسط الجملة وحده وكُتب فوقها."""
     out = []
@@ -42673,7 +42688,7 @@ def _join_row(ls):
                 y2 = max(p["y"] + p["h"], ln["y"] + ln["h"])
                 p["y"] = min(p["y"], ln["y"])
                 p["w"], p["h"] = ln["x"] + ln["w"] - p["x"], y2 - p["y"]
-                p["text"] = p["text"].strip() + " " + ln["text"].strip()
+                p["text"] = _join_text(p["text"].strip(), ln["text"].strip())
                 break
         else:
             out.append(ln)
@@ -42722,7 +42737,7 @@ def merge_lines(lines):
             if txt.endswith("-") and t[:1].isalpha():
                 txt = txt[:-1] + t
             else:
-                txt = (txt + " " + t) if txt else t
+                txt = _join_text(txt, t) if txt else t
         out.append({"text": clean_ocr(txt), "x": p["x"], "y": p["y"], "w": p["w"], "h": p["h"],
                     "lh": sum(l["h"] for l in p["lines"]) / float(len(p["lines"])), "n": len(p["lines"]),
                     "mid": _centred(p["lines"])})
@@ -43039,7 +43054,8 @@ def ocr_vision(png, src_lang="auto", fast=False):
     try:
         # 12 ثانية لا 25: القراءة عادة 0.1–0.5ث، وتعلّق الأداة كان يوقف الترجمة 25–50ث (سجل الماك)؛ عند المهلة
         # تُعاد الأداة من جديد وتُكمل الطريقة البديلة
-        r = _MacHelper.call({"cmd": "ocr", "path": png, "langs": langs, "level": level}, timeout=12)
+        r = _MacHelper.call({"cmd": "ocr", "path": png, "langs": langs, "level": level,
+                             "detect": src_lang == "detect"}, timeout=12)
     except Exception:  # noqa — احتياط: الطريقة القديمة
         r = _jxa("vision_ocr.js", VISION_JS, [png, langs, level])
     if not isinstance(r, dict) or r.get("error"):
@@ -43270,6 +43286,11 @@ RAPID_PKGS = {"v6": "rapidocr==3.10.1", "v3": "rapidocr_onnxruntime==1.2.3"}
 RAPID_DEPS = ("onnxruntime", "opencv-python-headless", "pyclipper", "shapely", "six", "pyyaml", "Pillow", "numpy",
               "omegaconf", "colorlog", "tqdm", "requests")
 RAPID_MIN_SCORE = 0.6
+# الكورية وحدها ليست في PP-OCRv6: نموذج قراءتها (PP-OCRv5، رخصة Apache-2.0) يُنزَّل حين تظهر لعبة كورية فقط
+RAPID_KO_URL = ("https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/PP-OCRv5/rec/"
+                "korean_PP-OCRv5_rec_mobile.onnx")
+RAPID_KO_SHA = "cd6e2ea50f6943ca7271eb8c56a877a5a90720b7047fe9c41a2e541a25773c9b"
+RAPID_KO_RETRY = 600
 RAPID_SLOWER = 1.5  # الجديد أبطأ من السابق على هذا الجهاز بأكثر من هذا ← يبقى السابق
 _RAPID = {"fails": 0}
 _RAPID_LOCK = threading.Lock()
@@ -43293,12 +43314,18 @@ def send(o):
     out.flush()
 
 
-if kind == "v6":
+if kind in ("v6", "ko"):
     import logging
     logging.disable(logging.CRITICAL)
     from rapidocr import RapidOCR
-    eng = RapidOCR(params={"Global.use_cls": False, "Det.limit_type": "max", "Det.limit_side_len": 960,
-                           "EngineConfig.onnxruntime.intra_op_num_threads": threads})
+    cfg = {"Global.use_cls": False, "Det.limit_type": "max", "Det.limit_side_len": 960,
+           "Global.text_score": 0.0,  # الضعيف يصل أيضاً: صندوق نص بلا حروف يعني لغة لا يعرفها (rapid_unread)
+           "EngineConfig.onnxruntime.intra_op_num_threads": threads}
+    if kind == "ko":
+        from rapidocr import LangRec, ModelType, OCRVersion
+        cfg.update({"Rec.lang_type": LangRec.KOREAN, "Rec.ocr_version": OCRVersion.PPOCRV5,
+                    "Rec.model_type": ModelType.MOBILE, "Rec.model_path": sys.argv[3]})
+    eng = RapidOCR(params=cfg)
 
     def read(img):
         r = eng(img)
@@ -43477,6 +43504,7 @@ class _RapidReader(_LineTool):
     """قارئ RapidOCR في عملية وحده."""
     NAME = "قارئ الشاشة RapidOCR"
     _lock = threading.Lock()
+    more = []
 
     def __init__(self, kind=None):
         self.kind = kind or rapid_kind() or "v3"
@@ -43489,10 +43517,83 @@ class _RapidReader(_LineTool):
             f.write(RAPID_PY)
         os.replace(f.name, fp)
         # 4 خيوط على الأكثر (نصف معالج ستيم دك)، وتقديم اللعبة على القارئ بالأولوية لا بتقليلها أكثر
-        cmd = [sys.executable, fp, self.kind, str(min(4, os.cpu_count() or 4))]
+        cmd = [sys.executable, fp, self.kind, str(min(4, os.cpu_count() or 4))] + self.more
         # ويندوز: 0x4000 أولوية أقل من العادية
         kw = {"creationflags": _NOWIN | 0x4000} if os.name == "nt" else {"start_new_session": True}
         return cmd, os.path.join(_rapid_dir(), "reader-%s.err" % self.kind), kw
+
+
+class _KoReader(_RapidReader):
+    """القارئ نفسه بنموذج الكورية (يقرأ معها اللاتينية)، في عملية وحده."""
+    NAME = "قارئ الكورية"
+    _inst = None
+    _lock = threading.Lock()
+
+    def __init__(self):
+        self.more = [rapid_ko_model(fetch=False) or ""]
+        super().__init__("ko")
+
+
+def readers_shut():
+    """توقف القارئات التي في عمليات وحدها، وتعود ذاكرتها للجهاز."""
+    _RapidReader.shut()
+    _KoReader.shut()
+
+
+def rapid_ko_model(fetch=True):
+    """مسار نموذج الكورية إن كان جاهزاً، وإلا None. fetch: يُنزَّل في الخلفية فلا تنتظره القراءة."""
+    fp = os.path.join(_rapid_dir(), "korean_PP-OCRv5_rec_mobile.onnx")
+    if os.path.isfile(fp):
+        return fp
+    with _RAPID_LOCK:
+        if not fetch or not rapid_installed("v6") or time.time() < _RAPID.get("ko_next", 0):
+            return None
+        _RAPID["ko_next"] = time.time() + RAPID_KO_RETRY
+
+    def job():
+        import hashlib
+        try:
+            screen_log("تنزيل نموذج قراءة الكورية (مرة واحدة)")
+            download(RAPID_KO_URL, fp + ".new", timeout=60)
+            with open(fp + ".new", "rb") as f:
+                ok = hashlib.sha256(f.read()).hexdigest() == RAPID_KO_SHA
+            if not ok:
+                os.remove(fp + ".new")
+                raise RuntimeError("الملف الذي وصل ليس هو")
+            os.replace(fp + ".new", fp)
+            screen_log("نموذج الكورية جاهز")
+        except Exception as e:  # noqa — بلا إنترنت: يُعاد بعد مهلة، وTesseract يقرأ حتى ذلك
+            screen_log("نموذج الكورية لم يُنزَّل: %s" % e)
+    threading.Thread(target=job, daemon=True).start()
+    return None
+
+
+def ocr_korean(png, fetch=True):
+    """يقرأ الكورية بنموذجها، وإلا Tesseract إن وُجد، وإلا None."""
+    if rapid_ko_model(fetch):
+        try:
+            r = _KoReader.call({"cmd": "ocr", "path": os.path.abspath(png)})
+            if not r.get("error"):
+                return parse_rapidocr(r.get("lines"))
+            screen_log("قارئ الكورية: %s" % r["error"])
+        except Exception as e:  # noqa
+            screen_log("قارئ الكورية: %s" % e)
+    if fetch and tesseract_binary():
+        try:
+            return ocr_tesseract(png, "kor")
+        except Exception as e:  # noqa
+            screen_log("Tesseract والكورية: %s" % e)
+    return None
+
+
+def rapid_unread(raw):
+    """كم صندوق نص وجده القارئ ولم يقرأ فيه حروفاً تكفي عرضه؟ نص كوري عرضه 14 ضعف ارتفاعه يعود نقطة."""
+    n = 0
+    for box, text, score in raw or []:
+        w, h = box[1][0] - box[0][0], max(1.0, box[3][1] - box[0][1])
+        if w >= 2.5 * h and sum(1 for c in text or "" if c.isalnum()) < 0.35 * w / h:
+            n += 1
+    return n
 
 
 def parse_rapidocr(res, min_score=RAPID_MIN_SCORE):
@@ -43515,8 +43616,14 @@ def parse_rapidocr(res, min_score=RAPID_MIN_SCORE):
     return out
 
 
-def ocr_rapid(png):
-    """يقرأ بالقارئ المستخدم. فشل الجديد (تعليق أو انهيار) ← هذه اللقطة بالسابق، وفشلان متتاليان ← السابق من الآن."""
+def ocr_rapid(png, src_lang="auto"):
+    """يقرأ بـ RapidOCR: الكورية بنموذجها، وكل ما سواها بالقارئ المستخدم."""
+    lines = ocr_korean(png) if (src_lang or "").split("-")[0] == "ko" else None
+    return parse_rapidocr(rapid_raw(png)) if lines is None else lines
+
+
+def rapid_raw(png):
+    """ما يعطيه القارئ المستخدم كما هو. فشل الجديد (تعليق أو انهيار) ← هذه اللقطة بالسابق، وفشلان متتاليان ← السابق من الآن."""
     kind = rapid_kind()
     try:
         r = _RapidReader.call({"cmd": "ocr", "path": os.path.abspath(png)})
@@ -43531,7 +43638,7 @@ def ocr_rapid(png):
         if _RAPID["fails"] >= 2:
             _rapid_save(dict(_rapid_state(), use="v3", ver=VERSION, v6={"error": str(e)[-300:]}))
             _RapidReader.shut()
-            return ocr_rapid(png)
+            return rapid_raw(png)
         tool = _RapidReader("v3")
         try:
             r = tool._call({"cmd": "ocr", "path": os.path.abspath(png)}, 30)
@@ -43539,7 +43646,8 @@ def ocr_rapid(png):
             tool.close()
         if r.get("error"):
             raise RuntimeError("RapidOCR: %s" % r["error"])
-    return parse_rapidocr(r.get("lines"))
+    _RAPID["blank"] = rapid_unread(r.get("lines"))
+    return r.get("lines") or []
 
 
 def changed_zone(old, new, w, h, paras):
@@ -43616,7 +43724,7 @@ def ocr_image(png, backend, src_lang="auto"):
         except RuntimeError as e:  # لغة اللعبة غير مثبتة في ويندوز، أو القارئ لم يعمل: RapidOCR ثم Tesseract
             if rapidocr_available():
                 screen_log("Windows OCR ← RapidOCR: %s" % e)
-                lines = ocr_rapid(png)
+                lines = ocr_rapid(png, src_lang)
             elif tesseract_binary():
                 screen_log("Windows OCR ← Tesseract: %s" % e)
                 lines = ocr_tesseract(png, tess_lang(src_lang))
@@ -43624,7 +43732,7 @@ def ocr_image(png, backend, src_lang="auto"):
                 raise
     elif backend == "rapidocr":
         try:
-            lines = ocr_rapid(png)
+            lines = ocr_rapid(png, src_lang)
         except Exception as e:  # noqa — نموذج تالف أو مكتبة ناقصة: قارئ ويندوز المدمج أو Tesseract إن وُجد
             if os.name == "nt":
                 screen_log("RapidOCR ← Windows OCR: %s" % e)
@@ -43685,6 +43793,7 @@ function ocr(q) {
     req.recognitionLevel = (q.level === 'fast') ? 1 : 0;
     req.usesLanguageCorrection = true;
     try { req.recognitionLanguages = $(q.langs.split(',')); } catch (e) {}
+    if (q.detect) { try { req.automaticallyDetectsLanguage = true; } catch (e) {} }
     var h = $.VNImageRequestHandler.alloc.initWithURLOptions($.NSURL.fileURLWithPath(q.path), $({}));
     if (!h.performRequestsError($([req]), $())) { return {error: 'vision failed'}; }
     var res = req.results, out = [];
@@ -45206,6 +45315,214 @@ def screen_log(msg):
             f.write(time.strftime("%H:%M:%S ") + msg + "\n")
     except Exception:  # noqa
         pass
+# لغة اللعبة لترجمة الشاشة: تُعرف وحدها ولا يختارها اللاعب. مشتركة بين كل الأنظمة.
+#   ملفات اللعبة تقترح، وحروف الشاشة تقرر، والقرار يُحفظ لكل لعبة. اختيار اللاعب في الإعدادات يسبق كل ذلك.
+#   سبب الحاجة إليها: قارئ الماك وويندوز يقرأ لغة واحدة تُعطى له، والكورية نموذجها وحده في لينكس وستيم دك.
+
+_LANG_CHARS = (("ja", r"[\u3041-\u30fa\u30fc\uff66-\uff9f]"), ("zh", r"[\u3400-\u9fff]"), ("ko", r"[\uac00-\ud7af]"),
+               ("ru", r"[\u0400-\u04ff]"), ("en", r"[A-Za-z\u00c0-\u024f]"))
+_LANG_CHARS = [(k, re.compile(rx)) for k, rx in _LANG_CHARS]
+
+
+def letters_lang(texts):
+    """لغة هذه النصوص من حروفها: ja / ko / zh / ru / en (كل ما يُكتب باللاتينية)، أو "" إن لم تكفِ الحروف للحكم."""
+    s = " ".join(texts)
+    n = {k: len(rx.findall(s)) for k, rx in _LANG_CHARS}
+    cjk, many = n["ja"] + n["zh"], 0.4 * n["en"]  # الرمز الآسيوي بنحو حرفين ونصف: HP وSave لا تغلبه
+    if n["ko"] >= 3 and n["ko"] >= cjk and n["ko"] >= 0.2 * many:
+        return "ko"
+    if cjk >= 3 and cjk >= 0.2 * many:
+        if n["ja"] >= max(1, 0.1 * cjk):
+            return "ja"
+        return "zh" if n["zh"] >= 4 else ""
+    if n["ru"] >= 6 and n["ru"] >= 0.3 * n["en"]:
+        return "ru"
+    return "en" if n["en"] >= 8 else ""
+
+
+def _langs_path():
+    return os.path.join(SCREEN_DIR, "langs.json")
+
+
+def _langs_load():
+    try:
+        with open(_langs_path(), encoding="utf-8") as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def screen_lang_get(key):
+    v = _langs_load().get(key)
+    return v if isinstance(v, str) else ""
+
+
+def screen_lang_set(key, lang):
+    d = _langs_load()
+    d[key] = lang
+    try:
+        os.makedirs(SCREEN_DIR, exist_ok=True)
+        with open(_langs_path() + ".tmp", "w", encoding="utf-8") as f:
+            json.dump(d, f, ensure_ascii=False)
+        os.replace(_langs_path() + ".tmp", _langs_path())
+    except OSError as e:
+        screen_log("لغة اللعبة لم تُحفظ: %s" % e)
+
+
+def game_lang_hint(root, limit=4000):
+    """لغة نصوص اللعبة من ملفاتها المقروءة (RPG Maker وRen'Py وTyrano/KiriKiri)، أو "". اقتراح تؤكده الشاشة:
+    ملف فيه لغات كثيرة يخطئ. الإنجليزية لا تُقترح: هي البداية أصلاً."""
+    seen, texts = 0, []
+    for dp, dns, fns in os.walk(root or ""):
+        dns[:] = [d for d in dns if d.lower() not in ("tl", "img", "audio", "movie", "movies", "save", "node_modules")
+                  and not d.startswith((".", "_")) and d != BACKUP_DIR]
+        for fn in fns:
+            seen += 1
+            if fn == "System.json" or fn.lower().endswith((".ks", ".rpy")):
+                try:
+                    with open(os.path.join(dp, fn), "rb") as f:
+                        texts.append(_game_text(f.read(200000)))
+                except OSError:
+                    pass
+        if seen > limit or len(texts) >= 8:
+            break
+    s = " ".join(texts)
+    if len(re.findall(r"[\u0600-\u06ff]", s)) > 50:  # معرّبة: نصها الأصلي ليس هنا
+        return ""
+    lang = letters_lang([_LANG_CHARS[-1][1].sub("", s)])  # بلا أسماء الأوامر الإنجليزية في الملفات
+    return lang if lang != "en" and sum(len(rx.findall(s)) for k, rx in _LANG_CHARS if k != "en") >= 30 else ""
+
+
+def _game_text(b):
+    if b[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        return b.decode("utf-16", "ignore")
+    try:
+        return b.decode("utf-8-sig")
+    except UnicodeDecodeError as e:
+        if e.start > len(b) - 4:  # الحرف الأخير قُطع عند الحد
+            return b[:e.start].decode("utf-8-sig", "ignore")
+    return b.decode("cp932", "ignore")  # ألعاب يابانية قديمة
+
+
+def screen_look(png, backend, lang, other=True):
+    """يقرأ الصورة ويعرف لغتها: (الأسطر، اللغة أو ""، هل جُرّب قارئ ثانٍ). lang: ما نظنه الآن.
+    other: يُسمح بقارئ ثانٍ (أبطأ) حين لا يقرأ الأول ما على الشاشة."""
+    def tell(lines):
+        return letters_lang([l["text"] for l in lines if ocr_worth(l["text"])])
+
+    if backend == "vision":
+        lines = ocr_vision(png, "detect")
+        return lines, tell(lines), False
+    if backend == "tesseract" or not rapidocr_available():
+        if backend != "winocr":  # Tesseract يعطي حروفاً لاتينية واثقة من نص ياباني: لا يُحكم بها
+            lines = ocr_tesseract(png, tess_lang(lang))
+            got = tell(lines)
+            return lines, got if got == lang else "", False
+        best = None
+        for lg in dict.fromkeys(([] if lang == "auto" else [lang]) + ["ja", "ko", "zh", "en"]):
+            try:
+                lines = ocr_windows(png, lg)
+            except RuntimeError as e:
+                if "NO_WIN_LANG" not in str(e):
+                    raise
+                continue  # لغة غير مثبتة في ويندوز
+            if tell(lines) == lg:
+                return lines, lg, True
+            best = lines
+        if best is None:
+            raise RuntimeError("NO_WIN_LANG:%s:" % lang)
+        return best, "", True
+    raw = rapid_raw(png)
+    lines, tried = parse_rapidocr(raw), False
+    got, blank = tell(lines), rapid_unread(raw)
+    if lang == "ko" or (other and got != "ja" and (blank or not got)):
+        # صناديق نص بلا حروف: خط لا يعرفه القارئ، والكورية أولها
+        tried = lang != "ko"
+        ko = ocr_korean(png, fetch=blank > 0 or lang == "ko")
+        if ko and tell(ko) == "ko":
+            return ko, "ko", tried
+    if backend == "winocr" and got in ("", "en", "ru"):  # المدمج أسرع في هذه، وRapidOCR لا يقرأ الروسية
+        try:
+            win = ocr_windows(png, lang if lang == "ru" else "en")
+            return win, got or tell(win), tried
+        except RuntimeError as e:
+            screen_log("Windows OCR ← RapidOCR: %s" % e)
+    return lines, got, tried
+
+
+class GameLang:
+    """لغة اللعبة في جلسة ترجمة شاشة. read() بدل ocr_image: تقرأ، وتتعلم اللغة مما قرأت حتى تثبت فتُحفظ."""
+    LOOK = 25  # بعد أن تثبت: نظرة تتأكد من اللغة كل هذا العدد من القراءات
+    LOST = (2, 8, 32, 128, 512)  # قراءات متتالية بلا نص: قد تكون اللغة غير ما حُفظ
+
+    def __init__(self, key, setting="auto", root=None):
+        self.key = key
+        self.root = root
+        self.fixed = (setting or "auto") != "auto"
+        self.lang = setting if self.fixed else screen_lang_get(key) or "auto"
+        self.sure = self.lang != "auto"
+        self.n = 0
+        self.empty = 0
+        self.blank = False  # في آخر قراءة صناديق نص بلا حروف
+        self.votes = {}
+        self.bad = 0  # نظرات فشلت (macOS 12 فأقدم لا يعرف هذه اللغات): بعد 3 تكفي القراءة العادية
+        self.other_at, self.other_gap = 0, 4  # القارئ الثاني يتباعد كلما لم ينفع
+
+    def _due(self, backend):
+        if self.fixed or self.bad >= 3:
+            return False
+        if self.empty in self.LOST or (self.blank and self.n >= self.other_at):
+            return True
+        if backend == "winocr":  # نظرته بقارئ آخر أبطأ: قبل أن تثبت اللغة فقط
+            return not self.sure and (self.n <= 3 or self.n % 4 == 0)
+        return not self.sure or self.n % self.LOOK == 1
+
+    def read(self, png, backend):
+        self.n += 1
+        if self.n == 1 and not self.sure and self.root:
+            self.lang = game_lang_hint(self.root) or "auto"
+            if self.lang != "auto":
+                screen_log("لغة اللعبة من ملفاتها: %s، وتؤكدها الشاشة" % self.lang)
+        paras = None
+        if self._due(backend):
+            try:
+                lines, got, tried = screen_look(png, backend, self.lang, self.n >= self.other_at)
+                paras = [p for p in merge_lines(lines) if ocr_worth(p["text"])]
+                if tried and got != "ko":
+                    self.other_at, self.other_gap = self.n + self.other_gap, min(64, self.other_gap * 2)
+                self.bad = 0
+                self.learn(got, " ".join(p["text"] for p in paras), backend)
+            except Exception as e:  # noqa — القراءة العادية فيها بدائل كل نظام
+                self.bad += 1
+                screen_log("معرفة لغة اللعبة: %s" % e)
+        if paras is None:
+            paras = ocr_image(png, backend, self.lang)
+        self.empty = 0 if paras else self.empty + 1
+        self.blank = backend == "rapidocr" and self.lang != "ko" and _RAPID.get("blank", 0) > 0
+        return paras
+
+    def learn(self, got, text, backend=""):
+        """got: لغة ما قُرئ الآن. لا تثبت إلا بشاشتين مختلفتين، ولا تُترك لغة آسيوية لأجل قائمة إنجليزية."""
+        if not got:
+            return
+        if got == self.lang and self.sure:
+            self.votes = {}
+            return
+        weak = (got == "en" and self.lang not in ("auto", "en")) or (got == "zh" and self.lang == "ja")
+        seen = self.votes.setdefault(got, set())
+        seen.add(screen_norm(text)[:120])
+        if not weak and got != self.lang:
+            self.lang, self.sure = got, False
+        if len(seen) >= (6 if weak else 2):
+            self.lang, self.sure, self.votes = got, True, {}
+            screen_lang_set(self.key, got)
+            screen_log("لغة اللعبة: %s (من حروف الشاشة)" % got)
+            # القارئ الذي لا يلزم هذه اللغة تعود ذاكرته للجهاز
+            if got != "ko":
+                _KoReader.shut()
+            if got == "ko" or (backend == "winocr" and got == "en"):
+                _RapidReader.shut()
 # ترجمة نصوص الشاشة: الترجمة هنا سباق مع اللاعب، فلا تنتظر جملة خدمة لا ترد. مشتركة بين كل الأنظمة.
 #   نصوص اللقطة الواحدة في طلب واحد، وكل لقطة في طلبها: طلب معلّق لا يوقف ما بعده.
 #   لم يصل الرد خلال مهلة قصيرة ← تُطلب من خدمة أخرى، ويفوز أول رد. والخدمة التي علِقت تُؤخَّر دقيقة.
@@ -52286,7 +52603,7 @@ def qt_gui():
             self.win = dict(win)
             self.root = root
             self.backend = backend or screen_backend()[0]
-            self.src_lang = (cfg.get("source_lang") or "auto").strip() or "auto"
+            self.lang = GameLang(screen_mem_key(root, win), (cfg.get("source_lang") or "auto").strip(), root)
             self.memory = ScreenMemory(screen_mem_key(root, win))
             self.regions = screen_regions_get(screen_mem_key(root, win))  # مناطق القراءة (فارغة = النافذة كلها)
             self.tr = ScreenTranslator(main.live)
@@ -52343,7 +52660,7 @@ def qt_gui():
                 prov = cfg.get("live_fast_provider", "google") + " (بدل %s أثناء اللعب)" % prov
             screen_log("— بدء: %s | قراءة: %s | الترجمة: %s | لغة: %s" % (
                 window_label(self.win), "%s %s" % (self.backend, rapid_kind()) if self.backend == "rapidocr" else self.backend,
-                prov, self.src_lang))
+                prov, self.lang.lang))
             self.place(self.win)
             self.accessory = False
             if QtGui.QGuiApplication.platformName() == "cocoa":
@@ -52376,7 +52693,7 @@ def qt_gui():
             self.tr.close()
             self.memory.save()
             if self.backend in ("rapidocr", "winocr"):  # في الخلفية: قد تكون قراءة جارية
-                threading.Thread(target=_RapidReader.shut, daemon=True).start()
+                threading.Thread(target=readers_shut, daemon=True).start()
             try:
                 self.overlay.remote_stop()
                 self.overlay.hide()
@@ -52732,7 +53049,7 @@ def qt_gui():
             """الجزء المتغير وحده للقارئ الذي يعمل على المعالج (لينكس وستيم دك): صندوق الحوار لا الشاشة كلها.
         والشاشة كلها كل 10 ثوانٍ، فلا يبقى خطأ قراءة قديم."""
             last = self.last
-            if self.backend != "rapidocr" or self.sig is None or not last or time.time() - self.t_full > 10 \
+            if self.backend != "rapidocr" or not self.lang.sure or self.sig is None or not last or time.time() - self.t_full > 10 \
                     or last["size"] != (img.width(), img.height()):
                 return None
             return changed_zone(last["sig"], sig, img.width(), img.height(), last["paras"])
@@ -52787,7 +53104,7 @@ def qt_gui():
                                           Qt.TransformationMode.SmoothTransformation)
                     if not (saved and whole and f == 1.0) or zone:
                         src.save(self.tmp, "PNG")
-                    paras = ocr_image(self.tmp, self.backend, self.src_lang)
+                    paras = self.lang.read(self.tmp, self.backend)
                     if self.mac and whole:
                         paras = [p for p in paras if not in_title_bar(
                             dict(p, x=p["x"] * sx, y=p["y"] * sy, w=p["w"] * sx, h=p["h"] * sy), geom["w"], geom["h"], shown)]
@@ -52824,7 +53141,7 @@ def qt_gui():
                 self.main.bridge.ui.emit(lambda e=e: (setattr(self, "busy", False), self.fail(e)))
             finally:
                 if not self.alive and self.backend in ("rapidocr", "winocr"):
-                    _RapidReader.shut()  # توقفت الجلسة أثناء القراءة: لا تبقى عملية القارئ بعدها
+                    readers_shut()  # توقفت الجلسة أثناء القراءة: لا تبقى عملية القارئ بعدها
 
         # ---------- العرض والترجمة ----------
         def apply(self, geom, paras, sig, changed=True, look=None, quiet=False):
@@ -73611,7 +73928,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 40), ('core/startup_guard.py', 773), ('core/telemetry.py', 1056), ('core/safe_archive.py', 1330), ('core/arabic_text.py', 1477), ('engines/formats_basic.py', 1958), ('engines/renpy_qsp_formats.py', 2589), ('engines/rgss_formats.py', 3329), ('engines/twine_tyrano_godot_formats.py', 4544), ('engines/more_engines.py', 4933), ('engines/web_story.py', 5738), ('engines/gamemaker.py', 5963), ('engines/system4.py', 6543), ('engines/electron_js.py', 6982), ('engines/pgmmv.py', 7468), ('translation/translator.py', 7808), ('engines/presets_detect.py', 9027), ('engines/html_unreal_wolf.py', 9552), ('engines/wolf_archive3.py', 11311), ('engines/godot_kirikiri.py', 11451), ('engines/artemis.py', 12309), ('engines/libgdx_java.py', 12635), ('platform/install_patches.py', 13322), ('engines/unity_infile.py', 14567), ('engines/fonts_live_hooks.py', 16558), ('engines/ue4ss_vtable_427.py', 19186), ('engines/ue4ss_compat.py', 19828), ('engines/ue_live_fonts.py', 20076), ('engines/ue_live_edit.py', 20334), ('engines/renpy_runtime.py', 20593), ('engines/renpy_web.py', 21837), ('translation/original_mode.py', 21941), ('translation/names_live_server.py', 22120), ('translation/controller.py', 22893), ('library/library.py', 24086), ('library/covers_sgdb.py', 25116), ('library/youtube.py', 26271), ('library/versions_discovery.py', 26413), ('library/store_secret.py', 27016), ('library/stores.py', 27097), ('library/steam_agent.py', 28447), ('library/storage.py', 28677), ('library/downloads.py', 28869), ('library/steam_app.py', 29537), ('library/steamcmd.py', 29578), ('library/dl_engine.py', 29898), ('library/gog_files.py', 30333), ('library/gog_cloud.py', 31064), ('library/gog_play.py', 31630), ('library/game_versions.py', 31708), ('library/shops.py', 31886), ('library/shop_front.py', 32467), ('runners/wine_nwjs.py', 32583), ('runners/rpgm_plugin_names.py', 33589), ('runners/wine_packages.py', 33696), ('runners/graphics.py', 34184), ('runners/wine_base.py', 34353), ('runners/steam_windows.py', 34471), ('runners/steam_library.py', 35221), ('runners/steam_verify.py', 35336), ('runners/steam_session.py', 35412), ('runners/steam_quiet.py', 35694), ('runners/steam_exit.py', 35739), ('runners/steam_offline.py', 35821), ('runners/steam_cloud.py', 35897), ('runners/steam_settings.py', 35991), ('library/steam_profile.py', 36219), ('library/store_card.py', 36400), ('library/steam_local.py', 36475), ('library/install_options.py', 36631), ('library/steam_uninstall.py', 36851), ('runners/qsp_mkxp.py', 36943), ('runners/godot_runner.py', 38290), ('runners/love_nw_runner.py', 38432), ('runners/electron_runner.py', 38613), ('support/reports.py', 38779), ('support/fd_watch.py', 39594), ('launch/plan.py', 39682), ('launch/needs.py', 39906), ('launch/session.py', 39964), ('launch/profile.py', 40038), ('launch/fallback.py', 40151), ('engines/renpy_sdk_xunity.py', 40189), ('translation/arabize_game.py', 40641), ('translation/chat_refine.py', 41289), ('translation/faithful_lines.py', 41447), ('translation/game_card.py', 41683), ('translation/game_glossary.py', 41766), ('screen/screen_core.py', 42257), ('screen/screen_translate.py', 45209), ('ui/cli.py', 45356), ('ui/tk_gui.py', 45426), ('ui/design_tokens.py', 45991), ('ui/nav_map.py', 46040), ('ui/qt_config.py', 46070), ('ui/qt_start.py', 46618), ('ui/widgets_basic.py', 46804), ('ui/widgets_pages.py', 48909), ('ui/widgets_shop.py', 50865), ('ui/widgets_dl.py', 51274), ('ui/widgets_platform.py', 51366), ('bigscreen/big_shelf.py', 51524), ('ui/screen_overlay.py', 51842), ('ui/web_portal.py', 53084), ('ui/main_window.py', 53135), ('bigscreen/main_bigscreen.py', 53502), ('ui/main_library.py', 53646), ('ui/main_lib_owned.py', 54462), ('ui/main_game_page.py', 54621), ('ui/main_game_sections.py', 55313), ('ui/main_game_layouts.py', 55579), ('ui/main_game_settings.py', 55794), ('ui/main_game_quality.py', 55905), ('ui/main_operations.py', 56072), ('ui/main_downloads.py', 57493), ('ui/main_dl_library.py', 58223), ('ui/main_dl_app.py', 58406), ('ui/main_game_update.py', 58493), ('ui/main_play.py', 58746), ('ui/main_steam.py', 59725), ('ui/main_platform.py', 59875), ('ui/main_steam_settings.py', 60224), ('ui/main_steam_card.py', 60410), ('ui/main_store_card.py', 60640), ('ui/main_store_game.py', 60777), ('ui/main_store_cloud.py', 60912), ('ui/main_store_play.py', 61130), ('ui/main_store_settings.py', 61159), ('ui/main_steam_chat.py', 61256), ('ui/main_steam_exit.py', 61341), ('ui/main_steam_game.py', 61378), ('ui/launch_panel.py', 61749), ('ui/main_screen.py', 61838), ('update/main_update.py', 62518), ('ui/main_accounts_media.py', 62646), ('ui/main_stores.py', 63433), ('ui/main_shops.py', 64387), ('ui/main_shop_front.py', 64919), ('ui/main_shop_game.py', 65053), ('ui/install_dialog.py', 65234), ('ui/main_web.py', 65507), ('ui/main_store_login.py', 65750), ('ui/main_pages.py', 65989), ('ui/main_dialogs.py', 67120), ('ui/main_settings_extra.py', 67166), ('ui/main_nav.py', 67785), ('ui/main_jobs.py', 68070), ('ui/main_chat_refine.py', 68892), ('ui/main_glossary.py', 69065), ('ui/main_editor.py', 69223), ('ui/main_shared.py', 69619), ('bigscreen/gamepad.py', 69934), ('ui/qt_run.py', 71163), ('update/runtime_update.py', 71338), ('update/web_login_head.py', 71648), ('update/web_helper.py', 71760), ('update/steam_chat.py', 72319), ('update/sync.py', 72507), ('library/shared_library.py', 72737), ('update/icons.py', 73153), ('update/launch.py', 73615)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 40), ('core/startup_guard.py', 777), ('core/telemetry.py', 1060), ('core/safe_archive.py', 1334), ('core/arabic_text.py', 1481), ('engines/formats_basic.py', 1962), ('engines/renpy_qsp_formats.py', 2593), ('engines/rgss_formats.py', 3333), ('engines/twine_tyrano_godot_formats.py', 4548), ('engines/more_engines.py', 4937), ('engines/web_story.py', 5742), ('engines/gamemaker.py', 5967), ('engines/system4.py', 6547), ('engines/electron_js.py', 6986), ('engines/pgmmv.py', 7472), ('translation/translator.py', 7812), ('engines/presets_detect.py', 9031), ('engines/html_unreal_wolf.py', 9556), ('engines/wolf_archive3.py', 11315), ('engines/godot_kirikiri.py', 11455), ('engines/artemis.py', 12313), ('engines/libgdx_java.py', 12639), ('platform/install_patches.py', 13326), ('engines/unity_infile.py', 14571), ('engines/fonts_live_hooks.py', 16562), ('engines/ue4ss_vtable_427.py', 19190), ('engines/ue4ss_compat.py', 19832), ('engines/ue_live_fonts.py', 20080), ('engines/ue_live_edit.py', 20338), ('engines/renpy_runtime.py', 20597), ('engines/renpy_web.py', 21841), ('translation/original_mode.py', 21945), ('translation/names_live_server.py', 22124), ('translation/controller.py', 22897), ('library/library.py', 24090), ('library/covers_sgdb.py', 25120), ('library/youtube.py', 26275), ('library/versions_discovery.py', 26417), ('library/store_secret.py', 27020), ('library/stores.py', 27101), ('library/steam_agent.py', 28451), ('library/storage.py', 28681), ('library/downloads.py', 28873), ('library/steam_app.py', 29541), ('library/steamcmd.py', 29582), ('library/dl_engine.py', 29902), ('library/gog_files.py', 30337), ('library/gog_cloud.py', 31068), ('library/gog_play.py', 31634), ('library/game_versions.py', 31712), ('library/shops.py', 31890), ('library/shop_front.py', 32471), ('runners/wine_nwjs.py', 32587), ('runners/rpgm_plugin_names.py', 33593), ('runners/wine_packages.py', 33700), ('runners/graphics.py', 34188), ('runners/wine_base.py', 34357), ('runners/steam_windows.py', 34475), ('runners/steam_library.py', 35225), ('runners/steam_verify.py', 35340), ('runners/steam_session.py', 35416), ('runners/steam_quiet.py', 35698), ('runners/steam_exit.py', 35743), ('runners/steam_offline.py', 35825), ('runners/steam_cloud.py', 35901), ('runners/steam_settings.py', 35995), ('library/steam_profile.py', 36223), ('library/store_card.py', 36404), ('library/steam_local.py', 36479), ('library/install_options.py', 36635), ('library/steam_uninstall.py', 36855), ('runners/qsp_mkxp.py', 36947), ('runners/godot_runner.py', 38294), ('runners/love_nw_runner.py', 38436), ('runners/electron_runner.py', 38617), ('support/reports.py', 38783), ('support/fd_watch.py', 39598), ('launch/plan.py', 39686), ('launch/needs.py', 39910), ('launch/session.py', 39968), ('launch/profile.py', 40042), ('launch/fallback.py', 40155), ('engines/renpy_sdk_xunity.py', 40193), ('translation/arabize_game.py', 40645), ('translation/chat_refine.py', 41293), ('translation/faithful_lines.py', 41451), ('translation/game_card.py', 41687), ('translation/game_glossary.py', 41770), ('screen/screen_core.py', 42261), ('screen/screen_lang.py', 45318), ('screen/screen_translate.py', 45526), ('ui/cli.py', 45673), ('ui/tk_gui.py', 45743), ('ui/design_tokens.py', 46308), ('ui/nav_map.py', 46357), ('ui/qt_config.py', 46387), ('ui/qt_start.py', 46935), ('ui/widgets_basic.py', 47121), ('ui/widgets_pages.py', 49226), ('ui/widgets_shop.py', 51182), ('ui/widgets_dl.py', 51591), ('ui/widgets_platform.py', 51683), ('bigscreen/big_shelf.py', 51841), ('ui/screen_overlay.py', 52159), ('ui/web_portal.py', 53401), ('ui/main_window.py', 53452), ('bigscreen/main_bigscreen.py', 53819), ('ui/main_library.py', 53963), ('ui/main_lib_owned.py', 54779), ('ui/main_game_page.py', 54938), ('ui/main_game_sections.py', 55630), ('ui/main_game_layouts.py', 55896), ('ui/main_game_settings.py', 56111), ('ui/main_game_quality.py', 56222), ('ui/main_operations.py', 56389), ('ui/main_downloads.py', 57810), ('ui/main_dl_library.py', 58540), ('ui/main_dl_app.py', 58723), ('ui/main_game_update.py', 58810), ('ui/main_play.py', 59063), ('ui/main_steam.py', 60042), ('ui/main_platform.py', 60192), ('ui/main_steam_settings.py', 60541), ('ui/main_steam_card.py', 60727), ('ui/main_store_card.py', 60957), ('ui/main_store_game.py', 61094), ('ui/main_store_cloud.py', 61229), ('ui/main_store_play.py', 61447), ('ui/main_store_settings.py', 61476), ('ui/main_steam_chat.py', 61573), ('ui/main_steam_exit.py', 61658), ('ui/main_steam_game.py', 61695), ('ui/launch_panel.py', 62066), ('ui/main_screen.py', 62155), ('update/main_update.py', 62835), ('ui/main_accounts_media.py', 62963), ('ui/main_stores.py', 63750), ('ui/main_shops.py', 64704), ('ui/main_shop_front.py', 65236), ('ui/main_shop_game.py', 65370), ('ui/install_dialog.py', 65551), ('ui/main_web.py', 65824), ('ui/main_store_login.py', 66067), ('ui/main_pages.py', 66306), ('ui/main_dialogs.py', 67437), ('ui/main_settings_extra.py', 67483), ('ui/main_nav.py', 68102), ('ui/main_jobs.py', 68387), ('ui/main_chat_refine.py', 69209), ('ui/main_glossary.py', 69382), ('ui/main_editor.py', 69540), ('ui/main_shared.py', 69936), ('bigscreen/gamepad.py', 70251), ('ui/qt_run.py', 71480), ('update/runtime_update.py', 71655), ('update/web_login_head.py', 71965), ('update/web_helper.py', 72077), ('update/steam_chat.py', 72636), ('update/sync.py', 72824), ('library/shared_library.py', 73054), ('update/icons.py', 73470), ('update/launch.py', 73932)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)
