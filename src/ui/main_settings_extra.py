@@ -78,7 +78,7 @@ def storage_render(self, data):
     ui = self.stor_ui
     try:
         if data.get("error"):
-            ui["status"].setText("تعذّر حساب المساحة: " + data["error"])
+            ui["status"].setText("تعذر حساب المساحة: " + data["error"])
             return
         ui["data"], ui["t"] = data, time.time()
         ui["total"].setText(fmt_size(data["total"]))

@@ -735,7 +735,7 @@ def _rgss_font(log=print):
                         o.write(zf.read(n))
                     return dst, RGSS_FONT_FAMILY
     except Exception as e:  # noqa
-        log("تعذر تحميل خط DejaVu: %s — سيُستخدم Noto Sans Arabic" % e)
+        log("تعذر تنزيل خط DejaVu: %s — سيُستخدم Noto Sans Arabic" % e)
     try:
         return _cached(ARABIC_FONT_URL, ARABIC_FONT_NAME, log), "Noto Sans Arabic"
     except Exception:  # noqa

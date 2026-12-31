@@ -6,7 +6,7 @@ def steam_section(self):
     self.steam_set = s = types.SimpleNamespace(loading=False)
     out = []
     if here:
-        out.append(self.set_group("ستيم لويندوز", self.steam_rows()))
+        out.append(self.set_group("Steam لنظام Windows", self.steam_rows()))
         s.cloud = Switch()
         s.cloud.setObjectName("steamCloud")
         s.cloud.setChecked(True)
@@ -16,30 +16,30 @@ def steam_section(self):
         s.region.setMinimumWidth(220)
         s.region.setMaxVisibleItems(14)
         s.region.currentIndexChanged.connect(self.steam_region_pick)
-        s.region_note = label("خادم ستيم الذي تنزل منه ألعابك. الأقرب إليك أسرع غالباً. إن كان التنزيل بطيئاً فجرّب غيره.", "setDesc", True)
+        s.region_note = label("خادم Steam الذي تنزل منه ألعابك. الأقرب إليك أسرع غالباً. إن كان التنزيل بطيئاً فجرّب غيره.", "setDesc", True)
         out.append(self.set_group("الحفظ والتنزيل", [
-            srow("الحفظ السحابي", "ينقل حفظ ألعابك بين أجهزتك عبر ستيم. هذا خيار حسابك نفسه: ما تختاره هنا يصل إلى أجهزتك الأخرى.",
+            srow("الحفظ السحابي", "ينقل حفظ ألعابك بين أجهزتك عبر Steam. هذا خيار حسابك نفسه: ما تختاره هنا يصل إلى أجهزتك الأخرى.",
                  s.cloud),
             srow("منطقة التنزيل", s.region_note, s.region)]))
         for w in (s.cloud, s.region):
             w.setEnabled(False)
     rows = [srow("تفعيل مفتاح لعبة", "مفتاح اشتريته أو وصلك هدية: تُضاف لعبته إلى حسابك وتظهر في المكتبة.",
-                 button("فعّل مفتاحاً", "pillBtn", self.steam_key_dialog))]
+                 button("تفعيل", "pillBtn", self.steam_key_dialog))]
     if here:
         s.hide = Switch()
         s.hide.setObjectName("steamHide")
         s.hide.setChecked(load_cfg().get("steam_hide", True) is not False)
         s.hide.toggled.connect(self.steam_hide_toggle)
-        s.hide_note = label("ما أخفيته في مكتبة ستيم لا يظهر هنا بين ألعابك غير المثبتة.", "setDesc", True)
+        s.hide_note = label("ما أخفيته في مكتبة Steam لا يظهر هنا بين ألعابك غير المثبتة.", "setDesc", True)
         rows.append(srow("إخفاء ألعابك المخفية", s.hide_note, s.hide))
     out.append(self.set_group("ألعاب حسابك", rows))
     if here:
         s.fix_note = label(self.STEAM_FIX_NOTE % "", "setDesc", True)
         s.fix = button("إصلاح", "pillBtn", self.steam_repair_ui)
-        out.append(self.set_group("إن واجهت مشكلة", [srow("إصلاح بيانات ستيم", s.fix_note, s.fix)]))
+        out.append(self.set_group("إن واجهت مشكلة", [srow("إصلاح بيانات Steam", s.fix_note, s.fix)]))
     return out
 
-STEAM_FIX_NOTE = ("إن لم تظهر ألعابك، أو علق ستيم عند البدء. يحذف بياناته المؤقتة%s وينزّلها من جديد. لا يمس حسابك ولا "
+STEAM_FIX_NOTE = ("إن لم تظهر ألعابك، أو علق Steam عند البدء. يحذف بياناته المؤقتة%s وينزّلها من جديد. لا يمس حسابك ولا "
                   "حفظك ولا ألعابك.")
 
 def steam_settings_load(self):
@@ -59,7 +59,7 @@ def steam_settings_load(self):
         s.cloud.setChecked(on)
         s.region.clear()
         if not cur:
-            s.region.addItem("يختارها ستيم", "")
+            s.region.addItem("يختارها Steam", "")
         for num, name in regions:
             s.region.addItem(name, num)
         i = s.region.findData(cur)
@@ -72,7 +72,7 @@ def steam_settings_load(self):
         s.cloud.setEnabled(True)
         s.region.setEnabled(bool(regions))
         s.hide_note.setText("في حسابك %s مخفية. لا تظهر هنا بين ألعابك غير المثبتة." % ar_n(hidden, "لعبة واحدة", "لعبتان", "ألعاب", "لعبة")
-                            if hidden else "لم تُخفِ أي لعبة في مكتبة ستيم. ما تخفيه هناك لا يظهر هنا.")
+                            if hidden else "لم تُخفِ أي لعبة في مكتبة Steam. ما تخفيه هناك لا يظهر هنا.")
         s.fix_note.setText(self.STEAM_FIX_NOTE % (" (%s)" % fmt_size(size) if size else ""))
     self.platform_bg(lambda: (steam_cloud_on(), steam_regions(), steam_region(), len(steam_hidden_ids()), steam_cache_size()), show)
 
@@ -83,11 +83,11 @@ def steam_setting_apply(self, w, key, value, what):
     def done(now, err):
         w.setEnabled(True)
         if err:
-            self.toast("تعذّر تغيير الخيار", err, "warn")
+            self.toast("تعذر تغيير الخيار", err, "warn")
             self.steam_settings_load()
         else:
             self.statusBar().showMessage(
-                "✔ %s" % what if now else "%s: يبدأ حين يُغلق ستيم ويُفتح من جديد (لعبة تعمل عبره الآن)." % what, 8000)
+                "✔ %s" % what if now else "%s: يبدأ حين يُغلق Steam ويُفتح من جديد (لعبة تعمل عبره الآن)." % what, 8000)
     self.platform_bg(lambda: steam_setting_set(key, value), done)
 
 def steam_cloud_toggle(self, on):
@@ -115,13 +115,13 @@ def steam_hide_toggle(self, on):
 
 def steam_repair_ui(self):
     self.platform_repair(
-        "steam", self.steam_set.fix, "إصلاح بيانات ستيم الآن؟\nيُغلق ستيم ويحذف بياناته المؤقتة. بدؤه بعدها أبطأ مرة واحدة ويحتاج "
-        "إنترنت.", steam_repair, "تحرّر %s. يعيد ستيم تنزيل ما يحتاجه عند بدئه.", self.steam_settings_load)
+        "steam", self.steam_set.fix, "إصلاح بيانات Steam الآن؟\nيُغلق Steam ويحذف بياناته المؤقتة. بدؤه بعدها أبطأ مرة واحدة ويحتاج "
+        "إنترنت.", steam_repair, "تحرّر %s. يعيد Steam تنزيل ما يحتاجه عند بدئه.", self.steam_settings_load)
 
 def steam_key_dialog(self):
     """نافذة تفعيل المفتاح: المفتاح يذهب إلى متجر ستيم وحده ولا يُحفظ."""
     if not steam_agent_known():
-        self.toast("ادخل بحسابك أولاً", "التفعيل يضيف اللعبة إلى حسابك في ستيم.", "warn",
+        self.toast("ادخل بحسابك أولاً", "التفعيل يضيف اللعبة إلى حسابك في Steam.", "warn",
                    [("دخول", lambda: self.store_link_dialog("steam"))])
         return
     d = self.steam_key_dlg = QtWidgets.QDialog(self)
@@ -145,7 +145,7 @@ def steam_key_dialog(self):
     row.addStretch(1)
     no = button("إلغاء", "pillBtn", d.reject)
     no.setAutoDefault(False)
-    ok = d.ok = button("فعّل", "accent", None)
+    ok = d.ok = button("تفعيل", "accent", None)
     row.addWidget(no)
     row.addWidget(ok)
     v.addLayout(row)
@@ -165,14 +165,14 @@ def steam_key_dialog(self):
         say("")
         for w in (e, ok, no):
             w.setEnabled(False)
-        ok.setText("جاري التفعيل…")
+        ok.setText("جارٍ التفعيل…")
 
         def done(names, err):
             if err:
                 for w in (e, ok, no):
                     w.setEnabled(True)
-                ok.setText("فعّل")
-                say("انتهى دخولك إلى ستيم. ادخل من جديد من الإعدادات ← الحسابات." if err == "LOGIN" else err)
+                ok.setText("تفعيل")
+                say("انتهى دخولك إلى Steam. ادخل من جديد من الإعدادات ← الحسابات." if err == "LOGIN" else err)
                 return
             d.accept()
             self.toast("فُعّل المفتاح", "أُضيفت إلى حسابك: %s" % "، ".join(n for n in names if n) if any(names) else

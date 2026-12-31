@@ -125,7 +125,7 @@ def install_electron(ver, progress=None, step=print):
     import shutil
     import subprocess
     name = electron_asset(ver)
-    step("⏳ تحميل Electron %s (مرة واحدة لكل الألعاب بهذا الإصدار)..." % ver)
+    step("⏳ تنزيل Electron %s (مرة واحدة لكل الألعاب بهذا الإصدار)..." % ver)
     arc = download(ELECTRON_RELEASES + "v%s/%s" % (ver, name), os.path.join(CACHE_DIR, "downloads", name), progress)
     step("⏳ فك الضغط...")
     d = os.path.join(electron_home(), ver)

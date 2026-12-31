@@ -198,8 +198,8 @@ def shop_who(self):
     info = self.acct_info.get(self.shop) or ("", "")
     name = info[1] if info[0] == "ok" else ""
     self.shop_sub.setText("\u200f" + (("حسابك متصل باسم \u2068%s\u2069" % name if name else "حسابك متصل") if acc else
-                                      "تصفّح بلا حساب، واربط حسابك لتنزل ألعابك هنا" if self.shop != "f95" else
-                                      "تحتاج القائمة إلى تسجيل الدخول بحسابك"))
+                                      "تصفّح بلا حساب، وادخل بحسابك لتنزل ألعابك هنا" if self.shop != "f95" else
+                                      "تحتاج القائمة إلى الدخول بحسابك"))
 
 
 def shop_filters_open(self):
@@ -353,7 +353,7 @@ def shop_say(self, msg, act=""):
 
 def shop_say_error(self, err, what):
     self.shop_login = isinstance(err, F95LoginNeeded)  # بلا دخول، أو انتهت جلسته: الزر يفتح الدخول لا المحاولة نفسها
-    self.shop_say(str(err) if self.shop_login else what + friendly_error(err), "سجّل الدخول" if self.shop_login else "أعد المحاولة")
+    self.shop_say(str(err) if self.shop_login else what + friendly_error(err), "دخول" if self.shop_login else "أعد المحاولة")
 
 
 def shop_retry_click(self):
@@ -419,8 +419,8 @@ def shop_upd_card(self, e):
     cv.addWidget(vl)
     cv.addStretch(1)
     h.addLayout(cv, 1)
-    b = button("حدّث", "accentPill", lambda: self.game_update_start(e["path"]))
-    b.setAccessibleName("حدّث %s" % (e.get("name") or ""))
+    b = button("تحديث", "accentPill", lambda: self.game_update_start(e["path"]))
+    b.setAccessibleName("تحديث %s" % (e.get("name") or ""))
     h.addWidget(b)
     return f
 
@@ -484,7 +484,7 @@ def shop_steam_size(self, g):
 def shop_action_text(self, g):
     e, mine = self.shop_entry(g), self.stores_games.get(g["key"])
     if e:
-        return "حدّثها" if e.get("new_ver") else "افتحها"
+        return "تحديث" if e.get("new_ver") else "افتحها"
     if mine:
         return self.stores_action_text(mine)
     if g["shop"] in ("steam", "gog"):
@@ -529,5 +529,5 @@ def shop_download(self, g):
     self.open_url(g["url"])
     self.ops_refresh()
     self.toast("نزّلها من صفحتها في المتصفح", "يلتقط البرنامج الملف من مجلد التنزيلات ويثبّته. "
-               "اربط حسابك في itch.io لتنزل الألعاب هنا مباشرة.",
-               actions=(("اربط الحساب", lambda: self.store_link_dialog("itch")),))
+               "ادخل بحسابك في itch.io لتنزل الألعاب هنا مباشرة.",
+               actions=(("دخول", lambda: self.store_link_dialog("itch")),))

@@ -202,8 +202,26 @@ def card():
     f.setObjectName("card")
     return f
 
+def rtl_text(t):
+    """جملة عربية أولها اسم إنجليزي («Steam جاهز.»): علامة اتجاه في أولها. بلاها يقلب QLabel ترتيبها ونقطتها ويضعها يساراً."""
+    s = re.sub(r"<[^>]*>|&\w+;", "", t or "")
+    m = re.search(r"[^\W\d_]", s)
+    return "\u200f" + t if m and m.group() < "\u0590" and re.search(r"[\u0600-\u06FF]", s) and "\u200f" not in s[:m.start()] else t
+
+class TextLabel(QtWidgets.QLabel):
+    """QLabel للنص العربي: اتجاهه صحيح ولو بدأ باسم إنجليزي، وكلما تغيّر نصه."""
+    def __init__(self, text="", parent=None):
+        super().__init__(rtl_text(text), parent)
+
+    def setText(self, text):
+        super().setText(rtl_text(text))
+
+    def text(self):
+        t = super().text()
+        return t[1:] if t[:1] == "\u200f" and rtl_text(t[1:]) == t else t  # بلا العلامة التي أضفناها
+
 def label(text, name=None, wrap=False):
-    lb = QtWidgets.QLabel(text)
+    lb = TextLabel(text)
     if name:
         lb.setObjectName(name)
     lb.setWordWrap(wrap)
@@ -471,6 +489,9 @@ def polish_dialog(d):
                 b.setObjectName(name)
                 b.setCursor(Qt.CursorShape.PointingHandCursor)
                 repolish(b)
+        for lb in d.findChildren(QtWidgets.QLabel):  # نصوص QMessageBox ليست TextLabel
+            if type(lb) is QtWidgets.QLabel and rtl_text(lb.text()) != lb.text():
+                lb.setText(rtl_text(lb.text()))
         if isinstance(d, QtWidgets.QMessageBox):
             ic = DS_BOX_ICON.get(d.icon().name)
             if ic:
@@ -568,7 +589,7 @@ def brand_chip(text, kind=None):
 
 
 def pill(text, tone=None):
-    lb = QtWidgets.QLabel(text)
+    lb = TextLabel(text)
     lb.setObjectName("pill")
     if tone:
         lb.setProperty("tone", tone)
@@ -1829,11 +1850,11 @@ class IconFx(QtCore.QObject):
             pass
         return False
 
-class Notice(QtWidgets.QLabel):
+class Notice(TextLabel):
     """رسالة قصيرة عائمة أسفل النافذة بدل شريط الحالة الدائم: تظهر عند الحاجة وتختفي وحدها.
     بنفس دوال QStatusBar (showMessage / clearMessage / currentMessage)."""
     def __init__(self, host):
-        super().__init__(host)
+        super().__init__("", host)
         self.setObjectName("notice")
         self.setTextFormat(Qt.TextFormat.PlainText)
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)

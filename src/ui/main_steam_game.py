@@ -53,7 +53,7 @@ def dlc_ui(self, p):
     t = ar_label(name, "cardTitle", True)
     t.setTextFormat(Qt.TextFormat.PlainText)
     v.addWidget(t)
-    d.note = ar_label("جارٍ قراءة إضافاتها من ستيم…", "muted", True)
+    d.note = ar_label("جارٍ قراءة إضافاتها من Steam…", "muted", True)
     v.addWidget(d.note)
     d.box = QtWidgets.QVBoxLayout()
     v.addLayout(d.box)
@@ -84,7 +84,7 @@ def dlc_ui(self, p):
     def fill(data):
         rows, more = (data or {}).get("dlc") or [], (data or {}).get("more") or 0
         d.rows = {x["id"]: x for x in rows if x["disk"]}
-        text = ("لم يحفظ ستيم بيانات هذه اللعبة بعد. شغّلها مرة ثم افتح هذه النافذة." if data is None else
+        text = ("لم يحفظ Steam بيانات هذه اللعبة بعد. شغّلها مرة ثم افتح هذه النافذة." if data is None else
                 "اختر ما يبقى على جهازك. ما تزيله يبقى ملكك وتعيده متى شئت." if d.rows else
                 "إضافاتك تأتي مع اللعبة نفسها، فلا شيء يُنزَّل أو يُحذف." if rows else "لا تملك إضافات لهذه اللعبة.")
         if more:
@@ -107,7 +107,7 @@ def dlc_ui(self, p):
             if (e.get("done") or e.get("updated")) and not e.get("restored"):  # إن حدّث ستيم اللعبة معها
                 self.game_updates_bg({p}, settled=True)
         self.install_runtime_ui(lambda pr, st: steamwin_dlc_set(p, appid, off, pr, st), "إضافات اللعبة",
-                                "⏳ أجهّز ستيم…", then, title="إضافات اللعبة")
+                                "⏳ أجهّز Steam…", then, title="إضافات اللعبة")
 
     def job():
         data = None
@@ -213,7 +213,7 @@ ACH_PAGE = 5  # كم أيقونة إنجاز في صفحة اللعبة
 def ach_of(self, e):
     """(اسم المنصة، مفتاح الترجمة المحفوظة، الإنجازات) من ستيم أو GOG. القائمة فارغة إن لم تُعرف للعبة إنجازات."""
     if e.get("appid") and e.get("steamcmd") and steamwin_installed():
-        return "ستيم", e["appid"], steam_achievements(e["appid"])
+        return "Steam", e["appid"], steam_achievements(e["appid"])
     d = self.store_play(e.get("path") or "")
     return "GOG", "gog-%s" % d.get("gid"), d.get("ach") or []
 

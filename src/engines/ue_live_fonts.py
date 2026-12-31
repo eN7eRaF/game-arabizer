@@ -86,7 +86,7 @@ def ue_game_font(kind, weight, log=print):
             os.remove(src)
         except OSError:
             pass
-        raise RuntimeError("ملف خط %s المحمّل لا يطابق النسخة المعتمدة؛ لم يُستخدم" % spec["title"])
+        raise RuntimeError("ملف خط %s المنزّل لا يطابق النسخة المعتمدة؛ لم يُستخدم" % spec["title"])
     _ensure_module("fontTools", "fonttools", log)
     from fontTools.ttLib import TTFont
     from fontTools.varLib import instancer

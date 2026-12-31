@@ -117,7 +117,7 @@ def detect_artemis(f, names):
     base = {"engine": "artemis", "label": ENGINE_PRESETS["artemis"][0], "root": f, "files": []}
     if ver != b"pf2":
         return dict(base, note="أرشيفات هذه اللعبة (Artemis بصيغة %s) مشفّرة، ولا يدعمها البرنامج بعد.\n"
-                               "استخدم «ترجمة الشاشة» من صفحة اللعبة، وأرسل «تقرير مشكلة» لندعمها."
+                               "استخدم «ترجمة الشاشة» من صفحة اللعبة، واستخدم «الإبلاغ عن مشكلة» لندعمها."
                                % ver.decode("latin-1", "replace"))
     idx = artemis_index(f)
     src = sorted(n for n in idx if n.lower().endswith(".txt") and n.lower().startswith(ARTEMIS_TEXT_DIRS))

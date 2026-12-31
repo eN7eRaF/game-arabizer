@@ -360,7 +360,7 @@ def _steam_owned_cmd():
         ids = steamcmd_licenses(steamcmd_user())
     except StoreError as e:
         if str(e) == "LOGIN":
-            raise StoreError("انتهى دخول ستيم. سجّل الخروج من ستيم ثم ادخل من جديد.")
+            raise StoreError("انتهى دخول Steam. اخرج من Steam ثم ادخل من جديد.")
         raise
     info = steam_store_items(ids)
     out = []
@@ -372,7 +372,7 @@ def _steam_owned_cmd():
                         "url": "https://store.steampowered.com/app/%s" % a, "playtime": 0,
                         "works": it["works"], "deck": it["deck"]})
     if not out:
-        raise StoreError("لم يُرجع ستيم ألعاب حسابك. حاول «حدّث القوائم» بعد قليل.")
+        raise StoreError("لم يُرجع Steam ألعاب حسابك. حاول «تحديث القوائم» بعد قليل.")
     return out
 
 
@@ -382,7 +382,7 @@ def _steam_owned(acc):
             out = steam_agent_owned()
         except StoreError as e:
             if str(e) == "LOGIN":
-                raise StoreError("انتهى دخول ستيم. سجّل الخروج من ستيم ثم ادخل من جديد.")
+                raise StoreError("انتهى دخول Steam. اخرج من Steam ثم ادخل من جديد.")
             raise
         pl = steam_platforms([g["id"] for g in out])
         for g in out:
@@ -460,7 +460,7 @@ def _store_keep(kind, r, old=None, gen=None):
                 except OSError:
                     pass
         elif gen != _store_gen.get(kind, 0):
-            raise StoreError("حساب %s غير مرتبط" % STORE_NAMES[kind])  # خرج أثناء التجديد
+            raise StoreError("لم تدخل بحسابك في %s بعد." % STORE_NAMES[kind])  # خرج أثناء التجديد
         acc = dict(old or {})
         ref = r.get("refresh_token") or acc.get("refresh")
         acc.update(name=r.get("displayName") or acc.get("name") or "",
@@ -490,7 +490,7 @@ def _store_token(kind, left=0):
         with _STORES_LOCK:
             gen, a = _store_gen.get(kind, 0), store_account(kind)
         if not a:
-            raise StoreError("حساب %s غير مرتبط" % nm)
+            raise StoreError("لم تدخل بحسابك في %s بعد." % nm)
         tok, exp = _store_access.get(kind) or (a.get("access"), float(a.get("expires") or 0))
         if tok and time.time() + left < exp:
             return tok
@@ -545,7 +545,7 @@ def epic_step_url(ex):
 def epic_login(pasted):
     code = store_code_from(pasted, "epic")
     if not code:
-        raise StoreError("الصق كل ما ظهر في الصفحة بعد تسجيل الدخول (فيه authorizationCode).")
+        raise StoreError("الصق كل ما ظهر في الصفحة بعد الدخول (فيه authorizationCode).")
     return _store_login("epic", code)
 
 
@@ -637,7 +637,7 @@ def _epic_owned(acc, progress=None):
 def gog_login(pasted):
     code = store_code_from(pasted, "gog")
     if not code:
-        raise StoreError("الصق رابط الصفحة التي وصلت إليها بعد تسجيل الدخول (فيه code=).")
+        raise StoreError("الصق رابط الصفحة التي وصلت إليها بعد الدخول (فيه code=).")
     acc = _store_login("gog", code, redirect_uri=GOG_REDIRECT)
     try:
         store_profile_fetch("gog")
@@ -1071,7 +1071,7 @@ def store_unpack(files, dest, plat, log=print):
                 for x in _archive_parts(f):
                     os.remove(x)
             else:
-                raise StoreError("تعذر فك %s: لا توجد أداة لفك هذا النوع على جهازك. ثبّت The Unarchiver (ماك) "
+                raise StoreError("تعذر فك %s: لا توجد أداة لفك هذا النوع على جهازك. ثبّت The Unarchiver (Mac) "
                                  "أو 7-Zip ثم اضغط «إعادة التثبيت» في التنزيلات — الملف محفوظ فلا يُنزَّل من جديد."
                                  % os.path.basename(f))
         elif low.endswith(".sh") and sys.platform.startswith("linux"):
@@ -1082,12 +1082,12 @@ def store_unpack(files, dest, plat, log=print):
             subprocess.run([f, "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/DIR=" + dest], timeout=7200)
     left = [f for f in files if os.path.exists(f) and not f.lower().endswith(".bin")]
     if any(f.lower().endswith((".pkg", ".dmg")) for f in left):
-        return "اكتمل التحميل. سيفتح مثبّت الماك: أكمل التثبيت، ثم تظهر اللعبة في مكتبتك."
+        return "اكتمل التنزيل. سيفتح مثبّت macOS: أكمل التثبيت، ثم تظهر اللعبة في مكتبتك."
     if left and not native:
-        return ("اكتمل التحميل. هذه نسخة ويندوز: شغّل المثبّت الموجود في مجلدها عبر GameHub أو CrossOver، "
+        return ("اكتمل التنزيل. هذه نسخة Windows: شغّل المثبّت الموجود في مجلدها عبر GameHub أو CrossOver، "
                 "ثم أضف مجلد اللعبة إلى المكتبة.")
     if left:
-        return "اكتمل التحميل. شغّل المثبّت الموجود في مجلد اللعبة لإكمال التثبيت."
+        return "اكتمل التنزيل. شغّل المثبّت الموجود في مجلد اللعبة لإكمال التثبيت."
     return "✔ ثُبّتت اللعبة وأضيفت إلى مكتبتك."
 
 
@@ -1101,7 +1101,7 @@ def game_unpack(root, arc):
     elif low.endswith(".exe"):
         installer_unpack(root, arc)
     elif not _extract_rar_7z(arc, root):
-        raise StoreError("تعذر فك %s: لا توجد أداة لفك هذا النوع على جهازك. ثبّت The Unarchiver (ماك) أو 7-Zip "
+        raise StoreError("تعذر فك %s: لا توجد أداة لفك هذا النوع على جهازك. ثبّت The Unarchiver (Mac) أو 7-Zip "
                          "ثم حاول مرة أخرى." % os.path.basename(arc))
     fix_exec_bits(root)
 
@@ -1122,7 +1122,7 @@ def installer_unpack(root, exe, log=print):
     import shutil
     packs = nsis_app_packages(exe)
     if not packs:
-        raise StoreError("لم أجد اللعبة داخل %s: ليس مثبّتاً أعرف استخراجه بلا تشغيله. شغّله من مشغّل ألعاب ويندوز "
+        raise StoreError("لم أجد اللعبة داخل %s: ليس مثبّتاً أعرف استخراجه بلا تشغيله. شغّله من مشغّل ألعاب Windows "
                          "وثبّت اللعبة، ثم أضف مجلدها." % os.path.basename(exe))
     part = os.path.join(root, "_arabizer_unpack.7z")  # بجانب اللعبة لا في مجلد النظام المؤقت: قد يكون بالجيجابايت
     stages = []
@@ -1337,7 +1337,7 @@ def move_to_trash(path):
     except Exception as ex:  # noqa
         return str(ex)
     if os.path.exists(path):
-        return (r.stderr or r.stdout or "تعذّر النقل إلى سلة المهملات").strip()[:300]
+        return (r.stderr or r.stdout or "تعذر النقل إلى سلة المهملات").strip()[:300]
     return None
 
 
@@ -1361,7 +1361,7 @@ def uninstall_game(entry, keep_files=False):
         return "error", why
     err = move_to_trash(target)
     if err:
-        return "error", "تعذّر نقل ملفات اللعبة إلى سلة المهملات:\n%s" % err
+        return "error", "تعذر نقل ملفات اللعبة إلى سلة المهملات:\n%s" % err
     game_shortcut_remove(entry)
     lib_remove(p)
     if entry.get("steamcmd") and appid:  # وإلا بقي سجلها في ستيم «مثبتة»: لا تنزل ثانية، أو ينزّلها ستيم من نفسه

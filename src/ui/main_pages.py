@@ -478,13 +478,13 @@ def build_settings(self):
             self.runner.addItem(t, k)
         _wr = cfg.get("win_runner", "")
         self.runner.setCurrentIndex(max(0, self.runner.findData("" if _wr == "auto" else _wr)))
-        wrows = [srow("التشغيل عبر", "التطبيق الذي يشغّل ألعاب ويندوز (.exe). إن لم تحدد شيئاً سألك البرنامج عند أول "
+        wrows = [srow("التشغيل عبر", "التطبيق الذي يشغّل ألعاب Windows (.exe). إن لم تحدد شيئاً سألك البرنامج عند أول "
                       "تشغيل، ولكل لعبة اختيارها من إعداداتها.", self.runner)]
         if IS_LINUX and find_protons():  # نسخة Proton لكل ألعاب ويندوز (ولكل لعبة نسختها من صفحتها)
             self.proton_ver = self.proton_combo(cfg.get("win_proton"))
             self.proton_ver.currentIndexChanged.connect(lambda *_: (cfg.__setitem__("win_proton", self.proton_ver.currentData()),
                                                                      save_cfg(cfg), self.update_runner_status()))
-            wrows.append(srow("نسخة Proton", "لكل ألعاب ويندوز، ولكل لعبة نسختها من إعداداتها.", self.proton_ver))
+            wrows.append(srow("نسخة Proton", "لكل ألعاب Windows، ولكل لعبة نسختها من إعداداتها.", self.proton_ver))
         self.runner_app_lbl = label(os.path.basename(cfg.get("win_runner_app") or "") or "لم يُختر", "setDesc", True)
         wrows.append(srow("تطبيق آخر", self.runner_app_lbl, button("اختيار تطبيق…", "pillBtn", self.pick_runner_app)))
         self.runner_found = label("", "setDesc", True)
@@ -518,7 +518,7 @@ def build_settings(self):
     v5 = QtWidgets.QVBoxLayout(c5)
     v5.setContentsMargins(0, 0, 0, 0)
     v5.setSpacing(DS_SPACE[5])
-    v5.addWidget(label("اربط حساباتك لتظهر ألعابك في المكتبة وتثبّت غير المثبتة منها بضغطة. الدخول من صفحة المنصة الرسمية: "
+    v5.addWidget(label("ادخل بحساباتك لتظهر ألعابك في المكتبة وتثبّت غير المثبتة منها بضغطة. الدخول من صفحة المنصة الرسمية: "
                        "البرنامج لا يرى كلمة المرور ولا يحفظها، ويحفظ رمز الدخول فقط على جهازك.", "setDesc", True))
     v5.addWidget(self.set_group("المنصات", arows))
     v5.addWidget(self.set_group("أغلفة الألعاب", [
@@ -671,7 +671,7 @@ def build_settings_shell(self, c1, c4, c5):
         swl.addWidget(b_)
         self.accent_btns[k_] = b_
     self.big_combo = QtWidgets.QComboBox()
-    self.big_combo.addItems(["تلقائي (وضع الألعاب في ستيم دك)", "مفعّل دائماً", "متوقف"])
+    self.big_combo.addItems(["تلقائي (وضع الألعاب في Steam Deck)", "مفعّل دائماً", "متوقف"])
     self.big_combo.setCurrentIndex({"auto": 0, "on": 1, "off": 2}.get(cfg.get("big_mode", "auto"), 0))
 
     def _big_pick(i):
@@ -740,7 +740,7 @@ def build_settings_shell(self, c1, c4, c5):
             srow("حذف التشكيل", "يفيد مع خطوط الألعاب التي تعرضه بشكل سيئ.", self.strip)])]),
         ("big", "الشاشة الكبيرة", None, [rows_card([
             srow("وضع الشاشة الكبيرة",
-                 "واجهة مكبّرة بملء الشاشة تُدار بيد التحكم، تناسب التلفاز وستيم دك. F11 للتبديل.", self.big_combo)])]),
+                 "واجهة مكبّرة بملء الشاشة تُدار بيد التحكم، تناسب التلفاز وSteam Deck. F11 للتبديل.", self.big_combo)])]),
         ("general", "المظهر والمكتبة", "المظهر", [
             rows_card([
                 srow("المظهر", "داكن أو فاتح.", theme_b),
@@ -772,14 +772,14 @@ def build_settings_shell(self, c1, c4, c5):
         except Exception as _ex:  # noqa
             print("settings %s:" % key_, _ex)
     if steamwin_installed() or steam_agent_known():
-        add(next(i for i, s_ in enumerate(sections) if s_[0] == "accounts") + 1, "steam", "ستيم", None, self.steam_section)
+        add(next(i for i, s_ in enumerate(sections) if s_[0] == "accounts") + 1, "steam", "Steam", None, self.steam_section)
     for k_ in self.STORE_CARDS:
-        add(next(i for i, s_ in enumerate(sections) if s_[0] == "updates"), k_, self.platform_ar(k_), None,
+        add(next(i for i, s_ in enumerate(sections) if s_[0] == "updates"), k_, STORE_NAMES[k_], None,
             lambda k_=k_: self.store_section(k_))
     add(next(i for i, s_ in enumerate(sections) if s_[0] == "updates") + 1, "notes", "ملاحظات التحديث",
         None, lambda: [self.build_patch_notes_section(srow, rows_card)])
     if c4 is not None:
-        sections.append(("windows", "ألعاب ويندوز", None, [c4]))
+        sections.append(("windows", "ألعاب Windows", None, [c4]))
     add(None, "storage", "التخزين", None, lambda: [
         self.build_storage_section(srow, rows_card),
         rows_card([srow("مجلد بيانات البرنامج", "ذاكرة الترجمة والأغلفة والسجلات محفوظة هنا على جهازك.",
@@ -789,7 +789,7 @@ def build_settings_shell(self, c1, c4, c5):
         self.build_support_section(),
         group("الخصوصية", [
             srow("إرسال تقارير الأخطاء تلقائياً",
-                 "حين يتعطل البرنامج أو يفشل تعريب يصل الخطأ للمطوّر: نوعه ومكانه، والإصدار والنظام واسم اللعبة. "
+                 "حين يتعطل البرنامج أو يتعذر تعريب يصل الخطأ للمطوّر: نوعه ومكانه، والإصدار والنظام واسم اللعبة. "
                  "بلا مفاتيحك ولا كلمات مرورك، ومسارات جهازك تُخفى.", tel_cb),
             srow("رفع التقارير إلى GitHub",
                  "ضع مفتاحاً يكتب على مستودع التقارير الخاص (%s) فقط، فيرتفع كل تقرير وحده." % REPORT_REPO, rep_tok),
@@ -941,7 +941,7 @@ def update_runner_status(self):
 
 def pick_runner_app(self):
     start = "/Applications" if sys.platform == "darwin" else os.path.expanduser("~")
-    f, _ = QtWidgets.QFileDialog.getOpenFileName(self, "اختر التطبيق الذي يشغّل ألعاب ويندوز", start,
+    f, _ = QtWidgets.QFileDialog.getOpenFileName(self, "اختر التطبيق الذي يشغّل ألعاب Windows", start,
                                                  "تطبيقات (*.app);;كل الملفات (*)")
     if f:
         cfg.update(win_runner_app=f, win_runner="custom")
@@ -1029,7 +1029,7 @@ def save_settings(self, *_):
 def fetch_models(self):
     p, key, base = self.cur_prov(), self.key.text().strip(), self.base_e.text().strip()
     self.fetch_btn.setEnabled(False)
-    self.test_lbl.setText("⏳ جاري جلب النماذج...")
+    self.test_lbl.setText("⏳ جارٍ جلب النماذج...")
 
     def job():
         try:
@@ -1063,7 +1063,7 @@ def check_local(self, ask=False):
 
         def done():
             txt = {"ready": "✔ جاهز — النموذج مثبت ويعمل على جهازك.",
-                   "no_model": "Ollama يعمل، والنموذج غير محمّل بعد.",
+                   "no_model": "Ollama يعمل، والنموذج غير منزّل بعد.",
                    "installed": "Ollama مثبت لكنه غير مشغّل (سيُشغَّل تلقائياً).",
                    "missing": "غير مثبت. اضغط «تثبيت وتجهيز» وسيتولى البرنامج كل شيء."}[st]
             self.local_lbl.setText(txt)
@@ -1075,7 +1075,7 @@ def check_local(self, ask=False):
                        "النموذج %s (حوالي %.1f غيغابايت)" % (model, size)
                 r = QtWidgets.QMessageBox.question(
                     self, "تثبيت نموذج محلي",
-                    "سيحمّل البرنامج %s ويجهّزه تلقائياً.\n"
+                    "سينزّل البرنامج %s ويجهّزه تلقائياً.\n"
                     "بعدها تعمل الترجمة مجاناً على جهازك وبدون إنترنت.\n\nالمتابعة الآن؟" % what)
                 if r == QtWidgets.QMessageBox.StandardButton.Yes:
                     self.install_local()
@@ -1094,7 +1094,7 @@ def install_local(self):
         if pct != last[0]:
             last[0] = pct
             self.bridge.ui.emit(lambda: (self.local_pb.setRange(0, 100), self.local_pb.setValue(pct),
-                                         self.local_lbl.setText("⬇️ جاري التحميل... %d%%" % pct)))
+                                         self.local_lbl.setText("⬇️ جارٍ التنزيل... %d%%" % pct)))
 
     def log(m):
         self.bridge.ui.emit(lambda: self.local_lbl.setText(m))
@@ -1117,12 +1117,12 @@ def install_local(self):
     threading.Thread(target=job, daemon=True).start()
 
 def test_conn(self):
-    self.test_lbl.setText("⏳ جاري الاختبار...")
+    self.test_lbl.setText("⏳ جارٍ الاختبار...")
 
     def job():
         try:
             res, errs = make_translator(cfg).translate(["Start the game"])
-            msg = ("✔ يعمل: " + res["Start the game"]) if res else ("✘ " + friendly_error(errs[0][1] if errs else "فشل"))
+            msg = ("✔ يعمل: " + res["Start the game"]) if res else ("✘ " + friendly_error(errs[0][1] if errs else "لم تصل الترجمة"))
             if res and time.time() < _GOOGLE_BLOCK["until"] and cfg.get("provider") == "google":
                 msg = "✔ يعمل (عبر Microsoft مؤقتاً، لأن Google أوقف الطلبات لكثرتها): " + res["Start the game"]
         except Exception as e:  # noqa

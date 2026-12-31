@@ -201,7 +201,7 @@ def store_login(self, kind, then=None, swap=False):
     def done(acc, n):
         hidden = not d.isVisible()  # اختار «أكمل في الخلفية»: إشعار بدل نافذة تقاطعه
         title = "اتصل حساب " + (acc.get("name") or nm)
-        sub = "لم تصل قائمة ألعابك الآن. اضغط «حدّث القوائم» في المكتبة بعد قليل." if n is None else \
+        sub = "لم تصل قائمة ألعابك الآن. اضغط «تحديث القوائم» في المكتبة بعد قليل." if n is None else \
             ar_n(n, "لعبة واحدة", "لعبتان", "ألعاب", "لعبة") + " في حسابك."
         self.acct_info[kind] = ("ok", acc.get("name"))
         self.accounts_after_link()

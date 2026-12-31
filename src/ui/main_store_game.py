@@ -113,7 +113,7 @@ def store_game_note(self, p, card):
     t.setTextFormat(Qt.TextFormat.PlainText)
     row.addWidget(t, 1)
     b = button("عرض التنزيلات", "pillBtn", lambda: self.open_downloads()) if busy else \
-        button("حدّث", "accentPill", lambda: (self.store_game_update(j["key"]), self.open_game(p)))
+        button("تحديث", "accentPill", lambda: (self.store_game_update(j["key"]), self.open_game(p)))
     b.setAccessibleName("storeUpdateBtn")
     row.addWidget(b)
     box = card()
@@ -129,10 +129,10 @@ def game_sec_store(self, p, e, sec):
         return
     have = j.get("ver_name") or ""
     state = "نسخة أحدث متوفرة." if j.get("update_ver") else "تُفحص كل يوم، ويظهر الجديد هنا وفي صفحة اللعبة."
-    upd = button("حدّث", "accentPill", lambda: self.store_game_update(j["key"])) if j.get("update_ver") else \
-        button("افحص الآن", "pillBtn", lambda: self.dl_check_updates_ui([j["key"]]))
+    upd = button("تحديث", "accentPill", lambda: self.store_game_update(j["key"])) if j.get("update_ver") else \
+        button("فحص التحديث", "pillBtn", lambda: self.dl_check_updates_ui([j["key"]]))
     cloud = self.store_cloud_row(p, j)
-    sec["run"].append(self.set_group("متجر " + STORE_NAMES[j["store"]], [
+    sec["run"].append(self.set_group("\u200f" + STORE_NAMES[j["store"]], [
         self.set_row("نسخة اللعبة", "\u200f" + ("عندك \u2068%s\u2069. " % have if have else "") + state, upd),
         self.set_row("ملفات اللعبة", "يفحصها البرنامج وينزّل التالف والناقص منها وحده.",
                      button("تحقق وأصلح…", "pillBtn", lambda: self.store_verify_ui(p)))] + ([cloud] if cloud else [])))

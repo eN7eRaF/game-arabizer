@@ -326,7 +326,7 @@ def gh_device_start():
         raise RuntimeError("المشاركة غير مفعّلة في هذا الإصدار بعد (لا يوجد معرّف تطبيق GitHub).")
     d = _form_post("https://github.com/login/device/code", {"client_id": cid})
     if not d.get("device_code"):
-        raise RuntimeError(d.get("error_description") or "تعذّر بدء تسجيل الدخول")
+        raise RuntimeError(d.get("error_description") or "تعذر بدء الدخول")
     return d
 
 
@@ -348,8 +348,8 @@ def gh_device_poll(device_code, interval=5, stop=None, deadline=900):
             interval += 5
         elif err != "authorization_pending":
             raise RuntimeError({"expired_token": "انتهت مهلة الرمز، حاول من جديد.",
-                                "access_denied": "رُفض تسجيل الدخول."}.get(err, d.get("error_description") or err))
-    raise RuntimeError("انتهت مهلة تسجيل الدخول.")
+                                "access_denied": "رُفض الدخول."}.get(err, d.get("error_description") or err))
+    raise RuntimeError("انتهت مهلة الدخول.")
 
 
 # ---------- الرفع والتقييم ----------

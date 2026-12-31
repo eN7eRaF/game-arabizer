@@ -109,8 +109,8 @@ def install_wine_steam(progress=None, step=print):
     dest = _steamwin_wine_dir()
     shutil.rmtree(dest, True)
     os.makedirs(dest, exist_ok=True)
-    for (url, sha), what in ((STEAMWIN_ENGINE, "محرك Wine لستيم"), (STEAMWIN_TEMPLATE, "مكتبات الخطوط والتشفير")):
-        step("⏳ تحميل %s (مرة واحدة)..." % what)
+    for (url, sha), what in ((STEAMWIN_ENGINE, "محرك Wine لـ Steam"), (STEAMWIN_TEMPLATE, "مكتبات الخطوط والتشفير")):
+        step("⏳ تنزيل %s (مرة واحدة)..." % what)
         arc = download(url, os.path.join(CACHE_DIR, "downloads", os.path.basename(url)), progress)
         h = hashlib.sha256()
         with open(arc, "rb") as f:
@@ -118,7 +118,7 @@ def install_wine_steam(progress=None, step=print):
                 h.update(blk)
         if h.hexdigest() != sha:
             os.remove(arc)
-            raise RuntimeError("ملف %s المحمّل لا يطابق النسخة الرسمية؛ لم يُستخدم" % what)
+            raise RuntimeError("ملف %s المنزّل لا يطابق النسخة الرسمية؛ لم يُستخدم" % what)
         step("⏳ فك %s..." % what)
         safe_extract(arc, dest)
         try:
@@ -127,7 +127,7 @@ def install_wine_steam(progress=None, step=print):
             pass
     _run(["/usr/bin/xattr", "-dr", "com.apple.quarantine", dest], 300)
     if not steamwin_wine():
-        raise RuntimeError("لم يكتمل تثبيت Wine الخاص بستيم")
+        raise RuntimeError("لم يكتمل تثبيت Wine الخاص بـ Steam")
 
 
 def steamwin_library():
@@ -175,7 +175,7 @@ def steamwin_command(args):
     """(الأمر، البيئة) لتشغيل ستيم لويندوز. DXVK وإضافات التعريب في سجل البيئة (steamwin_reg_text)، لا هنا."""
     wine = steamwin_wine()
     if not wine:
-        raise RuntimeError("Wine الخاص بستيم غير مثبّت")
+        raise RuntimeError("Wine الخاص بـ Steam غير مثبّت")
     env = fna_keyboard_env(steamwin_env())
     env.setdefault("DXVK_ASYNC", "1")
     env.setdefault("MVK_CONFIG_LOG_LEVEL", "1")
@@ -230,19 +230,19 @@ def install_steamwin(progress=None, step=print):
     env = wine_no_debugger(steamwin_env())
     os.makedirs(steamwin_prefix(), exist_ok=True)
     if not os.path.isfile(os.path.join(steamwin_prefix(), "system.reg")):
-        step("⏳ تجهيز بيئة ستيم...")
+        step("⏳ تجهيز بيئة Steam...")
         _run([wine, "wineboot", "-i"], 900, env)
     setup = os.path.join(CACHE_DIR, "downloads", "SteamSetup.exe")
-    step("⏳ تحميل ستيم لويندوز من Valve...")
+    step("⏳ تنزيل Steam لنظام Windows من Valve...")
     download(STEAMWIN_SETUP_URL, setup, progress)
     with open(setup, "rb") as f:
         if f.read(2) != b"MZ":
-            raise RuntimeError("ملف تثبيت ستيم المحمّل غير صالح")
-    step("⏳ تثبيت ستيم لويندوز...")
+            raise RuntimeError("ملف تثبيت Steam المنزّل غير صالح")
+    step("⏳ تثبيت Steam لنظام Windows...")
     _run([wine, setup, "/S"], 900, env)
     _run([os.path.join(os.path.dirname(wine), "wineserver"), "-w"], 300, env)
     if not os.path.isfile(os.path.join(steamwin_dir(), "steam.exe")):
-        raise RuntimeError("لم يكتمل تثبيت ستيم لويندوز")
+        raise RuntimeError("لم يكتمل تثبيت Steam لنظام Windows")
     _steamwin_prepare()
 
 
@@ -421,12 +421,12 @@ def steamwin_download(j, stop, progress=None, log=print):
             if progress and b:
                 progress(a, b)
         elif not kicked and time.time() - t0 > 45 and not b:  # ستيم كان مفتوحاً ولم يقرأ الطلب
-            log("ستيم لم يبدأ التحميل: يُعاد تشغيله")
+            log("Steam لم يبدأ التنزيل: يُعاد تشغيله")
             kicked = True
             steamwin_restart_for_downloads()
             t0 = time.time()
         elif time.time() - t0 > 600:  # لا تقدّم 10 دقائق: ستيم لم يبدأ أو توقف
-            raise StoreError("ستيم لويندوز لم يبدأ تحميل اللعبة. افتحه من صفحة لعبة محمية ثم حاول من جديد.")
+            raise StoreError("Steam لنظام Windows لم يبدأ تنزيل اللعبة. افتحه من صفحة لعبة محمية ثم حاول من جديد.")
         time.sleep(2)
 
 
@@ -553,7 +553,7 @@ def steamwin_eula_accept(appid, eulas):
     ("<appid>_eula_N" "<الإصدار>")، فلا تظهر نافذة ستيم. ستيم يكتب هذا الملف من ذاكرته، فيُغلق أولاً إن كان يعمل."""
     path = _steamwin_localconfig()
     if not path or not os.path.isfile(path):
-        raise RuntimeError("لم أجد إعدادات حسابك في ستيم")
+        raise RuntimeError("لم أجد إعدادات حسابك في Steam")
     if steamwin_running():
         steamwin_shutdown()
     with open(path, encoding="utf-8", errors="replace") as f:
@@ -565,7 +565,7 @@ def steamwin_eula_accept(appid, eulas):
             continue
         blk = _steamwin_app_block(text, appid)
         if not blk:
-            raise RuntimeError("صيغة إعدادات ستيم غير متوقعة")
+            raise RuntimeError("صيغة إعدادات Steam غير متوقعة")
         if blk[1]:  # كتلة اللعبة موجودة
             at, ind = blk
             text = text[:at] + '%s"%s"\t\t"%s"\n' % (ind, e["id"], e["version"]) + text[at:]

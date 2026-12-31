@@ -4,11 +4,6 @@
 # ستيم: main_steam_card.py وmain_steam_settings.py. وGOG: main_store_card.py وmain_store_settings.py
 PLATFORM_CARD_W = 300
 PLATFORM_CARD_MIN = 1000  # عرض صفحة المكتبة الذي تتسع عنده البطاقات بجانب الألعاب
-PLATFORM_AR = {"steam": "ستيم"}  # اسم المنصة داخل جملة عربية؛ وغيرها باسمه في STORE_NAMES
-
-
-def platform_ar(self, kind):
-    return self.PLATFORM_AR.get(kind) or STORE_NAMES[kind]
 
 
 def platform_card(self, kind, title, refresh, account, stats, state=None, sub=None, rows=(), foot=None):
@@ -44,7 +39,7 @@ def platform_card(self, kind, title, refresh, account, stats, state=None, sub=No
     top.addWidget(c.tools)
     if state is not None:
         tools.addWidget(state)
-    for k, icon, tip, fn in (("sw", "swap", "الحساب", account), ("re", "refresh", "حدّث بيانات الحساب", refresh)):
+    for k, icon, tip, fn in (("sw", "swap", "الحساب", account), ("re", "refresh", "تحديث بيانات الحساب", refresh)):
         b = button("", "cardIcon", fn, tip)
         b.setAccessibleName(tip)
         b.setIcon(make_icon(icon, colors["muted"], 16))
@@ -126,7 +121,7 @@ def platform_card_folded(self, c, on):
     c.body.setVisible(not on)
     c.tools.setVisible(not on)
     c.short.setVisible(on)
-    tip = ("افتح بطاقة " if on else "اطوِ بطاقة ") + self.platform_ar(c.kind)
+    tip = ("افتح بطاقة " if on else "اطوِ بطاقة ") + STORE_NAMES[c.kind]
     c.fold.setToolTip(tip)
     c.fold.setAccessibleName(tip)
     c.fold.setIcon(make_icon("chev_d" if on else "chev_u", colors["muted"], 16))
@@ -211,7 +206,7 @@ def platform_cards_sync(self):
         icon, size = brand_row_icon(on, colors["text"])
         self.platform_chip.setIcon(icon)
         self.platform_chip.setIconSize(size)
-        tip = "حساب " + self.platform_ar(on[0]) if len(on) == 1 else "حساباتك: " + "، ".join(map(self.platform_ar, on))
+        tip = "حساب " + STORE_NAMES[on[0]] if len(on) == 1 else "حساباتك: " + "، ".join((STORE_NAMES[k] for k in on))
         self.platform_chip.setToolTip(tip)
         self.platform_chip.setAccessibleName(tip)
 
@@ -227,7 +222,7 @@ def platform_cards_toggle(self):
             return
         m = QtWidgets.QMenu(self)
         for k in on:
-            m.addAction(brand_icon(k, colors["text"], 18), "حساب " + self.platform_ar(k), lambda k=k: opens[k](self.platform_chip))
+            m.addAction(brand_icon(k, colors["text"], 18), "حساب " + STORE_NAMES[k], lambda k=k: opens[k](self.platform_chip))
         m.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         m.popup(self.platform_chip.mapToGlobal(QtCore.QPoint(0, self.platform_chip.height() + 6)))
         return
@@ -257,7 +252,7 @@ def platform_card_fetch(self, c, work, sync, asked=False):
         return
     c.fetching = True
     c.re.setEnabled(False)
-    ar = self.platform_ar(c.kind)
+    ar = STORE_NAMES[c.kind]
 
     def job():
         err = ""
@@ -301,7 +296,7 @@ def platform_account_swap(self, kind):
         self.store_login(kind, swap=True)
         return
     if QtWidgets.QMessageBox.question(
-            self, "حساب " + self.platform_ar(kind), "يخرج البرنامج من «%s» ثم تدخل بالحساب الآخر.\nألعابك المثبتة وتعريبها يبقيان كما هما."
+            self, "حساب " + STORE_NAMES[kind], "يخرج البرنامج من «%s» ثم تدخل بالحساب الآخر.\nألعابك المثبتة وتعريبها يبقيان كما هما."
             % self.platform_cards[kind].nm.text()) != QtWidgets.QMessageBox.StandardButton.Yes:
         return
     store_logout(kind)
@@ -333,11 +328,11 @@ def platform_bg(self, work, done):
 
 def platform_repair(self, kind, btn, ask, work, said, after):
     """زر «إصلاح»: يسأل، ثم work() في الخلفية، ثم يقول ما حدث (said، و‎%s‎ فيه للحجم الذي تحرّر) ويعيد قراءة القسم بـ after()."""
-    ar = self.platform_ar(kind)
+    ar = STORE_NAMES[kind]
     if QtWidgets.QMessageBox.question(self, "إصلاح " + ar, ask) != QtWidgets.QMessageBox.StandardButton.Yes:
         return
     btn.setEnabled(False)
-    btn.setText("جاري الإصلاح…")
+    btn.setText("جارٍ الإصلاح…")
 
     def done(freed, err):
         btn.setEnabled(True)

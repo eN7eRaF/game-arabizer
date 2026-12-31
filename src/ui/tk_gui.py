@@ -272,7 +272,7 @@ def tk_gui():
             return 0, 0
         stop_evt.clear()
         t = translator()
-        q.put(("status", "جاري ترجمة %d نص... (يمكنك الإيقاف في أي وقت، وما تُرجم يُحفظ)" % len(todo)))
+        q.put(("status", "جارٍ ترجمة %d نص... (يمكنك الإيقاف في أي وقت، وما تُرجم يُحفظ)" % len(todo)))
         res, errs = t.translate(todo, progress=lambda d, n: (q.put(("prog", (d, n))),
                                                             q.put(("refresh", None)) if d % 100 < 25 else None),
                                 stop=stop_evt)
@@ -290,7 +290,7 @@ def tk_gui():
             return
 
         def job():
-            q.put(("status", "جاري فحص اللعبة..."))
+            q.put(("status", "جارٍ فحص اللعبة..."))
             info = detect_game(folder)
             log("المحرك المكتشف: %s  —  %d ملف نصوص" % (info["label"], len(info["files"])))
             if info["engine"] == "unity":
@@ -301,7 +301,7 @@ def tk_gui():
                 q.put(("status", "لم يُعثر على نصوص قابلة للتعريب."))
                 q.put(("info", info["note"] or "لم أجد ملفات نصوص في هذا المجلد. تأكد أنك اخترت مجلد اللعبة الرئيسي."))
                 return
-            q.put(("status", "تم اكتشاف %s — جاري استخراج النصوص..." % info["label"]))
+            q.put(("status", "تم اكتشاف %s — جارٍ استخراج النصوص..." % info["label"]))
             proj = prepare_in_place(info, log)
             state["proj"], state["info"] = proj, info
             q.put(("refresh", None))
@@ -310,7 +310,7 @@ def tk_gui():
                 return
             ok, bad = translate_missing(proj)
             mode = ENGINE_PRESETS[info["engine"]][1] or mode_key()
-            q.put(("status", "جاري تطبيق التعريب على اللعبة..."))
+            q.put(("status", "جارٍ تطبيق التعريب على اللعبة..."))
             n = finish_in_place(info, proj, mode, wrap_var.get(), strip_var.get(), log)
             total = len(proj.sources())
             done = sum(1 for s in proj.sources() if proj.memory.get(s))
@@ -334,7 +334,7 @@ def tk_gui():
             q.put(("status", "إصلاح تعريب سابق: استرجاع ملفات اللعبة الأصلية..."))
             n = restore_original(info["root"])
             log("استُرجع %d ملف أصلي من تعريب سابق (الملفات لم تعد تُعدَّل مباشرة)" % n)
-        q.put(("status", "جاري استخراج نصوص اللعبة (بدون تعديل أي ملف)..."))
+        q.put(("status", "جارٍ استخراج نصوص اللعبة (بدون تعديل أي ملف)..."))
         texts = renpy_extract(info["game_dir"])
         log("Ren'Py — %d نص للحوار والواجهة" % len(texts))
         proj = Project()
@@ -361,12 +361,12 @@ def tk_gui():
     def dl_progress(got, total):
         if total:
             q.put(("prog", (got, total)))
-            q.put(("status", "جاري تحميل المكوّنات... %d%%" % (got * 100 // total)))
+            q.put(("status", "جارٍ تنزيل المكوّنات... %d%%" % (got * 100 // total)))
 
     def unity_job(info):
         root_dir = info["root"]
         fresh = not xunity_installed(root_dir)
-        q.put(("status", "جاري تثبيت إضافات التعريب والخط العربي في اللعبة..." if fresh else "جاري تحديث إعدادات التعريب..."))
+        q.put(("status", "جارٍ تثبيت إضافات التعريب والخط العربي في اللعبة..." if fresh else "جارٍ تحديث إعدادات التعريب..."))
         u = install_unity_mod(root_dir, log, dl_progress, V["source_lang"].get().strip())
         state["info"] = info
         # أي نصوص محفوظة سابقاً ولم تُترجم
@@ -388,7 +388,7 @@ def tk_gui():
         if u["il2cpp"]:
             msg += "\n\nملاحظة: أول تشغيل للعبة سيكون أبطأ من المعتاد (دقيقة أو أكثر) لأن الإضافة تجهّز نفسها."
         if IS_LINUX and u["platform"] == "win":
-            msg += ("\n\nبما أنك على لينكس (Proton/Wine): في Steam اضغط كليك يمين على اللعبة ← خصائص ← خيارات الإطلاق، والصق:\n"
+            msg += ("\n\nبما أنك على Linux (Proton/Wine): في Steam اضغط كليك يمين على اللعبة ← خصائص ← خيارات الإطلاق، والصق:\n"
                     'WINEDLLOVERRIDES="winhttp=n,b" %command%')
         msg += "\n\nللتراجع وإزالة كل شيء اضغط «استرجاع الأصل»."
         q.put(("status", "🎮 جاهز — شغّل اللعبة واترك البرنامج مفتوحاً. الترجمة المباشرة تعمل."))
@@ -446,7 +446,7 @@ def tk_gui():
         b.pack(fill="both", expand=True, padx=10)
         b.focus_set()
         if IS_LINUX:
-            L(w, "ملاحظة: الحروف قد تظهر منفصلة أثناء الكتابة هنا على لينكس فقط، وستظهر سليمة في اللعبة.").pack(pady=2)
+            L(w, "ملاحظة: الحروف قد تظهر منفصلة أثناء الكتابة هنا على Linux فقط، وستظهر سليمة في اللعبة.").pack(pady=2)
 
         def save():
             v = b.get("1.0", "end-1c")
@@ -474,7 +474,7 @@ def tk_gui():
                     b.delete("1.0", "end")
                     b.insert("1.0", res[src])
                 else:
-                    mb.showwarning(APP_NAME, errs[0][1] if errs else "فشلت الترجمة")
+                    mb.showwarning(APP_NAME, errs[0][1] if errs else "تعذرت الترجمة")
             except Exception as e:  # noqa
                 mb.showwarning(APP_NAME, str(e))
         ttk.Button(bf, text=_disp("🌐 ترجمة آلية لهذا السطر"), command=retr).pack(side="left", padx=10)

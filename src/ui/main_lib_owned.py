@@ -24,8 +24,8 @@ def build_owned_tools(self, host):
     self.owned_filter = button("", "pillBtn", lambda: self.open_glass_filters(
         self.owned_filter, [("النظام", self.owned_os)], self.owned_filter_label))
     self.owned_filter.setIcon(make_icon("filter", colors["text"], 16))
-    self.owned_rb = button("", "pillIcon", self.owned_refresh, "حدّث القوائم: يجلب ألعابك من حساباتك من جديد")
-    self.owned_rb.setAccessibleName("حدّث القوائم")
+    self.owned_rb = button("", "pillIcon", self.owned_refresh, "تحديث القوائم: يجلب ألعابك من حساباتك من جديد")
+    self.owned_rb.setAccessibleName("تحديث القوائم")
     self.owned_rb.setIcon(make_icon("refresh", colors["text"], 18))
     for b in (self.owned_filter, self.owned_rb):
         b.hide()

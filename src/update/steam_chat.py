@@ -57,7 +57,7 @@ def steam_chat_main(argv):
             self.hide()
             emit(hidden=True)
     w = Win()
-    w.setWindowTitle("دردشة ستيم")
+    w.setWindowTitle("دردشة Steam")
     w.setStyleSheet("background: #1e2024;")
     w.resize(1000, 700)
     v = QtWidgets.QVBoxLayout(w)

@@ -329,7 +329,7 @@ class _GogLinks:
                               headers={"Authorization": "Bearer " + _gog_token()})
                 urls = sorted((u for u in d.get("urls") or [] if u.get("url_format")), key=lambda u: bool(u.get("fallback_only")))
                 if not urls:
-                    raise StoreError("GOG لم يُرجع رابط تحميل اللعبة.")
+                    raise StoreError("GOG لم يُرجع رابط تنزيل اللعبة.")
                 n += 1
                 self.got[pid] = (n, urls)
         u = urls[turn % len(urls)]
@@ -541,7 +541,7 @@ def gog_fetch(stage, jobs, done, save, progress, stop, say, links=None, sleep=No
                 break
             idle = time.time() - sh["t"]
             if idle > DL_GIVE_UP:
-                raise StoreError("انقطع الاتصال بالخادم طويلاً (يمكنك استئناف التحميل).")
+                raise StoreError("انقطع الاتصال بالخادم طويلاً (يمكنك استئناف التنزيل).")
             if (sh["wait"] > 0 and idle > 8) != waiting:
                 waiting = not waiting
                 say("بانتظار الإنترنت" if waiting else None)

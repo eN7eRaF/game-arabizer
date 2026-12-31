@@ -46,7 +46,7 @@ def vdf_put(text, path, value):
     if span:
         return text[:span[0]] + value + text[span[1]:]
     if not depth:
-        raise ValueError("ملف ستيم غير مفهوم")
+        raise ValueError("ملف Steam غير مفهوم")
     rest, out = path[depth:], []
     for i, k in enumerate(rest[:-1]):
         t = "\t" * (depth + i)
@@ -109,10 +109,10 @@ def _steam_closed():
     was = steamwin_running()
     if was:
         if steamwin_game_open():
-            raise RuntimeError("لعبة تعمل الآن عبر ستيم. أغلقها ثم أعد المحاولة.")
+            raise RuntimeError("لعبة تعمل الآن عبر Steam. أغلقها ثم أعد المحاولة.")
         steamwin_stop_client()
         if steamwin_running():
-            raise RuntimeError("ستيم لم يُغلق. أعد المحاولة بعد قليل.")
+            raise RuntimeError("Steam لم يُغلق. أعد المحاولة بعد قليل.")
     try:
         yield
     finally:

@@ -9,12 +9,12 @@ def store_section(self, kind):
     s.acc = label("", "setDesc", True)
     s.acc.setTextFormat(Qt.TextFormat.PlainText)
     s.enter = button("دخول", "accentPill", lambda: self.store_link_dialog(kind))
-    s.swap = button("بدّل الحساب", "pillBtn", lambda: self.platform_account_swap(kind))
+    s.swap = button("تغيير الحساب", "pillBtn", lambda: self.platform_account_swap(kind))
     s.out = button("خروج", "dangerPill", lambda: self.account_toggle(kind))
     out = [self.set_group("الحساب", [srow("حسابك في " + nm, s.acc, self.set_ctl(s.enter, s.swap, s.out))])]
     s.where = label("", "setDesc", True)
     s.where.setTextFormat(Qt.TextFormat.PlainText)
-    rows = [srow("مكان التثبيت", s.where, button("غيّره…", "pillBtn", lambda: self.store_root_pick(kind)))]
+    rows = [srow("مكان التثبيت", s.where, button("تغيير…", "pillBtn", lambda: self.store_root_pick(kind)))]
     if kind == "gog":
         s.lang = QtWidgets.QComboBox()
         s.lang.setObjectName("gogLang")
@@ -52,7 +52,7 @@ def store_settings_load(self):
             name = (acc or {}).get("name") or ""
             n = len(store_owned_cached(kind)) if acc else 0
             state = {"bad": "انتهت الجلسة. ألعابك المثبتة تعمل كالمعتاد.", "net": "تعذر الوصول إلى %s الآن." % STORE_NAMES[kind],
-                     "ok": "متصل."}.get(key, "مرتبط.")
+                     "ok": "متصل."}.get(key, "متصل.")
             s.acc.setText("\u200f" + (("\u2068%s\u2069، " % name if name else "") + state + (
                 " " + ar_n(n, "لعبة واحدة", "لعبتان", "ألعاب", "لعبة") + " في حسابك." if n else "")
                 if acc else "لم تدخل بعد. ادخل لترى ألعابك هنا وتنزّلها من البرنامج."))

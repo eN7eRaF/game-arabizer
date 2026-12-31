@@ -47,7 +47,7 @@ def game_shot_now(self, p=None, from_hotkey=False, grab=None):
     """يصوّر نافذة اللعبة الجارية ويحفظها مع لقطاتها، فتُرفق بتقريرها. يعيد مسار الصورة أو None.
     grab: دالة تصوير بديلة (للفحص بلا شاشة) تأخذ النافذة وتعيد بايتات PNG."""
     if gamescope_session() and grab is None:  # وضع الألعاب: نافذة واحدة ظاهرة؛ زر ستيم يصوّر اللعبة نفسها
-        self.toast("📸 صوّر بزر ستيم", "داخل اللعبة اضغط Steam + R1، وتُرفق الصورة بتقرير اللعبة وحدها.", "info")
+        self.toast("📸 صوّر بزر Steam", "داخل اللعبة اضغط Steam + R1، وتُرفق الصورة بتقرير اللعبة وحدها.", "info")
         return None
     keys = screen_hotkey_text(cfg.get("shot_hotkey") or SHOT_HOTKEY_DEFAULT)
     games = [(0, p, None)] if p else self._screen_running_games()
@@ -68,7 +68,7 @@ def game_shot_now(self, p=None, from_hotkey=False, grab=None):
         if not data:
             raise RuntimeError("صورة فارغة")
     except Exception as ex:  # noqa
-        self.toast("تعذّر تصوير اللعبة", str(ex), "warn")
+        self.toast("تعذر تصوير اللعبة", str(ex), "warn")
         return None
     e = lib_get(g) or {"path": g, "name": game_name(g)}
     f = save_game_shot(e, data)
@@ -179,7 +179,7 @@ def build_screen_page(self):
         v.addWidget(self.build_screen_settings(self.set_row, self.set_card))
     except Exception as ex:  # noqa — خطأ في القسم لا يمنع فتح البرنامج
         print("screen page:", ex)
-        v.addWidget(label("تعذّر عرض إعدادات ترجمة الشاشة.", "muted"))
+        v.addWidget(label("تعذر عرض إعدادات ترجمة الشاشة.", "muted"))
     v.addStretch(1)
     return w
 
@@ -212,8 +212,8 @@ def _screen_ended(self, s, msg):
     if msg == "NO_WIN_LANG":
         QtWidgets.QMessageBox.warning(
             self, "ترجمة الشاشة",
-            "قارئ النصوص المدمج في ويندوز لا يعرف لغة هذه اللعبة بعد.\n\n"
-            "أضفها مرة واحدة: إعدادات ويندوز ← الوقت واللغة ← اللغة والمنطقة ← «إضافة لغة» ← English (United States) "
+            "قارئ النصوص المدمج في Windows لا يعرف لغة هذه اللعبة بعد.\n\n"
+            "أضفها مرة واحدة: إعدادات Windows ← الوقت واللغة ← اللغة والمنطقة ← «إضافة لغة» ← English (United States) "
             "(أو لغة اللعبة) ثم أعد تشغيل ترجمة الشاشة.")
         return
     self.statusBar().showMessage(msg, 12000)
@@ -230,16 +230,16 @@ def screen_ready(self, then=None):
     if QtGui.QGuiApplication.platformName() == "wayland":
         QtWidgets.QMessageBox.warning(
             self, "ترجمة الشاشة",
-            "الطبقة الشفافة تحتاج X11، والبرنامج يعمل الآن بـ Wayland (لم يتوفر XWayland أو تعذّر تشغيله).\n"
+            "الطبقة الشفافة تحتاج X11، والبرنامج يعمل الآن بـ Wayland (لم يتوفر XWayland أو تعذر تشغيله).\n"
             "أغلق البرنامج وافتحه من جديد؛ وإن تكررت الرسالة ارفع تقريراً من الإعدادات ← «الإبلاغ عن مشكلة».\n"
-            "في ستيم دك: ترجمة الشاشة تعمل أيضاً في وضع الألعاب.")
+            "في Steam Deck: ترجمة الشاشة تعمل أيضاً في وضع الألعاب.")
         return None
     if sys.platform == "darwin" and mac_screen_access() is False:
         mac_screen_access(request=True)
         box = QtWidgets.QMessageBox(self)
         box.setWindowTitle("إذن تسجيل الشاشة")
         box.setIcon(QtWidgets.QMessageBox.Icon.Information)
-        box.setText("ترجمة الشاشة تحتاج إذن «تسجيل الشاشة» من الماك لتقرأ نافذة اللعبة.")
+        box.setText("ترجمة الشاشة تحتاج إذن «تسجيل الشاشة» من macOS لتقرأ نافذة اللعبة.")
         box.setInformativeText("إعدادات النظام ← الخصوصية والأمن ← تسجيل الشاشة والصوت ← فعّل «معرّب الألعاب»، "
                                "ثم أغلق البرنامج وافتحه مرة أخرى. الصور تُقرأ على جهازك ولا تُرسل لأي مكان.")
         op = box.addButton("فتح الإعدادات", QtWidgets.QMessageBox.ButtonRole.AcceptRole)
@@ -293,7 +293,7 @@ def screen_start(self, p=None, from_hotkey=False, win=None, grab=None):
         try:
             wins = list_windows()
         except Exception as e:  # noqa
-            QtWidgets.QMessageBox.warning(self, "ترجمة الشاشة", "تعذّرت قراءة نوافذ النظام:\n%s" % e)
+            QtWidgets.QMessageBox.warning(self, "ترجمة الشاشة", "تعذرت قراءة نوافذ النظام:\n%s" % e)
             return
         win = self._screen_pick_auto(wins, p, from_hotkey)
         if win is None:
@@ -498,9 +498,9 @@ def build_screen_settings(self, srow, rows_card):
     """صفوف صفحة «ترجمة الشاشة»: التشغيل والإيقاف، ثم إعداداتها."""
     be, why = screen_backend()
     if be == "vision":
-        eng = "Vision المدمج في الماك (بلا تنزيل)"
+        eng = "Vision المدمج في macOS (بلا تنزيل)"
     elif be == "winocr":
-        eng = "قارئ النصوص المدمج في ويندوز (بلا تنزيل)"
+        eng = "قارئ النصوص المدمج في Windows (بلا تنزيل)"
     elif be == "rapidocr":
         eng = "RapidOCR (قارئ دقيق على جهازك، بلا إنترنت)"
     elif be == "tesseract":
@@ -621,9 +621,9 @@ def build_screen_settings(self, srow, rows_card):
              "تتبع النافذة. شغّل اللعبة بنافذة أو «ملء الشاشة بلا حدود».",
              self.screen_go_btn),
         srow("محرك القراءة", eng, eng_btn),
-        srow("اختصار التشغيل والإيقاف", "يعمل وأنت داخل اللعبة. في ستيم دك يمكنك ربطه بزر خلفي من إعدادات "
+        srow("اختصار التشغيل والإيقاف", "يعمل وأنت داخل اللعبة. في Steam Deck يمكنك ربطه بزر خلفي من إعدادات "
              "التحكم في Steam", kw),
-        srow("اختصار تصوير اللعبة", "يصوّر اللعبة وأنت داخلها، فتُرفق الصورة بتقريرها وحدها. في ستيم دك: Steam + R1",
+        srow("اختصار تصوير اللعبة", "يصوّر اللعبة وأنت داخلها، فتُرفق الصورة بتقريرها وحدها. في Steam Deck: Steam + R1",
              shot_key),
         srow("الاختصار العام", "يلتقط الاختصارين حتى لو كانت اللعبة في المقدمة", glob_cb),
         srow("زر يد التحكم", "View (Select) + R1 معاً يشغّل ويوقف ترجمة الشاشة", pad_cb),
@@ -665,7 +665,7 @@ def screen_region_ui(self, p=None):
         img = None
         screen_log("لقطة تحديد المنطقة: %s" % e)
     if img is None or img.isNull():
-        QtWidgets.QMessageBox.warning(self, "تحديد منطقة", "تعذّر تصوير نافذة اللعبة. تأكد أنها ظاهرة ثم حاول مرة أخرى.")
+        QtWidgets.QMessageBox.warning(self, "تحديد منطقة", "تعذر تصوير نافذة اللعبة. تأكد أنها ظاهرة ثم حاول مرة أخرى.")
         return
     key = screen_mem_key(s.root, s.win)
     d = QtWidgets.QDialog(self)

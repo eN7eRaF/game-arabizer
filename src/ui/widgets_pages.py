@@ -4,7 +4,7 @@ class Onboarding(QtWidgets.QWidget):
     STEPS = [("ع", "أهلاً في معرّب الألعاب",
               "يعرّب ألعابك بضغطة: يترجم النصوص ويضبط الخط العربي واتجاه الكتابة، ويحفظ كل شيء لتعيده متى شئت."),
              ("+", "أضف ألعابك",
-              "اسحب مجلد اللعبة إلى النافذة، أو اضغط «إضافة لعبة»، أو اربط Steam وF95zone وitch.io فتظهر ألعابك تلقائياً."),
+              "اسحب مجلد اللعبة إلى النافذة، أو اضغط «إضافة لعبة»، أو ادخل بحسابك في Steam أو F95zone أو itch.io فتظهر ألعابك تلقائياً."),
              ("▶", "عرّب والعب",
               "من صفحة اللعبة اضغط «تعريب» ثم «العب». النصوص التي تظهر أثناء اللعب ولم تُترجم تُعرّب مباشرة.")]
 
@@ -28,11 +28,11 @@ class Onboarding(QtWidgets.QWidget):
         self.icon.setFixedSize(72, 72)
         self.icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
         v.addWidget(self.icon, 0, Qt.AlignmentFlag.AlignHCenter)
-        self.title = QtWidgets.QLabel()
+        self.title = TextLabel()
         self.title.setObjectName("onbTitle")
         self.title.setAlignment(Qt.AlignmentFlag.AlignCenter)
         v.addWidget(self.title)
-        self.body = QtWidgets.QLabel()
+        self.body = TextLabel()
         self.body.setObjectName("onbBody")
         self.body.setWordWrap(True)
         self.body.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -1137,6 +1137,9 @@ def tile_state(main, it):
     return ("لم تُعرّب" if tone == "plain" else st), ("faint" if tone == "plain" else "bad"), 0.0, True
 
 
+SOURCE_SHOWN = {"تطبيقات الماك": "تطبيقات macOS"}  # قيمة محفوظة في مكتبة اللاعب ← ما يُعرض
+
+
 def game_source_name(it):
     """اسم المصدر كما يظهر تحت الغلاف وفي تبويبات المكتبة."""
     src = str(it.get("source") or "")
@@ -1145,7 +1148,7 @@ def game_source_name(it):
     if "f95zone" in ((it.get("page_url") or "") + src).lower():
         return "F95zone"
     k = game_store_kind(it)
-    return STORE_NAMES[k] if k else (src or "جهازي")
+    return STORE_NAMES[k] if k else (SOURCE_SHOWN.get(src, src) or "جهازي")
 
 
 def game_store_kind(it):
@@ -1475,7 +1478,7 @@ class MediaStage(QtWidgets.QWidget):
             b.setIcon(make_icon("plus", colors["muted"], 16))
             self.tile_btns.append(b)
         if path:
-            b = button(" يوتيوب", "thumbTile", self.open_youtube, "مقاطع هذه اللعبة على يوتيوب")
+            b = button(" YouTube", "thumbTile", self.open_youtube, "مقاطع هذه اللعبة على YouTube")
             b.setIcon(make_icon("youtube", colors["muted"], 16))
             self.tile_btns.append(b)
         for b in self.tile_btns:
@@ -1773,8 +1776,8 @@ class MediaStage(QtWidgets.QWidget):
         url = it.get("url")
         first = not _ytdlp_ok(ytdlp_path()) or not (os.path.isfile(deno_path()) or shutil.which("deno")
                                                     or shutil.which("node"))
-        self.main.statusBar().showMessage("⏳ تجهيز مشغّل مقاطع يوتيوب (مرة واحدة)…" if first
-                                          else "⏳ يُجهَّز مقطع يوتيوب…", 8000)
+        self.main.statusBar().showMessage("⏳ تجهيز مشغّل مقاطع YouTube (مرة واحدة)…" if first
+                                          else "⏳ يُجهَّز مقطع YouTube…", 8000)
         self._yt_token = tok = object()
 
         def job():
@@ -1788,7 +1791,7 @@ class MediaStage(QtWidgets.QWidget):
                         self.main.statusBar().clearMessage()
                         self.play_video(st["video"], st.get("audio"))
                     else:
-                        self.main.statusBar().showMessage("تعذّر تشغيل مقطع يوتيوب هنا — فُتح في المتصفح", 8000)
+                        self.main.statusBar().showMessage("تعذر تشغيل مقطع YouTube هنا — فُتح في المتصفح", 8000)
                         self.main.video_fallback(url, it.get("store"))
                 except RuntimeError:
                     pass

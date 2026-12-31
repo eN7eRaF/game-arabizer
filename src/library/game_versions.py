@@ -78,7 +78,7 @@ def copy_game_saves(old, new, log=print):
                     shutil.copy2(s, d)
                     n += 1
                 except OSError as ex:
-                    log("تعذّر نسخ الحفظ %s: %s" % (f, ex))
+                    log("تعذر نسخ الحفظ %s: %s" % (f, ex))
     # ألعاب RPG Maker بـ NW.js: بعضها يحفظ في ملف تعريف NW.js الخاص بمجلدها
     try:
         import hashlib
@@ -91,7 +91,7 @@ def copy_game_saves(old, new, log=print):
                 shutil.copytree(po, pn, symlinks=True)
                 n += 1
     except Exception as ex:  # noqa
-        log("تعذّر نسخ ملف تعريف NW.js: %s" % ex)
+        log("تعذر نسخ ملف تعريف NW.js: %s" % ex)
     return n
 
 

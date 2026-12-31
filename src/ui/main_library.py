@@ -77,7 +77,7 @@ def build_home(self):
     add_menu.addAction("📄  اختيار ملف تشغيلها (exe أو app)…", self.pick_file)
     add_menu.addSeparator()
     add_menu.addAction("🔍  اكتشاف ألعابي المثبتة تلقائياً", self.discover_ui)
-    add_menu.addAction("🔗  ربط حساب متجر لتظهر ألعابه هنا", lambda: self.show_settings("accounts"))
+    add_menu.addAction("🔗  الدخول بحساب منصة لتظهر ألعابه هنا", lambda: self.show_settings("accounts"))
     self.main_btn.clicked.connect(lambda *_: add_menu.popup(self.main_btn.mapToGlobal(
         QtCore.QPoint(0, self.main_btn.height() + 6))))
     hdr_box.addWidget(self.main_btn, 0, Qt.AlignmentFlag.AlignVCenter)
@@ -110,7 +110,7 @@ def build_home(self):
     big = button("🔍  اكتشاف ألعابي المثبتة تلقائياً", "primary", self.discover_ui)
     dv.addWidget(big, 0, Qt.AlignmentFlag.AlignCenter)
     dv.addWidget(button("أو اختر مجلد لعبة بنفسك", "link", self.pick_folder), 0, Qt.AlignmentFlag.AlignCenter)
-    dv.addWidget(button("أو اربط حسابك في متجر لتظهر ألعابه هنا", "link", lambda: self.show_settings("accounts")), 0,
+    dv.addWidget(button("أو ادخل بحسابك في منصة لتظهر ألعابه هنا", "link", lambda: self.show_settings("accounts")), 0,
                  Qt.AlignmentFlag.AlignCenter)
     self.home_stack.addWidget(self.drop)
 
@@ -360,7 +360,7 @@ def build_lib_bar(self):
     tr.addWidget(self.lib_seg)
     for b in self.build_owned_tools(tail):
         tr.addWidget(b)
-    self.lib_more = button("", "pillIcon", None, "الترتيب، وألعاب ويندوز فقط، وتحديث التعريب لكل الألعاب")
+    self.lib_more = button("", "pillIcon", None, "الترتيب، وألعاب Windows فقط، وتحديث التعريب لكل الألعاب")
     self.lib_more.setAccessibleName("ترتيب المكتبة وخياراتها")
     self.lib_more.setIcon(make_icon("dots", colors["muted"], 20))
     self.lib_more.clicked.connect(lambda *_: self.build_lib_menu().popup(
@@ -384,7 +384,7 @@ def build_lib_filter_menu(self):
         a.setChecked(self.lib_filter == k)
         grp.addAction(a)
     m.addSeparator()
-    a = m.addAction("ألعاب ويندوز فقط")
+    a = m.addAction("ألعاب Windows فقط")
     a.setCheckable(True)
     a.setChecked(bool(cfg.get("lib_win")))
     a.toggled.connect(lambda on: (cfg.__setitem__("lib_win", bool(on)), save_cfg(cfg), self.refresh_library()))
@@ -401,7 +401,7 @@ def build_lib_menu(self):
         a.setChecked(i == self.lib_sort)
         grp.addAction(a)
     m.addSeparator()
-    a = m.addAction("ألعاب ويندوز فقط")
+    a = m.addAction("ألعاب Windows فقط")
     a.setCheckable(True)
     a.setChecked(bool(cfg.get("lib_win")))
     a.toggled.connect(lambda on: (cfg.__setitem__("lib_win", bool(on)), save_cfg(cfg), self.refresh_library()))

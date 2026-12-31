@@ -542,7 +542,7 @@ def drive():
             w.running.pop(_ug, None)
             w.sessions.pop(_ug, None)
             app_mod.lib_remove(_ug)
-        ok("✔ انهيار Wine العشوائي: إعادة تشغيل مرتين، ثم نسخة Wine الثانية على الماك")
+        ok("✔ انهيار Wine العشوائي: إعادة تشغيل مرتين، ثم نسخة Wine الثانية على Mac")
         # مكونات ويندوز: سجل Wine يقول «d3dx11_43.dll not found» ← تثبيت حزمتها ثم إعادة التشغيل بلا رسالة خطأ
         _items = app_mod.lib_load()
         _items.append({"path": _ug, "name": "Needs DX", "engine": "unity"})
@@ -563,7 +563,7 @@ def drive():
         finally:
             w.wine_packages_ui, w.play = _wu, _pl
             app_mod.lib_remove(_ug)
-        ok("✔ مكونات ويندوز: من سجل Wine تُثبَّت الحزمة الناقصة ثم تُعاد اللعبة")
+        ok("✔ مكونات Windows: من سجل Wine تُثبَّت الحزمة الناقصة ثم تُعاد اللعبة")
         # لعبة ستيم محمية: ستيم لويندوز يُثبَّت ← الدخول فيه ← ‎-applaunch‎ (كلها بلا تشغيل حقيقي)
         _items = app_mod.lib_load()
         _items.append({"path": _ug, "name": "Koumajou", "engine": "unity", "steamcmd": True, "appid": "1229880"})
@@ -587,14 +587,14 @@ def drive():
             _slow, _seen = [], threading.Event()
             def _fake_launch(root, appid, log=None, step=None, cancelled=None):
                 if _slow:  # ستيم بطيء: ينتظر حتى يُلغى
-                    step("ستيم يبدأ")
+                    step("Steam يبدأ")
                     for _ in range(200):
                         if cancelled():
                             _calls.append(("cancel", appid))
                             return
                         time.sleep(0.05)
                 if step:
-                    step("ستيم يبدأ")
+                    step("Steam يبدأ")
                     _seen.wait(20)  # الخطوة تبقى على الزر حتى يراها الفحص (كان 0.25 ث تفوته على جهاز بطيء)
                 _calls.append(("launch", appid))
             app_mod.steamwin_launch = _fake_launch
@@ -612,12 +612,12 @@ def drive():
             finally:
                 app_mod.steamwin_prewarm, app_mod.plan_launch = _op, _pl
             w.steamwin_play(_ug)
-            yield from until(lambda: "ستيم يبدأ" in w.game_play.text())
-            assert "ستيم يبدأ" in w.game_play.text() and not w.game_play.isEnabled(), w.game_play.text()
+            yield from until(lambda: "Steam يبدأ" in w.game_play.text())
+            assert "Steam يبدأ" in w.game_play.text() and not w.game_play.isEnabled(), w.game_play.text()
             w.sync_running(_ug)  # تحديث المكتبة أو إعادة بناء الصفحة أثناء الانتظار لا يرجعان الزر لـ «العب»
-            assert "ستيم يبدأ" in w.game_play.text() and not w.game_play.isEnabled(), w.game_play.text()
+            assert "Steam يبدأ" in w.game_play.text() and not w.game_play.isEnabled(), w.game_play.text()
             w.open_game(_ug)
-            assert "ستيم يبدأ" in w.game_play.text() and not w.game_play.isEnabled(), w.game_play.text()
+            assert "Steam يبدأ" in w.game_play.text() and not w.game_play.isEnabled(), w.game_play.text()
             _ofc = next(c_ for c_ in w.findChildren(QtWidgets.QCheckBox) if c_.accessibleName() == "اللعب بلا اتصال")
             assert not _ofc.isChecked()
             _ofc.click()  # «اللعب بلا اتصال» لهذه اللعبة وحدها
@@ -635,7 +635,7 @@ def drive():
                 if "إلغاء" in w.game_play.text():
                     break
                 yield 50
-            assert "إلغاء" in w.game_play.text() and "ستيم يبدأ" in w.game_play.text() and w.game_play.isEnabled(), \
+            assert "إلغاء" in w.game_play.text() and "Steam يبدأ" in w.game_play.text() and w.game_play.isEnabled(), \
                 w.game_play.text()
             w.game_play.click()
             for _ in range(60):
@@ -652,7 +652,7 @@ def drive():
             w.steam_timer.stop()
             assert len(_srows) == 2
             w.steam_show("ready", app_mod.STEAM_STATES["ready"], "76561197960278073")
-            assert w.steam_state_lbl.text() == "ستيم جاهز" and w.steam_state_btn.text() == "إيقاف ستيم" \
+            assert w.steam_state_lbl.text() == "Steam جاهز" and w.steam_state_btn.text() == "إيقاف Steam" \
                 and w.steam_state_btn.isEnabled(), (w.steam_state_lbl.text(), w.steam_state_btn.text())
             w.steam_show("stopped", app_mod.STEAM_STATES["stopped"], "")
             assert "لم تدخل" in w.steam_state_lbl.text() and not w.steam_state_btn.isEnabled()
@@ -737,13 +737,13 @@ def drive():
                 setattr(app_mod, n_, f_)
             w.install_runtime_ui = _iru
             app_mod.lib_remove(_ug)
-        ok("✔ ستيم لويندوز: تثبيت ← دخول ← اتفاقية الناشر في برنامجنا ← تشغيل اللعبة من ستيم")
+        ok("✔ Steam لنظام Windows: تثبيت ← دخول ← اتفاقية الناشر في برنامجنا ← تشغيل اللعبة من Steam")
         # مكوّن إضافي فشل تثبيته (DirectX أبريل 2006 لا يطابق): إشعار بلا نافذة، واللعبة تعمل
         _ran = []
 
         def _bad(pr_, st_):
             raise RuntimeError("ملف DirectX (أبريل 2006) المحمّل لا يطابق")
-        w.install_runtime_ui(_bad, "مكونات ويندوز", "⏳ ...", lambda: _ran.append(1), title="المشغّل المدمج",
+        w.install_runtime_ui(_bad, "مكونات Windows", "⏳ ...", lambda: _ran.append(1), title="المشغّل المدمج",
                              optional=True)
         for _ in range(30):
             if _ran:
@@ -752,7 +752,7 @@ def drive():
         assert _ran == [1], "اللعبة لم تُشغَّل بعد فشل مكوّن إضافي"
         assert not [x for x in QtWidgets.QApplication.topLevelWidgets()
                     if isinstance(x, QtWidgets.QMessageBox) and x.isVisible()], "ظهرت نافذة تحجب اللعبة"
-        ok("✔ مكوّن ويندوز إضافي لم يُثبَّت: إشعار فقط واللعبة تعمل")
+        ok("✔ مكوّن Windows إضافي لم يُثبَّت: إشعار فقط واللعبة تعمل")
         # انهيار WoW64 في منتصف اللعب: لا إعادة تشغيل، والمرة القادمة بنسخة Wine الثانية (على الماك)
         _items = app_mod.lib_load()
         _items.append({"path": _ug, "name": "Mid Crash", "engine": "wolf"})
@@ -882,7 +882,7 @@ def drive():
             app_mod.gamescope_session = _gs
             w.screen_wait = None
             w.screen_wait_t.stop()
-        ok("✔ ستيم دك: ترجمة الشاشة المفعّلة تبدأ مع اللعبة بلا اختصار")
+        ok("✔ Steam Deck: ترجمة الشاشة المفعّلة تبدأ مع اللعبة بلا اختصار")
         # الإعدادات تفتح على «عام» حتى لو كان آخر قسم زرته غيره
         w.show_settings("support")
         yield 300
@@ -1643,7 +1643,7 @@ def drive():
             yield from until(lambda: app_mod.dl_load()["gog:77"].get("update_ver"))
             w.open_game(_gd1)
             yield from until(lambda: _btn() is not None)
-            assert _btn().text() == "حدّث", _btn().text()
+            assert _btn().text() == "تحديث", _btn().text()
             shot(w, "gog-game-update")
             _btn().click()
             yield from until(lambda: app_mod.dl_load()["gog:77"].get("installed_ver") == "build:2|" and not w.dl_active)
@@ -1711,7 +1711,7 @@ def drive():
         w.toast = lambda *a_, **k_: _said_e.append(a_[0]) or _et(*a_, **k_)
         _said_e = []
         try:
-            assert w.stores_action_text(_eg) == "حمّل وثبّت"
+            assert w.stores_action_text(_eg) == "تنزيل وتثبيت"
             w.store_action(_eg)
             yield 200
             assert not _ed and w.inst_dlg.isVisible(), "بدأ التنزيل قبل اختيار مكان التثبيت"
@@ -1760,7 +1760,7 @@ def drive():
             w.open_game(_ed[0])
             yield 200
             _b = [b_ for b_ in w.findChildren(QtWidgets.QPushButton) if b_.accessibleName() == "storeUpdateBtn" and b_.isVisible()]
-            assert _b and _b[0].text() == "حدّث", _b
+            assert _b and _b[0].text() == "تحديث", _b
             shot(w, "epic-game-update")
             w.open_game_settings(_ed[0], "run")
             yield 200
@@ -2039,7 +2039,7 @@ def drive():
         yield 100
 
         state["step"] = "long toast"  # لعبة اسمها طويل: كان عنوان الإشعار ونصه يُقصّان
-        w.toast("▶ «DRAGON QUEST VII Reimagined» تعمل عبر ستيم لويندوز", "ستيم يعمل في الخلفية معها. أول مرة قد يتأخر ظهورها قليلاً.\n"
+        w.toast("▶ «DRAGON QUEST VII Reimagined» تعمل عبر Steam لنظام Windows", "Steam يعمل في الخلفية معها. أول مرة قد يتأخر ظهورها قليلاً.\n"
                 "• سطر ثانٍ طويل يكفي ليلتف على أكثر من سطر واحد داخل الإشعار نفسه", "ok", [("حسناً", lambda: None)], 9000)
         yield 500
         for l_ in w._toasts[-1].findChildren(QtWidgets.QLabel):
@@ -2052,7 +2052,7 @@ def drive():
         _sz, _old = w.size(), {k_: getattr(app_mod, k_) for k_ in (
             "store_account", "steamwin_installed", "steamwin_session", "steam_persona_set", "steam_profile_fetch", "steam_persona")}
         _ses, _per, _picked = ["ready"], ["invisible"], []
-        assert w.platform_col.isHidden() and w.platform_chip.isHidden(), "بطاقة ستيم ظاهرة بلا حساب"
+        assert w.platform_col.isHidden() and w.platform_chip.isHidden(), "بطاقة Steam ظاهرة بلا حساب"
         app_mod.store_account = lambda k_: {"id": "76561198138123739", "name": "abukarar"} if k_ == "steam" else _old["store_account"](k_)
         app_mod.steamwin_installed = lambda: True
         app_mod.steam_persona = lambda: _per[0]
@@ -2085,7 +2085,7 @@ def drive():
             assert [x_.text().strip("\u200f") for x_ in c_.nums.values()] == ["12.6 سنة", "1,219", "20,336 س"]
             assert "2 / 3" in c_.fr_n.text() and [n_ for _p, n_ in c_.faces.faces] == ["Zed", "Bo"] and c_.tone is not None, c_.fr_n.text()
             for x_ in list(c_.nums.values()) + [c_.fr_n, c_.state]:
-                assert x_.fontMetrics().horizontalAdvance(x_.text()) <= x_.width(), "نص مقصوص في بطاقة ستيم: " + x_.text()
+                assert x_.fontMetrics().horizontalAdvance(x_.text()) <= x_.width(), "نص مقصوص في بطاقة Steam: " + x_.text()
             _tab, _x = [], c_.state  # التنقل بلوحة المفاتيح داخل البطاقة بترتيب الظهور
             for _i in range(400):
                 _tab += [n_ for n_ in ("state", "sw", "re", "sid", "fr") if getattr(c_, n_) is _x]
@@ -2126,7 +2126,7 @@ def drive():
                 yield from until(lambda: any(isinstance(x_, dict) and x_.get("cmd") == "open" for x_ in _cm))
                 assert _cm[0] == ("--chat", {"persona": 3}) and _cm[-1] == {"cmd": "open", "sid": "76561198000000001"}, _cm
                 yield 200
-                assert not any(x_.isVisible() and x_.windowTitle() == "أصدقاء ستيم" for x_ in app.topLevelWidgets()), "قائمة الأصدقاء بقيت فوق المحادثة"
+                assert not any(x_.isVisible() and x_.windowTitle() == "أصدقاء Steam" for x_ in app.topLevelWidgets()), "قائمة الأصدقاء بقيت فوق المحادثة"
                 w.steam_friends_dialog()
                 _fr = [b_ for b_ in w.steam_dlg.findChildren(QtWidgets.QPushButton) if b_.objectName() == "cardRow"]
                 _fr[1].click()
@@ -2205,7 +2205,7 @@ def drive():
             app_mod.steam_profile_forget()
             w.resize(_sz)
             w.steam_card_sync()
-        ok("✔ بطاقة حساب ستيم: الأرقام والأصدقاء، تغيير الظهور، تنبيه ستيم المغلق، والطي")
+        ok("✔ بطاقة حساب Steam: الأرقام والأصدقاء، تغيير الظهور، تنبيه Steam المغلق، والطي")
 
         state["step"] = "platform base"  # أساس البطاقات: منصة بلا أصدقاء ولا حالة تظهر بما عندها فقط، وبطاقتها تحت بطاقة ستيم
         _sz, _col0, _cards0, _sent = w.size(), w.platform_col, w.platform_cards, []
@@ -2616,7 +2616,7 @@ def drive():
                              pos=w.owned_list.dele.art_rect(_or).topLeft() + QtCore.QPoint(20, 20))  # ضغطة واحدة تفتحها
             yield from until(lambda: w.pages.currentIndex() == 8)
             assert w.pages.currentIndex() == 8 and w.shop_game == "steam:2" and w.shop_go.isVisible(), w.shop_game
-            assert "Steam" in w.shop_go.text() or "ويندوز" in w.shop_go.text(), w.shop_go.text()
+            assert "Steam" in w.shop_go.text() or "Windows" in w.shop_go.text(), w.shop_go.text()
             w.go_back()
             assert w.pages.currentIndex() == 0
             assert app_mod.load_cfg().get("lib_filter") != "not", "المكتبة ستفتح على غير المثبتة"
@@ -2690,9 +2690,9 @@ def drive():
             w.go_back()
             assert w.pages.currentIndex() == 0, "الرجوع من لعبة فُتحت من المكتبة لم يعد إليها"
             app_mod.dl_update(_ck, status="error", err="انقطع الاتصال")
-            yield from until(lambda: _ck in w.dl_tiles and "تعذّر" in w.dl_tiles[_ck].st_lbl.text())
+            yield from until(lambda: _ck in w.dl_tiles and "تعذر" in w.dl_tiles[_ck].st_lbl.text())
             t_ = w.dl_tiles[_ck]
-            assert "تعذّر" in t_.st_lbl.text() and "انقطع الاتصال" in t_.toolTip(), (t_.st_lbl.text(), t_.toolTip())
+            assert "تعذر" in t_.st_lbl.text() and "انقطع الاتصال" in t_.toolTip(), (t_.st_lbl.text(), t_.toolTip())
             w.lib_search.setText("zzz-none")
             yield from until(lambda: not w.dl_tiles)
             assert not w.dl_tiles, "التنزيل يظهر في بحث لا يطابقه"
@@ -2728,7 +2728,7 @@ def drive():
             app_mod.shop_detail = _sdet
             w.dl_prog.pop(_ck, None)
             app_mod.dl_save(_saved_dl)
-        ok("✔ التنزيل في المكتبة: بطاقة تتلوّن، صفحة بشريطها، وإيقاف وتعذّر وإلغاء، ثم «عرّب الآن»")
+        ok("✔ التنزيل في المكتبة: بطاقة تتلوّن، صفحة بشريطها، وإيقاف وتعذر وإلغاء، ثم «عرّب الآن»")
 
         state["step"] = "arabize all parts"  # تقرير Futa Quest: «هل تعربت الجزء الأول فقط أم كل الأجزاء»
         _pd = [os.path.join(home, "PartsGame", n_) for n_ in ("Part I", "Part II", "Part III")]
@@ -3200,7 +3200,7 @@ def drive():
             for k, v in _keep.items():
                 setattr(app_mod, k, v)
             app_mod.lib_set(renpy, **{k: _e0.get(k) for k in ("appid", "done", "restored")})
-        ok("✔ التحقق من ملفات لعبة ستيم وإعادة تعريبها")
+        ok("✔ التحقق من ملفات لعبة Steam وإعادة تعريبها")
 
         state["step"] = "steam dlc"  # «إدارة الإضافات»: المملوكة بمربعاتها، والتغيير وحده يفعّل «طبّق»
         _keep = {k: getattr(app_mod, k) for k in ("steam_dlc_state", "steamwin_dlc_set")}
@@ -3231,7 +3231,7 @@ def drive():
             w.toast = _toast0
             for k, v in _keep.items():
                 setattr(app_mod, k, v)
-        ok("✔ إدارة إضافات لعبة ستيم مثبتة")
+        ok("✔ إدارة إضافات لعبة Steam مثبتة")
 
         state["step"] = "steam cloud conflict"  # «أي حفظ يبقى؟»: الوقتان، والاختيار يُطبَّق ثم تُشغَّل اللعبة، و«لاحقاً» لا يغيّر شيئاً
         _keep = {k: getattr(app_mod, k) for k in ("steam_cloud_conflicts", "steam_cloud_resolve")}
@@ -3292,7 +3292,7 @@ def drive():
             for k, v in _keep.items():
                 setattr(app_mod, k, v)
             app_mod.lib_set(renpy, **{k: _e0.get(k) for k in ("appid", "steamcmd")})
-        ok("✔ إنجازات ستيم في صفحة اللعبة")
+        ok("✔ إنجازات Steam في صفحة اللعبة")
 
         state["step"] = "menu icons"  # القوائم بأيقونات مرسومة: لا رمز تعبيري في أول أي عنصر (ومنها الفرعية)
         import unicodedata as _ud
@@ -3573,7 +3573,7 @@ def drive():
             QtWidgets.QMessageBox.question, w.toast = _q0, _toast0
             for k_, v_ in _keep.items():
                 setattr(app_mod, k_, v_)
-        ok("✔ الإعدادات ← ستيم: السحابة والمنطقة والمفتاح والإصلاح")
+        ok("✔ الإعدادات ← Steam: السحابة والمنطقة والمفتاح والإصلاح")
 
         state["step"] = "sections"  # الأقسام الستة: «التنزيلات» صفحة وحدها، و«الترجمة» بتبويباتها الثلاثة
         tr_nav = w.navs[w.nav_page.index(5)]
@@ -4359,7 +4359,7 @@ def drive():
         app_mod.sys.platform = "darwin"
         try:
             g_["works"] = ["windows"]
-            assert w.stores_action_text(g_) == "حمّل نسخة ويندوز", w.stores_action_text(g_)
+            assert w.stores_action_text(g_) == "تنزيل نسخة Windows", w.stores_action_text(g_)
             _seen = []
             w.install_runtime_ui = lambda inst, what, msg, then=None, title="": _seen.append(("install", what))
             w.steam_unified_login = lambda then=None, pw_first=False: _seen.append(("login",))
@@ -4426,7 +4426,7 @@ def drive():
                 _d.short.setChecked(True)
                 _d.ver_seg.btns["mac"].click()
                 yield 100
-                assert not _d.loc.isVisible() and _d.ok.text() == "افتح ستيم", _d.ok.text()
+                assert not _d.loc.isVisible() and _d.ok.text() == "افتح Steam", _d.ok.text()
                 shot(_d, "install_sheet_mac")
                 _d.ver_seg.btns["win"].click()
                 yield 100
@@ -4545,7 +4545,7 @@ def drive():
                 if pg == 0 and _step["n"] == 0:
                     d_.findChild(QtWidgets.QPushButton, "wizPwMode").click()  # الدخول بكلمة المرور (SteamCMD)
                     _pm = d_.findChild(QtWidgets.QLabel, "steamLogo").pixmap()
-                    assert _pm is not None and not _pm.isNull(), "شعار ستيم لم يظهر في المعالج"
+                    assert _pm is not None and not _pm.isNull(), "شعار Steam لم يظهر في المعالج"
                     assert round(_pm.width() / _pm.devicePixelRatio()) == 88, _pm.width()  # بنسبته الأصلية
                     d_.findChild(QtWidgets.QLineEdit, "wizUser").setText("tester")
                     d_.findChild(QtWidgets.QLineEdit, "wizPass").setText("secret")
@@ -4594,7 +4594,7 @@ def drive():
                 assert ("user", "tester") in _sw["started"] and ("start", []) in _sw["started"], _sw["started"]
             finally:
                 app_mod.steamcmd_logout()
-            ok("✔ معالج دخول ستيم: حسابك ← تأكيد الدخول ← ستيم لويندوز جاهز")
+            ok("✔ معالج دخول Steam: حسابك ← تأكيد الدخول ← Steam لنظام Windows جاهز")
             # الدخول برمز QR (وكيلنا): بلا كلمة مرور ولا صفحة تأكيد، والقائمة من GetOwnedGames
             _qr.update(ok=True, polls=0)
             _step2 = {"n": 0}
@@ -4635,7 +4635,7 @@ def drive():
                     setattr(app_mod, n_, f_)
             assert _r2 is True and _step2["n"] == 2, ("معالج QR لم يكتمل", _step2)
             assert ("76561198138123739", "agent") in _links, _links
-            ok("✔ دخول ستيم برمز QR: بلا كلمة مرور، ثم ستيم لويندوز")
+            ok("✔ دخول Steam برمز QR: بلا كلمة مرور، ثم Steam لنظام Windows")
         # النظام: لوحة زجاجية، واللعبة بلا نظام معروف تختفي
         w.stores_populate()  # العناصر من جديد: التجارب أعلاه غيّرت أنظمتها
         w.owned_filter.click()
@@ -4669,7 +4669,7 @@ def drive():
         _rf, w.stores_refresh = [], lambda force=False: _rf.append(force)
         w.owned_rb.click()
         del w.stores_refresh
-        assert _rf == [True], "«حدّث القوائم» لا يجلب من جديد"
+        assert _rf == [True], "«تحديث القوائم» لا يجلب من جديد"
         w.stores_errs = ["Steam: انقطع الإنترنت"]
         w.refresh_library()
         yield 200
@@ -4713,7 +4713,7 @@ def drive():
         app_mod.store_logout("steam")
         w.accounts_after_link()
         yield 200
-        assert w.owned_list.count() == 0, "تسجيل الخروج لم يُخفِ ألعاب Steam"
+        assert w.owned_list.count() == 0, "الخروج لم يُخفِ ألعاب Steam"
         w.lib_filter_set("all")
         yield 300
         assert w.owned_rb.isHidden() and w.owned_filter.isHidden(), "أدوات «غير مثبتة» بقيت بعد تركها"

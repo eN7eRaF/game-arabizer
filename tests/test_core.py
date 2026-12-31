@@ -3,6 +3,7 @@
 
     python3 tests/test_core.py
 """
+import ast
 import io
 import json
 import os
@@ -578,7 +579,7 @@ class ScreenTranslate(unittest.TestCase):
         if not _text_png(png, [[70, 470, "Welcome to the village, traveler. The elder has"],
                                [70, 512, "been waiting for you since the morning."],
                                [960, 40, "New Game"], [960, 90, "Options"]]):
-            self.skipTest("تعذّر إنشاء صورة الفحص")
+            self.skipTest("تعذر إنشاء صورة الفحص")
         paras = APP.ocr_image(png, be, "en")
         print("\n    %s ← %s" % (be, [p["text"] for p in paras]))
         texts = " | ".join(p["text"] for p in paras).lower()
@@ -588,7 +589,7 @@ class ScreenTranslate(unittest.TestCase):
         self.assertIn("morning", dlg["text"].lower())  # السطران فقرة واحدة
         self.assertGreater(dlg["y"], 400)
 
-    @unittest.skipUnless(sys.platform == "darwin", "ماك فقط")
+    @unittest.skipUnless(sys.platform == "darwin", "Mac فقط")
     def test_mac_fullscreen_overlay_panel(self):
         """لوحة Cocoa حقيقية: بعد الضبط تكون بلا تنشيط، في كل المساحات وفوق ملء الشاشة، والبرنامج مساعد مؤقتاً."""
         import ctypes as C
@@ -596,7 +597,7 @@ class ScreenTranslate(unittest.TestCase):
         app = C.c_void_p(o.send(o.cls("NSApplication"), "sharedApplication", C.c_void_p))
         self.assertTrue(app.value, "NSApplication")
         raw = o.send(o.cls("NSPanel"), "new", C.c_void_p)
-        self.assertTrue(raw, "تعذّر إنشاء NSPanel")
+        self.assertTrue(raw, "تعذر إنشاء NSPanel")
         panel = C.c_void_p(raw)
         view = o.send(panel, "contentView", C.c_void_p)
         self.assertTrue(view, "NSPanel بلا contentView")
@@ -612,7 +613,7 @@ class ScreenTranslate(unittest.TestCase):
         self.assertEqual(o.send(app, "activationPolicy", C.c_long), 0)
         o.send(panel, "close", None)
 
-    @unittest.skipUnless(sys.platform == "darwin", "ماك فقط")
+    @unittest.skipUnless(sys.platform == "darwin", "Mac فقط")
     def test_mac_window_list(self):
         wins = APP._mac_windows()  # JavaScript for Automation + CoreGraphics بلا مكتبات
         self.assertIsInstance(wins, list)
@@ -693,7 +694,7 @@ class UnrealOodle(unittest.TestCase):
         if os.name != "nt":
             with self.assertRaises(ValueError) as cm:
                 APP.oodle_decompressor(pak)
-            self.assertIn("ويندوز", str(cm.exception))
+            self.assertIn("Windows", str(cm.exception))
 
     def test_oodle_single_block_size(self):
         """ملف من كتلة واحدة حجمه ليس من مضاعفات 2048 (الفهرس المضغوط يقرّب حجم الكتلة): تُفك بالحجم كاملاً."""
@@ -2964,7 +2965,7 @@ class NativeOverExe(unittest.TestCase):
 
     def test_rpgm_chosen_exe_runs_native(self):
         if os.name == "nt":
-            self.skipTest("ويندوز يشغّل exe مباشرة")
+            self.skipTest("Windows يشغّل exe مباشرة")
         g = H.copy_fixture("rpgmv_mini", os.path.join(HOME, "nat"))
         exe = os.path.join(g, "Game.exe")
         _write(exe, "MZ")
@@ -3002,7 +3003,7 @@ class StaticNames(unittest.TestCase):
 
     def test_run_nwjs_starts(self):
         if os.name == "nt":
-            self.skipTest("لا نحتاج NW.js الأصلي على ويندوز")
+            self.skipTest("لا نحتاج NW.js الأصلي على Windows")
         g = H.copy_fixture("rpgmv_mini", os.path.join(HOME, "nwrun"))
         nw = os.path.join(HOME, "fake_nw.sh")
         _write(nw, "#!/bin/sh\nexit 0\n")
@@ -3253,7 +3254,7 @@ class TessAutoInstall(unittest.TestCase):
         """ستيم دك: ‎/usr/bin/tesseract‎ موجود بلا eng.traineddata، فتوقفت ترجمة الشاشة من أول لقطة."""
         import shutil
         if not sys.platform.startswith("linux") or not shutil.which("tesseract"):
-            self.skipTest("يحتاج tesseract على لينكس")
+            self.skipTest("يحتاج tesseract على Linux")
         src = next((os.path.join(d, "eng.traineddata") for d, _, f in os.walk("/usr/share") if "eng.traineddata" in f), None)
         if not src:
             self.skipTest("لا ملف لغة على الجهاز")
@@ -3295,7 +3296,7 @@ class TessAutoInstall(unittest.TestCase):
 
     def test_auto_install_and_retry(self):
         if not sys.platform.startswith("linux"):
-            self.skipTest("لينكس فقط")
+            self.skipTest("Linux فقط")
         mark = os.path.join(APP._tess_dir(), "auto_install.json")
         if os.path.exists(mark):
             os.remove(mark)
@@ -3433,7 +3434,7 @@ class LibgdxTranslationPack(unittest.TestCase):
 
     def test_launch_with_java(self):
         if os.name == "nt":
-            self.skipTest("ويندوز يشغّل ملف exe اللعبة")
+            self.skipTest("Windows يشغّل ملف exe اللعبة")
         top, g, jar = self._game()
         how = APP.find_launch({"path": top, "engine": "libgdx", "launch": "direct"})
         self.assertEqual(how, {"kind": "java", "target": g})
@@ -5789,7 +5790,7 @@ class SteamForWindows(unittest.TestCase):
             write("[x] Could not bind socket\n")  # يكتب في سجله ولا يصله الأمر
         with self.assertRaises(RuntimeError) as cm:
             self._launch(tick, patience=60)
-        self.assertIn("ستيم", str(cm.exception))
+        self.assertIn("Steam", str(cm.exception))
 
     def test_cloud_state_from_steam_log(self):
         """سطور حقيقية من cloud_log على جهاز المستخدم."""
@@ -6677,7 +6678,7 @@ class MacWindowShot(unittest.TestCase):
 class OpenFiles(unittest.TestCase):
     """سجل جلسة المستخدم (5.148.0): OSError 24 «Too many open files» عند فتح صفحة لعبة؛ حد ماك 256 ملفاً."""
 
-    @unittest.skipIf(os.name == "nt", "لا حد من هذا النوع على ويندوز")
+    @unittest.skipIf(os.name == "nt", "لا حد من هذا النوع على Windows")
     def test_limit_raised_and_inventory(self):
         import resource
         soft0, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
@@ -9709,7 +9710,7 @@ class StoreSecrets(unittest.TestCase):
             self.assertEqual(len(APP.store_owned("gog", True, lambda a, b: got.append((a, b)))), 3)
         self.assertEqual(got, [(2, 3), (3, 3)])
 
-    @unittest.skipUnless(sys.platform == "darwin" and os.environ.get("GITHUB_ACTIONS"), "سلسلة مفاتيح حقيقية: على ماك الفحص فقط")
+    @unittest.skipUnless(sys.platform == "darwin" and os.environ.get("GITHUB_ACTIONS"), "سلسلة مفاتيح حقيقية: على Mac الفحص فقط")
     def test_real_keychain(self):
         import pwd
         kind = "selftest%d" % os.getpid()
@@ -10422,11 +10423,11 @@ class AccountCheckState(unittest.TestCase):
 
     def test_expired_login_is_not_a_network_problem(self):
         st = APP.store_check_state
-        self.assertEqual(st(APP.StoreError("انتهى دخول ستيم. سجّل الخروج من ستيم ثم ادخل من جديد.")), "bad")
+        self.assertEqual(st(APP.StoreError("انتهى دخول Steam. اخرج من Steam ثم ادخل من جديد.")), "bad")
         self.assertEqual(st(APP.StoreError("LOGIN")), "bad")
         self.assertEqual(st(APP.StoreError("انتهت جلسة Epic. اربط الحساب من جديد.")), "bad")
         self.assertEqual(st(APP.StoreError("HTTP 401")), "bad")
-        self.assertEqual(st(APP.StoreError("لم يُرجع ستيم ألعاب حسابك. حاول «حدّث القوائم» بعد قليل.")), "net")
+        self.assertEqual(st(APP.StoreError("لم يُرجع Steam ألعاب حسابك. حاول «تحديث القوائم» بعد قليل.")), "net")
         self.assertEqual(st(OSError("nodename nor servname provided")), "net")
 
     def test_failed_check_is_logged(self):
@@ -11177,7 +11178,7 @@ class ElectronGames(unittest.TestCase):
 
     def test_run_uses_installed_electron(self):
         if os.name == "nt":
-            self.skipTest("ويندوز يشغّل ملف ‎.exe‎ مباشرة")
+            self.skipTest("Windows يشغّل ملف ‎.exe‎ مباشرة")
         g, d = self._game()
         ver = "41.0.3"
         exe_dir = os.path.join(APP.electron_home(), ver, "Electron.app", "Contents", "MacOS") \
@@ -12293,7 +12294,7 @@ class GamescopeCapture(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             APP.gamescope_last_frame(b"\x00" * 10, w, h)
 
-    @unittest.skipIf(os.name == "nt", "أدوات لينكس")
+    @unittest.skipIf(os.name == "nt", "أدوات Linux")
     def test_capture_with_system_tools(self):
         d = tempfile.mkdtemp(prefix="gs-")
         try:
@@ -12671,7 +12672,7 @@ class ProtonRunner(unittest.TestCase):
             f.write('"libraryfolders"\n{\n "0"\n {\n  "path"  "%s"\n }\n "1"\n {\n  "path"  "%s"\n }\n}\n' % (steam, sd))
         return steam, ge
 
-    @unittest.skipUnless(sys.platform.startswith("linux"), "Proton لينكس فقط")
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Proton Linux فقط")
     def test_find_pick_and_run(self):
         steam, ge = self._steam()
         names = [x["name"] for x in APP.find_protons()]
@@ -13237,7 +13238,7 @@ class SteamOffline(unittest.TestCase):
 
     def test_launch_switches_fast_and_says_so(self):
         """جهاز المستخدم (5.164.0): التبديل انتظر كل بيئة Wine دقيقتين، والزر «جاري التشغيل» بلا سبب."""
-        for want, first in ((True, "ستيم يبدأ بلا اتصال"), (False, "ستيم يعود متصلاً")):
+        for want, first in ((True, "Steam يبدأ بلا اتصال"), (False, "Steam يعود متصلاً")):
             open(self.f, "w").write(self.USERS.replace('WantsOfflineMode"\t\t"0"',
                                                        'WantsOfflineMode"\t\t"%d"' % (not want)))
             self.run[0], steps, self.shut[:] = True, [], []
@@ -17348,6 +17349,48 @@ class EpicFiles(unittest.TestCase):
             self.assertNotIn("SECRET1", f.read())
         cmd = APP.builtin_command(wine, "", exe, self.tmp, 11, [], "-w", ["-AUTH_PASSWORD=SECRET1", "-name=a b"])[-1]
         self.assertTrue(cmd.endswith("'-w' '-AUTH_PASSWORD=SECRET1' '-name=a b'"), cmd[-200:])
+
+
+class UIText(unittest.TestCase):
+    """قواعد كتابة الواجهة (docs/project/UI-TEXT.md): اسم المنصة والشركة والخدمة والنظام بالإنجليزية داخل الجملة العربية."""
+    NAMES = "ستيم|ويندوز|لينكس|ماك|مايكروسوفت|ميكروسوفت|يوتيوب|جوجل|غوغل|قوقل|غيت ?هب|جيت ?هب|[إا]يبك|[أآ]بل"
+    KEPT = {"تطبيقات الماك"}  # قيمة محفوظة في مكتبة اللاعب، وما يُعرض في SOURCE_SHOWN
+
+    @staticmethod
+    def strings():
+        """(الملف:السطر، النص) لكل نص في src/ بلا التوثيق. من النصوص البرمجية الطويلة (سكربتات الألعاب) تُحذف التعليقات."""
+        root = os.path.join(H.REPO, "src")
+        for d, _dirs, fs in os.walk(root):
+            for f in fs:
+                if not f.endswith(".py") or f == "patch_notes.py":  # الملاحظات القديمة تبقى كما كُتبت
+                    continue
+                src = _read(os.path.join(d, f))
+                try:
+                    tree, off = ast.parse(src), 0
+                except SyntaxError:  # وحدة واجهة: جسم دالة بلا إزاحة
+                    tree, off = ast.parse("def _():\n" + "".join(" " + x for x in src.splitlines(True))), 1
+                docs = {id(n.value) for n in ast.walk(tree) if isinstance(n, ast.Expr)}
+                for n in ast.walk(tree):
+                    if isinstance(n, ast.Constant) and isinstance(n.value, str) and id(n) not in docs:
+                        s = n.value
+                        if s.count("\n") > 6:
+                            s = re.sub(r"(?m)(//|#|--|/\*|^\s*\*).*$", "", s)
+                        yield "%s:%d" % (os.path.relpath(os.path.join(d, f), root), n.lineno - off), s
+
+    def test_names_in_english(self):
+        rx = re.compile(r"(?<![\u0621-\u0652])(?:و|ف)?(?:ال|لل|بال|كال|ب|ل|ك)?(?:%s)(?![\u0621-\u0652])" % self.NAMES)
+        bad = ["%s  %s" % (w, s[:90]) for w, s in self.strings() if s not in self.KEPT and rx.search(s)]
+        self.assertEqual(bad, [], "اسم منصة أو نظام بالعربية (docs/project/UI-TEXT.md)")
+
+    def test_name_joined_as_written_in_the_rules(self):
+        """«وSteam» ملتصقة، و«بـ Steam» و«لـ Windows» بتطويلة ومسافة، بلا أل التعريف قبل الاسم."""
+        rx = re.compile(r"(?<![\u0621-\u0652])(?:و?ال|لل|بال|ب|ل|ك)(?:ـ)?(?:Steam|GOG|Epic|Windows|Linux|macOS|Mac|GitHub|YouTube)\b")
+        bad = ["%s  %s" % (w, s[:90]) for w, s in self.strings() if rx.search(s)]
+        self.assertEqual(bad, [])
+
+    def test_saved_values_unchanged(self):
+        """المصدر المحفوظ في مكتبة اللاعب لا يتغير، ويُعرض بالاسم الجديد."""
+        self.assertTrue(any(s == "تطبيقات الماك" for w, s in self.strings() if w.replace(os.sep, "/").startswith("library/versions_discovery")))
 
 
 if __name__ == "__main__":

@@ -169,10 +169,10 @@ def tr_sync_pull(root, cfg_, log=print):
             break
         except urllib.error.HTTPError as e:
             if e.code != 404:
-                log("مزامنة التعريبات: تعذّر الجلب (%s)" % e.code)
+                log("مزامنة التعريبات: تعذر الجلب (%s)" % e.code)
                 return 0
         except Exception as ex:  # noqa
-            log("مزامنة التعريبات: تعذّر الجلب (%s)" % ex)
+            log("مزامنة التعريبات: تعذر الجلب (%s)" % ex)
             return 0
     if data is None:
         return 0
@@ -218,7 +218,7 @@ def tr_sync_push(root, cfg_, log=print):
         log("☁️ رُفعت ترجمات اللعبة (%d) لأجهزتك الأخرى" % len(mem))
         return True
     except Exception as ex:  # noqa
-        log("مزامنة التعريبات: تعذّر الرفع (%s)" % ex)
+        log("مزامنة التعريبات: تعذر الرفع (%s)" % ex)
         return False
 
 

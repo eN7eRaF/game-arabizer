@@ -68,7 +68,7 @@ def install_qspider(progress=None, step=print):
     import subprocess
     import tempfile
     home = qspider_home()
-    step("⏳ تحميل مشغّل qSpider (مرة واحدة لكل ألعاب QSP)...")
+    step("⏳ تنزيل مشغّل qSpider (مرة واحدة لكل ألعاب QSP)...")
     try:
         dmg = download(_qspider_dmg_url(), os.path.join(CACHE_DIR, "downloads", "qSpider.dmg"), progress)
     except Exception:  # noqa
@@ -1204,7 +1204,7 @@ def _unzip_to(arc, dest):
 def install_mkxpz(progress=None, step=print):
     """يحمّل mkxp-z (نسخة مجهزة لماك بمعالجات Apple وIntel) مع ترقيعات التوافق Kawariki (مرة واحدة، 35 ميغابايت)."""
     home = mkxpz_home()
-    step("⏳ تحميل محرك mkxp-z (مرة واحدة لكل ألعاب RPG Maker XP/VX/Ace)...")
+    step("⏳ تنزيل محرك mkxp-z (مرة واحدة لكل ألعاب RPG Maker XP/VX/Ace)...")
     arc = download(MKXPZ_BASE + "Z-universal.zip", os.path.join(CACHE_DIR, "downloads", "Z-universal.zip"), progress)
     step("⏳ فك الضغط...")
     import shutil
@@ -1283,7 +1283,7 @@ def find_rtp(ver):
 
 def install_rtp(progress=None, step=print):
     """حزمة RTP لألعاب RPG Maker XP/VX/Ace التي تعتمد عليها (مرة واحدة، حوالي 250 ميغابايت)."""
-    step("⏳ تحميل حزمة RTP (صور وأصوات المحرك، مرة واحدة لكل الألعاب)...")
+    step("⏳ تنزيل حزمة RTP (صور وأصوات المحرك، مرة واحدة لكل الألعاب)...")
     arc = download(MKXPZ_BASE + "RTP.zip", os.path.join(CACHE_DIR, "downloads", "RTP.zip"), progress)
     step("⏳ فك الضغط...")
     import shutil

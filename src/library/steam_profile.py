@@ -114,7 +114,7 @@ def steam_profile_fetch():
             fails += 1
             _diag("steam profile %s: %s" % (part.__name__, re.sub(r"(access_token|key)=[^&\s'\"]+", r"\1=…", repr(ex))))
     if fails == 4:
-        raise StoreError("تعذر جلب بيانات الحساب من ستيم")
+        raise StoreError("تعذر جلب بيانات الحساب من Steam")
     p["t"] = time.time()
     with open(_steam_profile_file(), "w", encoding="utf-8") as f:
         json.dump(p, f, ensure_ascii=False)

@@ -247,7 +247,7 @@ def builtin_wine_for(entry, wine):
 
 def install_wine_alt(progress=None, step=print):
     """ينزّل نسخة Wine الثانية (حوالي 215 ميغابايت، مرة واحدة) إلى مجلد البرنامج ويزيل حظر macOS عنها."""
-    step("⏳ تحميل نسخة Wine ثانية (wine-devel %s، حوالي 215 ميغابايت)..." % WINE_ALT_TAG)
+    step("⏳ تنزيل نسخة Wine ثانية (wine-devel %s، حوالي 215 ميغابايت)..." % WINE_ALT_TAG)
     _install_wine_build([WINE_ALT_URL], os.path.join(CACHE_DIR, "wine-alt"), "نسخة Wine الثانية", progress, step)
 
 
@@ -261,7 +261,7 @@ def _install_wine_build(urls, dest, title, progress=None, step=print):
         except Exception as ex:  # noqa — الرابط التالي
             last = ex
     if not arc:
-        raise RuntimeError("تعذّر تحميل %s: %s" % (title, last))
+        raise RuntimeError("تعذر تنزيل %s: %s" % (title, last))
     os.makedirs(dest, exist_ok=True)
     step("⏳ فك الضغط...")
     safe_extract(arc, dest)
@@ -355,7 +355,7 @@ def wine_doctor(step=print, log=print, install_wine=True, install_gst=False, pro
     # 2) Wine موجود؟
     wine, app = find_wine()
     if not wine and mac and install_wine:
-        step("⏳ تحميل Wine Staging %s (حوالي 200 ميغابايت)..." % WINE_TAG)
+        step("⏳ تنزيل Wine Staging %s (حوالي 200 ميغابايت)..." % WINE_TAG)
         arc = download(WINE_URL, os.path.join(CACHE_DIR, "downloads", os.path.basename(WINE_URL)), progress)
         dest = os.path.expanduser("~/Applications")
         os.makedirs(dest, exist_ok=True)
@@ -395,7 +395,7 @@ def wine_doctor(step=print, log=print, install_wine=True, install_gst=False, pro
     if mac:
         has = os.path.isdir("/Library/Frameworks/GStreamer.framework")
         if not has and install_gst:
-            step("⏳ تحميل GStreamer (للفيديو والصوت في الألعاب)...")
+            step("⏳ تنزيل GStreamer (للفيديو والصوت في الألعاب)...")
             pkg = download(GST_PKG_URL, os.path.join(CACHE_DIR, "downloads", os.path.basename(GST_PKG_URL)), progress)
             step("⏳ تثبيت GStreamer (سيطلب النظام كلمة المرور)...")
             _admin_sh("/usr/sbin/installer -pkg '%s' -target /" % pkg)
@@ -412,7 +412,7 @@ def wine_doctor(step=print, log=print, install_wine=True, install_gst=False, pro
         return rep
     # 7) اختبار فعلي
     rc, out = _run([wine, "cmd", "/c", "echo", "ARABIZER_OK"], 180, env)
-    add("اختبار تشغيل برنامج ويندوز", "ARABIZER_OK" in out, "" if "ARABIZER_OK" in out else out.strip()[-200:])
+    add("اختبار تشغيل برنامج Windows", "ARABIZER_OK" in out, "" if "ARABIZER_OK" in out else out.strip()[-200:])
     return rep
 
 
@@ -448,7 +448,7 @@ def install_dxvk(progress=None, step=print):
     """يحمّل DXVK-macOS (7 ميغابايت، مرة واحدة) ويتحقق من بصمته."""
     import hashlib
     import shutil
-    step("⏳ تحميل DXVK-macOS (طبقة رسم DirectX 10/11، حوالي 7 ميغابايت)...")
+    step("⏳ تنزيل DXVK-macOS (طبقة رسم DirectX 10/11، حوالي 7 ميغابايت)...")
     arc = download(DXVK_URL, os.path.join(CACHE_DIR, "downloads", DXVK_NAME + ".tar.gz"), progress)
     h = hashlib.sha256()
     with open(arc, "rb") as f:
@@ -456,7 +456,7 @@ def install_dxvk(progress=None, step=print):
             h.update(b)
     if h.hexdigest() != DXVK_SHA256:
         os.remove(arc)
-        raise RuntimeError("ملف DXVK المحمّل لا يطابق النسخة الرسمية؛ لم يُستخدم")
+        raise RuntimeError("ملف DXVK المنزّل لا يطابق النسخة الرسمية؛ لم يُستخدم")
     base = os.path.dirname(dxvk_dir())
     shutil.rmtree(dxvk_dir(), ignore_errors=True)
     os.makedirs(base, exist_ok=True)
@@ -798,7 +798,7 @@ def install_nwjs(progress=None, step=print):
     for ver in vers:
         url = nwjs_url(ver)
         try:
-            step("⏳ تحميل مشغّل ألعاب RPG Maker (NW.js %s)..." % ver)
+            step("⏳ تنزيل مشغّل ألعاب RPG Maker (NW.js %s)..." % ver)
             arc = download(url, os.path.join(CACHE_DIR, "downloads", os.path.basename(url)), progress)
             dest = os.path.join(_nwjs_home(), "%s-%s" % (ver, _nw_arch()))
             tmp = dest + ".tmp"
@@ -829,7 +829,7 @@ def install_nwjs(progress=None, step=print):
             err = "لم أجد ملف التشغيل بعد فك الضغط"
         except Exception as e:  # noqa
             err = str(e)
-    raise RuntimeError("تعذر تحميل NW.js: %s" % err)
+    raise RuntimeError("تعذر تنزيل NW.js: %s" % err)
 
 
 NWJS_FATAL = re.compile(r'CONSOLE:\d+\] "(?:Uncaught )?((?:TypeError|ReferenceError|SyntaxError|RangeError)[^\n"]*)'

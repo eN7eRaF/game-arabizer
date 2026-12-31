@@ -152,7 +152,7 @@ def dl_resolve(j):
         for i, f in enumerate(inst["files"]):
             real = _dl_no_redirect_location(f["downlink"], hd)
             if not real:
-                raise StoreError("GOG لم يُرجع رابط التحميل.")
+                raise StoreError("GOG لم يُرجع رابط التنزيل.")
             name = urllib.parse.unquote(os.path.basename(urllib.parse.urlparse(real).path)) or "setup_%d" % i
             out.append({"name": name, "url": real, "size": f.get("size") or 0})
         return out, plat, str(inst.get("version") or "") + "|" + ",".join(str(f.get("id")) for f in inst["files"])
@@ -170,7 +170,7 @@ def dl_resolve(j):
                 up = ch[0] if ch else None
                 plat = _upload_plat(up) if up else None
         if not up:
-            raise StoreError("لا يوجد ملف تحميل لهذه اللعبة في itch.io." if ups else
+            raise StoreError("لا يوجد ملف تنزيل لهذه اللعبة في itch.io." if ups else
                              "itch.io لم يُرجع أي ملف لهذه اللعبة: قد تحتاج شراءها أو المطالبة بها (Claim) من صفحتها.")
         real = _dl_no_redirect_location("https://api.itch.io/uploads/%s/download%s" % (up["id"], q),
                                         {"Authorization": "Bearer " + _itch_key(), "User-Agent": "GameArabizer/" + VERSION})
@@ -185,7 +185,7 @@ def dl_resolve(j):
         return [{"name": up.get("filename") or "game.zip", "url": real, "size": up.get("size") or 0}], plat, ver
     if kind == "f95":  # روابط F95 (Mega / Gofile …) تُنزَّل من صفحة اللعبة في المتجر المدمج
         raise DlNeedsBrowser(j.get("url") or F95, "f95zone.to")
-    raise StoreError("التحميل المباشر غير متاح لهذه المنصة")
+    raise StoreError("التنزيل المباشر غير متاح لهذه المنصة")
 
 
 class DlNeedsBrowser(Exception):
@@ -389,13 +389,13 @@ def dl_run(key, stop, progress=None, log=print):
         if j["store"] == "steam":  # نسخة ويندوز من لعبة ستيم على الماك: ستيم لويندوز المخفي، أو SteamCMD
             try:
                 if steamwin_installed() and steamwin_logged_in():  # دخول ستيم برمز QR يكفي: بلا كلمة مرور
-                    log("التحميل عبر ستيم لويندوز (في الخلفية)")
+                    log("التنزيل عبر Steam لنظام Windows (في الخلفية)")
                     dest = steamwin_download(j, stop, progress, log)
                 else:
                     dest = steamcmd_download(j, stop, progress, log)
             except StoreError as e:
                 if str(e) == "LOGIN":
-                    dl_update(key, status="error", err="يحتاج الدخول إلى ستيم مرة واحدة", net=None, login=True)
+                    dl_update(key, status="error", err="يحتاج الدخول إلى Steam مرة واحدة", net=None, login=True)
                     return None, "LOGIN"
                 raise
             dl_update(key, status="done", done_t=time.time(), err=None, net=None, login=None)
@@ -432,7 +432,7 @@ def dl_run(key, stop, progress=None, log=print):
                 base += os.path.getsize(dst)
                 paths.append(dst)
                 continue
-            log("تحميل %s ..." % f["name"])
+            log("تنزيل %s ..." % f["name"])
 
             def prog(a, b, base=base):
                 if progress:
@@ -456,9 +456,9 @@ def dl_run(key, stop, progress=None, log=print):
                 if not f.get("sniff") and dl_archive_broken(got):
                     os.remove(got)
                     if redone:
-                        raise StoreError("الملف المحمّل تالف حتى بعد إعادة تنزيله. جرّب لاحقاً أو من رابط آخر.")
+                        raise StoreError("الملف المنزّل تالف حتى بعد إعادة تنزيله. جرّب لاحقاً أو من رابط آخر.")
                     redone = True
-                    log("الملف المحمّل تالف: يُعاد تنزيله")
+                    log("الملف المنزّل تالف: يُعاد تنزيله")
                     continue
                 break
             if f.get("sniff"):
@@ -576,7 +576,7 @@ def dl_reinstall(key, log=print):
         raise StoreError("التنزيل غير موجود")
     ok, _ = dl_archive_info(j)
     if not ok:
-        raise StoreError("ملفات اللعبة المحمّلة غير موجودة (حُذفت). نزّلها من جديد.")
+        raise StoreError("ملفات اللعبة المنزّلة غير موجودة (حُذفت). نزّلها من جديد.")
     adir = dl_archive_dir(j["store"], j["title"])
     dest = j["dest"]
     base = os.path.abspath(store_games_dir(j["store"]))

@@ -64,7 +64,7 @@ class AccountAvatar(QtWidgets.QWidget):
     def set_level(self, text):
         self.level = str(text or "")
         self.setAccessibleName("مستوى الحساب %s" % self.level if self.level else "صورة الحساب")
-        self.setToolTip("مستوى الحساب في ستيم: %s" % self.level if self.level else "")
+        self.setToolTip("مستوى الحساب في Steam: %s" % self.level if self.level else "")
         self.update()
 
     def set_ring(self, key):

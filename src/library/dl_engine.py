@@ -120,7 +120,7 @@ def dl_engine_fetch(url, dest, progress=None, stop=None, headers=None, status=No
             break
         except _DlRetry as e:
             if time.time() - t_last > DL_GIVE_UP:
-                raise StoreError("انقطع الاتصال بالخادم طويلاً (يمكنك استئناف التحميل).")
+                raise StoreError("انقطع الاتصال بالخادم طويلاً (يمكنك استئناف التنزيل).")
             say("بانتظار الإنترنت")
             _dl_wait(DL_BACKOFF[min(tries, len(DL_BACKOFF) - 1)], stop, sleep)
             tries += 1
@@ -213,7 +213,7 @@ def _dl_single(r, url, headers, tmp, stp, dest, size, progress, stop, say, sleep
             print("dl single retry:", e)
             while True:
                 if time.time() - t_last > DL_GIVE_UP:
-                    raise StoreError("انقطع التحميل قبل اكتماله (يمكنك استئنافه).")
+                    raise StoreError("انقطع التنزيل قبل اكتماله (يمكنك استئنافه).")
                 say("بانتظار الإنترنت")
                 _dl_wait(DL_BACKOFF[min(tries, len(DL_BACKOFF) - 1)], stop, sleep)
                 tries += 1
@@ -376,7 +376,7 @@ def _dl_multi(first, url, headers, tmp, stp, dest, size, segs, meta, progress, s
                 progress(done_bytes(), size)
             idle = time.time() - sh["t_data"]
             if idle > DL_GIVE_UP:
-                raise StoreError("انقطع الاتصال بالخادم طويلاً (يمكنك استئناف التحميل).")
+                raise StoreError("انقطع الاتصال بالخادم طويلاً (يمكنك استئناف التنزيل).")
             now_wait = sh["fails"] > 0 and idle > 8
             if now_wait != waiting:
                 waiting = now_wait
@@ -402,7 +402,7 @@ def _dl_multi(first, url, headers, tmp, stp, dest, size, segs, meta, progress, s
     if progress:
         progress(size, size)
     if os.path.getsize(tmp) != size:
-        raise StoreError("حجم الملف المحمّل غير صحيح.")
+        raise StoreError("حجم الملف المنزّل غير صحيح.")
     os.replace(tmp, dest)
     try:
         os.remove(stp)

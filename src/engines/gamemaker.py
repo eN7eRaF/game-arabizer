@@ -68,7 +68,7 @@ def detect_gamemaker(f, names):
             note = ("هذه لعبة GameMaker مترجمة إلى كود الجهاز (YYC)، فنصوص حوارها ليست في ملف بياناتها.\n"
                     "استخدم «ترجمة الشاشة» من صفحة اللعبة.")
     except Exception as ex:  # noqa
-        note = "تعذّرت قراءة ملف بيانات GameMaker: %s" % ex
+        note = "تعذرت قراءة ملف بيانات GameMaker: %s" % ex
     d = os.path.dirname(p)
     # ملفات النصوص المرفقة باللعبة (Included Files) بجانب ملف البيانات: بعض الألعاب تضع حوارها فيها
     extra = [os.path.join(d, n) for n in sorted(os.listdir(d)) if n.lower().endswith((".json", ".csv", ".po"))
@@ -572,7 +572,7 @@ class GameMakerHandler(Handler):
         try:
             gm_arabic_font_patch(gm, w, log)
         except Exception as ex:  # noqa
-            log("تعذّر إضافة الحروف العربية لخطوط GameMaker: %s" % ex)
+            log("تعذر إضافة الحروف العربية لخطوط GameMaker: %s" % ex)
         out = w.finish()
         GmData(data=out)  # تحقق: البنية سليمة بعد التعديل
         tmp = out_path + ".arabizer_tmp"

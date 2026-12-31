@@ -285,7 +285,7 @@ def _wine_redist_file(src, progress=None, step=print, arch="x86"):
         if fail:  # فشل قريباً من كل المصادر: لا نعيد تحميل 55 ميغابايت مع كل لعبة
             raise RuntimeError(fail)
         for u in _redist_urls(url):
-            step("⏳ تحميل %s من Microsoft (%s، مرة واحدة)..." % (r["title"], r["size"]))
+            step("⏳ تنزيل %s من Microsoft (%s، مرة واحدة)..." % (r["title"], r["size"]))
             try:
                 if os.path.isfile(dest):
                     os.remove(dest)
@@ -301,16 +301,16 @@ def _wine_redist_file(src, progress=None, step=print, arch="x86"):
                 os.replace(dest, dest + ".bad")
             except OSError:
                 pass
-        msg = "ملف %s المحمّل لا يطابق نسخة Microsoft الرسمية؛ لم يُستخدم" % r["title"]
+        msg = "ملف %s المنزّل لا يطابق نسخة Microsoft الرسمية؛ لم يُستخدم" % r["title"]
         _redist_failed(src, msg)
         raise RuntimeError(msg)
     if not os.path.isfile(dest):
-        step("⏳ تحميل %s من Microsoft (%s، مرة واحدة)..." % (r["title"], r["size"]))
+        step("⏳ تنزيل %s من Microsoft (%s، مرة واحدة)..." % (r["title"], r["size"]))
         download(url, dest, progress)
     with open(dest, "rb") as f:
         if f.read(2) != b"MZ" or os.path.getsize(dest) < 5 * 1024 * 1024:
             os.remove(dest)
-            raise RuntimeError("ملف %s المحمّل غير صالح" % r["title"])
+            raise RuntimeError("ملف %s المنزّل غير صالح" % r["title"])
     return dest
 
 
@@ -333,7 +333,7 @@ def _wine_redist_dir(wine, prefix, src, progress, step):
     step("⏳ فك %s..." % WINE_REDIST[src]["title"])
     _run([wine, exe, "/Q", "/T:" + _winpath(d)], 900, _wine_env_for(prefix))
     if not any(n.lower().endswith(".cab") for n in os.listdir(d)):
-        raise RuntimeError("تعذّر فك %s" % WINE_REDIST[src]["title"])
+        raise RuntimeError("تعذر فك %s" % WINE_REDIST[src]["title"])
     return d
 
 

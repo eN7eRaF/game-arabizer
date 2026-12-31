@@ -23,7 +23,7 @@ def _steamwin_request(appid, change):
     من ذاكرته فوق الطلب."""
     st = _steamwin_manifest(appid)
     if not st:
-        raise RuntimeError("اللعبة ليست في مكتبة ستيم لويندوز. شغّلها مرة من البرنامج ثم أعد المحاولة.")
+        raise RuntimeError("اللعبة ليست في مكتبة Steam لنظام Windows. شغّلها مرة من البرنامج ثم أعد المحاولة.")
     st.update(StateFlags=STEAM_VERIFY_FLAGS, BytesToDownload="0", BytesDownloaded="0", BytesToStage="0", BytesStaged="0")
     change(st)
     mp = os.path.join(steamwin_library(), "steamapps", "appmanifest_%s.acf" % appid)
@@ -35,8 +35,8 @@ def _steamwin_request(appid, change):
 def _steamwin_review(path, appid, change, doing, progress, step, sleep):
     """يغلق ستيم، ويكتب الطلب، ويشغّله، وينتظر حتى تعود اللعبة «مثبتة كاملة». يعيد حجم ما نُزّل بالبايت."""
     if not steamwin_logged_in():
-        raise RuntimeError("سجّل الدخول في ستيم أولاً من «الإعدادات ← الحسابات».")
-    step("⏳ أعيد تشغيل ستيم في الخلفية…")
+        raise RuntimeError("ادخل في Steam أولاً من «الإعدادات ← الحسابات».")
+    step("⏳ أعيد تشغيل Steam في الخلفية…")
     steamwin_shutdown()
     steamwin_adopt(path, appid)
     _steamwin_request(appid, change)
@@ -55,13 +55,13 @@ def _steamwin_review(path, appid, change, doing, progress, step, sleep):
             if progress and b:
                 progress(a, b)
         elif time.time() - t0 > STEAM_VERIFY_STALL:
-            raise RuntimeError("لم يكمل ستيم العمل خلال عشر دقائق. تأكد من الاتصال بالإنترنت ثم أعد المحاولة.")
+            raise RuntimeError("لم يكمل Steam العمل خلال عشر دقائق. تأكد من الاتصال بالإنترنت ثم أعد المحاولة.")
 
 
 def steamwin_verify(path, appid, progress=None, step=print, sleep=time.sleep):
     """يفحص ملفات اللعبة وينزّل التالف والناقص. يعيد حجم ما أُعيد تنزيله بالبايت (0 = كل الملفات سليمة)."""
     return _steamwin_review(path, appid, lambda st: st.update(FullValidateBeforeNextUpdate="1"),
-                            "ستيم يفحص ملفات اللعبة…", progress, step, sleep)
+                            "Steam يفحص ملفات اللعبة…", progress, step, sleep)
 
 
 def steamwin_dlc_set(path, appid, off, progress=None, step=print, sleep=time.sleep):
@@ -69,9 +69,9 @@ def steamwin_dlc_set(path, appid, off, progress=None, step=print, sleep=time.sle
     فلا ترجع ملفات التعريب إلى أصلها. RuntimeError إن أنهى ستيم عمله والمستبعدة ما زالت مثبتة."""
     def change(st):
         steamwin_choice(st, (st.get("UserConfig") or {}).get("BetaKey") or "", off)
-    got = _steamwin_review(path, appid, change, "ستيم يطبّق اختيارك…", progress, step, sleep)
+    got = _steamwin_review(path, appid, change, "Steam يطبّق اختيارك…", progress, step, sleep)
     here = {str(x.get("dlcappid")) for x in (_steamwin_manifest(appid).get("InstalledDepots") or {}).values()
             if isinstance(x, dict)}
     if here & set(off):
-        raise RuntimeError("أنهى ستيم عمله ولم يُزل الإضافة. أعد المحاولة، وإن تكرر فأرسل تقريراً.")
+        raise RuntimeError("أنهى Steam عمله ولم يُزل الإضافة. أعد المحاولة، وإن تكرر فأرسل تقريراً.")
     return got

@@ -879,7 +879,7 @@ def tesseract_install(progress=None, log=print):
 
 def _tesseract_install(progress=None, log=print):
     if not sys.platform.startswith("linux"):
-        raise RuntimeError("على هذا النظام ثبّت Tesseract من موقعه (github.com/UB-Mannheim/tesseract/wiki لويندوز)")
+        raise RuntimeError("على هذا النظام ثبّت Tesseract من موقعه (github.com/UB-Mannheim/tesseract/wiki لـ Windows)")
     rel = _http("https://api.github.com/repos/AlexanderP/tesseract-appimage/releases/latest", timeout=30)
     assets = [a for a in rel.get("assets", []) if re.search(r"x86_64\.AppImage$", a.get("name", ""))]
     if not assets:
@@ -1199,7 +1199,7 @@ class _LineTool(object):
 
 class _WinOcr(_LineTool):
     """Windows OCR المدمج عبر PowerShell."""
-    NAME = "قارئ النصوص المدمج في ويندوز"
+    NAME = "قارئ النصوص المدمج في Windows"
     RENEW = 500
     _lock = threading.Lock()
 
@@ -1659,7 +1659,7 @@ def screen_backend():
         return "tesseract", ""
     if sys.platform.startswith("linux"):
         return None, "NEED_TESSERACT"
-    return None, "ثبّت Tesseract لويندوز (github.com/UB-Mannheim/tesseract/wiki) ثم أعد المحاولة"
+    return None, "ثبّت Tesseract لـ Windows (github.com/UB-Mannheim/tesseract/wiki) ثم أعد المحاولة"
 
 
 def platform_mac_ver():
@@ -1817,7 +1817,7 @@ class _MacHelper:
         first = self.q.get(timeout=20)
         if not first or not first.get("ready"):
             self.close()
-            raise RuntimeError("أداة القراءة على الماك لم تبدأ")
+            raise RuntimeError("أداة القراءة على Mac لم تبدأ")
 
     def _read(self):
         for ln in iter(self.p.stdout.readline, b""):
@@ -1838,7 +1838,7 @@ class _MacHelper:
         try:
             r = self.q.get(timeout=timeout)
         except queue.Empty:
-            raise RuntimeError("أداة القراءة على الماك لم تستجب")
+            raise RuntimeError("أداة القراءة على Mac لم تستجب")
         if r is None:
             err = ""
             try:
@@ -1846,10 +1846,10 @@ class _MacHelper:
                     err = f.read().strip()[-300:]
             except OSError:
                 pass
-            screen_log("أداة الماك توقفت: " + err)
-            raise RuntimeError("أداة القراءة على الماك توقفت: " + err)
+            screen_log("أداة macOS توقفت: " + err)
+            raise RuntimeError("أداة القراءة على Mac توقفت: " + err)
         if r.get("error") and "windows" not in r and "lines" not in r:
-            screen_log("أداة الماك: " + str(r["error"])[:300])
+            screen_log("أداة macOS: " + str(r["error"])[:300])
         return r
 
     def close(self):
@@ -2426,7 +2426,7 @@ def mac_capture(wid, dest):
     r = subprocess.run(["screencapture", "-x", "-o", "-t", "png", "-l%d" % int(wid), dest], capture_output=True,
                        timeout=20)
     if r.returncode != 0 or not os.path.isfile(dest):
-        raise RuntimeError("تعذّر تصوير النافذة: " + r.stderr.decode("utf-8", "replace").strip()[-200:])
+        raise RuntimeError("تعذر تصوير النافذة: " + r.stderr.decode("utf-8", "replace").strip()[-200:])
     return dest
 
 
@@ -2866,7 +2866,7 @@ class GlobalHotkey:
         m = (256 if "ctrl" in mods else 0) | (512 if "shift" in mods else 0) | (2048 if "alt" in mods else 0) \
             | (4096 if "meta" in mods else 0)
         if not m & (256 | 4096):
-            raise RuntimeError("الاختصار على الماك يحتاج ⌘ أو ⌃")
+            raise RuntimeError("الاختصار على Mac يحتاج ⌘ أو ⌃")
         carbon = C.cdll.LoadLibrary("/System/Library/Frameworks/Carbon.framework/Carbon")
 
         class EventTypeSpec(C.Structure):
@@ -2906,7 +2906,7 @@ class GlobalHotkey:
             st = carbon.InstallEventHandler(target, GlobalHotkey._mac_handler, 1, C.byref(spec), None, None)
             if st != 0:
                 GlobalHotkey._mac_handler = None
-                raise RuntimeError("تعذّر تسجيل الاختصار (%d)" % st)
+                raise RuntimeError("تعذر تسجيل الاختصار (%d)" % st)
         carbon.RegisterEventHotKey.argtypes = [C.c_uint32, C.c_uint32, EventHotKeyID, C.c_void_p, C.c_uint32,
                                                C.POINTER(C.c_void_p)]
         ref = C.c_void_p()

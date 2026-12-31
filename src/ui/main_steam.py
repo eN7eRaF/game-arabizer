@@ -3,7 +3,7 @@
 def steam_rows(self):
     """صفوف مجموعة «ستيم لويندوز» في إعدادات ستيم: حالته الآن مع زر تشغيل/إيقاف، وخيار إبقائه جاهزاً."""
     self.steam_state_lbl = label("…", "setDesc", True)
-    self.steam_state_btn = button("تشغيل ستيم", "pillBtn", self.steam_toggle)
+    self.steam_state_btn = button("تشغيل Steam", "pillBtn", self.steam_toggle)
     self.steam_state_btn.setEnabled(False)
     keep = Switch()
     keep.setObjectName("steamKeepReady")
@@ -21,9 +21,9 @@ def steam_rows(self):
     self.steam_timer.timeout.connect(self.steam_refresh)
     self.steam_timer.start()
     QtCore.QTimer.singleShot(0, self.steam_refresh)
-    return [self.set_srow("حالة ستيم", self.steam_state_lbl, self.steam_state_btn),
-            self.set_srow("أبقِ ستيم جاهزاً", "يبدأ ستيم في الخلفية مع فتح البرنامج، فتشتغل ألعابه فور الضغط على «العب». "
-                          "بدونه يبدأ ستيم عند فتح صفحة لعبة تحتاجه. يستهلك من الذاكرة ما دام البرنامج مفتوحاً.", keep)]
+    return [self.set_srow("حالة Steam", self.steam_state_lbl, self.steam_state_btn),
+            self.set_srow("أبقِ Steam جاهزاً", "يبدأ Steam في الخلفية مع فتح البرنامج، فتشتغل ألعابه فور الضغط على «العب». "
+                          "بدونه يبدأ Steam عند فتح صفحة لعبة تحتاجه. يستهلك من الذاكرة ما دام البرنامج مفتوحاً.", keep)]
 
 def steam_refresh(self):
     """يقرأ حالة ستيم في الخلفية (قائمة العمليات وأواخر سجلاته) ويكتبها في صف الإعدادات إن كان ظاهراً."""
@@ -51,13 +51,13 @@ def steam_show(self, key, text, user):
     playing = any((lib_get(p) or {}).get("steamcmd") for p in self.sessions)
     try:
         if not user:
-            text = "لم تدخل بحسابك في ستيم لويندوز بعد. يُطلب الدخول عند أول لعبة تحتاجه."
+            text = "لم تدخل بحسابك في Steam لنظام Windows بعد. يُطلب الدخول عند أول لعبة تحتاجه."
         elif playing and key != "stopped":
             text += " — لعبة تعمل منه الآن"
         self.steam_state_lbl.setText(text)
         set_tone(self.steam_state_lbl, {"ready": "ok", "offline": "warn"}.get(key))
         busy = getattr(self, "_steam_busy", False)
-        self.steam_state_btn.setText("إيقاف ستيم" if key != "stopped" else "تشغيل ستيم")
+        self.steam_state_btn.setText("إيقاف Steam" if key != "stopped" else "تشغيل Steam")
         # لا يُوقف ولعبة تعمل منه (تُغلق معه)، ولا يُشغَّل قبل الدخول فيه (يفتح نافذة دخول)
         self.steam_state_btn.setEnabled(not busy and bool(user) and not (playing and key != "stopped"))
     except RuntimeError:
@@ -68,7 +68,7 @@ def steam_toggle(self):
     stop = getattr(self, "steam_state", "stopped") != "stopped"
     self._steam_busy = True
     self.steam_state_btn.setEnabled(False)
-    self.steam_state_lbl.setText("جاري إيقاف ستيم…" if stop else STEAM_STATES["starting"] + "…")
+    self.steam_state_lbl.setText("جارٍ إيقاف Steam…" if stop else STEAM_STATES["starting"] + "…")
 
     def job():
         err = None
@@ -83,7 +83,7 @@ def steam_toggle(self):
         def done():
             self._steam_busy = False
             if err:
-                self.toast("ستيم لويندوز", "تعذّر %s ستيم: %s" % ("إيقاف" if stop else "تشغيل", err))
+                self.toast("Steam لنظام Windows", "تعذر %s Steam: %s" % ("إيقاف" if stop else "تشغيل", err))
             self.steam_refresh()
         self.bridge.ui.emit(done)
     threading.Thread(target=job, daemon=True).start()
@@ -128,7 +128,7 @@ def launch_tick(self):
     if not w or secs < STEAM_CANCEL_AFTER or not w["text"]:
         return
     off = w["stop"].is_set()
-    text = "جاري الإلغاء…" if off else "إلغاء  ·  %s (%d ث)" % (w["text"], secs)
+    text = "جارٍ الإلغاء…" if off else "إلغاء  ·  %s (%d ث)" % (w["text"], secs)
     for name in ("game_play", "big_play"):
         b = getattr(self, name, None)
         try:
@@ -138,8 +138,8 @@ def launch_tick(self):
         except RuntimeError:
             pass
     if not off and secs >= 40 and w["text"] in (STEAM_STATES["starting"], STEAM_STATES["connecting"]):
-        self.statusBar().showMessage("ستيم يحتاج حتى دقيقة في أول تشغيل بعد فتح الجهاز. «أبقِ ستيم جاهزاً» في "
-                                     "الإعدادات ← ستيم يختصرها.", 5000)
+        self.statusBar().showMessage("Steam يحتاج حتى دقيقة في أول تشغيل بعد فتح الجهاز. «أبقِ Steam جاهزاً» في "
+                                     "الإعدادات ← Steam يختصرها.", 5000)
 
 def launch_cancel(self, p):
     """ضغط الزر أثناء الانتظار: True إن كان إلغاءً."""
