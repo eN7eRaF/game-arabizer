@@ -532,6 +532,30 @@ def label_redo(memory, sources=None):
 _LOCAL_CTX = {"t": -1e9, "m": ""}
 
 
+PLAYING = [lambda: False]  # تضعه الواجهة: لعبة تعمل الآن، أو ترجمة الشاشة
+
+
+def local_model_rest():
+    """بدأت لعبة: النموذج المحلي الذي حمّلناه لكلمات القوائم يعيد ذاكرته للعبة (3 غ.ب فأكثر) بدل أن يبقى 5 دقائق بعد آخر طلب."""
+    m = _LOCAL_CTX.pop("used", None)
+    if not m:
+        return False
+    try:
+        _http(OLLAMA_URL + "/api/generate", {"model": m, "keep_alive": 0}, timeout=60)
+        return True
+    except Exception:  # noqa — أُغلق Ollama: ذاكرته عادت
+        return False
+
+
+class _NotWhilePlaying(object):
+    """علامة إيقاف للنموذج المحلي: علامة المهمة نفسها، أو بدأت لعبة."""
+    def __init__(self, stop):
+        self.stop = stop
+
+    def is_set(self):
+        return bool(PLAYING[0]() or (self.stop and self.stop.is_set()))
+
+
 def _local_ctx_model():
     """نموذج Ollama محمَّل على الجهاز (بلا تنزيل جديد)، أو "" إن لم يوجد. يُفحص كل دقيقتين."""
     if time.time() - _LOCAL_CTX["t"] < 120:
@@ -1085,17 +1109,21 @@ class Translator:
         """كلمات القوائم القصيرة للنموذج المحلي إن وُجد: Google لا يقبل سياقاً فيعطيها معناها العام
         (Party «حفلة»)، والنموذج يراها متجاورة ويعرف أنها من لعبة. أي فشل ← تبقى لـ Google."""
         short = [t for t in texts if _is_short_ui(t)]
-        if not short or (stop and stop.is_set()):
+        stop = _NotWhilePlaying(stop)
+        if not short or stop.is_set():
             return {}
         m = _local_ctx_model()
         if not m:
             return {}
+        _LOCAL_CTX["used"] = m
         try:
             lt = Translator("ollama", model=m, source_lang=self.source_lang, notes=self.notes,
                             glossary=list(self.glossary), expand=self.expand)
             lt._ready = True
             lt.faithful = self.faithful
             res, _ = lt._translate_core(short, progress, stop)
+            if PLAYING[0]():  # بدأت لعبة أثناء الطلب الأخير
+                local_model_rest()
             out = {k: lt._unglos(v) for k, v in res.items() if v and has_arabic(lt._unglos(v))}
             # النموذج الصغير يخترع أحياناً: جملة مكان الاسم، أو كلمة واحدة لنصين مختلفين (Ed و Jasper ← «أمي»،
             # تقرير Best Mom). ما لا يصلح ترجمة لعنوان قصير يُترك لـ Google

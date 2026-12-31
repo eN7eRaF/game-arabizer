@@ -45,6 +45,16 @@ def clean_ocr(s):
     return _OCR_JUNK_EDGE.sub("", s).strip()
 
 
+def _number_like(t):
+    """عدد رسمه خط اللعبة كالحروف فقرأه القارئ حروفاً: o(o) هي 0(0)، وI(-I) هي 1(-1). كلمات (Oil، I) ليست كذلك."""
+    return bool(re.fullmatch(r"[\doOIl|i()\[\]+\-−%/.,:\s]+", t) and re.search(r"[\d()\[\]+%/]", t)
+                and not re.search(r"(?![oO]{3})[oOIl|i]{3}", t))
+
+
+# «السعر: 13»: اسم حقل قصير يبدأ بحرف كبير، ثم قيمته
+_FIELD_RX = re.compile(r"(?:^|\s)([A-Z][\w'’]*(?: [A-Za-z][\w'’]*){0,2}):(?=\s*\S)")
+
+
 def ocr_worth(s):
     """نص يستحق الترجمة؟ (لا أرقام ولا رموز ولا نص عربي أصلاً ولا معرّفات/تواريخ)."""
     t = (s or "").strip()
@@ -53,7 +63,7 @@ def ocr_worth(s):
     if _CJK_RX.search(t):  # 「はい。」: أكثرها علامات، وهي جواب كامل
         t = re.sub(r"[\u3000-\u303f\uff01-\uff0f\uff1a-\uff1f\u30fb]", "", t)
     letters = sum(1 for c in t if c.isalpha())
-    if letters < 2:
+    if letters < 2 or _number_like(t):
         return False
     vis = sum(1 for c in t if not c.isspace())
     if letters < 0.5 * vis:
@@ -615,6 +625,11 @@ def _continues(prev, nxt):
         return False
     if b[0].islower() or a.endswith(("-", ",", "،", "、")):
         return True
+    if _FIELD_RX.match(b):  # حقل جديد («الفئة: سلاح») أو متكلم جديد
+        return False
+    fields = _FIELD_RX.findall(a)
+    if len(fields) > 1 or fields and _FIELD_RX.match(a) and len(a.split(":", 1)[1].split()) <= 3:
+        return False  # سطر حقول في متجر أو جدول صفات: ليس جملة تلتف
     if a.endswith((".", "!", "?", ":", "…", "。", "！", "？", '"', "」")) and not a.endswith(("...", "…")):
         return False
     if len(a.split()) >= 4:
@@ -1489,6 +1504,8 @@ class _KoReader(_RapidReader):
 
 def readers_shut():
     """توقف القارئات التي في عمليات وحدها، وتعود ذاكرتها للجهاز."""
+    _MacHelper.shut()
+    _WinOcr.shut()
     _RapidReader.shut()
     _KoReader.shut()
 
@@ -1782,81 +1799,24 @@ function run(argv) {
 """
 
 
-class _MacHelper:
+class _MacHelper(_LineTool):
     """عملية osascript واحدة تبقى تعمل: قائمة النوافذ والقراءة بلا تكلفة تشغيل أداة جديدة في كل لقطة."""
-    _inst = None
+    NAME = "أداة القراءة على الماك"
+    RENEW = 400  # احتياطاً من تراكم الذاكرة فيها
     _lock = threading.Lock()
 
-    @classmethod
-    def call(cls, req, timeout=25):
-        with cls._lock:
-            if cls._inst is None or cls._inst.dead():
-                cls._inst = cls()
-            h = cls._inst
-            try:
-                return h._call(req, timeout)
-            except Exception:
-                h.close()
-                cls._inst = None
-                raise
-
-    def __init__(self):
-        import subprocess
-        import queue
+    def _open(self):
         os.makedirs(SCREEN_DIR, exist_ok=True)
         fp = os.path.join(SCREEN_DIR, "mac_helper.js")
         with open(fp, "w", encoding="utf-8") as f:
             f.write(MAC_HELPER_JS)
-        self.errf = os.path.join(SCREEN_DIR, "mac_helper.err")
-        with open(self.errf, "wb") as ef:  # أخطاء الأداة تُحفظ للتشخيص (تُرفق في التقارير عبر السجلات)
-            self.p = subprocess.Popen(["osascript", "-l", "JavaScript", fp], stdin=subprocess.PIPE,
-                                      stdout=subprocess.PIPE, stderr=ef)
-        self.q = queue.Queue()
-        self.n = 0
-        threading.Thread(target=self._read, daemon=True).start()
-        first = self.q.get(timeout=20)
-        if not first or not first.get("ready"):
-            self.close()
-            raise RuntimeError("أداة القراءة على الماك لم تبدأ")
-
-    def _read(self):
-        for ln in iter(self.p.stdout.readline, b""):
-            try:
-                self.q.put(json.loads(ln.decode("utf-8", "replace")))
-            except ValueError:
-                pass
-        self.q.put(None)
-
-    def dead(self):
-        return self.p.poll() is not None or self.n >= 400  # نعيد تشغيلها دورياً احتياطاً من تراكم الذاكرة
+        return ["osascript", "-l", "JavaScript", fp], os.path.join(SCREEN_DIR, "mac_helper.err"), {}
 
     def _call(self, req, timeout):
-        import queue
-        self.n += 1
-        self.p.stdin.write((json.dumps(req) + "\n").encode("utf-8"))
-        self.p.stdin.flush()
-        try:
-            r = self.q.get(timeout=timeout)
-        except queue.Empty:
-            raise RuntimeError("أداة القراءة على الماك لم تستجب")
-        if r is None:
-            err = ""
-            try:
-                with open(self.errf, encoding="utf-8", errors="replace") as f:
-                    err = f.read().strip()[-300:]
-            except OSError:
-                pass
-            screen_log("أداة الماك توقفت: " + err)
-            raise RuntimeError("أداة القراءة على الماك توقفت: " + err)
+        r = _LineTool._call(self, req, timeout)
         if r.get("error") and "windows" not in r and "lines" not in r:
             screen_log("أداة الماك: " + str(r["error"])[:300])
         return r
-
-    def close(self):
-        try:
-            self.p.kill()
-        except Exception:  # noqa
-            pass
 
 
 def _mac_raw_windows():

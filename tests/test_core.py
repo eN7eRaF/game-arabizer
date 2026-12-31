@@ -11531,6 +11531,30 @@ class TallReaderBox(unittest.TestCase):
         self.assertLess(max(max(abs(a - b) for a, b in zip(c, grey)) for ln in k["bg"] for c in ln), 13)
 
 
+class ReaderRenewal(unittest.TestCase):
+    """جهاز مؤيد: 11 نسخة من أداة القراءة على الماك تعمل معاً (700 م.ب)، لأن التجديد كل 400 طلب لم يغلق القديمة."""
+
+    def test_old_reader_is_closed(self):
+        self.assertTrue(issubclass(APP._MacHelper, APP._LineTool))
+        self.assertTrue(APP._MacHelper.RENEW)
+        code = "import sys\nprint('{\"ready\": true}', flush=True)\nfor l in sys.stdin: print('{\"lines\": []}', flush=True)"
+
+        class Tool(APP._LineTool):
+            NAME, RENEW, _lock = "أداة", 3, threading.Lock()
+
+            def _open(self):
+                return [sys.executable, "-c", code], os.path.join(HOME, "tool.err"), {}
+        seen = []
+        for _k in range(10):
+            Tool.call({})
+            if Tool._inst.p not in seen:
+                seen.append(Tool._inst.p)
+        self.assertEqual(len(seen), 4)
+        self.assertEqual([p.poll() is None for p in seen], [False, False, False, True])
+        Tool.shut()
+        self.assertIsNotNone(seen[-1].poll())
+
+
 class LorenNotices(unittest.TestCase):
     """صورة مؤيد من Loren The Amazon Princess: رسالتان في شاشة البداية جُمعتا جملة واحدة وظهرتا مربعاً أسود."""
 
@@ -11554,6 +11578,32 @@ class LorenNotices(unittest.TestCase):
                          ["Visuals and story elements are are still being refined, and some things might be incomplete."])
         shop = [{"text": "Potion", "x": 100, "y": 100, "w": 120, "h": 30}, {"text": "Shield", "x": 300, "y": 100, "w": 120, "h": 30}]
         self.assertEqual(len(APP.merge_lines(shop)), 2)
+
+    def test_shop_fields_stay_apart(self):
+        """صورة مؤيد من متجر Loren: الكمية والسعر وعرض البائع والفئة صارت فقرة واحدة تخرج من لوحتها."""
+        ls = [{"text": "Price: 13 Vendor's Offer: 3", "x": 900, "y": 100, "w": 420, "h": 30},
+              {"text": "Category: Light Edged Weapon", "x": 900, "y": 135, "w": 420, "h": 30},
+              {"text": "Damage Type: Normal", "x": 900, "y": 170, "w": 300, "h": 30},
+              {"text": "Type: One-Handed", "x": 900, "y": 205, "w": 260, "h": 30}]
+        self.assertEqual([p["text"] for p in APP.merge_lines(ls)], [l["text"] for l in ls])
+        talk = [{"text": "Elenor: I told you that we", "x": 100, "y": 600, "w": 500, "h": 30},
+                {"text": "should have left at dawn.", "x": 100, "y": 642, "w": 460, "h": 30}]
+        self.assertEqual(len(APP.merge_lines(talk)), 1)  # المتكلم وكلامه الملتف
+        self.assertEqual(APP.known_field("Price: 50"), "السعر: 50")
+        self.assertEqual(APP.known_field("Type: One-Handed"), "النوع: بيد واحدة")
+        self.assertIsNone(APP.known_field("Elenor: Follow me"))
+        self.assertIsNone(APP.known_field("Price: a kiss"))
+
+    def test_numbers_drawn_like_letters(self):
+        """خط Loren يرسم 0 و1 كالحرفين o وI: ظهرت 0(0) «س (س)» و1(0) «أنا (س)»."""
+        for t in ("o(o)", "I(o)", "o (-I)", "5(4)%", "I/I", "+I %", "OO5OOO/2"):
+            self.assertFalse(APP.ocr_worth(t), t)
+        for t in ("Oil", "Oil (I)", "Ill", "Io", "No (I)"):
+            self.assertTrue(APP.ocr_worth(t), t)
+
+    def test_stat_words(self):
+        for en, ar in (("Damage", "الضرر"), ("HPRegen", "تجدد HP"), ("SPRegen", "تجدد SP"), ("Vendor's Offer", "عرض البائع")):
+            self.assertEqual(APP.known_ui(en), ar)
 
     def test_quit_misread(self):
         self.assertEqual(APP.clean_ocr("Ouit"), "Quit")  # من سجل اللعبة: ظهرت «أويت»
@@ -15112,6 +15162,28 @@ class ShortUiToLocalModel(unittest.TestCase):
         self.assertEqual((asked, self.sent), ([], []))
         APP.Translator("google", source_lang="en").translate(["Wind Crystal Shard"])  # التعريب قبل اللعب: كما كان
         self.assertEqual(len(asked), 1)
+
+    def test_local_model_leaves_when_a_game_starts(self):
+        """جهاز مؤيد (8 غ.ب): التحسين شغّل النموذج بعد إغلاق اللعبة، وبقي في الذاكرة حين فُتحت من جديد."""
+        sent = []
+        with mock.patch.object(APP, "_http", lambda url, body=None, **k: sent.append((url, body)) or {}):
+            APP._local_ctx_model = lambda: "gemma3:4b"
+            llm = APP.Translator._llm
+
+            def starts(tr, masked):
+                APP.PLAYING[0] = lambda: True  # بدأت لعبة أثناء الطلب الأول
+                return llm(tr, masked)
+            APP.Translator._llm = starts
+            try:
+                APP.Translator("google", source_lang="en").translate(["Moon %s Key" % w for w in "ABCDEFGHIJKLMNOPQRSTUVWX"])
+                self.assertEqual(len([p for p, _m in self.sent if p == "ollama"]), 1)  # لا دفعة ثانية
+                self.assertEqual([(u.rsplit("/", 1)[1], b) for u, b in sent], [("generate", {"model": "gemma3:4b", "keep_alive": 0})])
+                n = len(self.sent)
+                APP.Translator("google", source_lang="en").translate(["Wind Crystal Shard"])
+                self.assertEqual(len(self.sent), n)
+            finally:
+                APP.PLAYING[0] = lambda: False
+            self.assertFalse(APP.local_model_rest())  # خرج مرة، ولا يُطلب ثانية
 
     def test_local_labels_report_progress(self):
         """النموذج المحلي يأخذ دقائق لمئات الكلمات القصيرة، وكان الشريط بلا نسبة حتى ينتهي."""

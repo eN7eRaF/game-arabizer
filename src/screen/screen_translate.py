@@ -4,6 +4,16 @@
 #   لم يصل الرد خلال مهلة قصيرة ← تُطلب من خدمة أخرى، ويفوز أول رد. والخدمة التي علِقت تُؤخَّر دقيقة.
 
 
+def known_field(text):
+    """«Price: 50» و«Type: One-Handed»: الاسم والقيمة كلاهما معروف، فلا يُترجم الحقل كجملة. وإلا None."""
+    name, sep, val = text.partition(":")
+    a, val = known_ui(name.strip()), val.strip()
+    if not sep or not a or not val:
+        return None
+    b = val if not re.search(r"[^\W\d_]", val) else known_ui(val)
+    return "%s: %s" % (a, b) if b else None
+
+
 class ScreenTranslator:
     REST = 60  # ثوانٍ تُجرَّب فيها الخدمة التي لم ترد بعد غيرها لا قبله
 
@@ -55,7 +65,7 @@ class ScreenTranslator:
             try:
                 if looks_like_name(text):
                     learn_name(text.strip())  # الاسم وحده على الشاشة (اسم المتكلم) يثبت كتابته داخل الجمل
-                tr = self.live.peek(text, "none")
+                tr = known_field(text) or self.live.peek(text, "none")
             except Exception:  # noqa
                 tr = None
             if tr:

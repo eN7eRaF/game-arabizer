@@ -579,6 +579,7 @@ class ScreenSession(QtCore.QObject):
     # ---------- التشغيل والإيقاف ----------
     def start(self):
         os.makedirs(SCREEN_DIR, exist_ok=True)
+        threading.Thread(target=local_model_rest, daemon=True).start()
         prov = cfg.get("provider") or "google"
         if is_ai_provider(prov) and cfg.get("live_fast", True):
             prov = cfg.get("live_fast_provider", "google") + " (بدل %s أثناء اللعب)" % prov
@@ -620,8 +621,7 @@ class ScreenSession(QtCore.QObject):
         for s, t in self.better.items():
             self.memory.put(s, t)
         self.memory.save()
-        if self.backend in ("rapidocr", "winocr"):  # في الخلفية: قد تكون قراءة جارية
-            threading.Thread(target=readers_shut, daemon=True).start()
+        threading.Thread(target=readers_shut, daemon=True).start()  # في الخلفية: قد تكون قراءة جارية
         try:
             self.overlay.remote_stop()
             self.overlay.hide()
@@ -1149,7 +1149,7 @@ class ScreenSession(QtCore.QObject):
         except Exception as e:  # noqa
             self.main.bridge.ui.emit(lambda e=e: (setattr(self, "busy", False), self.fail(e)))
         finally:
-            if not self.alive and self.backend in ("rapidocr", "winocr"):
+            if not self.alive:
                 readers_shut()  # توقفت الجلسة أثناء القراءة: لا تبقى عملية القارئ بعدها
 
     # ---------- العرض والترجمة ----------
