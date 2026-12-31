@@ -880,7 +880,7 @@ def _ensure_names(info, proj, cfg, cb=None):
     known = [(a, b) for a, b in known_names_for(info["root"])]
     if known:  # أسماء لعبة معروفة: تُضاف مرة واحدة، وما تُرجم حرفياً قبلها يُعاد ترجمته بالاسم الصحيح
         pairs = names_load(info["root"])
-        have = {a for a, _ in pairs}
+        have = {a for a, _ in pairs} | terms_removed(info["root"])
         add = [[a, b] for a, b in known if a not in have]
         if add:
             names_save(info["root"], pairs + add)
@@ -888,7 +888,7 @@ def _ensure_names(info, proj, cfg, cb=None):
     if not cfg.get("auto_names", True):
         return names_load(info["root"])
     pairs = names_load(info["root"])
-    have = {a for a, _ in pairs}
+    have = {a for a, _ in pairs} | terms_removed(info["root"])
     new = [n for n in find_names(info, proj) if n not in have]
     if new:
         if cb:
@@ -907,7 +907,7 @@ def _ensure_names(info, proj, cfg, cb=None):
 
 def _ensure_terms(info, proj, cfg, pairs, cb=None):
     """مصطلحات اللعبة (game_terms) تُثبَّت مع الأسماء: ترجمتها القائمة بذاتها هي ما يُكتب في كل جملة تذكرها."""
-    have = {a for a, _ in pairs}
+    have = {a for a, _ in pairs} | terms_removed(info["root"])
     terms = [t for t in game_terms(proj.sources()) if t not in have] if proj else []
     if not terms:
         return pairs

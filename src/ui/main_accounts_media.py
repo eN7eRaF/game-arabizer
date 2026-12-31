@@ -176,43 +176,7 @@ def import_page_url_ask(self, p):
     if ok:
         self.import_page_url(p, url)
 
-# ---------- أسماء الشخصيات ----------
-def save_names_ui(self, p):
-    try:
-        now = {en: ed.text().strip() for en, ed in self._name_edits}  # المعروض أول 60: الباقي يبقى كما هو
-        names_save(p, [[x[0], now.get(x[0], x[1])] for x in names_load(p)])
-        self.statusBar().showMessage("✔ حُفظت الأسماء", 3000)
-    except RuntimeError:
-        pass
-
-def apply_names_ui(self, p):
-    if not self.game_closed_ok(p):
-        return
-    if getattr(self, "_name_edits", None):
-        self.save_names_ui(p)
-    old = names_applied(p)
-    if old is None:
-        old = getattr(self, "_names_orig", {}) if getattr(self, "_names_orig_for", None) == p else {}
-    self.statusBar().showMessage("⏳ تطبيق الأسماء على الترجمات…")
-
-    def job():
-        try:
-            n = names_apply(p, old)
-            res = (n, None)
-        except Exception as ex:  # noqa
-            res = (0, ex)
-
-        def done():
-            n, ex = res
-            if ex is not None:
-                QtWidgets.QMessageBox.warning(self, "تطبيق الأسماء", friendly_error(ex))
-                return
-            self.statusBar().showMessage("✔ تغيّرت الأسماء في %d نص — جاري تطبيقها على اللعبة…" % n, 8000)
-            lib_set(p, glossary_at=None)  # بعد كتابة الملفات يُراجَع القاموس مرة
-            self.start_job(p)  # يعيد كتابة ملفات اللعبة من الترجمات المحفوظة (بدون ترجمة جديدة)
-        self.bridge.ui.emit(done)
-    threading.Thread(target=job, daemon=True).start()
-
+# ---------- مصطلحات اللعبة ----------
 def detect_names_ui(self, p):
     self.statusBar().showMessage("جاري اكتشاف مصطلحات اللعبة...", 10000)
 
@@ -235,7 +199,7 @@ def detect_names_ui(self, p):
         except Exception as ex:  # noqa
             msg = "تعذر اكتشاف الأسماء: %s" % friendly_error(ex)
         self.bridge.ui.emit(lambda: (self.statusBar().showMessage(msg, 6000),
-                                     self.glossary_queue_add(p), self.game_path == p and self.open_game(p)))
+                                     self.glossary_queue_add(p), self.world_refresh(p)))
     threading.Thread(target=job, daemon=True).start()
 
 # ---------- إدارة صور معرض اللعبة ----------

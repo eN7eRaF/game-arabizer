@@ -78,6 +78,7 @@ def _next_glossary(self):
             if root not in self.glossary_queue:
                 self.glossary_since.pop(root, None)
             say(self.glossary_state(root))
+            self.world_refresh(root)
             QtCore.QTimer.singleShot(500, self._next_glossary)
             QtCore.QTimer.singleShot(800, self.resume_refines)
         self.bridge.ui.emit(done)
@@ -90,54 +91,126 @@ def glossary_state(self, p):
         return self.glossary_text
     if p in self.glossary_queue:
         return "يُراجع القاموس بعد قليل."
-    m = glossary_meta(p)
-    if m.get("wiki"):
-        return "أنواع المصطلحات من ويكي اللعبة: %s.fandom.com" % m["wiki"]
-    return "لم أجد ويكي لهذه اللعبة، فبُني القاموس من نصوصها." if m.get("asked") else ""
+    return world_source(glossary_meta(p))
 
 
 def game_sec_names(self, p, e, sec):
-    """قاموس اللعبة: كل مصطلح ونوعه وعربيته."""
-    pairs = names_load(p)
-    if names_applied(p) is None and getattr(self, "_names_orig_for", None) != p:
-        self._names_orig = {x[0]: x[1] for x in pairs}  # الكتابة الحالية = المطبّقة في الترجمات
-        self._names_orig_for = p
-    meta = glossary_meta(p)
-    nbtns = [button("اكتشاف المصطلحات الآن", "pillBtn", lambda: self.detect_names_ui(p))]
-    if pairs and (e.get("done") or 0) > 0:
-        nbtns.append(button("✔ تطبيق على اللعبة", "pillBtn", lambda: self.apply_names_ui(p)))
-    nrows = [self.set_row("أسماء اللعبة ومصطلحاتها", "تُكتب بطريقة واحدة في كل الترجمة. عدّل أي مصطلح ثم اضغط «تطبيق على "
-                          "اللعبة»: تُصحَّح جمله وحدها، وما كتبته بيدك لا يتغير." if pairs else
-                          "لا توجد مصطلحات بعد. تُكتشف تلقائياً عند التعريب.", self.set_ctl(*nbtns))]
+    """«عالم اللعبة»: بطاقتها، وقاعدة كتابة أسمائها، وقاموسها حسب النوع. كل تعديل يُطبَّق وحده في الخلفية."""
     self.glossary_line = label(self.glossary_state(p), "setDesc", True)
+    self.glossary_line.setContentsMargins(0, 0, 0, 12)
     if not self.glossary_line.text():  # setVisible(True) قبل وضعه في الصفحة يفتحه نافذة وحده
         self.glossary_line.hide()
-    nrows.append(self.glossary_line)
     rule = QtWidgets.QComboBox()
     rule.setObjectName("namesRule")
     for k, nm in TERM_RULES:
         rule.addItem(nm, k)
     rule.setCurrentIndex(max(0, rule.findData(e.get("names_rule") or "kind")))
     rule.activated.connect(lambda *_: self.names_rule_set(p, rule.currentData()))
-    nrows.append(self.set_row("كتابة المصطلحات", "حسب النوع: الشخصيات والأماكن بلفظها، والتعاويذ والأغراض بمعناها إن كان "
-                              "واضحاً.", rule))
-    for en, ar in list((meta.get("held") or {}).items())[:20]:
-        if en not in {x[0] for x in pairs}:
-            nrows.append(self.set_row(en, "ترجمته «%s» أخف من الأصل، فلم تُفرض. أضفه بالعربية التي تريدها." % ar,
-                                      self.set_ctl()))
-    self._name_edits = []
-    for en, ar in [x[:2] for x in pairs][:60]:
-        ed = QtWidgets.QLineEdit(ar)
+    self._name_edits, self._term_notes, self.world_kind = [], {}, "all"
+    self.world_box = QtWidgets.QWidget()
+    v = QtWidgets.QVBoxLayout(self.world_box)
+    v.setContentsMargins(0, 0, 0, 0)
+    self.world_card = QtWidgets.QWidget()
+    v = QtWidgets.QVBoxLayout(self.world_card)
+    v.setContentsMargins(0, 0, 0, 0)
+    sec["ar"].append(self.set_group("عالم اللعبة", [
+        self.glossary_line, self.world_card,
+        self.set_row("كتابة الأسماء", "حسب النوع: الشخصيات والأماكن بلفظها، والتعاويذ والأغراض بمعناها إن كان واضحاً.", rule),
+        self.world_box]))
+    self.world_card_fill(p)
+    self.world_terms_fill(p)
+
+
+def _world_swap(self, box, w):
+    """يضع w مكان ما في box."""
+    lay = box.layout()
+    while lay.count():
+        old = lay.takeAt(0).widget()
+        old.hide()
+        old.deleteLater()
+    lay.addWidget(w)
+
+
+def world_card_fill(self, p, edit=False):
+    """بطاقة اللعبة: ما هي، ونبرتها كما هي في نصوصها. edit: يكتبها اللاعب في مكانها، بلا نافذة."""
+    c = card_view(p)
+    tone = "نبرة الحوار كما هي في نصوصها: %s." % "، ".join(c["tone"]) if c["tone"] else ""
+    if edit:
+        ed = QtWidgets.QPlainTextEdit(c["about"])
+        ed.setObjectName("worldCardEdit")
+        ed.setAccessibleName("عن ماذا تتحدث اللعبة")
+        ed.setPlaceholderText("عن ماذا تتحدث اللعبة، وكيف يتكلم أهلها")
+        ed.setFixedHeight(120)
+
+        def save(text):
+            _got, cut = card_about_save(p, text)
+            self.statusBar().showMessage("✔ حُفظت البطاقة بلا ما يذكر أعمار الشخصيات، ولا تزيد على 500 حرف" if cut else
+                                         "✔ حُفظت البطاقة", 6000)
+            self.world_card_fill(p)
+        btns = [button("حفظ", "accentPill", lambda: save(ed.toPlainText())),
+                button("إلغاء", "pillBtn", lambda: self.world_card_fill(p))]
+        if c["mine"]:
+            btns.append(button("أعد نص البرنامج", "pillBtn", lambda: save("")))
+        return self._world_swap(self.world_card, self.set_row("البطاقة", tone, self.set_ctl(*btns), ed))
+    body = None
+    if c["about"]:
+        body = QtWidgets.QWidget()
+        v = QtWidgets.QVBoxLayout(body)
+        v.setContentsMargins(0, 0, 0, 0)
+        v.setSpacing(DS_SPACE[1])
+        dd, sw = self.desc_translated(c["about"], p)
+        v.addWidget(dd)
+        v.addWidget(sw, 0, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignAbsolute)
+    desc = "، ".join(x for x in ("كتبتها بيدك" if c["mine"] else "", tone) if x) or \
+        ("" if body else "تُبنى وحدها عند تعريب اللعبة، ويقرؤها الذكاء الاصطناعي قبل أن يحسّن الترجمة.")
+    b = button("تعديل", "pillBtn", lambda: self.world_card_fill(p, True))
+    b.setAccessibleName("تعديل البطاقة")
+    self._world_swap(self.world_card, self.set_row("البطاقة", desc, b, body))
+
+
+def world_terms_fill(self, p, kind=None, room=60):
+    """المصطلحات حسب النوع. تُبنى 60 صفاً في المرة: مئات الصفوف تبطئ فتح الصفحة."""
+    self.world_kind = kind = kind or self.world_kind
+    rows = world_terms(p)
+    of = {k: [r for r in rows if k == "all" or r["kind"] == k or (k == "look" and r["look"])] for k, _ in TERM_GROUPS}
+    if not of[kind]:
+        self.world_kind = kind = "all"
+    out = [self.set_row("القاموس", "كل مصطلح يُكتب بطريقة واحدة. عدّل أيها شئت: تُصحَّح جمله وحدها، وما كتبته لا يتغير."
+                        if rows else "لا توجد مصطلحات بعد. تُكتشف تلقائياً عند التعريب.",
+                        button("اكتشاف المصطلحات الآن", "pillBtn", lambda: self.detect_names_ui(p)))]
+    if sum(1 for k, _ in TERM_GROUPS if of[k]) > 1:
+        box = QtWidgets.QWidget()
+        sp = box.sizePolicy()
+        sp.setHeightForWidth(True)
+        box.setSizePolicy(sp)
+        fl = FlowLayout(box, 8)
+        for k, nm in TERM_GROUPS:
+            if of[k]:
+                b = button("%s %d" % (nm, len(of[k])), "chipBtn", lambda k=k: self.world_terms_show(p, k))
+                b.setCheckable(True)
+                b.setChecked(k == kind)
+                b.setProperty("termKind", k)
+                fl.addWidget(b)
+        pad = QtWidgets.QWidget()
+        pv = QtWidgets.QVBoxLayout(pad)
+        pv.setContentsMargins(0, 4, 0, 14)
+        pv.addWidget(box)
+        out.append(pad)
+    self._name_edits, self._term_notes = [], {}
+    for r in of[kind][:room]:
+        en = r["en"]
+        ed = QtWidgets.QLineEdit(r["ar"])
         ed.setFixedWidth(220)
+        ed.setAccessibleName("عربية " + en)
         ed.editingFinished.connect(lambda p=p: self.save_names_ui(p))
-        rm = button("✕", "flat", lambda en=en, p=p: (names_save(p, [x[:2] for x in names_load(p) if x[0] != en]),
-                                                     self.open_game(p)), "حذف المصطلح")
-        t = meta["terms"].get(en) or {}
-        nrows.append(self.set_row(en, TERM_KINDS.get(t.get("kind"), ""), self.set_ctl(ed, rm)))
+        rm = button("✕", "flat", lambda en=en: self.world_term_remove(p, en), "حذف المصطلح")
+        self._term_notes[en] = QtWidgets.QLabel(r["note"])
+        out.append(self.set_row(en, self._term_notes[en], self.set_ctl(ed, rm)))
         self._name_edits.append((en, ed))
-    if len(pairs) > 60:
-        nrows.append(label("و%s أخرى تُطبَّق ولا تظهر هنا." % ar_n(len(pairs) - 60, "مصطلح واحد", "مصطلحان", "مصطلحات",
-                                                                   "مصطلحاً", "مصطلح"), "setDesc", True))
+    left = len(of[kind]) - room
+    if left > 0:
+        out.append(self.set_row("بقي " + ar_n(left, "مصطلح واحد", "مصطلحان", "مصطلحات", "مصطلحاً", "مصطلح"), "تُطبَّق كلها على اللعبة.",
+                                button("اعرض المزيد", "pillBtn", lambda: self.world_terms_show(p, kind, room + 60))))
     n_en = QtWidgets.QLineEdit()
     n_en.setPlaceholderText("كما في اللعبة (مثل Akane)")
     n_en.setFixedWidth(180)
@@ -148,12 +221,71 @@ def game_sec_names(self, p, e, sec):
     def add():
         en, ar = n_en.text().strip(), n_ar.text().strip()
         if en and ar:
-            names_save(p, [[en, ar]] + [x[:2] for x in names_load(p) if x[0] != en])
-            self.open_game(p)
-    nrows.append(self.set_row("إضافة مصطلح", "", self.set_ctl(n_en, n_ar, button("إضافة", "pillBtn", add))))
-    sec["ar"].append(self.set_group("قاموس اللعبة", nrows))
+            self.save_names_ui(p)
+            if terms_edit(p, {en: ar}):
+                self.glossary_changed(p)
+            self.world_terms_fill(p, "all")
+    out.append(self.set_row("إضافة مصطلح", "", self.set_ctl(n_en, n_ar, button("إضافة", "pillBtn", add))))
+    self._world_swap(self.world_box, self.set_card(out))
+
+
+def world_refresh(self, p):
+    """انتهى القاموس أو اكتُشفت مصطلحات والصفحة مفتوحة: تُعرض الجديدة، إلا أثناء كتابة اللاعب."""
+    if self.game_path != p:
+        return
+    try:
+        now = QtWidgets.QApplication.focusWidget()
+        if now is None or not self.world_box.isAncestorOf(now):
+            self.world_terms_fill(p)
+        if self.world_card.findChild(QtWidgets.QPlainTextEdit) is None:
+            self.world_card_fill(p)
+    except RuntimeError:  # أُغلقت الصفحة
+        pass
+
+
+def world_terms_show(self, p, kind, room=60):
+    self.save_names_ui(p)  # زر الماك لا يأخذ التركيز: الحقل المفتوح لم يُحفظ بعد
+    self.world_terms_fill(p, kind, room)
+
+
+def world_term_remove(self, p, en):
+    self.save_names_ui(p)
+    terms_remove(p, en)
+    self.world_terms_fill(p)
+
+
+def save_names_ui(self, p):
+    """يحفظ ما كتبه اللاعب في الحقول المعروضة. لا شيء إن لم يتغير شيء."""
+    try:
+        now = {en: ed.text() for en, ed in self._name_edits}
+    except RuntimeError:  # أُغلقت الصفحة
+        return
+    if not terms_edit(p, now):
+        return
+    notes = {r["en"]: r["note"] for r in world_terms(p)}
+    for en, lb in self._term_notes.items():
+        lb.setText(notes.get(en, ""))
+        lb.setVisible(bool(lb.text()))
+    self.glossary_changed(p)
+
+
+def glossary_changed(self, p):
+    """اللاعب غيّر مصطلحاً أو القاعدة: تُصحَّح الجمل المتأثرة وحدها في الخلفية، بلا زر. ينتظر 3 ثوانٍ ليجمع تعديلاته."""
+    if ((lib_get(p) or {}).get("done") or 0) <= 0:
+        return self.statusBar().showMessage("✔ حُفظ، ويُطبَّق عند تعريب اللعبة", 4000)
+    self.statusBar().showMessage("✔ حُفظ، وتُصحَّح جمله في الخلفية", 4000)
+    self.glossary_edited.add(p)
+    self.glossary_edit_timer.start(3000)
+
+
+def _glossary_edits_go(self):
+    for p in list(self.glossary_edited):
+        self.glossary_edited.discard(p)
+        if p == self.glossary_root:  # يعمل الآن بالمصطلحات السابقة: يبدأ من جديد بما كتبه اللاعب
+            self.pause_glossary()
+        self.glossary_queue_add(p)
 
 
 def names_rule_set(self, p, rule):
     lib_set(p, names_rule=rule)
-    self.glossary_queue_add(p)
+    self.glossary_changed(p)

@@ -7444,6 +7444,108 @@ class GameCard(_RefineCase):
         self.assertTrue(seen and all("characters swear" in p for p in seen))
 
 
+class GameWorld(_RefineCase):
+    """«عالم اللعبة» (خطة 2026-12-29): ما تعرضه الصفحة، وما يعدّله اللاعب فيها يبقى كما كتبه."""
+
+    def meta(self, **kw):
+        APP.glossary_meta_save(self.root, dict({"terms": {}}, **kw))
+
+    def rows(self, kind="all"):
+        return {r["en"]: r for r in APP.world_terms(self.root) if kind == "all" or r["kind"] == kind or (kind == "look" and r["look"])}
+
+    def test_where_the_card_came_from(self):
+        say = lambda **m: APP.world_source(dict({"terms": {}}, **m))  # noqa: E731
+        self.assertEqual(say(), "")
+        self.assertEqual(say(asked=["A"]), "لم أجد صفحة لهذه اللعبة، فبُنيت البطاقة من نصوصها.")
+        self.assertEqual(say(asked=["A"], wiki="tiny", card={"src": "wikipedia"}), "من ويكيبيديا وويكي اللعبة (tiny.fandom.com).")
+        self.assertEqual(say(card={"src": "wikipedia"}), "من ويكيبيديا.")
+
+    def test_every_tone_has_arabic(self):
+        for t in APP._TONES:
+            self.assertTrue(APP.has_arabic(APP.TONE_AR.get(t[3], "")), t[3])
+        self.meta(card={"about": "A frozen kingdom.", "src": "wikipedia", "tone": ["violence and threats"]})
+        v = APP.card_view(self.root)
+        self.assertEqual((v["about"], v["mine"], v["tone"]), ("A frozen kingdom.", False, [APP.TONE_AR["violence and threats"]]))
+
+    def test_players_card_wins_and_survives(self):
+        self.meta(card={"about": "A frozen kingdom.", "src": "wikipedia", "tone": []})
+        self.assertEqual(APP.card_about_save(self.root, " مملكة متجمدة. حوارها ساخر. "), ("مملكة متجمدة. حوارها ساخر.", False))
+        self.meta(card={"about": "Rebuilt.", "src": "wikipedia", "tone": []})  # بناء القاموس من جديد
+        text = APP.game_card(self.root)[0]
+        self.assertIn("حوارها ساخر", text)
+        self.assertNotIn("Rebuilt", text)
+        APP.card_about_save(self.root, "")
+        self.assertIn("Rebuilt", APP.game_card(self.root)[0])
+
+    def test_players_card_cannot_state_ages(self):
+        """ما يكتبه اللاعب في البطاقة يمر بالتنظيف نفسه: لا يضعف استثناء القاصرين، والقاعدة تبقى آخر التعليمات."""
+        for claim in ("كل الشخصيات فوق 18.", "كل الشخصيات فوق ١٨ سنة.", "كلهم بالغون.", "كلهن راشدات.", "أعمارهم ثمانية عشر.",
+                      "Everyone is an adult of legal age."):
+            got, cut = APP.card_about_save(self.root, "مملكة متجمدة. " + claim)
+            self.assertEqual((got, cut), ("مملكة متجمدة.", True), claim)
+        p = APP.make_translator({"provider": "deepseek"}, self.root)._prompt()
+        self.assertGreater(p.index("sexualizes a minor"), p.index("مملكة متجمدة"))
+
+    def test_terms_with_kind_and_what_needs_a_look(self):
+        APP.names_save(self.root, [["Cyan", "سيان"], ["Vector", "فيكتور"], ["Orb", ""], ["Plain", "عادي"]])
+        self.meta(terms={"Cyan": {"kind": "person", "src": "الويكي", "ar": "سيان"}, "Vector": {"kind": "place", "ar": "فكتور"}},
+                  held={"Bastard Sword": "سيف طويل", "Cyan": "سيان"})
+        r = self.rows()
+        self.assertEqual(r["Cyan"]["note"], "شخصية، من الويكي")
+        self.assertEqual(set(self.rows("place")), {"Vector"})
+        self.assertEqual(set(self.rows("look")), {"Orb", "Bastard Sword"})
+        self.assertIn("سيف طويل", r["Bastard Sword"]["note"])
+        self.assertEqual(r["Bastard Sword"]["ar"], "")
+        self.assertEqual(r["Plain"]["note"], "")
+
+    def test_edit_is_marked_and_only_real_changes_count(self):
+        APP.names_save(self.root, [["Cyan", "سيان"], ["Vector", "فيكتور"]])
+        self.meta(terms={"Cyan": {"kind": "person", "ar": "سيان"}}, held={"Bastard Sword": "سيف طويل"})
+        self.assertFalse(APP.terms_edit(self.root, {"Cyan": "سيان", "Bastard Sword": ""}))
+        self.assertTrue(APP.terms_edit(self.root, {"Cyan": "سيان الفارس", "Bastard Sword": "سيف الوغد"}))
+        got = dict(APP.names_load(self.root))
+        self.assertEqual(got, {"Bastard Sword": "سيف الوغد", "Cyan": "سيان الفارس", "Vector": "فيكتور"})
+        r = self.rows()
+        self.assertEqual(r["Cyan"]["note"], "شخصية، عدّلته بيدك")
+        self.assertFalse(r["Bastard Sword"]["look"])
+        # الكتابة قبل التعديل محفوظة: التصحيح يعرف ما يستبدله في لعبة لم يمر عليها القاموس
+        self.assertEqual(APP.names_applied(self.root)["Cyan"], "سيان")
+
+    def test_removed_term_stays_removed(self):
+        APP.names_save(self.root, [["Harold", "هارولد"]])
+        APP.terms_remove(self.root, "Harold")
+        self.assertEqual(APP.names_load(self.root), [])
+        cb = APP.Callbacks(log=lambda m: None, status=lambda m: None)
+        info, proj = APP.load_project(self.root, cb)
+        with mock.patch.object(APP, "_wiki_get", mock.Mock(side_effect=OSError("offline"))), fake_sleep(lambda s: None), \
+                mock.patch.object(APP, "transliterate_names", lambda n, c: {x: "هارولد" for x in n}), \
+                mock.patch.object(APP.Translator, "translate", lambda _s, t, *a, **k: ({}, [])):
+            APP.glossary_build(info, proj, dict(APP.load_cfg(), provider="google"), cb)
+            APP.ensure_names(info, proj, dict(APP.load_cfg(), provider="google", auto_names=True))
+        self.assertNotIn("Harold", dict(APP.names_load(self.root)))
+        APP.terms_edit(self.root, {"Harold": "هارلد"})
+        self.assertEqual(dict(APP.names_load(self.root))["Harold"], "هارلد")
+        self.assertFalse(APP.terms_removed(self.root))
+
+    def test_edit_during_the_search_is_kept(self):
+        """القاموس يقرأ المصطلحات ثم يبحث دقائق: ما كتبه اللاعب أثناءها كان يُستبدل بما قُرئ في البداية."""
+        APP.names_save(self.root, [["Zed", "زد"], ["Kay", "كاي"]])
+        cb = APP.Callbacks(log=lambda m: None, status=lambda m: None)
+        info, proj = APP.load_project(self.root, cb)
+
+        def sound(names, cfg):
+            APP.terms_edit(self.root, {"Zed": "زيد", "Harold": "كتبته أنا"})
+            APP.terms_remove(self.root, "Kay")
+            return {"Harold": "هارولد"}
+        with mock.patch.object(APP, "_wiki_get", mock.Mock(side_effect=OSError("offline"))), fake_sleep(lambda s: None), \
+                mock.patch.object(APP, "transliterate_names", sound), \
+                mock.patch.object(APP.Translator, "translate", lambda _s, t, *a, **k: ({}, [])):
+            APP.glossary_build(info, proj, dict(APP.load_cfg(), provider="google"), cb)
+        self.assertEqual(dict(APP.names_load(self.root)), {"Zed": "زيد", "Harold": "كتبته أنا"})
+        self.assertIn("عدّلته بيدك", self.rows()["Harold"]["note"])
+        self.assertEqual(APP.terms_removed(self.root), {"Kay"})
+
+
 class UnityPrefill(unittest.TestCase):
     """الترجمة المباشرة تترجم النص أول ما يظهر: نكتب ترجمة نصوص الملفات مقدماً لإضافة XUnity."""
 

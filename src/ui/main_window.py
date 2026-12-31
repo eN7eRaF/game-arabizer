@@ -40,6 +40,11 @@ class Main(QtWidgets.QMainWindow):
         self.glossary_timer = QtCore.QTimer(self)
         self.glossary_timer.setSingleShot(True)
         self.glossary_timer.timeout.connect(self._next_glossary)
+        self.world_box = self.world_card = None
+        self.glossary_edited = set()  # ألعاب عُدّل قاموسها للتو
+        self.glossary_edit_timer = QtCore.QTimer(self)
+        self.glossary_edit_timer.setSingleShot(True)
+        self.glossary_edit_timer.timeout.connect(self._glossary_edits_go)
         self.refine_down = {}  # خدمة تعذرت ← (السبب، متى تُجرَّب من جديد، مفتاحها)
         self.refine_wait = {}  # لعبة توقف تحسينها (رصيد، اتصال) ← متى يُجرَّب من جديد
         self.refine_info = None

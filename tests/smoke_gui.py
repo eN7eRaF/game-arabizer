@@ -1413,7 +1413,11 @@ def drive():
         w.open_game(renpy)
         yield 300
         w._name_edits[0][1].setText("سيان الفارس")
-        w.save_names_ui(renpy)
+        w._name_edits[0][1].editingFinished.emit()
+        assert "عدّلته بيدك" in w._term_notes["Cyan"].text(), w._term_notes["Cyan"].text()
+        assert renpy in w.glossary_edited and w.glossary_edit_timer.isActive(), "التعديل لا يُطبَّق وحده"
+        w.glossary_edit_timer.stop()
+        w.glossary_edited.clear()
         got_ = dict(x_[:2] for x_ in app_mod.names_load(renpy))
         assert len(got_) == 70 and got_["Cyan"] == "سيان الفارس" and got_["Hero66"] == "بطل66", (len(got_), got_.get("Cyan"))
         w.open_game_settings(None, "ar")
@@ -1423,6 +1427,44 @@ def drive():
                 sc_.ensureWidgetVisible(w._name_edits[2][1], 0, 200)
         yield 200
         shot(w, "game_glossary")
+        state["step"] = "game world"
+        chips_ = lambda: {b_.property("termKind"): b_ for b_ in w.world_box.findChildren(QtWidgets.QPushButton)  # noqa: E731
+                          if b_.property("termKind")}
+        assert set(chips_()) == {"all", "person", "place", "item"}, set(chips_())
+        n_ = len(w._name_edits)
+        [b_ for b_ in w.world_box.findChildren(QtWidgets.QPushButton) if b_.text() == "اعرض المزيد"][0].click()
+        assert (n_, len(w._name_edits)) == (60, 70), (n_, len(w._name_edits))
+        w._name_edits[1][1].setText("نارش")  # بلا خروج من الحقل: زر الماك لا يأخذ التركيز
+        chips_()["place"].click()
+        yield 100
+        assert [x_[0] for x_ in w._name_edits] == ["Narshe"] and w._name_edits[0][1].text() == "نارش", "التصنيف أضاع التعديل"
+        w.world_term_remove(renpy, "Narshe")
+        assert "Narshe" not in dict(x_[:2] for x_ in app_mod.names_load(renpy)) and len(w._name_edits) == 60, "الحذف"
+        w.glossary_edit_timer.stop()
+        w.glossary_edited.clear()
+        gm_["card"] = {"about": "مملكة متجمدة يحكمها جيش الآلات.", "src": "wikipedia", "tone": ["violence and threats"]}
+        gm_.update(wiki="tiny", held={"Bastard Sword": "سيف طويل"})
+        app_mod.glossary_meta_save(renpy, gm_)
+        w.open_game(renpy)
+        yield 300
+        assert "ويكيبيديا" in w.glossary_line.text() and "tiny" in w.glossary_line.text(), w.glossary_line.text()
+        assert "look" in chips_(), "المصطلح الموقوف لا يظهر في «تحتاج نظرة»"
+        w.open_game_settings(None, "ar")
+        yield 300
+        for sc_ in w.pages.currentWidget().findChildren(QtWidgets.QScrollArea):
+            if sc_.isAncestorOf(w.world_card):
+                sc_.ensureWidgetVisible(w._name_edits[1][1], 0, 40)
+        yield 1500
+        shot(w, "game_world")
+        w.world_card_fill(renpy, True)
+        w.findChild(QtWidgets.QPlainTextEdit, "worldCardEdit").setPlainText("مملكة متجمدة. حوارها ساخر.")
+        yield 200
+        shot(w, "game_world_edit")
+        [b_ for b_ in w.world_card.findChildren(QtWidgets.QPushButton) if b_.text() == "حفظ"][0].click()
+        yield 100
+        assert "حوارها ساخر" in app_mod.game_card(renpy)[0], "بطاقة اللاعب لا تصل النموذج"
+        app_mod.card_about_save(renpy, "")
+        ok("✔ عالم اللعبة: البطاقة تُعدَّل في مكانها، والمصطلحات حسب النوع، والتعديل يُطبَّق وحده")
         app_mod.names_save(renpy, was_)
         w.gs_back.click()
         yield 200
