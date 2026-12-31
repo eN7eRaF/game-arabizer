@@ -463,7 +463,13 @@ class ScreenSession(QtCore.QObject):
         self.lang = GameLang(screen_mem_key(root, win), (cfg.get("source_lang") or "auto").strip(), root)
         self.memory = ScreenMemory(screen_mem_key(root, win))
         self.regions = screen_regions_get(screen_mem_key(root, win))  # مناطق القراءة (فارغة = النافذة كلها)
-        self.tr = ScreenTranslator(main.live)
+        self.ctx = ScreenContext()
+        self.tr = ScreenTranslator(main.live, make=self._translator, scene=self.ctx.scene)
+        self.better = {}       # ترجمات حسّنتها خدمة اللاعب ونصها على الشاشة الآن: تحل حين يغيب، فلا يتبدل ما يقرؤه
+        ai = screen_ai_services(cfg, root)
+        self.refiner = ScreenRefiner(
+            screen_mem_key(root, win), self._translator, ai,
+            lambda s, t: main.bridge.ui.emit(lambda: self._refined(s, t))) if ai else None
         self.grab = grab
         self.on_end = on_end
         self.mac = sys.platform == "darwin" and grab is None and int(win.get("id") or 0) > 0
@@ -550,6 +556,10 @@ class ScreenSession(QtCore.QObject):
         self.timer.stop()
         self.follow.stop()
         self.tr.close()
+        if self.refiner:
+            self.refiner.close()
+        for s, t in self.better.items():
+            self.memory.put(s, t)
         self.memory.save()
         if self.backend in ("rapidocr", "winocr"):  # في الخلفية: قد تكون قراءة جارية
             threading.Thread(target=readers_shut, daemon=True).start()
@@ -1083,7 +1093,7 @@ class ScreenSession(QtCore.QObject):
             (" (نوافذ %.2fث، تصوير %.2fث)" % cap) if cap else "", len(paras)))
         self._settle(paras)
         now = time.time()
-        self.paras = self.typing.feed(paras, now, lambda src: self.memory.get(src) is not None)
+        self.paras = self.typing.feed(paras, now, lambda src: self._tr(src) is not None)
         self._track(now)
         self.render()
         if self.typing.unsure() and (gap is None or gap > 250):  # لقطة قريبة تثبته، ولا تُقرأ إن لم يتغير شيء
@@ -1104,11 +1114,43 @@ class ScreenSession(QtCore.QObject):
         self.holding = [part(r) for r in self.typing.waiting()]
         here = [part(text_spot(p)) for p in self.paras]
         self.seen = ([(r, t) for r, t in self.seen if now - t < 60 and r not in here] + [(r, now) for r in here])[-40:]
-        self.prev_keys = {screen_norm(p["src"]) for p in self.paras}  # قبل الطلب: ما غاب عن الشاشة لا يُرسل
-        for src in self.typing.wanted():
-            k = screen_norm(src)
-            if self.memory.get(src) is None and k not in self.inflight and not self._skipped(k):
-                self.request(src)
+        wanted = list(self.typing.wanted())
+        self.ctx.look(self.paras, wanted)
+        self.prev_keys = {screen_norm(self.ctx.ask(p["src"])) for p in self.paras}  # قبل الطلب: ما غاب عن الشاشة لا يُرسل
+        for s in [s for s in self.better if screen_norm(s) not in self.prev_keys]:
+            self.memory.put(s, self.better.pop(s))
+        if self.refiner:
+            for p in self.paras:
+                if not p.get("held") and p["src"] not in self.ctx.fixed and self._tr(p["src"]):
+                    self.refiner.add(self.ctx.ask(p["src"]), self.ctx.scene())
+        for src in wanted:
+            ask = self.ctx.ask(src)
+            k = screen_norm(ask)
+            if self._tr(src) is None and k not in self.inflight and not self._skipped(k):
+                self.request(ask)
+
+    def _tr(self, src):
+        """ترجمة النص كما هو على هذه الشاشة، أو None."""
+        fixed = self.ctx.fixed.get(src) or self.ctx.names.get(src)
+        if fixed:
+            return fixed
+        ask = self.ctx.ask(src)
+        tr = self.memory.get(ask)
+        if tr and self.ctx.named(src, tr):
+            return self.ctx.names[src]
+        if tr and self.ctx.person(src) and not self._skipped(screen_norm(src)):
+            return None  # محفوظ بمعنى الكلمة لا اسماً
+        return tr and game_sense(ask, tr)
+
+    def _translator(self, service=None):
+        """مترجم اللعبة بأسماء متكلميها. service: خدمة التحسين، وبلا اسم = الترجمة أثناء اللعب."""
+        c = dict(cfg_for_provider(cfg, service) if service else cfg)
+        c["glossary"] = list(c.get("glossary") or []) + self.ctx.terms()
+        return (make_translator if service else make_live_translator)(c, self.root)
+
+    def _refined(self, src, tr):
+        if self.alive:
+            self.better[src] = self.ctx.fit(src, tr)
 
     def _skipped(self, k):
         t = self.skip.get(k)
@@ -1124,6 +1166,12 @@ class ScreenSession(QtCore.QObject):
             if tr:
                 screen_log("ترجمة %.2fث: %s" % (time.time() - t0, src[:60]))
             self.main.bridge.ui.emit(lambda: self._translated(src, k, tr, err))
+        if self.ctx.person(src):
+            def name():
+                ar = self.main.live.name(src, self.root)
+                done(ar, None if ar else "name")
+            threading.Thread(target=name, daemon=True).start()
+            return
         self.tr.submit(src, done, lambda: self.alive and k in self.prev_keys)
 
     def _translated(self, src, k, tr, err):
@@ -1131,15 +1179,19 @@ class ScreenSession(QtCore.QObject):
         if not self.alive:
             return
         if tr and tr.strip() and tr.strip() != src.strip():
-            self.memory.put(src, tr.strip())
+            tr = self.ctx.fit(src, tr.strip())
+            self.ctx.named(src, tr)
+            self.memory.put(src, tr)
             self.n_tr += 1
+            if self.refiner:
+                self.refiner.add(src, self.ctx.scene())
             self.render()
             return
         if err == "":  # غاب عن الشاشة قبل أن يُرسل: يُطلب إن عاد
             return
         # لم تُترجم (خطأ شبكة، أو بقي النص كما هو مثل اسم): لا نعيد طلبها مع كل لقطة
         self.skip[k] = time.time() + (20 if err else 3600)
-        if err:
+        if err and err != "name":
             self.last_err = err = friendly_error(err)
             self.overlay.flash("⚠ " + err[:120], 5000)
 
@@ -1147,9 +1199,9 @@ class ScreenSession(QtCore.QObject):
         items = []
         pending = 0
         for p in self.paras:
-            tr = None if p.get("held") else self.memory.get(p["src"])
+            tr = None if p.get("held") else self._tr(p["src"])
             if not tr and p.get("say"):  # ما كان معروضاً هنا يبقى حتى تصل ترجمة النص الأطول
-                tr = self.memory.get(p["say"])
+                tr = self._tr(p["say"])
             if tr:
                 items.append((p["x"], p["y"], p["w"], p["h"], p["lh"], p["n"], tr, p.get("look")))
             elif not p.get("held"):
