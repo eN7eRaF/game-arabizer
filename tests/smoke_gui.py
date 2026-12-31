@@ -4994,8 +4994,20 @@ def drive():
         assert os.path.isfile(os.path.join(rg, "game", "ipatch 0.20.16.rpa")), "ملف rpa ليس في مجلد game"
         asked = [b_[1] for b_ in boxes[n_box:] if b_[0] == "question"]
         assert asked and "0.20.16" in asked[0] and "21.0.0" in asked[0], "لا تنبيه لاختلاف الإصدار: %s" % asked
-        app_mod.patch_uninstall(rg, app_mod.patch_list(rg)[0]["id"], log=lambda m: None)
         ok("✔ باتش rpa: يُركّب في مجلد game مع تنبيه حين يذكر اسمه إصداراً غير إصدار اللعبة")
+        with open(os.path.join(rg, "game", "ipatch 0.20.16.rpa"), "ab") as f:
+            f.write(b"game update")  # تحديث اللعبة كتب فوق ملف الباتش: إزالته تبقيه وتقول ذلك
+        n_box = len(boxes)
+        w.remove_patch_ui(rg, app_mod.patch_list(rg)[0]["id"], "ipatch 0.20.16")
+        t_end = time.time() + 20
+        while app_mod.patch_list(rg) or not [b_ for b_ in boxes[n_box:] if b_[0] == "information"]:
+            assert time.time() < t_end, "إزالة الباتش لم تكتمل: %s" % boxes[n_box:]
+            yield 200
+        told = [b_[1] for b_ in boxes[n_box:] if b_[0] == "information"]
+        assert "تغيّرت بعد تركيبه (1)" in told[0], told
+        assert os.path.isfile(os.path.join(rg, "game", "ipatch 0.20.16.rpa")), "حُذف ملف كتبه تحديث اللعبة"
+        os.remove(os.path.join(rg, "game", "ipatch 0.20.16.rpa"))
+        ok("✔ إزالة باتش بعد تحديث اللعبة: ما حدّثته اللعبة يبقى، وتقول الرسالة ذلك")
 
         if sys.platform.startswith("linux"):
             state["step"] = "proton runner"  # لينكس وستيم دك: اختيار نسخة Proton من قائمة منسدلة لتشغيل ألعاب ويندوز

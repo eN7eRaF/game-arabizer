@@ -1319,13 +1319,29 @@ def remove_patch_ui(self, p, pid, name):
             self, "إزالة باتش", "إزالة الباتش «%s» وإرجاع ملفات اللعبة كما كانت قبله؟" % name) \
             != QtWidgets.QMessageBox.StandardButton.Yes or not self.game_closed_ok(p):
         return
-    try:
-        patch_uninstall(p, pid)
-        self.statusBar().showMessage("✔ أزلت الباتش «%s»" % name, 8000)
-    except Exception as ex:  # noqa
-        QtWidgets.QMessageBox.warning(self, "إزالة باتش", friendly_error(ex))
-    if self.game_path == p:
-        self.open_game(p)
+    self.statusBar().showMessage("⏳ إزالة الباتش «%s»…" % name)
+
+    def job():  # يقارن محتوى الملفات: دقيقة في الباتشات الكبيرة
+        kept, err = [], None
+        try:
+            kept = patch_uninstall(p, pid)["kept"]
+        except Exception as ex:  # noqa
+            err = ex
+
+        def done():
+            self.statusBar().clearMessage()
+            if err is not None:
+                QtWidgets.QMessageBox.warning(self, "إزالة باتش", friendly_error(err))
+            elif kept:
+                QtWidgets.QMessageBox.information(
+                    self, "إزالة باتش", "أزلت الباتش «%s».\n\nملفات تغيّرت بعد تركيبه (%d)، غالباً بتحديث اللعبة، فأبقيتها كما هي. "
+                    "إرجاع نسختها القديمة قد يعطّل اللعبة." % (name, len(kept)))
+            else:
+                self.statusBar().showMessage("✔ أزلت الباتش «%s»" % name, 8000)
+            if self.game_path == p:
+                self.open_game(p)
+        self.bridge.ui.emit(done)
+    threading.Thread(target=job, daemon=True).start()
 
 def watch_external(self, p, tries=0, max_tries=40):
     """لعبة يشغّلها GameHub/Steam: نتابع جلستها لنعرض «إنهاء اللعبة» ثم نعيد الزر بعد إغلاقها.
