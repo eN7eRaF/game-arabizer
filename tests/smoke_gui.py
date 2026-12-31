@@ -2505,10 +2505,10 @@ def drive():
         assert _ends == ["ready", "net", {"kind": "itch", "key": "k"}] and _sp[2][0]["net_end"], _ends
         assert _sp[2][0]["head"]["name"] == "itch.io" and not _sp[2][0]["fresh"]
         w.__dict__.pop("web_spawn")
-        _keep = {k_: getattr(app_mod, k_) for k_ in ("gog_login", "epic_login", "itch_login", "store_owned", "store_account")}
+        _keep = {k_: getattr(app_mod, k_) for k_ in ("gog_login", "epic_login", "ItchAuth", "store_owned", "store_account")}
         _pg, _raised, _said, _err = [], [], [], [None]
-        w.web_login_page = lambda kind, res, end, ready=None, why="", fresh=False: _pg.append(
-            {"kind": kind, "res": res, "end": end, "ready": ready, "why": why, "pr": None}) or _pg[-1]
+        w.web_login_page = lambda kind, res, end, ready=None, why="", fresh=False, url=None: _pg.append(
+            {"kind": kind, "url": url, "res": res, "end": end, "ready": ready, "why": why, "pr": None}) or _pg[-1]
         w.web_ready = lambda ask=True: True
         w.web_send = lambda pr, **c_: _raised.append(c_)
         w.accounts_after_link = lambda: _said.append("sync")
@@ -2527,9 +2527,24 @@ def drive():
             if _err[0]:
                 raise _err[0]
             return [{}] * 86
-        app_mod.gog_login = app_mod.epic_login = app_mod.itch_login = _login
+        app_mod.gog_login = app_mod.epic_login = _login
         app_mod.store_owned = _owned
         app_mod.store_account = lambda k_: {"name": "moayad"} if k_ == "gog" else None
+
+        _aus = []
+
+        class _Auth:  # itch.io وهمي
+            def __init__(self, on_done):
+                _aus.append(self)
+                self.on_done, self.url, self.codes, self.closed = on_done, "https://itch.test/%d" % len(_aus), [], False
+
+            def login(self, code):
+                self.codes.append(code)
+                return _login(code)
+
+            def close(self):
+                self.closed = True
+        app_mod.ItchAuth = _Auth
 
         def _st():
             s_ = w._store_login
@@ -2599,10 +2614,34 @@ def drive():
             w.store_link_dialog("itch")  # itch.io بالنافذة نفسها
             assert _pg[-1]["kind"] == "itch" and _st()[0] == "open" and "itch.io" in _st()[2], _st()
             _pg[-1]["ready"]()
-            _pg[-1]["res"]({"kind": "itch", "key": "k"})
+            _au = _aus[-1]
+            assert _pg[-1]["url"] == "https://itch.test/1"
+            threading.Thread(target=lambda: _au.on_done("c1", "")).start()  # من خيط الخادم كما في الحقيقة
             yield from until(lambda: _st()[0] == "done")
+            _pg[-1]["end"](False)  # نافذة الصفحة أُغلقت بعد الرمز: لا تلغي الدخول
+            assert _st()[0] == "done" and _au.codes == ["c1"], (_st(), _au.codes)
             shot(w._store_login["dlg"], "login-itch")
             w._store_login["dlg"].reject()
+            assert _au.closed
+            w.store_login("itch")
+            _aus[-1].on_done("", "access_denied")  # رفض الموافقة بنفسه: لا رسالة خطأ
+            yield from until(lambda: w._store_login is None)
+            w.store_login("itch")
+            _pg[-1]["end"](True)  # المتصفح المدمج توقف: يكمل من متصفح الجهاز بلا مفتاح ولا لصق
+            assert _btn("accent").text() == "ادخل من متصفحك"
+            _btn("accent").click()
+            assert _st()[0] == "browser" and _said[-1] == _aus[-1].url and _aus[-2].closed, (_st(), _said[-1])
+            shot(w._store_login["dlg"], "login-itch-browser")
+            _aus[-1].on_done("c2", "")
+            yield from until(lambda: _st()[0] == "done")
+            w._store_login["dlg"].reject()
+            w.web_ready = lambda ask=True: False  # بلا متصفح مدمج: متصفح الجهاز مباشرة، ولا يُطلب تثبيته
+            _n = len(_pg)
+            w.store_login("itch")
+            assert _st()[0] == "browser" and len(_pg) == _n, _st()
+            _btn("pillBtn").click()
+            assert w._store_login is None
+            w.web_ready = lambda ask=True: True
 
             w.store_login("epic")
             _pg[-1]["ready"]()

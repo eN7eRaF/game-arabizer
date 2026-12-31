@@ -279,7 +279,7 @@ def web_helper_main(argv):
     QtGui.QShortcut(QtGui.QKeySequence("Ctrl+L"), w, lambda: (addr.setFocus(), addr.selectAll()))
     v.addWidget(findbar)
     v.addWidget(view, 1)
-    state = {"done": False, "thread": args.get("thread"), "gen": False, "pick": args.get("pick")}  # thread: للفحص التلقائي
+    state = {"done": False, "thread": args.get("thread"), "pick": args.get("pick")}  # thread: للفحص التلقائي
 
     def finish(**kw):
         if state["done"]:
@@ -314,23 +314,6 @@ def web_helper_main(argv):
         elif kind == "epic":
             if "/id/api/redirect" in u:
                 page.toPlainText(lambda t: "authorizationCode" in (t or "") and finish(kind="epic", text=t))
-        elif kind == "itch":
-            if "/user/settings/api-keys" in u:
-                key_js = ("(function(){var t=[];document.querySelectorAll('input,code,pre,td,span,div').forEach(function(e){"
-                          "var v=(e.value||e.textContent||'').trim();if(/^[A-Za-z0-9]{40}$/.test(v))t.push(v);});return t[0]||'';})()")
-                gen_js = ("(function(){var f=[].slice.call(document.forms).filter(function(f){return /api.keys/.test(f.action)})[0];"
-                          "if(f){f.submit();return 1}return 0})()")
-
-                def got(k):
-                    if k:
-                        finish(kind="itch", key=k)
-                    elif not state["gen"]:
-                        state["gen"] = True
-                        page.runJavaScript(gen_js, 0, lambda *_: None)
-                page.runJavaScript(key_js, 0, got)
-            elif "itch.io" in u and "/login" not in u and "/register" not in u and (
-                    cookies.get(("itch.io", "itchio_token")) or re.search(r"itch\.io/(my-feed|dashboard|my-purchases)", u)):
-                view.load(QtCore.QUrl(ITCH_KEYS_URL))
 
     sent = {"f95": None}
 

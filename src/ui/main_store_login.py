@@ -4,17 +4,17 @@ LOGIN_SIZE = {"gog": [620, 780], "epic": [620, 800], "itch": [620, 800]}  # صف
 LOGIN_SITES = {"gog": ["gog.com"], "epic": ["epicgames.com"], "itch": ["itch.io"]}  # مواقع يُنسى دخولها حين يبدّل اللاعب حسابه
 
 
-def web_login_page(self, kind, on_result, on_end, on_ready=None, why="", fresh=False):
+def web_login_page(self, kind, on_result, on_end, on_ready=None, why="", fresh=False, url=None):
     """صفحة الدخول الرسمية في عملية مستقلة. on_result(النتيجة)، أو on_end إن أُغلقت قبله: False أغلقها اللاعب، True انهارت،
     "net" لم تُفتح الصفحة (بلا اتصال). fresh: الدخول بحساب آخر، فلا يدخل الموقع بالحساب الذي يتذكره.
     يعيد حالتها: ["pr"] العملية الجارية. انهيار أول مرة يعيد فتحها بوضع العملية الواحدة."""
-    url, title = WEB_LOGIN[kind]
+    first, title = WEB_LOGIN[kind]
     st = {"pr": None, "safe": False, "got": False}
     icon = ('<svg xmlns="http://www.w3.org/2000/svg" width="{s}" height="{s}" viewBox="0 0 24 24" fill="none" stroke="{c}" '
             'stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">%s</svg>')
     logo = BRAND_SVG.get(BRAND_KIND.get(kind, ""))
     c = load_cfg()
-    args = {"mode": "login", "kind": kind, "url": url, "title": title, "size": self.LOGIN_SIZE.get(kind, [980, 760]),
+    args = {"mode": "login", "kind": kind, "url": url or first, "title": title, "size": self.LOGIN_SIZE.get(kind, [980, 760]),
             "net_end": kind in STORE_LOGINS, "fresh": self.LOGIN_SITES.get(kind) if fresh else None,
             "head": {"name": STORE_NAMES[kind], "why": why, "theme": c.get("theme", "dark"), "accent": c.get("accent"),
                      "logo": '<svg xmlns="http://www.w3.org/2000/svg" width="{s}" height="{s}" viewBox="0 0 24 24">'
@@ -56,7 +56,7 @@ def web_page_close(self, st):
 
 
 def store_login(self, kind, then=None, swap=False):
-    """الدخول إلى GOG أو Epic Games. then: ما يُكمل بعد نجاحه (مثل تنزيل توقف لأن الجلسة انتهت).
+    """الدخول إلى GOG أو Epic Games أو itch.io. then: ما يُكمل بعد نجاحه (مثل تنزيل توقف لأن الجلسة انتهت).
     swap: بحساب آخر، والحالي يبقى حتى ينجح الدخول."""
     old = getattr(self, "_store_login", None)
     if old and old["kind"] == kind and old["phase"] == "page":  # نافذتها مفتوحة خلف البرنامج: تظهر بدل ثانية
@@ -64,7 +64,8 @@ def store_login(self, kind, then=None, swap=False):
         return
     if old:
         old["close"]()
-    if not self.web_ready():
+    inside = self.web_ready(kind != "itch")  # itch.io يدخل من متصفح الجهاز أيضاً: لا يُطلب تثبيت المدمج لأجله
+    if not inside and kind != "itch":
         return
     nm = STORE_NAMES[kind]
     d, v = self.ds_dialog("الدخول إلى " + nm, 440)
@@ -137,6 +138,7 @@ def store_login(self, kind, then=None, swap=False):
     def close():
         s["closed"] = True
         self.web_page_close(s["page"])
+        s.get("auth") and s["auth"].close()
         if getattr(self, "_store_login", None) is s:
             self._store_login = None
         d.hide()
@@ -144,9 +146,24 @@ def store_login(self, kind, then=None, swap=False):
     s["close"] = close
     d.rejected.connect(lambda: s.get("closed") or close())
 
-    def page():
+    def page(web=inside):
         info = (self.acct_info.get(kind) or ("",))[0] if store_account(kind) else ""
         why = "ادخل بحسابك الآخر. يبقى الحالي متصلاً حتى تنهي الدخول." if swap else "انتهت جلسة %s. ألعابك المثبتة وتعريبها كما هي." % nm if info == "bad" or then else ""
+        url = None
+        if kind == "itch":
+            s.get("auth") and s["auth"].close()
+            try:
+                au = s["auth"] = ItchAuth(lambda code, err: self.bridge.ui.emit(lambda: back(au, code, err)))
+            except OSError as ex:
+                fail(ex)
+                return
+            url = au.url
+            if not web:
+                self.open_url(url)
+                show("browser", "globe", "text", "أكمل الدخول في متصفحك", "فتحنا صفحة itch.io فيه. وافق هناك، ويكتمل الدخول هنا وحده."
+                     + (" إن ظهر حسابك الحالي فاخرج منه في الموقع أولاً." if swap else ""),
+                     ("إلغاء", close), ("افتح الصفحة من جديد", lambda: self.open_url(url)), busy=True)
+                return
         show("open", "globe", "text", "نفتح صفحة " + nm, "تكتب بياناتك في الصفحة نفسها، وتُغلق وحدها بعد الدخول.",
              ("إلغاء", close), busy=True)
 
@@ -154,10 +171,24 @@ def store_login(self, kind, then=None, swap=False):
             if not s.get("closed") and s["phase"] == "open":
                 s["phase"] = "page"
                 d.hide()  # نافذة واحدة أمام اللاعب: صفحة الدخول
-        s["page"] = self.web_login_page(kind, lambda r: s.get("closed") or link(r), end, ready, why, swap)
+        s["page"] = self.web_login_page(kind, lambda r: s.get("closed") or link(r), end, ready, why, swap, url)
+
+    def back(au, code, err):
+        """عاد اللاعب من صفحة موافقة itch.io."""
+        if s.get("closed") or s.get("auth") is not au:
+            return
+        pg = s["page"]
+        self.web_send((pg or {}).get("pr"), cmd="quit")  # تُغلق وحدها فيبقى دخول الموقع محفوظاً، وإلا تُنهى
+        QtCore.QTimer.singleShot(3000, lambda: self.web_page_close(pg))
+        if code:
+            link({"code": code, "auth": au})
+        elif err == "access_denied":  # رفض بنفسه: كإغلاق الصفحة
+            close()
+        else:
+            fail(StoreError(err, http=400))
 
     def end(crashed):
-        if s.get("closed"):
+        if s.get("closed") or s["phase"] not in ("open", "page"):  # أغلقناها نحن: عاد الرمز
             return
         if crashed == "net":
             fail(None)
@@ -166,7 +197,7 @@ def store_login(self, kind, then=None, swap=False):
             close()
             return
         show("fail", "alert", "warn", "تعذر فتح صفحة الدخول", "نافذة المتصفح المدمج توقفت. ادخل من متصفحك، أو أرسل تقرير مشكلة.",
-             ("إلغاء", close), ("ادخل من متصفحك", lambda: (close(), self.store_link_dialog(kind, manual=True))))
+             ("إلغاء", close), ("ادخل من متصفحك", lambda: page(False) if kind == "itch" else (close(), self.store_link_dialog(kind, manual=True))))
 
     def link(res):
         show("link", "refresh", "accent", "تم الدخول، نجلب ألعابك", "قد يأخذ هذا دقيقة إن كانت كثيرة.",
@@ -183,7 +214,7 @@ def store_login(self, kind, then=None, swap=False):
         def job():
             acc = n = err = None
             try:
-                acc = gog_login(res["url"]) if kind == "gog" else epic_login(res["text"]) if kind == "epic" else itch_login(res["key"])
+                acc = gog_login(res["url"]) if kind == "gog" else epic_login(res["text"]) if kind == "epic" else res["auth"].login(res["code"])
                 try:
                     n = len(store_owned(kind, True, got))
                 except Exception as ex:  # noqa — دخل فعلاً: القائمة وحدها تأخرت

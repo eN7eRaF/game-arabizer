@@ -72,6 +72,7 @@ runners/steam_cloud.py
 runners/steam_settings.py
 library/steam_profile.py
 library/store_card.py
+library/itch_oauth.py
 library/steam_local.py
 library/install_options.py
 library/game_facts.py
