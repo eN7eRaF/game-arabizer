@@ -585,7 +585,7 @@ def translate_project(proj, cfg, cb, todo=None, draft_root=None):
         if live:
             for _s in proj.missing():
                 _t = live.get(_s)
-                if _t and has_arabic(_t) and code_intact(_s, _t) and not tag_word_left(_s, _t):
+                if _t and has_arabic(_t) and code_intact(_s, _t) and not tag_word_left(_s, _t) and _repair_pct(_s, _t):
                     proj.memory[_s] = _t
     todo = proj.missing() if todo is None else list(todo)
     if not todo:
@@ -764,6 +764,8 @@ def speakers_apply(info, proj, cfg, pairs):
     for n in speakers:  # ولو لم يكن من النصوص المستخرجة: قد يُترجم أثناء اللعب
         if fixed.get(n) and n not in mine:
             proj.memory[n] = fixed[n]
+        if name_tr_plausible(n, proj.memory.get(n)):  # والاسم داخل الحوار (‎%(pname)s) من نفس الكتابة، والبرنامج مغلق أيضاً
+            proj.memory["\x02" + n] = proj.memory[n]
 
 
 def find_names(info, proj=None):

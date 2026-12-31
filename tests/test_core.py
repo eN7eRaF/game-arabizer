@@ -3433,6 +3433,157 @@ label = u"Price: %d gold" % price
             self.assertEqual(APP.renpy_load_memory({"game_dir": root}), {"weak": "ضعيف", "Attack": "هجوم", "⟦x⟧ a": "⟦x⟧ أ"})
 
 
+class RenpyOldVariables(unittest.TestCase):
+    """تقرير Loren الثاني (2026-12-31): ‎%(pname)s و‎%(he)s لم تُحمَ عند الترجمة، فصارت ‎%(هو)s و‎%(هو) وتوقفت اللعبة
+    (ValueError: unsupported format character)، وبقي الاسم والضمير بالإنجليزية، و«Will» صارت «سوف»."""
+
+    def test_the_variable_is_one_protected_token(self):
+        for s in ("%(pname)s hit %(him)s.", "It took %(n)d days, 100%% sure."):
+            left = APP.TOKEN_RE.sub("", s)
+            self.assertNotIn("%", left)
+            self.assertNotIn("(", left)
+        self.assertEqual(APP.TOKEN_RE.findall("Luck +50%(max) today"), [])  # ليست متغيراً
+
+    def test_damaged_variable_is_restored_or_refused(self):
+        fix = APP.repair_interp
+        self.assertEqual(fix("%(He)s ran.", "%(هو) ركض."), "%(He)s ركض.")
+        self.assertEqual(fix("%(pname)s saw %(him)s.", "رأى %(pname)s %(هي)s."), "رأى %(pname)s %(him)s.")
+        self.assertEqual(fix("%(a)s, %(b)s", "%(b)s و%(a)s"), "%(b)s و%(a)s")  # الترتيب يتغير في العربية
+        self.assertIsNone(fix("%(pname)s saw %(him)s.", "رأى %(هو)s %(هي)s."))
+        self.assertIsNone(fix("%(He)s ran.", "ركض."))
+        self.assertEqual(fix("Luck +50% (max)", "الحظ +50% (أقصى)"), "الحظ +50% (أقصى)")
+
+    def test_saved_damage_is_translated_again(self):
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "arabizer_ar.json"), "w", encoding="utf-8") as f:
+                json.dump({"%(a)s saw %(b)s.": "رأى %(هو)s %(هي)s.", "Hi": "أهلاً"}, f)
+            with mock.patch.object(APP, "_game_cache_path", lambda g: os.path.join(d, "none.json")):
+                self.assertEqual(APP.renpy_load_memory({"game_dir": d}), {"Hi": "أهلاً"})
+
+    SCRIPT = """
+define e = DynamicCharacter("pname")
+label start:
+    $ pname = "Elenor"
+    if male:
+        $ he = "he"
+        $ He = "He"
+        $ his = "his"
+    else:
+        $ he = "she"
+        $ He = "She"
+        $ his = "her"
+    e "%(pname)s knows [his] name, and %(he)s ran."
+    e "%(He)s is [mood]."
+    e "[king] is here."
+    e "Nothing to change."
+"""
+
+    def test_both_genders_are_extracted(self):
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "script.rpy"), "w", encoding="utf-8") as f:
+                f.write(self.SCRIPT)
+            names = []
+            got = APP.renpy_extract(d, names=names)
+        for s in ("%(pname)s knows his name, and he ran.", "%(pname)s knows her name, and she ran.", "He is [mood].",
+                  "She is [mood].", "[king] is here.", "Nothing to change."):
+            self.assertIn(s, got)
+        self.assertFalse([s for s in got if "%(he)s" in s or "[his]" in s])
+        self.assertEqual(names, ["Elenor"])
+
+    def _say(self, store, known, old=True, live=None):
+        """من مرشّح الحوار إلى ما تعرضه اللعبة: Ren'Py القديم يحسب «النص % المتغيرات» بعدنا."""
+        import textwrap
+        src = APP.renpy_script_text()
+        cut = lambda a, b: textwrap.dedent(src[src.rindex("\n", 0, src.index(a)) + 1:src.index(b)])  # noqa: E731
+        amap, asked = dict(known), []
+        is_ar = lambda t: any("\u0600" <= ch <= "\u06ff" for ch in t)  # noqa: E731
+
+        def _tr(s, lv):
+            if s not in amap and lv:
+                asked.append(s)
+                if (live or {}).get(s):
+                    amap[s] = live[s]
+            return amap.get(s) or s
+        ns = {"_ar_re": re, "_ar_text": str, "_ar_map": amap, "_ar_name_live": lambda v: None, "_ar_lock": threading.Lock(),
+              "_ar_save": lambda: None, "_ar_is_ar": is_ar, "_ar_ui_ok": lambda t: len(t) > 1 and not is_ar(t),
+              "renpy": types.SimpleNamespace(store=types.SimpleNamespace(**store)), "_ar_old_say": None, "_ar_tr": _tr,
+              "config": types.SimpleNamespace(old_substitutions=old), "_ar_old_bidi": False, "_ar_in_menu": lambda: True,
+              "_ar_wrap_w": [0], "_ar_wrap_n": [0], "_ar_fail": lambda w, e: self.fail("%s: %r" % (w, e))}
+        exec(cut("# <names>", "    config.say_menu_text_filter = _ar_say"), ns)
+
+        class Store(dict):
+            def __missing__(self, k):
+                return "<%s unbound>" % k
+        return lambda s: ns["_ar_say"](s) % Store(store) if old else ns["_ar_say"](s), asked, amap
+
+    def test_the_game_shows_the_sentence_of_the_right_gender(self):
+        known = {"He hit %(pname)s.": "ضرب %(pname)s.", "She hit %(pname)s.": "ضربت %(pname)s.", "\x02Elenor": "إلينور"}
+        for he, want in (("He", "ضرب إلينور."), ("She", "ضربت إلينور.")):
+            say, asked, _m = self._say({"He": he, "pname": "Elenor"}, known)
+            self.assertEqual(say("%(He)s hit %(pname)s."), want)
+            self.assertEqual(asked, [])
+        say, asked, _m = self._say({"He": "She", "pname": "Elenor"}, known, old=False)
+        self.assertEqual(say("[He] hit %(pname)s."), "ضربت إلينور.")
+
+    def test_old_saved_translation_is_used_until_a_new_one(self):
+        old = {"%(He)s ran.": "%(He)s ركض."}
+        say, asked, _m = self._say({"He": "She"}, old)
+        self.assertEqual(say("%(He)s ran."), "She ركض.")
+        self.assertEqual(asked, ["She ran."])
+        say, _a, _m = self._say({"He": "She"}, old, live={"She ran.": "ركضت."})
+        self.assertEqual(say("%(He)s ran."), "ركضت.")
+
+    def test_a_bad_translation_never_stops_the_game(self):
+        bad = {"A %(x)s": "%(هو) ذهب", "B %(x)s": "%(هو)s", "C %(x)s": "%(y)s", "100%% sure": "متأكد 100%", "All": "100% كله",
+               "D %(x)s": "%(x)s بنسبة 5% فقط"}
+        say, _a, amap = self._say({"x": "Zed"}, bad)
+        self.assertEqual([say(s) for s in bad], ["A Zed", "B Zed", "C Zed", "متأكد 100%", "100% كله", "Zed بنسبة 5% فقط"])
+        self.assertNotIn("A %(x)s", amap)
+        say, _a, _m = self._say({}, {"All": "100% كله"}, old=False)
+        self.assertEqual(say("All"), "100% كله")
+
+    def test_word_order_code_keeps_the_variable(self):
+        import textwrap
+        src = APP.RENPY_SCRIPT
+        g = {"_ar_re": re}
+        exec(textwrap.dedent(src[src.index("    _AR_AR ="):src.index("    _ar_need_rev =")]), g)
+        self.assertEqual(g["_ar_vis"]("ضرب %(pname)s اللص"), "اللص %(pname)s ضرب")
+
+    def test_name_is_ready_without_the_program(self):
+        proj = types.SimpleNamespace(memory={"Mark": "علامة"})
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(APP, "manual_load", lambda r: {}):
+            APP.speakers_apply({"engine": "renpy", "root": d, "speakers": ["Elenor", "Guard"]}, proj, {},
+                               [["Elenor", "إلينور"], ["Guard", "حارس"]])
+        self.assertEqual(proj.memory["\x02Elenor"], "إلينور")
+        self.assertNotIn("\x02Guard", proj.memory)  # ترجمة بالمعنى لا اسم
+
+    def test_will_beside_strength_is_a_stat(self):
+        far = ["line %d" % i for i in range(20)]
+        self.assertEqual(APP.stat_labels(["Strength", "Skill", "Will"] + far), {"Will": "الإرادة"})
+        self.assertEqual(APP.stat_labels(["Strength", "Skill"] + far + ["Will"]), {})
+
+    def test_dialogue_starts_at_the_right_without_the_say_callback(self):
+        """6.99.10 بلا config.say_arguments_callback: الخطأ أوقف الإعداد، فبدأ الحوار من اليسار ولم تُقسم الجملة الطويلة."""
+        import textwrap
+
+        class Config(object):
+            screen_width = 1000
+
+            def __getattr__(self, k):
+                raise Exception("config.%s is not a known configuration variable." % k)
+        ns = types.SimpleNamespace
+        src = APP.RENPY_SCRIPT
+        block = textwrap.dedent(src[src.index("    def _ar_install_say_cb("):src.index("    try:\n        _ar_install_say_cb()")])
+        for pad, want in ((10, 800), (150, 700)):
+            style = ns(default=ns(textalign=0), say_dialogue=ns(size=20, xmaximum=None),
+                       window=ns(left_margin=0, right_margin=0, left_padding=pad, right_padding=pad))
+            g = {"config": Config(), "style": style, "_ar_box_w": None, "_ar_box_x": None, "_ar_plate": False,
+                 "_ar_wrap_n": [0], "_ar_wrap_w": [0], "_ar_diag": lambda m: None, "_ar_measure": lambda t: None}
+            exec(block, g)
+            g["_ar_install_say_cb"]()
+            self.assertEqual((style.say_dialogue.min_width, style.say_dialogue.text_align, g["_ar_wrap_w"][0]), (want, 1.0, want))
+
+
 class RenpyWordOrder(unittest.TestCase):
     """Unveiling the Unknown (Ren'Py 8.2.2): «الكلمات معكوسة تبدأ من اليسار» — فحص الترتيب فشل (لا render_to_surface)
     فعكسنا الكلمات فوق ترتيب Ren'Py نفسه. بلا فحص: نتبع config.rtl."""
