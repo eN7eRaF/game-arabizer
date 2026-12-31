@@ -112,6 +112,8 @@ def make_translator(cfg, root=None):
                       notes, glossary=list(cfg.get("glossary") or []) + names_glossary(root), region=cfg.get("region", ""),
                       expand=actor_words(root))
     t.faithful = cfg.get("faithful", True) is not False
+    if root:
+        t.card, t.card_kinds = game_card(root)
     return t
 
 

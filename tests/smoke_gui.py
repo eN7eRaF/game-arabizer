@@ -1570,7 +1570,8 @@ def drive():
         with open(os.path.join(_gd1, "index.html"), "w") as _f:
             _f.write("<html></html>")
         app_mod.store_account = lambda k_: {"name": "moayad"} if k_ == "gog" else _gr["store_account"](k_)
-        app_mod.gog_latest_ver = lambda j_: "build:2|"
+        # البرنامج يفحص النسخ وحده بعد 60 ث من فتحه، وقد تقع هنا: لا نسخة أحدث قبل أن يطلبها الفحص نفسه
+        app_mod.gog_latest_ver = lambda j_: "build:1|"
 
         def _run(j_, stop, progress=None, log=print, say=None):
             say("يتحقق من الملفات 40٪")
@@ -1593,6 +1594,9 @@ def drive():
             _btn = lambda: next((b_ for b_ in w.findChildren(QtWidgets.QPushButton)  # noqa: E731
                                  if b_.accessibleName() == "storeUpdateBtn" and b_.isVisible()), None)
             assert _btn() is None, "تنبيه تحديث بلا تحديث"
+            yield from until(lambda: not getattr(w, "_store_upd_busy", False))
+            app_mod.gog_latest_ver = lambda j_: "build:2|"
+            app_mod.dl_update("gog:77", chk_t=0)
             w.store_updates_bg()
             yield from until(lambda: app_mod.dl_load()["gog:77"].get("update_ver"))
             w.open_game(_gd1)
@@ -1642,6 +1646,7 @@ def drive():
         with open(os.path.join(_gd2, "index.html"), "w") as _f:
             _f.write("<html></html>")
         _calls, _runs, _ans = [], [], []
+        _down = threading.Event()  # أول مزامنة لا تنتهي قبل أن يُرى زر اللعب ينتظرها، ولو كان الجهاز بطيئاً
 
         class _Game:
             pid, returncode = 1, None
@@ -1651,6 +1656,7 @@ def drive():
 
         def _sync(gid, e_, root_, keep=None, busy=None, stop=None, say=None):
             _calls.append(keep)
+            _down.wait(30)
             time.sleep(0.15)
             r_ = _ans.pop(0) if _ans else {"state": "ok", "n": 0, "backup": None}
             if isinstance(r_, Exception):
@@ -1680,6 +1686,7 @@ def drive():
             w.play_or_end(_gd2)
             yield from until(lambda: _gd2 in w.launching)
             assert not _runs and "يزامن حفظك" in w.game_play.text(), w.game_play.text()  # لا تبدأ اللعبة قبل أن ينزل الحفظ
+            _down.set()
             yield from until(lambda: _runs)
             assert _calls == [None] and _gd2 in w.sessions, _calls
             _ans.append(dict(_clash))
@@ -1723,6 +1730,7 @@ def drive():
             assert w.store_cloud_text(_gd2) == "" and not w.store_cloud_before(_gd2, lambda: None)
             w.gog_cloud_toggle(True)
         finally:
+            _down.set()
             w.sessions.pop(_gd2, None)
             for n_, f_ in _keep.items():
                 setattr(app_mod, n_, f_)
@@ -1738,9 +1746,11 @@ def drive():
         with open(os.path.join(_gd3, "index.html"), "w") as _f:
             _f.write("<html></html>")
         _asked, _got = [], []
+        _answer = threading.Event()  # الرد في الخيط الآخر لا يسبق بناء الصفحة: كان الفحص يفشل أحياناً
 
         def _areq(url, **k_):
             _asked.append(url)
+            _answer.wait(30)
             if url.endswith("/sessions"):
                 return {"time_sum": 754}
             return {"items": [{"name": "Goal %d" % n_, "description": "Do %d" % n_, "visible": n_ != 7,
@@ -1769,6 +1779,7 @@ def drive():
             w.go(0)  # الخطوة السابقة تركت صفحة إعدادات لعبة، ومنها لا تنتقل open_game إلى صفحة اللعبة
             w.open_game(_gd3)
             assert _facts() and "وقت اللعب في GOG" not in _facts() and "إنجازات GOG" not in _facts()  # قبل الجواب: لا رقم وهمي
+            _answer.set()
             _all = lambda: {"إنجازات GOG", "وقت اللعب في GOG", "13 ساعة"} <= set(_facts()) and any("3 من 8" in x for x in _facts())  # noqa: E731
             yield from until(_all)
             assert _all(), _facts()
@@ -1785,6 +1796,7 @@ def drive():
             shot(_d, "gog-play-dialog")
             _d.close()
         finally:
+            _answer.set()
             for n_, f_ in _keep.items():
                 setattr(app_mod, n_, f_)
             app_mod.lib_remove(_gd3)
