@@ -19,7 +19,8 @@ _TESS_LANG = {"auto": "eng", "en": "eng", "ja": "jpn", "zh": "chi_sim", "zh-CN":
 _VISION_LANG = {"auto": ["en-US"], "en": ["en-US"], "ja": ["ja-JP", "en-US"], "zh": ["zh-Hans", "en-US"],
                 "zh-CN": ["zh-Hans", "en-US"], "zh-TW": ["zh-Hant", "en-US"], "ko": ["ko-KR", "en-US"],
                 "ru": ["ru-RU", "en-US"], "fr": ["fr-FR"], "de": ["de-DE"], "es": ["es-ES"], "it": ["it-IT"],
-                "pt": ["pt-BR"], "uk": ["uk-UA"], "vi": ["vi-VT"]}
+                "pt": ["pt-BR"], "uk": ["uk-UA"], "vi": ["vi-VT"],
+                "detect": ["en-US", "ja-JP", "ko-KR", "zh-Hans"]}  # يعرف اللغة بنفسه (macOS 13 فأحدث): screen_look
 
 
 def tess_lang(src):
@@ -49,6 +50,8 @@ def ocr_worth(s):
     t = (s or "").strip()
     if not t or has_arabic(t):
         return False
+    if _CJK_RX.search(t):  # 「はい。」: أكثرها علامات، وهي جواب كامل
+        t = re.sub(r"[\u3000-\u303f\uff01-\uff0f\uff1a-\uff1f\u30fb]", "", t)
     letters = sum(1 for c in t if c.isalpha())
     if letters < 2:
         return False
@@ -407,6 +410,14 @@ def _continues(prev, nxt):
     return " " not in a and len(a) >= 12 and not a.isascii()  # الصينية/اليابانية بلا مسافات
 
 
+_NO_SPACE = r"[\u3000-\u30ff\u3400-\u9fff\uff00-\uffef]"
+
+
+def _join_text(a, b):
+    """نصان متتاليان من جملة واحدة. اليابانية والصينية بلا مسافات: المسافة وسط الكلمة تفسد ترجمتها."""
+    return a + ("" if re.match(_NO_SPACE, a[-1:]) and re.match(_NO_SPACE, b[:1]) else " ") + b
+
+
 def _join_row(ls):
     """سطر واحد قرأه القارئ قطعاً متجاورة: قطعة واحدة، وإلا تُرجم وسط الجملة وحده وكُتب فوقها."""
     out = []
@@ -418,7 +429,7 @@ def _join_row(ls):
                 y2 = max(p["y"] + p["h"], ln["y"] + ln["h"])
                 p["y"] = min(p["y"], ln["y"])
                 p["w"], p["h"] = ln["x"] + ln["w"] - p["x"], y2 - p["y"]
-                p["text"] = p["text"].strip() + " " + ln["text"].strip()
+                p["text"] = _join_text(p["text"].strip(), ln["text"].strip())
                 break
         else:
             out.append(ln)
@@ -467,7 +478,7 @@ def merge_lines(lines):
             if txt.endswith("-") and t[:1].isalpha():
                 txt = txt[:-1] + t
             else:
-                txt = (txt + " " + t) if txt else t
+                txt = _join_text(txt, t) if txt else t
         out.append({"text": clean_ocr(txt), "x": p["x"], "y": p["y"], "w": p["w"], "h": p["h"],
                     "lh": sum(l["h"] for l in p["lines"]) / float(len(p["lines"])), "n": len(p["lines"]),
                     "mid": _centred(p["lines"])})
@@ -784,7 +795,8 @@ def ocr_vision(png, src_lang="auto", fast=False):
     try:
         # 12 ثانية لا 25: القراءة عادة 0.1–0.5ث، وتعلّق الأداة كان يوقف الترجمة 25–50ث (سجل الماك)؛ عند المهلة
         # تُعاد الأداة من جديد وتُكمل الطريقة البديلة
-        r = _MacHelper.call({"cmd": "ocr", "path": png, "langs": langs, "level": level}, timeout=12)
+        r = _MacHelper.call({"cmd": "ocr", "path": png, "langs": langs, "level": level,
+                             "detect": src_lang == "detect"}, timeout=12)
     except Exception:  # noqa — احتياط: الطريقة القديمة
         r = _jxa("vision_ocr.js", VISION_JS, [png, langs, level])
     if not isinstance(r, dict) or r.get("error"):
@@ -1015,6 +1027,11 @@ RAPID_PKGS = {"v6": "rapidocr==3.10.1", "v3": "rapidocr_onnxruntime==1.2.3"}
 RAPID_DEPS = ("onnxruntime", "opencv-python-headless", "pyclipper", "shapely", "six", "pyyaml", "Pillow", "numpy",
               "omegaconf", "colorlog", "tqdm", "requests")
 RAPID_MIN_SCORE = 0.6
+# الكورية وحدها ليست في PP-OCRv6: نموذج قراءتها (PP-OCRv5، رخصة Apache-2.0) يُنزَّل حين تظهر لعبة كورية فقط
+RAPID_KO_URL = ("https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/PP-OCRv5/rec/"
+                "korean_PP-OCRv5_rec_mobile.onnx")
+RAPID_KO_SHA = "cd6e2ea50f6943ca7271eb8c56a877a5a90720b7047fe9c41a2e541a25773c9b"
+RAPID_KO_RETRY = 600
 RAPID_SLOWER = 1.5  # الجديد أبطأ من السابق على هذا الجهاز بأكثر من هذا ← يبقى السابق
 _RAPID = {"fails": 0}
 _RAPID_LOCK = threading.Lock()
@@ -1038,12 +1055,18 @@ def send(o):
     out.flush()
 
 
-if kind == "v6":
+if kind in ("v6", "ko"):
     import logging
     logging.disable(logging.CRITICAL)
     from rapidocr import RapidOCR
-    eng = RapidOCR(params={"Global.use_cls": False, "Det.limit_type": "max", "Det.limit_side_len": 960,
-                           "EngineConfig.onnxruntime.intra_op_num_threads": threads})
+    cfg = {"Global.use_cls": False, "Det.limit_type": "max", "Det.limit_side_len": 960,
+           "Global.text_score": 0.0,  # الضعيف يصل أيضاً: صندوق نص بلا حروف يعني لغة لا يعرفها (rapid_unread)
+           "EngineConfig.onnxruntime.intra_op_num_threads": threads}
+    if kind == "ko":
+        from rapidocr import LangRec, ModelType, OCRVersion
+        cfg.update({"Rec.lang_type": LangRec.KOREAN, "Rec.ocr_version": OCRVersion.PPOCRV5,
+                    "Rec.model_type": ModelType.MOBILE, "Rec.model_path": sys.argv[3]})
+    eng = RapidOCR(params=cfg)
 
     def read(img):
         r = eng(img)
@@ -1222,6 +1245,7 @@ class _RapidReader(_LineTool):
     """قارئ RapidOCR في عملية وحده."""
     NAME = "قارئ الشاشة RapidOCR"
     _lock = threading.Lock()
+    more = []
 
     def __init__(self, kind=None):
         self.kind = kind or rapid_kind() or "v3"
@@ -1234,10 +1258,83 @@ class _RapidReader(_LineTool):
             f.write(RAPID_PY)
         os.replace(f.name, fp)
         # 4 خيوط على الأكثر (نصف معالج ستيم دك)، وتقديم اللعبة على القارئ بالأولوية لا بتقليلها أكثر
-        cmd = [sys.executable, fp, self.kind, str(min(4, os.cpu_count() or 4))]
+        cmd = [sys.executable, fp, self.kind, str(min(4, os.cpu_count() or 4))] + self.more
         # ويندوز: 0x4000 أولوية أقل من العادية
         kw = {"creationflags": _NOWIN | 0x4000} if os.name == "nt" else {"start_new_session": True}
         return cmd, os.path.join(_rapid_dir(), "reader-%s.err" % self.kind), kw
+
+
+class _KoReader(_RapidReader):
+    """القارئ نفسه بنموذج الكورية (يقرأ معها اللاتينية)، في عملية وحده."""
+    NAME = "قارئ الكورية"
+    _inst = None
+    _lock = threading.Lock()
+
+    def __init__(self):
+        self.more = [rapid_ko_model(fetch=False) or ""]
+        super().__init__("ko")
+
+
+def readers_shut():
+    """توقف القارئات التي في عمليات وحدها، وتعود ذاكرتها للجهاز."""
+    _RapidReader.shut()
+    _KoReader.shut()
+
+
+def rapid_ko_model(fetch=True):
+    """مسار نموذج الكورية إن كان جاهزاً، وإلا None. fetch: يُنزَّل في الخلفية فلا تنتظره القراءة."""
+    fp = os.path.join(_rapid_dir(), "korean_PP-OCRv5_rec_mobile.onnx")
+    if os.path.isfile(fp):
+        return fp
+    with _RAPID_LOCK:
+        if not fetch or not rapid_installed("v6") or time.time() < _RAPID.get("ko_next", 0):
+            return None
+        _RAPID["ko_next"] = time.time() + RAPID_KO_RETRY
+
+    def job():
+        import hashlib
+        try:
+            screen_log("تنزيل نموذج قراءة الكورية (مرة واحدة)")
+            download(RAPID_KO_URL, fp + ".new", timeout=60)
+            with open(fp + ".new", "rb") as f:
+                ok = hashlib.sha256(f.read()).hexdigest() == RAPID_KO_SHA
+            if not ok:
+                os.remove(fp + ".new")
+                raise RuntimeError("الملف الذي وصل ليس هو")
+            os.replace(fp + ".new", fp)
+            screen_log("نموذج الكورية جاهز")
+        except Exception as e:  # noqa — بلا إنترنت: يُعاد بعد مهلة، وTesseract يقرأ حتى ذلك
+            screen_log("نموذج الكورية لم يُنزَّل: %s" % e)
+    threading.Thread(target=job, daemon=True).start()
+    return None
+
+
+def ocr_korean(png, fetch=True):
+    """يقرأ الكورية بنموذجها، وإلا Tesseract إن وُجد، وإلا None."""
+    if rapid_ko_model(fetch):
+        try:
+            r = _KoReader.call({"cmd": "ocr", "path": os.path.abspath(png)})
+            if not r.get("error"):
+                return parse_rapidocr(r.get("lines"))
+            screen_log("قارئ الكورية: %s" % r["error"])
+        except Exception as e:  # noqa
+            screen_log("قارئ الكورية: %s" % e)
+    if fetch and tesseract_binary():
+        try:
+            return ocr_tesseract(png, "kor")
+        except Exception as e:  # noqa
+            screen_log("Tesseract والكورية: %s" % e)
+    return None
+
+
+def rapid_unread(raw):
+    """كم صندوق نص وجده القارئ ولم يقرأ فيه حروفاً تكفي عرضه؟ نص كوري عرضه 14 ضعف ارتفاعه يعود نقطة."""
+    n = 0
+    for box, text, score in raw or []:
+        w, h = box[1][0] - box[0][0], max(1.0, box[3][1] - box[0][1])
+        if w >= 2.5 * h and sum(1 for c in text or "" if c.isalnum()) < 0.35 * w / h:
+            n += 1
+    return n
 
 
 def parse_rapidocr(res, min_score=RAPID_MIN_SCORE):
@@ -1260,8 +1357,14 @@ def parse_rapidocr(res, min_score=RAPID_MIN_SCORE):
     return out
 
 
-def ocr_rapid(png):
-    """يقرأ بالقارئ المستخدم. فشل الجديد (تعليق أو انهيار) ← هذه اللقطة بالسابق، وفشلان متتاليان ← السابق من الآن."""
+def ocr_rapid(png, src_lang="auto"):
+    """يقرأ بـ RapidOCR: الكورية بنموذجها، وكل ما سواها بالقارئ المستخدم."""
+    lines = ocr_korean(png) if (src_lang or "").split("-")[0] == "ko" else None
+    return parse_rapidocr(rapid_raw(png)) if lines is None else lines
+
+
+def rapid_raw(png):
+    """ما يعطيه القارئ المستخدم كما هو. فشل الجديد (تعليق أو انهيار) ← هذه اللقطة بالسابق، وفشلان متتاليان ← السابق من الآن."""
     kind = rapid_kind()
     try:
         r = _RapidReader.call({"cmd": "ocr", "path": os.path.abspath(png)})
@@ -1276,7 +1379,7 @@ def ocr_rapid(png):
         if _RAPID["fails"] >= 2:
             _rapid_save(dict(_rapid_state(), use="v3", ver=VERSION, v6={"error": str(e)[-300:]}))
             _RapidReader.shut()
-            return ocr_rapid(png)
+            return rapid_raw(png)
         tool = _RapidReader("v3")
         try:
             r = tool._call({"cmd": "ocr", "path": os.path.abspath(png)}, 30)
@@ -1284,7 +1387,8 @@ def ocr_rapid(png):
             tool.close()
         if r.get("error"):
             raise RuntimeError("RapidOCR: %s" % r["error"])
-    return parse_rapidocr(r.get("lines"))
+    _RAPID["blank"] = rapid_unread(r.get("lines"))
+    return r.get("lines") or []
 
 
 def changed_zone(old, new, w, h, paras):
@@ -1361,7 +1465,7 @@ def ocr_image(png, backend, src_lang="auto"):
         except RuntimeError as e:  # لغة اللعبة غير مثبتة في ويندوز، أو القارئ لم يعمل: RapidOCR ثم Tesseract
             if rapidocr_available():
                 screen_log("Windows OCR ← RapidOCR: %s" % e)
-                lines = ocr_rapid(png)
+                lines = ocr_rapid(png, src_lang)
             elif tesseract_binary():
                 screen_log("Windows OCR ← Tesseract: %s" % e)
                 lines = ocr_tesseract(png, tess_lang(src_lang))
@@ -1369,7 +1473,7 @@ def ocr_image(png, backend, src_lang="auto"):
                 raise
     elif backend == "rapidocr":
         try:
-            lines = ocr_rapid(png)
+            lines = ocr_rapid(png, src_lang)
         except Exception as e:  # noqa — نموذج تالف أو مكتبة ناقصة: قارئ ويندوز المدمج أو Tesseract إن وُجد
             if os.name == "nt":
                 screen_log("RapidOCR ← Windows OCR: %s" % e)
@@ -1430,6 +1534,7 @@ function ocr(q) {
     req.recognitionLevel = (q.level === 'fast') ? 1 : 0;
     req.usesLanguageCorrection = true;
     try { req.recognitionLanguages = $(q.langs.split(',')); } catch (e) {}
+    if (q.detect) { try { req.automaticallyDetectsLanguage = true; } catch (e) {} }
     var h = $.VNImageRequestHandler.alloc.initWithURLOptions($.NSURL.fileURLWithPath(q.path), $({}));
     if (!h.performRequestsError($([req]), $())) { return {error: 'vision failed'}; }
     var res = req.results, out = [];

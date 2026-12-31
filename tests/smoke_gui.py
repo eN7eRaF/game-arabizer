@@ -3422,6 +3422,12 @@ def drive():
                       {"text": "New Game", "x": 600, "y": 40, "w": 120, "h": 26, "lh": 26, "n": 1}]
         ocr_calls = []
         app_mod.ocr_image = lambda png, be, lang="auto": (ocr_calls.append(png), [dict(p) for p in fake_paras])[1]
+        read_ = app_mod.GameLang.read
+
+        def plain_read(self, png, be):  # القراءة المصنوعة هنا؛ معرفة اللغة لها خطوتها
+            self.sure = True
+            return app_mod.ocr_image(png, be, self.lang)
+        app_mod.GameLang.read = plain_read
         app_mod.screen_backend = lambda: ("test", "")
         app_mod.mac_screen_access = lambda request=False: True
 
@@ -3640,6 +3646,35 @@ def drive():
         assert len(asked_) <= 9, "طلبات لنصف جملة: %s" % asked_
         assert len(steps_) == 3, "الترجمة تومض: %s" % steps_
         ok("✔ ترجمة الشاشة: الحوار الذي يُكتب حرفاً حرفاً يُترجم حين يكتمل، بلا وميض")
+        # لغة اللعبة: لا يختارها اللاعب. تُعرف من الشاشة، وتُحفظ لهذه اللعبة فتبدأ بها الجلسة التالية
+        state["step"] = "screen language"
+        ja_ = ["Lorenは夜明けからあなたを待っています。", "Lorenの剣を持って、村を出なさい。"]  # المترجم الوهمي يعرّب اللاتيني
+        langs_, looks_ = [], []
+
+        def ja_rows():
+            return [{"text": ja_[(len(langs_) + len(looks_)) // 4 % 2], "x": 40, "y": 300, "w": 500, "h": 30, "lh": 30, "n": 1}]
+
+        def ja_look(png, be, lang, other=True):
+            looks_.append(lang)
+            return ja_rows(), "ja", False
+        look_, ocr_ = app_mod.screen_look, app_mod.ocr_image
+        app_mod.screen_look = ja_look
+        app_mod.ocr_image = lambda png, be, lang="auto": (langs_.append(lang), ja_rows())[1]
+        app_mod.GameLang.read = read_
+        key_ = app_mod.screen_mem_key(renpy, fwin)
+        for rnd in (1, 2):
+            s_ = w.screen_start(renpy, win=fwin, grab=fake_grab)
+            assert s_.lang.lang == ("auto" if rnd == 1 else "ja"), s_.lang.lang
+            n_ = len(langs_)
+            t_end = time.time() + 20
+            while len(langs_) < n_ + 1 or not s_.overlay.items:
+                assert time.time() < t_end, "اللغة لم تثبت: %s %s %s" % (looks_, langs_, s_.last_err)
+                yield 100
+            w.screen_toggle()
+            yield 200
+        assert set(langs_) == {"ja"} and app_mod.screen_lang_get(key_) == "ja", (langs_, looks_)
+        app_mod.screen_look, app_mod.ocr_image, app_mod.GameLang.read = look_, ocr_, plain_read
+        ok("✔ ترجمة الشاشة: لغة اللعبة تُعرف وحدها وتُحفظ (%d نظرة، ثم القراءة بها)" % len(looks_))
         # مناطق الترجمة: تُحدَّد على لقطة النافذة، تُحفظ للعبة، وتُقرأ وحدها
         state["step"] = "screen regions"
         s_ = w.screen_start(renpy, win=fwin, grab=fake_grab)
