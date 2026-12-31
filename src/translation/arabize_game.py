@@ -4,7 +4,7 @@ def arabize_game(folder, cfg, cb):
     """ينفّذ التعريب الكامل ويعيد dict: ok, title, message, info, proj."""
     wrap, strip = cfg_wrap(cfg), bool(cfg.get("strip"))
     cb.stage(0)
-    cb.status("جاري فحص اللعبة...")
+    cb.status("جارٍ فحص اللعبة...")
     info = detect_game(folder)
     cb.log("المحرك المكتشف: %s" % info["label"])
 
@@ -28,7 +28,7 @@ def arabize_game(folder, cfg, cb):
         cb.stage(1)
         src_lang = cfg.get("source_lang", "en")
         # الترجمة أثناء اللعب (BepInEx + XUnity) إن كانت اللعبة تدعمها
-        cb.status("جاري تثبيت إضافة الترجمة أثناء اللعب...")
+        cb.status("جارٍ تثبيت إضافة الترجمة أثناء اللعب...")
         live_err = None
         try:
             u = install_unity_mod(info["root"], cb.log, cb.progress, src_lang)
@@ -51,7 +51,7 @@ def arabize_game(folder, cfg, cb):
             cb.log("هذه اللعبة ترسم الحوار حرفاً حرفاً فلا تراه إضافة الترجمة: نعرّب داخل ملفاتها أيضاً")
             lib_set(info["root"], unity_infile=True)
         if live_err or (lib_get(info["root"]) or {}).get("unity_infile"):
-            cb.status("جاري استخراج النصوص من ملفات اللعبة نفسها...")
+            cb.status("جارٍ استخراج النصوص من ملفات اللعبة نفسها...")
             try:
                 offline = unity_assets_extract(info["root"], cb.log, src_lang, cb.progress)
             except Exception as e:  # noqa
@@ -63,7 +63,7 @@ def arabize_game(folder, cfg, cb):
         prefill = []
         if not live_err and not offline and cfg.get("unity_prefill", True) is not False:
             # الترجمة المباشرة تعمل: نقرأ نصوص الملفات (بلا تعديلها) ونترجمها مقدماً لإضافة XUnity
-            cb.status("جاري قراءة نصوص اللعبة لترجمتها مقدماً...")
+            cb.status("جارٍ قراءة نصوص اللعبة لترجمتها مقدماً...")
             try:
                 prefill = unity_assets_extract(info["root"], cb.log, src_lang, cb.progress, write_index=False)
             except Exception as e:  # noqa
@@ -80,7 +80,7 @@ def arabize_game(folder, cfg, cb):
             cb.stage(2)
             translate_project(proj, cfg, cb, draft_root=info["root"])
         cb.stage(3)
-        cb.status("جاري كتابة التعريب والخط العربي داخل ملفات اللعبة...")
+        cb.status("جارٍ كتابة التعريب والخط العربي داخل ملفات اللعبة...")
         unity_save(info, proj.memory, wrap, cb.log)
         if prefill:
             unity_prefill_write(info["root"], prefill, proj.memory, wrap, cb.log)
@@ -109,7 +109,7 @@ def arabize_game(folder, cfg, cb):
         if old:
             cb.status("إصلاح تعريب سابق: استرجاع ملفات اللعبة الأصلية...")
             cb.log("استُرجع %d ملف أصلي من تعريب سابق" % restore_original(info["root"]))
-        cb.status("جاري استخراج نصوص اللعبة (بدون تعديل أي ملف)...")
+        cb.status("جارٍ استخراج نصوص اللعبة (بدون تعديل أي ملف)...")
         info["speakers"] = []
         texts = renpy_extract(info["game_dir"], cb.log, info["speakers"])
         cb.log("Ren'Py — %d نص للحوار والواجهة" % len(texts))
@@ -137,7 +137,7 @@ def arabize_game(folder, cfg, cb):
     # ---------- RPG Maker 2000 / 2003: ملفات ترجمة EasyRPG Player (لا نعدّل ملفات اللعبة) ----------
     if info["engine"] == "rm2k":
         cb.stage(1)
-        cb.status("تم اكتشاف %s — جاري استخراج النصوص..." % info["label"])
+        cb.status("تم اكتشاف %s — جارٍ استخراج النصوص..." % info["label"])
         try:
             ext, keys, mem = rm2k_load(info)
         except Exception as e:  # noqa
@@ -155,19 +155,19 @@ def arabize_game(folder, cfg, cb):
         ensure_names(info, proj, cfg, cb)
         translate_project(proj, cfg, cb, draft_root=info["root"])
         cb.stage(3)
-        cb.status("جاري كتابة ملفات الترجمة والخط العربي...")
+        cb.status("جارٍ كتابة ملفات الترجمة والخط العربي...")
         rm2k_save(info, proj.memory, game_wrap(info, cfg), cb.log, ext)
         done = sum(1 for s in proj.sources() if proj.memory.get(s))
         msg = ("المحرك: %s\nالنصوص المترجمة: %d من %d\n\n"
                "الترجمة في مجلد Language/%s داخل اللعبة، وملفات اللعبة نفسها لم تتغير.\n"
-               "شغّل اللعبة بـ EasyRPG Player (مجاني، للماك وويندوز ولينكس وستيم دك) واختر «العربية» من شاشة "
+               "شغّل اللعبة بـ EasyRPG Player (مجاني، على macOS وWindows وLinux وSteam Deck) واختر «العربية» من شاشة "
                "البداية. RPG_RT.exe الأصلي لا يعرض العربية." % (info["label"], done, len(keys), RM2K_LANG_DIR))
         return done_result(proj, "✔ تم تعريب اللعبة!", msg)
 
     # ---------- Godot / Unreal بلا ملفات نصوص قابلة للتعريب: تُترجم أثناء اللعب ----------
     if not info["files"] and info["engine"] in LIVE_ENGINES:
         cb.stage(1)
-        cb.status("جاري إضافة الترجمة أثناء اللعب إلى اللعبة...")
+        cb.status("جارٍ إضافة الترجمة أثناء اللعب إلى اللعبة...")
         if install_engine_live(info, cb.log):
             return done_result(None, "✔ تم تجهيز اللعبة للتعريب أثناء اللعب!", live_tips(info))
 
@@ -176,7 +176,7 @@ def arabize_game(folder, cfg, cb):
         return {"ok": False, "title": "لم يُعثر على نصوص قابلة للتعريب", "info": info, "proj": None,
                 "message": info["note"] or "لم أجد ملفات نصوص في هذا المجلد. تأكد أنك اخترت مجلد اللعبة الرئيسي."}
     cb.stage(1)
-    cb.status("تم اكتشاف %s — جاري استخراج النصوص..." % info["label"])
+    cb.status("تم اكتشاف %s — جارٍ استخراج النصوص..." % info["label"])
     proj = prepare_in_place(info, cb.log)
     if not proj.files:
         return {"ok": False, "title": "لا توجد نصوص", "info": info, "proj": None,
@@ -185,7 +185,7 @@ def arabize_game(folder, cfg, cb):
     ensure_names(info, proj, cfg, cb)
     translate_project(proj, cfg, cb, draft_root=info["root"])
     cb.stage(3)
-    cb.status("جاري تطبيق التعريب على اللعبة...")
+    cb.status("جارٍ تطبيق التعريب على اللعبة...")
     mode = game_mode(info)
     wrap = game_wrap(info, cfg)
     n = finish_in_place(info, proj, mode, wrap, strip, cb.log)

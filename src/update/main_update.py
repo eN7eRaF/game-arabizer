@@ -55,7 +55,7 @@ def tr_import_ui(self, p):
     if not n:
         QtWidgets.QMessageBox.information(self, "استيراد تعريب", "كل ترجمات هذا الملف موجودة عندك أصلاً.")
         return
-    self.statusBar().showMessage("✔ استُوردت %d ترجمة — جاري تطبيقها على اللعبة…" % n, 10000)
+    self.statusBar().showMessage("✔ استُوردت %d ترجمة — جارٍ تطبيقها على اللعبة…" % n, 10000)
     self.start_job(p)
 
 def unity_debug_toggle(self, p, on):
@@ -74,7 +74,7 @@ def unity_debug_toggle(self, p, on):
         QtWidgets.QMessageBox.information(
             self, "وضع التشخيص",
             "فعّلت وضع التشخيص ✔\n\nشغّل اللعبة، وافتح مشهداً فيه حوار وانتظر عليه قليلاً، ثم أغلقها "
-            "وأنشئ «تقرير مشكلة» لهذه اللعبة.\n\nبعد حل المشكلة أطفئه من نفس القائمة (يبطئ اللعبة قليلاً).")
+            "واستخدم «الإبلاغ عن مشكلة» لهذه اللعبة.\n\nبعد حل المشكلة أطفئه من نفس القائمة (يبطئ اللعبة قليلاً).")
     else:
         self.statusBar().showMessage("أُطفئ وضع التشخيص", 6000)
 
@@ -98,7 +98,7 @@ def check_update_now(self):
                 QtWidgets.QMessageBox.information(self, "التحديث", "أنت على آخر إصدار (%s)." % VERSION)
             else:
                 self.statusBar().clearMessage()
-                QtWidgets.QMessageBox.warning(self, "التحديث", info or "تعذّر فحص التحديث.")
+                QtWidgets.QMessageBox.warning(self, "التحديث", info or "تعذر فحص التحديث.")
         self.bridge.ui.emit(done)
     threading.Thread(target=job, daemon=True).start()
 
@@ -107,7 +107,7 @@ def restart_new_version(self):
         QtWidgets.QMessageBox.information(self, "انتظر", "هناك عملية تعريب تعمل الآن؛ أعد التشغيل بعد انتهائها.")
         return
     if sys.platform == "darwin" and steamwin_installed() and steamwin_game_open():
-        QtWidgets.QMessageBox.information(self, "انتظر", "لعبة تعمل عبر ستيم الآن، وإعادة التشغيل تغلقها. أعد التشغيل بعد انتهائها.")
+        QtWidgets.QMessageBox.information(self, "انتظر", "لعبة تعمل عبر Steam الآن، وإعادة التشغيل تغلقها. أعد التشغيل بعد انتهائها.")
         return
     self.restarting = True
     inst = os.path.join(CACHE_DIR, "app", "arabizer.py")

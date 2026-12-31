@@ -77,7 +77,7 @@ def quality_fix(self, p, msg):
     if "موقوف مؤقتاً" in msg:
         return "إعادة التفعيل", lambda: (self.toggle_renpy_script(p, True), self.open_game(p))
     if "انتهى بخطأ" in msg:
-        return "أرسل تقرير", lambda: self.report_ui(p)
+        return "إرسال تقرير", lambda: self.report_ui(p)
     if msg.startswith("توقف التحسين"):
         return "أكمل", lambda: self.refine_continue(p)
     if "ترجمة سريعة" in msg:

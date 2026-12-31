@@ -78,7 +78,7 @@ def install_renpy_sdk(ver, progress=None, step=print):
     for ext in exts:
         url = "https://www.renpy.org/dl/%s/renpy-%s-sdk.%s" % (ver, ver, ext)
         try:
-            step("⏳ تحميل Ren'Py %s (مرة واحدة لكل الألعاب المبنية بهذا الإصدار)..." % ver)
+            step("⏳ تنزيل Ren'Py %s (مرة واحدة لكل الألعاب المبنية بهذا الإصدار)..." % ver)
             arc = download(url, os.path.join(CACHE_DIR, "downloads", os.path.basename(url)), progress)
             dest = _renpy_sdk_home(ver)
             tmp = dest + ".tmp"
@@ -117,7 +117,7 @@ def install_renpy_sdk(ver, progress=None, step=print):
             err = "لم أجد renpy.sh بعد فك الضغط"
         except Exception as e:  # noqa
             err = str(e)
-    raise RuntimeError("تعذر تحميل Ren'Py %s: %s" % (ver, err))
+    raise RuntimeError("تعذر تنزيل Ren'Py %s: %s" % (ver, err))
 
 
 def renpy_native_plan(root):
@@ -411,7 +411,7 @@ def _unity_tips(u, offline=False, live=True):
                "ملاحظة: الترجمة أثناء اللعب (BepInEx) غير مدعومة لهذه النسخة من اللعبة، فقد تبقى بعض\n"
                "النصوص المبنية داخل كود اللعبة بالإنجليزي.")
         if u.get("platform") == "mac":
-            msg += "\n\nأعيد توقيع تطبيق اللعبة محلياً بعد تعديله (ضروري ليقبل الماك تشغيله)."
+            msg += "\n\nأعيد توقيع تطبيق اللعبة محلياً بعد تعديله (ضروري ليقبل macOS تشغيله)."
         return msg + "\n\nللتراجع اضغط «استرجاع الأصل» (أو «تحقق من سلامة الملفات» في Steam)."
     how = "شغّل اللعبة بشكل عادي"
     if u["platform"] in ("mac", "linux"):
@@ -424,11 +424,11 @@ def _unity_tips(u, offline=False, live=True):
     if u["il2cpp"]:
         msg += "\n\nأول تشغيل للعبة سيكون أبطأ من المعتاد (دقيقة أو أكثر) لأن الإضافة تجهّز نفسها."
     if sys.platform == "darwin" and u["platform"] == "win":
-        msg += ("\n\nهذه نسخة ويندوز: عند ضغط «تشغيل» في المكتبة ستختار التطبيق الذي يشغّلها (GameHub أو CrossOver أو Wine...).\n"
+        msg += ("\n\nهذه نسخة Windows: عند ضغط «تشغيل» في المكتبة ستختار التطبيق الذي يشغّلها (GameHub أو CrossOver أو Wine...).\n"
                 "مع CrossOver وWine يضبط البرنامج تشغيل إضافة التعريب تلقائياً. أما GameHub فإن لم يظهر التعريب فيه،\n"
                 "فعّل في إعدادات اللعبة داخل GameHub خيار DLL override لـ winhttp (n,b) أو جرّب CrossOver/Wine.")
     if IS_LINUX and u["platform"] == "win":
-        msg += ("\n\nلينكس / Steam Deck (Proton): البرنامج يضبط تحميل الإضافة داخل إعدادات Proton للعبة تلقائياً.\n"
+        msg += ("\n\nLinux / Steam Deck (Proton): البرنامج يضبط تحميل الإضافة داخل إعدادات Proton للعبة تلقائياً.\n"
                 "إن كانت اللعبة لم تُشغَّل من قبل: شغّلها مرة من البرنامج (أو Steam) ثم مرة ثانية ليظهر التعريب.")
     return msg
 
@@ -442,12 +442,12 @@ def live_tips(info):
            "شغّل اللعبة واترك هذا البرنامج مفتوحاً؛ كل نص يظهر بالإنجليزي يتحول للعربية خلال لحظات ويُحفظ،\n"
            "فيظهر عربياً مباشرة في المرات القادمة حتى والبرنامج مغلق. (تُطفأ من قائمة اللعبة في المكتبة)")
     if info.get("engine") == "unreal":
-        msg += "\n\nUnreal: تعمل مع نسخة ويندوز من اللعبة عبر UE4SS."
+        msg += "\n\nUnreal: تعمل مع نسخة Windows من اللعبة عبر UE4SS."
         if IS_LINUX:
-            msg += ("\nعلى Steam Deck / لينكس (Proton): البرنامج يضبط تحميل UE4SS داخل إعدادات Proton للعبة تلقائياً.\n"
+            msg += ("\nعلى Steam Deck / Linux (Proton): البرنامج يضبط تحميل UE4SS داخل إعدادات Proton للعبة تلقائياً.\n"
                     "إن كانت اللعبة لم تُشغَّل من قبل: شغّلها مرة ثم مرة ثانية ليبدأ التعريب.")
         elif sys.platform == "darwin":
-            msg += "\nعلى الماك: شغّلها من المكتبة عبر CrossOver أو Wine ويُضبط التشغيل تلقائياً."
+            msg += "\nعلى Mac: شغّلها من المكتبة عبر CrossOver أو Wine ويُضبط التشغيل تلقائياً."
     return msg
 
 

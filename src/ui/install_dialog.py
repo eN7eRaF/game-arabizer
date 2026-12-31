@@ -75,7 +75,7 @@ def install_sheet(self, g, go, mac=None):
     d.ver = "win"
     d.ver_seg = None
     if mac is not None:
-        d.ver_seg = segment([("win", "نسخة ويندوز"), ("mac", "نسخة الماك")], lambda k: (setattr(d, "ver", k), sync()))
+        d.ver_seg = segment([("win", "نسخة " + STORE_OS["windows"]), ("mac", "نسخة " + STORE_OS["mac"])], lambda k: (setattr(d, "ver", k), sync()))
         d.ver_seg.btns["win"].setChecked(True)
         ver_note = ar_label("", "muted", True)
         field("النسخة", d.ver_seg, ver_note)
@@ -169,20 +169,20 @@ def install_sheet(self, g, go, mac=None):
     def sync_now():
         is_mac = d.ver == "mac"
         if d.ver_seg is not None:
-            ver_note.setText("\u200f" + ("ينزّلها تطبيق ستيم في نافذته، وفيه تختار مكانها. قد تكون أسرع في اللعب." if is_mac else
+            ver_note.setText("\u200f" + ("ينزّلها تطبيق Steam في نافذته، وفيه تختار مكانها. قد تكون أسرع في اللعب." if is_mac else
                                          "تنزل وتعمل من داخل البرنامج."))
         loc_w.setVisible(not is_mac)
         br_w.setVisible(not is_mac and d.branch.count() > 1)
         dlc_w.setVisible(not is_mac and bool(d.data and d.data["dlc"]))
         d.short.setVisible(not is_mac)
-        d.ok.setText("افتح ستيم" if is_mac else "ثبّت")
+        d.ok.setText("افتح Steam" if is_mac else "ثبّت")
         if is_mac:
             d.size_lbl.hide()
             d.ok.setEnabled(True)
             return
         down, disk = steam_install_size(d.data, d.branch.currentData(), off()) if d.data else (0, 0)
         d.size_lbl.setText("\u200f" + ("تنزّل %s، وتشغل %s بعد التثبيت" % (fmt_size(down), fmt_size(disk)) if disk else
-                                       "جارٍ قراءة حجمها من ستيم…" if d.busy else "يظهر حجمها عند بدء التنزيل"))
+                                       "جارٍ قراءة حجمها من Steam…" if d.busy else "يظهر حجمها عند بدء التنزيل"))
         d.size_lbl.show()
         root = d.loc.currentData()
         free, short_by, where = disk_free(root), 0, ""
@@ -192,7 +192,7 @@ def install_sheet(self, g, go, mac=None):
             # ستيم يجمع الملفات في مكتبته على قرص الجهاز ثم ينقلها إلى المكان المختار
             home = disk_free(steamwin_library())
             if home is not None and disk > home:
-                short_by, where = disk - home, " على قرص الجهاز (ستيم يجهّز اللعبة عليه ثم ينقلها)"
+                short_by, where = disk - home, " على قرص الجهاز (Steam يجهّز اللعبة عليه ثم ينقلها)"
         d.free_lbl.setText("\u200f" + ("المساحة لا تكفي: تحتاج %s أخرى%s" % (fmt_size(short_by), where) if short_by else
                                        "المتاح %s" % fmt_size(free) if free is not None else ""))
         set_tone(d.free_lbl, "bad" if short_by else None)

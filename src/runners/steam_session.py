@@ -6,22 +6,22 @@
 # ستيم نفسه وسط التشغيل، وصار التشغيل 3 دقائق بدل دقيقة. هنا: الحالة تُقرأ من السجلات، واللاعب يراها على زر «العب»،
 # وستيم لا يُعاد تشغيله إلا إن صمتت سجلاته كلها (عالق فعلاً، كما في 5.139.0).
 STEAM_STATES = {
-    "stopped": "ستيم متوقف",
-    "updating": "ستيم يحدّث نفسه",
-    "starting": "ستيم يبدأ",
-    "connecting": "ستيم يتصل بحسابك",
-    "ready": "ستيم جاهز",
-    "offline": "ستيم بلا اتصال",
-    "offline_mode": "ستيم جاهز للّعب بلا اتصال",
+    "stopped": "Steam متوقف",
+    "updating": "Steam يحدّث نفسه",
+    "starting": "Steam يبدأ",
+    "connecting": "Steam يتصل بحسابك",
+    "ready": "Steam جاهز",
+    "offline": "Steam بلا اتصال",
+    "offline_mode": "Steam جاهز للّعب بلا اتصال",
 }
 # خطوات تشغيل اللعبة كما يسمّيها ستيم في console_log، بترتيبها على جهاز المستخدم
 STEAM_TASKS = {
-    "CheckShaderDepotManifest": "ستيم يتحقق من ملفات اللعبة",
-    "RunningInstallScript": "ستيم يجهّز مكونات اللعبة",
+    "CheckShaderDepotManifest": "Steam يتحقق من ملفات اللعبة",
+    "RunningInstallScript": "Steam يجهّز مكونات اللعبة",
     "SynchronizingCloud": "مزامنة الحفظ السحابي",
     "SynchronizingStats": "مزامنة الإنجازات",
     "SynchronizingControllerConfig": "إعداد يد التحكم",
-    "CreatingProcess": "ستيم يشغّل اللعبة",
+    "CreatingProcess": "Steam يشغّل اللعبة",
     "WaitingGameWindow": "بانتظار نافذة اللعبة",
 }
 STEAM_CANCEL_AFTER = 15  # ثانية: قبلها زر «العب» يعرض الخطوة وحدها، وبعدها المدة ويصير زر إلغاء
@@ -206,21 +206,21 @@ def _steamwin_launch(root, appid, log, step, patience, stuck, cancelled, offline
             return None
         phase, task = steam_launch_progress(_steamwin_log_read("console_log.txt", since), appid)
         if phase == "failed" and offline:
-            raise RuntimeError("ستيم رفض تشغيلها بلا اتصال (%s). شغّلها مرة والإنترنت متصل، ثم تعمل بعدها بلا اتصال." % task)
+            raise RuntimeError("Steam رفض تشغيلها بلا اتصال (%s). شغّلها مرة والإنترنت متصل، ثم تعمل بعدها بلا اتصال." % task)
         if phase == "failed":
-            raise RuntimeError("ستيم رفض تشغيل اللعبة (%s). افتح ستيم وتأكد أن اللعبة في حسابك ومحدّثة." % task)
+            raise RuntimeError("Steam رفض تشغيل اللعبة (%s). افتح Steam وتأكد أن اللعبة في حسابك ومحدّثة." % task)
         if phase == "cloud":  # نافذته مخفية: السؤال يُعرض في برنامجنا، والتشغيل يُعاد بعد الجواب
             steamwin_stop_client()
             if task == "cloudconflict":
                 raise SteamCloudConflict(appid)
-            raise RuntimeError(STEAM_CLOUD_WAITS.get(task) or "توقف ستيم عند مزامنة حفظك (%s)." % task)
+            raise RuntimeError(STEAM_CLOUD_WAITS.get(task) or "توقف Steam عند مزامنة حفظك (%s)." % task)
         if phase == "running":
             break
         now = sizes()
         if now != seen:
             seen, quiet_since = now, time.time()
         if phase == "task":
-            tell(STEAM_TASKS.get(task) or "ستيم يجهّز اللعبة")
+            tell(STEAM_TASKS.get(task) or "Steam يجهّز اللعبة")
         else:
             tell(steamwin_session()[1])
             if not restarted and time.time() - quiet_since >= stuck:
@@ -237,8 +237,8 @@ def _steamwin_launch(root, appid, log, step, patience, stuck, cancelled, offline
         time.sleep(1)
     else:
         if phase == "waiting":
-            raise RuntimeError("ستيم لم يستجب خلال %d دقائق (حالته: %s). تحقق من اتصالك بالإنترنت، ثم أوقف ستيم من "
-                               "الإعدادات ← ستيم واضغط «العب» من جديد." % (patience // 60, steamwin_session()[1]))
+            raise RuntimeError("Steam لم يستجب خلال %d دقائق (حالته: %s). تحقق من اتصالك بالإنترنت، ثم أوقف Steam من "
+                               "%s، واضغط «العب» من جديد." % (patience // 60, steamwin_session()[1], settings_path("steam")))
     return proc
 
 

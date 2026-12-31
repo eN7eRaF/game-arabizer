@@ -2042,7 +2042,7 @@ def proton_dll_override(root, dlls, log=print):
             log("Proton: ضُبط تحميل %s من مجلد اللعبة (بلا خيارات إطلاق يدوية)" % ", ".join(dlls))
         return True
     except OSError as e:
-        log("Proton: تعذّر ضبط %s: %s" % (", ".join(dlls), e))
+        log("Proton: تعذر ضبط %s: %s" % (", ".join(dlls), e))
         return False
 
 
@@ -2386,14 +2386,14 @@ def ue_live_crash_guard(root, log=lambda m: None):
                     lib_set(root, ue4ss_crash=None)
                     log("Unreal: إضافة الترجمة أُوقفت بعد توقف لم تكن سببه (الرسوميات، أو إغلاق اللعبة) — أُعيدت")
                 except OSError as ex:
-                    log("تعذّر إعادة UE4SS: %s" % ex)
+                    log("تعذر إعادة UE4SS: %s" % ex)
             return False
         if not runs or healthy:
             return False  # لا توقف، أو لعبة عملت مع الإضافة ثم توقفت (عند الخروج غالباً): ليست ما يمنعها من العمل
         try:
             os.replace(proxy, proxy + ".arabizer-off")  # بلا هذا الملف لا يُحمَّل UE4SS (يُعاد بإعادة التعريب)
         except OSError as e:
-            log("تعذّر إيقاف UE4SS: %s" % e)
+            log("تعذر إيقاف UE4SS: %s" % e)
             return False
         try:
             lib_set(root, ue4ss_crash=time.time())  # ترجمة الشاشة يشغّلها اللاعب من زرها (طلبه 2026-12-26)
@@ -2434,7 +2434,7 @@ def install_unreal_live(info, log=print):
         return False
     bins = _ue_bin_dirs(root)
     if not bins:
-        log("Unreal: الترجمة أثناء اللعب تحتاج نسخة ويندوز من اللعبة (UE4SS) — لم أجد ‎Binaries/Win64/*.exe‎")
+        log("Unreal: الترجمة أثناء اللعب تحتاج نسخة Windows من اللعبة (UE4SS) — لم أجد ‎Binaries/Win64/*.exe‎")
         return False
     b = bins[0]
     dll_dir = _ue4ss_dll_dir(b)

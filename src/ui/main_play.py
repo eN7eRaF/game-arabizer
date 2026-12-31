@@ -402,7 +402,7 @@ def refetch_all_covers(self):
     self.go(0)
     self.refresh_library()
     QtCore.QTimer.singleShot(300, lambda: [self.fetch_cover(x) for x in lib_load() if not x.get("cover")])
-    self.statusBar().showMessage("⏳ جاري جلب الأغلفة لـ %d لعبة من SteamGridDB..." % n, 8000)
+    self.statusBar().showMessage("⏳ جارٍ جلب الأغلفة لـ %d لعبة من SteamGridDB..." % n, 8000)
 
 def change_exe(self, p):
     f, _ = QtWidgets.QFileDialog.getOpenFileName(self, "اختر ملف تشغيل اللعبة", p,
@@ -463,7 +463,7 @@ def check_game_errors(self, p):
         off = None
         if ours is not False and renpy_script_enabled(p):
             off = box.addButton("⏸ إيقاف التعريب مؤقتاً وتشغيل اللعبة", QtWidgets.QMessageBox.ButtonRole.ActionRole)
-        rep = box.addButton("📤 إنشاء تقرير", QtWidgets.QMessageBox.ButtonRole.ActionRole)
+        rep = box.addButton("📤 إرسال تقرير", QtWidgets.QMessageBox.ButtonRole.ActionRole)
         box.addButton("إغلاق", QtWidgets.QMessageBox.ButtonRole.RejectRole)
         box.exec()
         if off is not None and box.clickedButton() is off:
@@ -490,7 +490,7 @@ def orig_mode_toggle(self, p, then=None):
     try:
         n = orig_mode_set(p, off)
     except Exception as ex:  # noqa
-        QtWidgets.QMessageBox.warning(self, "التعريب", "تعذّر التبديل:\n%s\n\nاضغط الزر مرة ثانية لإكمال ما بقي." % ex)
+        QtWidgets.QMessageBox.warning(self, "التعريب", "تعذر التبديل:\n%s\n\nاضغط الزر مرة ثانية لإكمال ما بقي." % ex)
         n = None
     if n is not None:
         self.statusBar().showMessage(("🔤 اللعبة الآن بنصها الأصلي (%d ملف). التعريب محفوظ جانباً." if off else
@@ -512,15 +512,15 @@ def toggle_renpy_script(self, p, enable):
 def report_ui(self, p, note=None, after=None):
     """تقرير مشكلة: بدون وصف (من قائمة اللعبة) يفتح نموذج «الإبلاغ عن مشكلة» في الإعدادات بهذه اللعبة؛
     في الشاشة الكبيرة (يد التحكم بلا لوحة مفاتيح) أو مع وصف جاهز يُنشأ التقرير ويُرفع مباشرة."""
-    if note is None and not BIGMODE["on"] and "support" in getattr(self, "set_secs", {}) \
+    if note is None and not BIGMODE["on"] and "help" in getattr(self, "set_secs", {}) \
             and getattr(self, "rep_ui", None):
-        self.show_settings("support")
+        self.show_settings("help")
         self.report_form_game(p)
         return
     try:
         out = make_report((lib_get(p) or {"path": p, "name": game_name(p)}) if p else None, note)
     except Exception as ex:  # noqa
-        QtWidgets.QMessageBox.warning(self, "تقرير المشكلة", "تعذر إنشاء التقرير: %s" % ex)
+        QtWidgets.QMessageBox.warning(self, "الإبلاغ عن مشكلة", "تعذر إنشاء التقرير: %s" % ex)
         return
     tok = (cfg.get("gh_report_token") or "").strip()
     if tok:  # رفع تلقائي إلى مستودع التقارير الخاص على GitHub
@@ -540,15 +540,15 @@ def report_ui(self, p, note=None, after=None):
                 if ok:
                     self.statusBar().showMessage("✔ رُفع التقرير إلى GitHub", 10000)
                     QtWidgets.QMessageBox.information(
-                        self, "تقرير المشكلة",
+                        self, "الإبلاغ عن مشكلة",
                         "رفعت التقرير إلى مستودع التقارير الخاص على GitHub ✔\n\n%s\n\n"
                         "قل في المحادثة «رفعت تقرير» وأطّلع عليه مباشرة." % os.path.basename(out))
                 else:
                     self.statusBar().clearMessage()
                     reveal_file(out)
                     QtWidgets.QMessageBox.warning(
-                        self, "تقرير المشكلة",
-                        "تعذّر الرفع إلى GitHub: %s\n\nفتحت لك مكان الملف، أرفقه في المحادثة يدوياً." % info)
+                        self, "الإبلاغ عن مشكلة",
+                        "تعذر الرفع إلى GitHub: %s\n\nفتحت لك مكان الملف، أرفقه في المحادثة يدوياً." % info)
             self.bridge.ui.emit(done)
         threading.Thread(target=job, daemon=True).start()
         return
@@ -557,10 +557,10 @@ def report_ui(self, p, note=None, after=None):
     reveal_file(out)
     QtWidgets.QApplication.clipboard().setText(out)
     QtWidgets.QMessageBox.information(
-        self, "تقرير المشكلة",
+        self, "الإبلاغ عن مشكلة",
         "جهّزت ملف التقرير وفتحت مكانه:\n%s\n\nأرفقه في المحادثة كما هو. "
         "لا يحتوي مفاتيحك السرية (API).\n\n"
-        "تقدر تخلي التقارير ترتفع تلقائياً إلى GitHub من: الإعدادات ← عام ← رفع التقارير." % os.path.basename(out))
+        "لترتفع تقاريرك إلى GitHub وحدها: %s ← رفع التقارير إلى GitHub." % (os.path.basename(out), settings_path("help")))
 
 
 def native_js_failure(self, p, proc, fatal, logp):
@@ -568,11 +568,11 @@ def native_js_failure(self, p, proc, fatal, logp):
     box = QtWidgets.QMessageBox(self)
     box.setWindowTitle("توقفت اللعبة في التشغيل الأصلي")
     box.setIcon(QtWidgets.QMessageBox.Icon.Warning)
-    box.setText("توقفت «%s» بخطأ%s لا يعمل مع المشغّل الأصلي.\nالحل: تشغيلها عبر تطبيق ويندوز "
+    box.setText("توقفت «%s» بخطأ%s لا يعمل مع المشغّل الأصلي.\nالحل: تشغيلها عبر تطبيق Windows "
                 "(بمشغّلها الأصلي المرفق باللعبة) — وسيتذكر البرنامج ذلك لهذه اللعبة."
                 % ((lib_get(p) or {}).get("name") or game_name(p), (" في إضافة %s" % plugin) if plugin else ""))
     box.setDetailedText(msg)
-    alt = box.addButton("🍷 تشغيلها عبر تطبيق ويندوز", QtWidgets.QMessageBox.ButtonRole.AcceptRole)
+    alt = box.addButton("🍷 تشغيلها عبر تطبيق Windows", QtWidgets.QMessageBox.ButtonRole.AcceptRole)
     box.addButton("إبقاء التشغيل الأصلي", QtWidgets.QMessageBox.ButtonRole.RejectRole)
     box.exec()
     if box.clickedButton() is alt:
@@ -643,10 +643,10 @@ def show_launch_failure(self, logp, rc, p=None):
         box = QtWidgets.QMessageBox(self)
         box.setWindowTitle("أُغلقت اللعبة فوراً")
         box.setIcon(QtWidgets.QMessageBox.Icon.Warning)
-        box.setText("لم تعمل اللعبة بالتشغيل الأصلي (رمز %s).\nبعض الألعاب تحتاج إضافات ويندوز خاصة، "
-                    "جرّب تشغيلها عبر تطبيق ويندوز بدلاً من ذلك." % rc)
+        box.setText("لم تعمل اللعبة بالتشغيل الأصلي (رمز %s).\nبعض الألعاب تحتاج إضافات Windows خاصة، "
+                    "جرّب تشغيلها عبر تطبيق Windows بدلاً من ذلك." % rc)
         box.setDetailedText(tail)
-        alt = box.addButton("🍷 تشغيلها عبر تطبيق ويندوز", QtWidgets.QMessageBox.ButtonRole.ActionRole)
+        alt = box.addButton("🍷 تشغيلها عبر تطبيق Windows", QtWidgets.QMessageBox.ButtonRole.ActionRole)
         cp = box.addButton("نسخ السجل", QtWidgets.QMessageBox.ButtonRole.ActionRole)
         box.addButton("إغلاق", QtWidgets.QMessageBox.ButtonRole.RejectRole)
         box.exec()
@@ -723,9 +723,9 @@ def steam_drm_hint(self, p, rc, tail):
     box.setWindowTitle("أُغلقت اللعبة فوراً")
     box.setIcon(QtWidgets.QMessageBox.Icon.Warning)
     box.setText("أُغلقت «%s» بعد التشغيل مباشرة (رمز %s)." % (game_name(p), rc))
-    box.setInformativeText("كثير من ألعاب ستيم محمية فلا تعمل إلا وبرنامج ستيم لويندوز يعمل معها. "
-                           + ("GameHub المثبت عندك يشغّلها بستيم لويندوز: ثبّتها فيه، وعرّبها من هنا بإضافة مجلدها."
-                              if gh else "شغّلها عبر GameHub (يشغّل ستيم لويندوز على الماك)، وعرّبها من هنا بإضافة مجلدها."))
+    box.setInformativeText("كثير من ألعاب Steam محمية فلا تعمل إلا وبرنامج Steam لنظام Windows يعمل معها. "
+                           + ("GameHub المثبت عندك يشغّلها بـ Steam لنظام Windows: ثبّتها فيه، وعرّبها من هنا بإضافة مجلدها."
+                              if gh else "شغّلها عبر GameHub (يشغّل Steam لنظام Windows على Mac)، وعرّبها من هنا بإضافة مجلدها."))
     box.setDetailedText(tail)
     op = box.addButton("افتح GameHub", QtWidgets.QMessageBox.ButtonRole.ActionRole) if gh else None
     fix = box.addButton("🔧 إصلاح Wine", QtWidgets.QMessageBox.ButtonRole.ActionRole)
@@ -757,8 +757,8 @@ def wine_packages_ui(self, p, names=None, then=None):
     if not names:
         return then() if then else None
     titles = "، ".join(WINE_PACKAGES[n]["title"] for n in names)
-    self.install_runtime_ui(lambda pr, st: builtin_install_for(p, names, pr, st), "مكونات ويندوز",
-                            "⏳ «%s» تحتاج من مكونات ويندوز: %s (مرة واحدة)..." % (e.get("name") or game_name(p), titles),
+    self.install_runtime_ui(lambda pr, st: builtin_install_for(p, names, pr, st), "مكونات Windows",
+                            "⏳ «%s» تحتاج من مكونات Windows: %s (مرة واحدة)..." % (e.get("name") or game_name(p), titles),
                             then, title="المشغّل المدمج", optional=True)
 
 
@@ -766,7 +766,7 @@ def wine_packages_pick(self, p):
     """اختيار مكونات ويندوز للعبة يدوياً (حين تحتاج اللعبة مكوناً لا يُكتشف من ملفاتها)."""
     have = wine_packages_installed(builtin_game_prefix(p))
     dlg = QtWidgets.QDialog(self)
-    dlg.setWindowTitle("مكونات ويندوز — %s" % game_name(p))
+    dlg.setWindowTitle("مكونات Windows — %s" % game_name(p))
     lay = QtWidgets.QVBoxLayout(dlg)
     lay.addWidget(QtWidgets.QLabel("تُثبَّت في بيئة Wine الخاصة بهذه اللعبة فقط، من ملفات Microsoft الرسمية."))
     boxes = {}
@@ -789,7 +789,7 @@ def wine_packages_pick(self, p):
     if names:
         e = lib_get(p) or {}
         lib_set(p, wine_pkgs_skip=[x for x in (e.get("wine_pkgs_skip") or []) if x not in names])
-        self.wine_packages_ui(p, names, lambda: self.toast("✔ مكونات ويندوز", "ثُبّتت في بيئة «%s»." % game_name(p)))
+        self.wine_packages_ui(p, names, lambda: self.toast("✔ مكونات Windows", "ثُبّتت في بيئة «%s»." % game_name(p)))
 
 
 def steam_eula_dialog(self, p, e, eulas):
@@ -805,14 +805,14 @@ def steam_eula_dialog(self, p, e, eulas):
     head = QtWidgets.QLabel("<b>%s</b>" % _html.escape(eulas[0].get("name") or "اتفاقية الاستخدام"))
     head.setObjectName("setH2")
     lay.addWidget(head)
-    info = QtWidgets.QLabel("ناشر «%s» يطلب موافقتك على هذه الاتفاقية قبل أن تلعب أول مرة. النص من ستيم كما هو، "
-                            "وموافقتك تُحفظ في حسابك في ستيم فلا تُطلب ثانية." % _html.escape(name))
+    info = QtWidgets.QLabel("ناشر «%s» يطلب موافقتك على هذه الاتفاقية قبل أن تلعب أول مرة. النص من Steam كما هو، "
+                            "وموافقتك تُحفظ في حسابك في Steam فلا تُطلب ثانية." % _html.escape(name))
     info.setWordWrap(True)
     lay.addWidget(info)
     view = QtWidgets.QTextBrowser()
     view.setOpenExternalLinks(True)
     view.setLayoutDirection(QtCore.Qt.LayoutDirection.LeftToRight)
-    view.setPlainText("⏳ جاري تحميل نص الاتفاقية من ستيم...")
+    view.setPlainText("⏳ جارٍ تنزيل نص الاتفاقية من Steam...")
     lay.addWidget(view, 1)
     link = QtWidgets.QLabel()
     link.setOpenExternalLinks(True)
@@ -839,7 +839,7 @@ def steam_eula_dialog(self, p, e, eulas):
             if parts:
                 view.setHtml("<hr>".join(parts))
             else:
-                view.setPlainText("تعذّر تحميل النص هنا (%s). اقرأه من الرابط أسفل قبل الموافقة." % err)
+                view.setPlainText("تعذر تنزيل النص هنا (%s). اقرأه من الرابط أسفل قبل الموافقة." % err)
             link.setText("  ".join('<a href="%s">اقرأها في المتصفح</a>' % _html.escape(x["url"]) for x in eulas))
         self.bridge.ui.emit(show)
     threading.Thread(target=load, daemon=True).start()
@@ -859,7 +859,7 @@ def steam_eula_dialog(self, p, e, eulas):
             def done():
                 dlg.accept()
                 if err:  # ستيم يعرض نافذته كما كان، واللعبة تعمل
-                    self.toast("لم تُحفظ الموافقة هنا", "سيعرضها ستيم عليك مرة واحدة: %s" % err, "warn", [], 9000)
+                    self.toast("لم تُحفظ الموافقة هنا", "سيعرضها Steam عليك مرة واحدة: %s" % err, "warn", [], 9000)
                     self._eula_skip = set(getattr(self, "_eula_skip", set())) | {str(e["appid"])}
                 self.steamwin_play(p)
             self.bridge.ui.emit(done)
@@ -905,9 +905,9 @@ def steamwin_play(self, p):
     needs = builtin_package_needs(e, wine, steamwin_prefix())
     if needs:
         self.install_runtime_ui(lambda pr, st: steamwin_install_for(p, wine, needs, pr, st),
-                                "مكونات ويندوز", "⏳ «%s» تحتاج من مكونات ويندوز: %s (مرة واحدة)..." % (
+                                "مكونات Windows", "⏳ «%s» تحتاج من مكونات Windows: %s (مرة واحدة)..." % (
                                     e.get("name") or game_name(p), "، ".join(WINE_PACKAGES[n]["title"] for n in needs)),
-                                lambda: self.steamwin_play(p), title="ستيم لويندوز", optional=True)
+                                lambda: self.steamwin_play(p), title="Steam لنظام Windows", optional=True)
         return
     try:  # اتفاقية الناشر (Square Enix…): تُعرض هنا لا في نافذة ستيم
         pend = [] if str(e["appid"]) in getattr(self, "_eula_skip", ()) else steamwin_eula_pending(e["appid"])
@@ -922,7 +922,7 @@ def steamwin_play(self, p):
     if graphics_pick(prof, dx) == "dxmt" and graphics_ready("dxmt") is None:  # أسرع طريقة لم تُنزَّل بعد: مرة واحدة
         self.resolve_need(p, "NEED_GRAPHICS:dxmt")
         return
-    self.statusBar().showMessage("⏳ تشغيل «%s» من ستيم لويندوز..." % (e.get("name") or game_name(p)), 15000)
+    self.statusBar().showMessage("⏳ تشغيل «%s» من Steam لنظام Windows..." % (e.get("name") or game_name(p)), 15000)
     self.launching = getattr(self, "launching", set()) | {p}  # حتى تبدأ عملية اللعبة أو يفشل التشغيل
     stop = threading.Event()  # زر «إلغاء» أثناء الانتظار
     self.launch_wait = dict(getattr(self, "launch_wait", {}), **{p: {"t0": time.time(), "text": "", "stop": stop}})
@@ -960,7 +960,7 @@ def steamwin_play(self, p):
             self.launching = self.launching - {p}
             self.launch_wait.pop(p, None)
             if stop.is_set():
-                self.statusBar().showMessage("أُلغي التشغيل وأُوقف ستيم.", 8000)
+                self.statusBar().showMessage("أُلغي التشغيل وأُوقف Steam.", 8000)
                 if self.game_path == p:
                     self.set_play_state(p, "idle")
                 return
@@ -971,10 +971,10 @@ def steamwin_play(self, p):
             elif err:
                 if self.game_path == p:
                     self.set_play_state(p, "idle")
-                QtWidgets.QMessageBox.warning(self, "ستيم لويندوز", "تعذّر تشغيل اللعبة من ستيم: %s" % err)
+                QtWidgets.QMessageBox.warning(self, "Steam لنظام Windows", "تعذر تشغيل اللعبة من Steam: %s" % err)
             else:
-                self.toast("▶ «%s» تعمل عبر ستيم لويندوز" % (e.get("name") or game_name(p)),
-                           "ستيم يعمل في الخلفية معها. أول مرة قد يتأخر ظهورها قليلاً.")
+                self.toast("▶ «%s» تعمل عبر Steam لنظام Windows" % (e.get("name") or game_name(p)),
+                           "Steam يعمل في الخلفية معها. أول مرة قد يتأخر ظهورها قليلاً.")
                 # البرنامج يتابع عملية اللعبة نفسها: «جاري التشغيل» ثم «إنهاء اللعبة» ووقت اللعب، كأي لعبة
                 if self.game_path == p:
                     self.set_play_state(p, "starting")

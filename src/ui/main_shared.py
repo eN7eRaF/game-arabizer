@@ -58,9 +58,9 @@ def shared_get(self, folder, pack, cont=None):
 
         def done():
             if err:
-                QtWidgets.QMessageBox.warning(self, "التعريب المشترك", "تعذّر تنزيل التعريب:\n%s\n\nسنكمل بالترجمة الآلية." % err)
+                QtWidgets.QMessageBox.warning(self, "التعريب المشترك", "تعذر تنزيل التعريب:\n%s\n\nسنكمل بالترجمة الآلية." % err)
             else:
-                self.statusBar().showMessage("✔ نُزّل التعريب المشترك (%s ترجمة) — جاري تطبيقه على اللعبة…"
+                self.statusBar().showMessage("✔ نُزّل التعريب المشترك (%s ترجمة) — جارٍ تطبيقه على اللعبة…"
                                              % "{:,}".format(n), 10000)
             if cont:
                 cont()
@@ -79,7 +79,7 @@ def shared_login(self, then):
         then(tok, login)
         return
     d = QtWidgets.QDialog(self)
-    d.setWindowTitle("تسجيل الدخول بحساب GitHub")
+    d.setWindowTitle("الدخول بحساب GitHub")
     d.setMinimumWidth(460)
     v = QtWidgets.QVBoxLayout(d)
     v.addWidget(label("المشاركة والتقييم يحتاجان حساب GitHub (مجاني) — هكذا نمنع الرفع العشوائي.\n"
@@ -139,7 +139,7 @@ def shared_logout(self):
 def _shared_http_error(self, ex):
     if isinstance(ex, urllib.error.HTTPError) and ex.code == 401:
         self.shared_logout()
-        return "انتهت صلاحية تسجيل الدخول. حاول مرة أخرى وسجّل الدخول من جديد."
+        return "انتهت صلاحية الدخول. حاول مرة أخرى وادخل من جديد."
     if isinstance(ex, urllib.error.HTTPError) and ex.code in (403, 404, 410):
         return "رفض GitHub الطلب (%s). قد تكون المشاركة معطّلة مؤقتاً أو حسابك محظوراً من المكتبة." % ex.code
     return str(ex)
@@ -212,7 +212,7 @@ def shared_upload_job(self, p, key, version, note, tok, login):
             lib_set(p, shared_shared=time.time())
         except Exception as ex:  # noqa
             msg = self._shared_http_error(ex)
-            self.bridge.ui.emit(lambda: QtWidgets.QMessageBox.warning(self, "مشاركة التعريب", "تعذّرت المشاركة:\n" + msg))
+            self.bridge.ui.emit(lambda: QtWidgets.QMessageBox.warning(self, "مشاركة التعريب", "تعذرت المشاركة:\n" + msg))
     threading.Thread(target=job, daemon=True).start()
 
 # ---------- التقييم ----------
@@ -261,7 +261,7 @@ def shared_rate_ui(self, p):
                 self.bridge.ui.emit(lambda: self.statusBar().showMessage("✔ شكراً! وصل تقييمك (%s)" % ("⭐" * stars), 8000))
             except Exception as ex:  # noqa
                 msg = self._shared_http_error(ex)
-                self.bridge.ui.emit(lambda: QtWidgets.QMessageBox.warning(self, "تقييم التعريب", "تعذّر الإرسال:\n" + msg))
+                self.bridge.ui.emit(lambda: QtWidgets.QMessageBox.warning(self, "تقييم التعريب", "تعذر الإرسال:\n" + msg))
         threading.Thread(target=job, daemon=True).start()
     self.shared_login(send)
 

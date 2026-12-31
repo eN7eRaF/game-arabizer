@@ -57,7 +57,7 @@ def dl_pick_uploads(self, g, ups):
         sz = u.get("size") or 0
         ext = u.get("storage") == "external"
         txt = "%s   •   %s%s" % (u.get("display_name") or u.get("filename") or u["id"],
-                                 "/".join({"windows": "ويندوز", "mac": "ماك", "linux": "لينكس"}.get(x, x) for x in pl) or "—",
+                                 "/".join(STORE_OS.get(x, x) for x in pl) or "—",
                                  ("   •   %s" % fmt_size(sz)) if sz else "")
         if ext:
             txt += "   •   🔗 %s" % (u.get("host") or "رابط خارجي").replace("www.", "")
@@ -71,7 +71,7 @@ def dl_pick_uploads(self, g, ups):
     row = QtWidgets.QHBoxLayout()
     row.addStretch(1)
     row.addWidget(button("إلغاء", None, d.reject))
-    row.addWidget(button("⬇ تحميل المختار", "pillBtn", d.accept))
+    row.addWidget(button("⬇ تنزيل المختار", "pillBtn", d.accept))
     v.addLayout(row)
     if d.exec() != QtWidgets.QDialog.DialogCode.Accepted:
         return []
@@ -178,7 +178,7 @@ def dl_finished(self, key, path, msg, root):
         self.toast("انتهى رابط «%s»" % title, "افتح صفحة اللعبة وابدأ التنزيل مرة أخرى: يكمل الملف من حيث توقف.",
                    tone="warn", actions=(("افتح صفحة اللعبة", lambda: self.dl_open_browser(key)),))
     elif j.get("status") == "error":
-        self.toast("تعذر تحميل " + title, j.get("err") or msg or "", tone="warn",
+        self.toast("تعذر تنزيل " + title, j.get("err") or msg or "", tone="warn",
                    actions=(("إعادة المحاولة", lambda: self.dl_resume(key)),))
     try:
         self.stores_populate()
@@ -236,7 +236,7 @@ def dl_resume(self, key):
 def dl_cancel_ui(self, key):
     j = dl_load().get(key) or {}
     if QtWidgets.QMessageBox.question(
-            self, j.get("title") or "", "إلغاء التحميل وحذف ما حُمّل منه؟") != QtWidgets.QMessageBox.StandardButton.Yes:
+            self, j.get("title") or "", "إلغاء التنزيل وحذف ما نزل منه؟") != QtWidgets.QMessageBox.StandardButton.Yes:
         return
     wr = getattr(self, "web_dls", {}).pop(key, None)
     if wr is not None:
@@ -275,7 +275,7 @@ def dl_check_updates_ui(self, keys=None):
             self.dl_busy_ops.discard("check")
             names = [(dl_load().get(k) or {}).get("title") for k in found]
             self.toast("تحديثات الألعاب", ("نسخة أحدث متوفرة: " + "، ".join(n for n in names if n)) if found else
-                       "كل الألعاب المحمّلة بآخر نسخة.", tone="ok" if not found else "info")
+                       "كل الألعاب المنزّلة بآخر نسخة.", tone="ok" if not found else "info")
             self.dl_page_refresh(True)
             if found and self.game_path and self.pages.currentIndex() in (4, PAGE_GAME_SETTINGS):
                 self.open_game(self.game_path)  # زر «حدّث» يظهر فيها
@@ -287,7 +287,7 @@ def dl_reinstall_ui(self, key):
     j = dl_load().get(key) or {}
     if QtWidgets.QMessageBox.question(
             self, j.get("title") or "",
-            "إعادة تثبيت «%s» من الملف المحمّل دون تحميل؟\n\nسيُحذف مجلد اللعبة الحالي ويُفك من جديد "
+            "إعادة تثبيت «%s» من الملف المنزّل دون تنزيل؟\n\nسيُحذف مجلد اللعبة الحالي ويُفك من جديد "
             "(احفظ حفظاتك إن كانت داخل مجلد اللعبة). ستحتاج إعادة التعريب بعدها — الترجمة محفوظة في الذاكرة "
             "فتكون سريعة." % (j.get("title") or "")) != QtWidgets.QMessageBox.StandardButton.Yes:
         return
@@ -321,8 +321,8 @@ def dl_delete_archive(self, key):
     j = dl_load().get(key) or {}
     ok, sz = dl_archive_info(j)
     if QtWidgets.QMessageBox.question(
-            self, j.get("title") or "", "حذف الملف المحمّل (%s)؟\nاللعبة المثبتة تبقى، لكن إعادة تثبيتها "
-            "ستحتاج تحميلاً جديداً." % fmt_size(sz)) != QtWidgets.QMessageBox.StandardButton.Yes:
+            self, j.get("title") or "", "حذف الملف المنزّل (%s)؟\nاللعبة المثبتة تبقى، لكن إعادة تثبيتها "
+            "ستحتاج تنزيلاً جديداً." % fmt_size(sz)) != QtWidgets.QMessageBox.StandardButton.Yes:
         return
     import shutil
     shutil.rmtree(dl_archive_dir(j["store"], j["title"]), ignore_errors=True)
@@ -372,12 +372,12 @@ def dl_status_text(self, j):
     st = j.get("status")
     key = j["key"]
     if key in self.dl_busy_ops:
-        return "إعادة التثبيت من الملف المحمّل…"
+        return "إعادة التثبيت من الملف المنزّل…"
     if st == "downloading":
         a, b, sp = self.dl_prog.get(key, (0, j.get("size") or 0, 0))
         # كل قيمة إنجليزية (94.1 MB) محصورة باتجاه يسار←يمين داخل سطر عربي، وإلا تتداخل الأرقام والوحدات
         # في العرض («1.9 MB 94.1 • …MB / 78.2 GB») — سؤال المستخدم «ليش فيه رقمين بين الوحدة»
-        t = "\u200f%s، %s" % (j.get("net") or "يُحمّل", _ltr("%s / %s" % (fmt_size(a), fmt_size(b)) if b else fmt_size(a)))
+        t = "\u200f%s، %s" % (j.get("net") or "ينزل", _ltr("%s / %s" % (fmt_size(a), fmt_size(b)) if b else fmt_size(a)))
         if sp > 1 and not j.get("net"):
             t += "، %s" % _ltr(fmt_size(sp) + "/s")
             if b > a:
@@ -404,7 +404,7 @@ def dl_status_text(self, j):
         return "موقوف" + ("، %s من %s" % (_ltr(fmt_size(part)), _ltr(fmt_size(tot))) if tot else
                             ("، %s" % fmt_size(part) if part else ""))
     if st == "error":
-        return (j.get("err") or "فشل التحميل")[:120]
+        return (j.get("err") or "تعذر التنزيل")[:120]
     ok, sz = dl_archive_info(j)
     t = "مثبتة"
     if j.get("update_ver"):
@@ -459,8 +459,8 @@ def dl_row(self, j):
         act("استئناف", lambda: self.dl_resume(key), gold=True)
         ico("close", "إلغاء", lambda: self.dl_cancel_ui(key))
     elif st == "app":
-        act("افتح ستيم", lambda: self.dl_app_open(key), gold=True)
-        ico("close", "إزالة من القائمة. التنزيل في ستيم لا يتوقف", lambda: self.dl_forget(key))
+        act("افتح Steam", lambda: self.dl_app_open(key), gold=True)
+        ico("close", "إزالة من القائمة. التنزيل في Steam لا يتوقف", lambda: self.dl_forget(key))
     elif st == "browser":
         act("افتح الرابط", lambda: self.dl_open_browser(key), gold=True)
         act("اختر الملف", lambda: self.dl_import_ui(key), "ملف نزّلته بنفسك من الرابط", name="dlImport")
@@ -473,21 +473,21 @@ def dl_row(self, j):
     elif st == "done" and not busy:
         ok, _ = dl_archive_info(j)
         if j.get("update_ver"):
-            act("تحديث", lambda: self.dl_update_game(key), "تحميل النسخة الأحدث وتثبيتها فوق الحالية", gold=True)
+            act("تحديث", lambda: self.dl_update_game(key), "تنزيل النسخة الأحدث وتثبيتها فوق الحالية", gold=True)
         if ok:
-            act("إعادة التثبيت", lambda: self.dl_reinstall_ui(key), "من الملف المحمّل، دون تحميل", name="dlReinstall")
+            act("إعادة التثبيت", lambda: self.dl_reinstall_ui(key), "من الملف المنزّل، دون تنزيل", name="dlReinstall")
         elif (j.get("gog_files") or j.get("epic_files")) and os.path.isdir(j.get("dest") or ""):
             act("تحقق وأصلح", lambda: self.store_verify_ui(j["dest"]), "يفحص ملفات اللعبة وينزّل التالف والناقص منها وحده")
         else:
-            act("تحميل من جديد", lambda: self.dl_resume(key))
+            act("تنزيل من جديد", lambda: self.dl_resume(key))
         if os.path.isdir(j.get("dest") or ""):
             ico("folder", "فتح مجلد اللعبة", lambda: self.open_folder(j["dest"]))
         more = ico("dots", "خيارات أخرى")
         m = QtWidgets.QMenu(more)
         m.addAction("فحص وجود نسخة أحدث", lambda: self.dl_check_updates_ui([key]))
         if ok:
-            m.addAction("حذف الملف المحمّل (توفير المساحة)", lambda: self.dl_delete_archive(key))
-            m.addAction("إظهار الملف المحمّل", lambda: self.open_folder(dl_archive_dir(j["store"], j["title"])))
+            m.addAction("حذف الملف المنزّل (توفير المساحة)", lambda: self.dl_delete_archive(key))
+            m.addAction("إظهار الملف المنزّل", lambda: self.open_folder(dl_archive_dir(j["store"], j["title"])))
         m.addAction("إزالة من القائمة", lambda: self.dl_forget(key))
         more.clicked.connect(lambda *_: m.popup(more.mapToGlobal(QtCore.QPoint(0, more.height() + 4))))
     row._info, row._bar, row._key, row._job = info, bar, ("dl", key), j
@@ -563,7 +563,7 @@ def dl_page_section(self, installed, jobs):
     chk = None
     if installed:
         chk = button("يفحص الآن…" if "check" in self.dl_busy_ops else "فحص التحديثات", "goldLink",
-                     lambda: self.dl_check_updates_ui(), "هل لألعابك المحمّلة نسخ أحدث في itch.io / GOG؟")
+                     lambda: self.dl_check_updates_ui(), "هل لألعابك المنزّلة نسخ أحدث في itch.io / GOG؟")
         chk.setEnabled("check" not in self.dl_busy_ops)
     self.dlp_list.addWidget(self.ops_section("ثبّتها البرنامج" if installed else "يُنزَّل وينتظر", len(jobs), chk))
     shown = jobs if not installed or self.dl_show_all else jobs[:5]

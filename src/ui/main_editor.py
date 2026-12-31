@@ -53,7 +53,7 @@ def restore(self, p, anchor=None):
     lib_set(p, restored=True)  # يمنع التحسين في الخلفية من الكتابة فوق الأصل
     if self.refine_root == p:
         self.refine_stop.set()
-        self.statusBar().showMessage("جاري إيقاف تحسين الترجمة قبل الإزالة...", 5000)
+        self.statusBar().showMessage("جارٍ إيقاف تحسين الترجمة قبل الإزالة...", 5000)
         which = "full" if box.clickedButton() is full else "keep"
         QtCore.QTimer.singleShot(500, lambda: self._restore_after_refine(p, which, 0))
         return
@@ -225,7 +225,7 @@ def detail_auto(self):
 
     def job():
         res, errs = make_translator(cfg).translate([s])
-        txt = res.get(s) or ("✘ " + (errs[0][1] if errs else "فشل"))
+        txt = res.get(s) or ("✘ " + (errs[0][1] if errs else "تعذرت الترجمة"))
         self.bridge.ui.emit(lambda: self.d_tr.setPlainText(txt))
     threading.Thread(target=job, daemon=True).start()
 
@@ -247,7 +247,7 @@ def run_translate(self, todo):
         try:
             ok, bad = translate_project(proj, snap, cb, todo)
             self.bridge.status.emit("✔ تُرجم %d نص%s — اضغط «حفظ على اللعبة» لتطبيقها" %
-                                    (ok, ("، وفشل %d" % bad) if bad else ""))
+                                    (ok, ("، وتعذر %d" % bad) if bad else ""))
         except Exception as e:  # noqa
             self.bridge.status.emit("✘ " + str(e))
         self.bridge.ui.emit(self._after_translate)

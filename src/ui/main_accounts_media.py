@@ -14,7 +14,7 @@ def import_page_url(self, p, url):
         except OSError:
             pass
     lib_set(p, page_url=url or None, media_tried2=0, wide_tried2=0, cover_tried=0)
-    self.statusBar().showMessage("⏳ جاري جلب معلومات اللعبة وصورها من الرابط..." if url else "أُلغي الرابط", 8000)
+    self.statusBar().showMessage("⏳ جارٍ جلب معلومات اللعبة وصورها من الرابط..." if url else "أُلغي الرابط", 8000)
 
     def job():
         ent = dict(lib_get(p) or e)
@@ -52,56 +52,11 @@ def import_page_url(self, p, url):
     threading.Thread(target=job, daemon=True).start()
 
 # ---------------- الحسابات ----------------
-def accounts_refresh(self):
-    """يحدّث حالة الحسابات في الإعدادات (يتحقق من الإنترنت في الخلفية)."""
-    rows = getattr(self, "acct_rows", None) or {}
-    for kind, (st, b) in rows.items():
-        acc = store_account(kind)
-        try:
-            t_ = ("⏳ جاري التحقق..." if kind in ("f95", "itch") else
-                  "✔ متصل" + (" باسم: %s" % acc["name"] if acc.get("name") else "")) if acc else "غير مرتبط"
-            if kind == "steam" and acc and sys.platform == "darwin":  # الدخول الموحّد: حالة تحميل ألعاب ويندوز
-                t_ += "\nتحميل ألعاب ويندوز: " + ("جاهز" if steamcmd_user() else "يطلب الدخول عند أول تحميل")
-            st.setText(t_)
-            b.setText("تسجيل الخروج" if acc else "ربط الحساب")
-        except RuntimeError:
-            return
-    c = load_cfg()
-
-    def job():
-        res = {}
-        if c.get("f95_cookie"):
-            try:
-                n = f95_whoami()
-                res["f95"] = "✔ متصل باسم: %s" % n if n else "⚠ انتهت الجلسة، سجّل الدخول من جديد"
-            except Exception as ex:  # noqa
-                _diag("F95 whoami: %r" % ex)
-                res["f95"] = "⚠ " + (("لا يمكن الوصول إلى f95zone.to من شبكتك الآن (قد يكون محجوباً لديك، "
-                                      "جرّب مع VPN). جلسة الدخول ما زالت محفوظة.")
-                                     if re.search(r"nodename|servname|getaddrinfo|Name or service|reset by peer", str(ex))
-                                     else friendly_error(ex))
-        if c.get("itch_key"):
-            try:
-                n = itch_whoami()
-                res["itch"] = "✔ متصل باسم: %s" % n if n else "⚠ المفتاح غير صالح"
-            except Exception as ex:  # noqa
-                res["itch"] = "⚠ المفتاح غير صالح أو تعذر الاتصال: %s" % friendly_error(ex)
-
-        def apply():
-            for k, t in res.items():
-                try:
-                    rows[k][0].setText(t)
-                except (RuntimeError, KeyError):
-                    pass
-        self.bridge.ui.emit(apply)
-    if c.get("f95_cookie") or c.get("itch_key"):
-        threading.Thread(target=job, daemon=True).start()
-
 def account_toggle(self, kind):
     """زر الحساب في الإعدادات: ربط أو تسجيل خروج."""
     if store_account(kind):
-        if QtWidgets.QMessageBox.question(self, STORE_NAMES[kind], "تسجيل الخروج من %s في البرنامج؟\n" % STORE_NAMES[kind]
-                                          + ("يشمل قائمة الألعاب وتحميل ألعاب ويندوز معاً.\n" if kind == "steam" else "")
+        if QtWidgets.QMessageBox.question(self, STORE_NAMES[kind], "الخروج من %s في البرنامج؟\n" % STORE_NAMES[kind]
+                                          + ("يشمل قائمة الألعاب وتنزيل ألعاب Windows معاً.\n" if kind == "steam" else "")
                                           + "ألعابك المثبتة تبقى كما هي.") != \
                 QtWidgets.QMessageBox.StandardButton.Yes:
             return
@@ -112,10 +67,6 @@ def account_toggle(self, kind):
         self.store_link_dialog(kind)
 
 def accounts_after_link(self):
-    try:
-        self.accounts_refresh()
-    except (RuntimeError, AttributeError):
-        pass
     self.accounts_check(force=True)
     self.steam_card_sync()
     self.steam_card_tick()
@@ -131,8 +82,8 @@ def f95_login_dialog(self, why="", manual=False):
         # دخول واحد فقط: نافذة متجر F95zone نفسها تفتح صفحة الدخول، وبعد الدخول تبقى مفتوحة على المتجر
         self.open_f95_store("https://f95zone.to/login/?_xfRedirect=" + urllib.parse.quote(F95_STORE, safe=""))
         return False
-    d, lay = self.ds_dialog("تسجيل الدخول إلى F95zone", 460, (why + "\n\n" if why else "") +
-                            "سجّل دخولك بحسابك في F95zone مرة واحدة، فيحفظ البرنامج جلسة الدخول فقط "
+    d, lay = self.ds_dialog("الدخول إلى F95zone", 460, (why + "\n\n" if why else "") +
+                            "ادخل بحسابك في F95zone مرة واحدة، فيحفظ البرنامج جلسة الدخول فقط "
                             "(لا يحفظ كلمة المرور) ليجلب صور ألعابك من الموقع.")
     u = QtWidgets.QLineEdit()
     u.setLayoutDirection(QtCore.Qt.LayoutDirection.LeftToRight)
@@ -146,7 +97,7 @@ def f95_login_dialog(self, why="", manual=False):
     ck.setPlaceholderText("xf_user=...")
     lay.addWidget(self.ds_field("أو كوكي الجلسة (لحساب عليه تحقق بخطوتين)", ck,
                                 "انسخ قيمة الكوكي xf_user من متصفحك: أدوات المطور ← Storage/Application ← Cookies ← f95zone.to"))
-    msg = QtWidgets.QLabel("")
+    msg = TextLabel()
 
     def go():
         msg.setText("")
@@ -154,7 +105,7 @@ def f95_login_dialog(self, why="", manual=False):
             if ck.text().strip():
                 f95_set_cookie(ck.text())
             elif u.text().strip() and pw.text():
-                msg.setText("⏳ جاري تسجيل الدخول...")
+                msg.setText("⏳ جارٍ الدخول...")
                 QtWidgets.QApplication.processEvents()
                 f95_login(u.text().strip(), pw.text())
             else:
@@ -178,7 +129,7 @@ def import_page_url_ask(self, p):
 
 # ---------- مصطلحات اللعبة ----------
 def detect_names_ui(self, p):
-    self.statusBar().showMessage("جاري اكتشاف مصطلحات اللعبة...", 10000)
+    self.statusBar().showMessage("جارٍ اكتشاف مصطلحات اللعبة...", 10000)
 
     def job():
         try:
@@ -336,7 +287,7 @@ def install_runtime_ui(self, installer, what, first_msg, then=None, title="تش�
     def prog(a, b):
         if b:
             ui(lambda: (dlg.setRange(0, 100), dlg.setValue(int(a * 100 / b)),
-                        dlg.setLabelText("⏳ تحميل %s: %d / %d ميغابايت" % (what, a >> 20, b >> 20))))
+                        dlg.setLabelText("⏳ تنزيل %s: %d / %d ميغابايت" % (what, a >> 20, b >> 20))))
 
     def step(t):
         ui(lambda: (dlg.setRange(0, 0), dlg.setLabelText(t)))
@@ -368,17 +319,17 @@ def wine_doctor_ui(self):
     wine, app = find_wine()
     if not wine and not mac:
         QtWidgets.QMessageBox.information(self, "Wine", "ثبّت Wine من مدير الحزم في توزيعتك، ثم أعد المحاولة.\n"
-                                          "على Steam Deck الأسهل تشغيل ألعاب ويندوز عبر Steam (Proton).")
+                                          "على Steam Deck الأسهل تشغيل ألعاب Windows عبر Steam (Proton).")
         return
     if not wine and QtWidgets.QMessageBox.question(
-            self, "تثبيت Wine", "Wine غير مثبت. تحميل Wine Staging %s الرسمي وتثبيته الآن؟\n"
+            self, "تثبيت Wine", "Wine غير مثبت. تنزيل Wine Staging %s الرسمي وتثبيته الآن؟\n"
                                "(حوالي 200 ميغابايت، يُثبَّت في مجلد Applications الخاص بك)" % WINE_TAG) \
             != QtWidgets.QMessageBox.StandardButton.Yes:
         return
     gst = False
     if wine_needs_gst():
         gst = QtWidgets.QMessageBox.question(
-            self, "GStreamer", "Wine على الماك يحتاج GStreamer لتشغيل الفيديو والصوت في كثير من الألعاب، "
+            self, "GStreamer", "Wine على Mac يحتاج GStreamer لتشغيل الفيديو والصوت في كثير من الألعاب، "
                                "وغيابه سبب شائع للأخطاء.\nتثبيته الآن؟ (سيطلب النظام كلمة المرور)") \
             == QtWidgets.QMessageBox.StandardButton.Yes
     d = QtWidgets.QDialog(self)
@@ -458,10 +409,10 @@ def choose_runner(self, p, for_launch):
     e = lib_get(p) or {}
     found = detect_runners()
     d = QtWidgets.QDialog(self)
-    d.setWindowTitle("تشغيل لعبة ويندوز")
+    d.setWindowTitle("تشغيل لعبة Windows")
     d.setMinimumWidth(460)
     v = QtWidgets.QVBoxLayout(d)
-    v.addWidget(label("«%s» لعبة ويندوز." % e.get("name", ""), "h2"))
+    v.addWidget(label("«%s» لعبة Windows." % e.get("name", ""), "h2"))
     v.addWidget(label("اختر التطبيق الذي تريد تشغيلها به على هذا الجهاز:", "muted", True))
     grp = QtWidgets.QButtonGroup(d)
     opts = []
@@ -506,7 +457,7 @@ def choose_runner(self, p, for_launch):
     if not WINE_HIDDEN:
         v.addWidget(button("🍷 تثبيت / إصلاح Wine...", "link", lambda: (d.reject(), self.wine_doctor_ui())))
     v.addSpacing(6)
-    scope_all = QtWidgets.QRadioButton("استخدمه لكل ألعاب ويندوز")
+    scope_all = QtWidgets.QRadioButton("استخدمه لكل ألعاب Windows")
     scope_one = QtWidgets.QRadioButton("لهذه اللعبة فقط")
     (scope_one if e.get("runner") else scope_all).setChecked(True)
     sg = QtWidgets.QButtonGroup(d)
@@ -553,7 +504,7 @@ def choose_runner(self, p, for_launch):
             self.update_runner_status()
     else:
         lib_set(p, runner=choice, runner_app=app_path[0] if choice == "custom" else None, proton=pver)
-    self.statusBar().showMessage("✔ ستُشغَّل ألعاب ويندوز عبر " + runner_name(choice, lib_get(p), cfg), 6000)
+    self.statusBar().showMessage("✔ ستُشغَّل ألعاب Windows عبر " + runner_name(choice, lib_get(p), cfg), 6000)
     return True
 
 # ---------- SteamGridDB ----------
@@ -562,7 +513,7 @@ def ask_sgdb_key(self):
     d.setWindowTitle("مفتاح SteamGridDB")
     v = QtWidgets.QVBoxLayout(d)
     v.addWidget(label("SteamGridDB فيه أغلفة وأيقونات لآلاف الألعاب. يحتاج مفتاحاً مجانياً:", None, True))
-    v.addWidget(label("1) سجّل الدخول في الموقع (بحساب Steam مثلاً)\n2) افتح صفحة المفتاح واضغط Generate\n3) الصق المفتاح هنا", "muted"))
+    v.addWidget(label("1) ادخل في الموقع (بحساب Steam مثلاً)\n2) افتح صفحة المفتاح واضغط Generate\n3) الصق المفتاح هنا", "muted"))
     v.addWidget(button("🔗 فتح صفحة المفتاح", "link", lambda: self.open_url(SGDB_KEY_URL)))
     ed = QtWidgets.QLineEdit(cfg.get("sgdb_key", ""))
     ed.setPlaceholderText("الصق مفتاح SteamGridDB هنا")
@@ -636,7 +587,7 @@ def pick_cover_sgdb(self, p):
         threading.Thread(target=job, daemon=True).start()
 
     def do_search():
-        status.setText("⏳ جاري البحث...")
+        status.setText("⏳ جارٍ البحث...")
         games.clear()
         grid.clear()
 
@@ -685,7 +636,7 @@ def pick_cover_sgdb(self, p):
         gen[0] += 1
         my = gen[0]
         grid.clear()
-        status.setText("⏳ جاري تحميل الصور...")
+        status.setText("⏳ جارٍ تنزيل الصور...")
         big = k in ("heroes", "logos")
         grid.setIconSize(QtCore.QSize(300, 100) if big else (QtCore.QSize(128, 128) if k == "icons" else QtCore.QSize(150, 225)))
 
@@ -731,7 +682,7 @@ def pick_cover_sgdb(self, p):
     try:
         download(url, dst, timeout=60)
     except Exception as ex:  # noqa
-        QtWidgets.QMessageBox.warning(self, "SteamGridDB", "تعذر تحميل الصورة: %s" % ex)
+        QtWidgets.QMessageBox.warning(self, "SteamGridDB", "تعذر تنزيل الصورة: %s" % ex)
         return
     gi = games.currentItem()
     field = {"heroes": "hero", "logos": "logo"}.get(kind.currentData(), "cover")

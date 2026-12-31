@@ -606,7 +606,7 @@ def translate_project(proj, cfg, cb, todo=None, draft_root=None):
             res2, errs = make_translator(cfg, draft_root).translate([s for s, _ in errs], progress=None, stop=cb.stop)
             res.update(res2)
     else:
-        cb.status("جاري ترجمة %d نص... (يمكنك الإيقاف في أي وقت، وما تُرجم يُحفظ)" % len(todo))
+        cb.status("جارٍ ترجمة %d نص... (يمكنك الإيقاف في أي وقت، وما تُرجم يُحفظ)" % len(todo))
         res, errs = make_translator(cfg, draft_root).translate(todo, progress=cb.progress, stop=cb.stop)
     proj.memory.update(res)
     _strength_step(proj, cfg, cb, draft_root, res)

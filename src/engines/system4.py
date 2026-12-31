@@ -417,7 +417,7 @@ def install_system4_font(info, log=print):
         try:
             ttfs.append(_cached(url, name, log))
         except Exception as e:  # noqa
-            log("تعذر تحميل الخط %s: %s" % (name, e))
+            log("تعذر تنزيل الخط %s: %s" % (name, e))
     if not ttfs:
         ttfs = [_cached(ARABIC_FONT_URL, ARABIC_FONT_NAME, log)]
     stamp = "%s|%d" % (VERSION, len(S4_MAP))

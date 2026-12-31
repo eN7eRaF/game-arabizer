@@ -79,7 +79,7 @@ def download(url, dest, progress=None, timeout=60, curl_timeout=3600):
                 if progress:
                     progress(got, total)
             if total and got < total:  # الخادم أغلق الاتصال قبل النهاية (أرشيف الإنترنت البطيء): ملف ناقص لا يُقبل
-                raise IOError("تحميل ناقص: %d من %d بايت" % (got, total))
+                raise IOError("تنزيل ناقص: %d من %d بايت" % (got, total))
     except urllib.error.HTTPError as e:
         if e.code not in (401, 403, 406, 429, 503):
             raise
@@ -200,7 +200,7 @@ PROVIDER_SPECS = {
                        url="https://www.deepl.com/your-account/keys",
                        desc="ترجمة احترافية. الخطة المجانية 500 ألف حرف شهرياً."),
     "ms":         dict(name="Microsoft Azure Translator", group="خدمات ترجمة رسمية", kind="ms", key=True, region=True,
-                       url="https://portal.azure.com/", desc="الرسمي من مايكروسوفت. مليونا حرف مجاناً شهرياً."),
+                       url="https://portal.azure.com/", desc="الرسمي من Microsoft. مليونا حرف مجاناً شهرياً."),
     "ollama":     dict(name="Ollama (على جهازك)", group="محلي بدون إنترنت", kind="oai", key=False,
                        base="http://127.0.0.1:11434/v1", url="https://ollama.com/download", model="gemma3:4b",
                        desc="مجاني تماماً ويعمل على جهازك بدون إنترنت. يحتاج جهازاً قوياً."),
@@ -367,7 +367,7 @@ def _extract_any(arc, dest, log=print):
 
 def ollama_install(progress=None, log=print):
     asset = _ollama_asset()
-    log("تحميل Ollama (%s) ..." % asset)
+    log("تنزيل Ollama (%s) ..." % asset)
     arc = download(OLLAMA_DL + asset, os.path.join(CACHE_DIR, "downloads", asset), progress)
     log("فك ضغط Ollama ...")
     _extract_any(arc, _ollama_dir(), log)
@@ -409,13 +409,13 @@ def ollama_stop():
 
 
 def ollama_pull(model, progress=None, log=print, stop=None):
-    log("تحميل النموذج %s ..." % model)
+    log("تنزيل النموذج %s ..." % model)
     req = urllib.request.Request(OLLAMA_URL + "/api/pull", data=json.dumps({"model": model, "stream": True}).encode(),
                                  headers={"Content-Type": "application/json"})
     with urllib.request.urlopen(req, timeout=3600) as r:
         for raw in r:
             if stop is not None and stop.is_set():
-                raise RuntimeError("أُوقف التحميل")
+                raise RuntimeError("أُوقف التنزيل")
             try:
                 ev = json.loads(raw.decode("utf-8"))
             except ValueError:
@@ -1020,7 +1020,7 @@ class Translator:
             with lock:
                 for k, (src, _, toks) in enumerate(batch):
                     if outs is None or k >= len(outs):
-                        errors.append((src, err or "فشل"))
+                        errors.append((src, err or "لم تصل الترجمة"))
                         continue
                     tr = restore_tokens(outs[k], toks)
                     if tr is None:

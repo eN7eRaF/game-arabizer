@@ -623,7 +623,7 @@ def discover_ui(self):
     v.addWidget(label("اكتشاف الألعاب المثبتة على جهازك", "h2"))
     v.addWidget(label("أبحث في Steam وitch.io وGOG وEpic وHeroic ومجلدات الألعاب، وأعرض فقط الألعاب التي "
                       "يعرف البرنامج تعريبها. الإضافة لا تغيّر أي ملف في اللعبة.", "muted", True))
-    status = label("⏳ جاري البحث...", "muted")
+    status = label("⏳ جارٍ البحث...", "muted")
     v.addWidget(status)
     lst = QtWidgets.QListWidget()
     lst.setAlternatingRowColors(False)

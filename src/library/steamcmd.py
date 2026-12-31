@@ -8,12 +8,12 @@ STEAMCMD_URL = "https://steamcdn-a.akamaihd.net/client/installer/steamcmd_osx.ta
 _SCMD_PROGRESS = re.compile(r"Update state \(0x[0-9a-f]+\) (\w[\w ]*?), progress: [\d.]+ \((\d+) / (\d+)\)", re.I)
 _SCMD_LOGIN_BAD = re.compile(r"FAILED \((Invalid Password|InvalidPassword|Two-factor|Account Logon Denied|"
                              r"Rate Limit|Invalid Login)|Cached credentials not found|password:|Steam Guard code", re.I)
-_SCMD_ERRORS = (("No subscription", "حسابك لا تملك هذه اللعبة في ستيم (أو أنها تجربة لا تُحمَّل بـ SteamCMD)."),
-                ("Disk write failure", "تعذّرت الكتابة على القرص: تأكد من المساحة الفارغة ثم استأنف التحميل."),
+_SCMD_ERRORS = (("No subscription", "حسابك لا تملك هذه اللعبة في Steam (أو أنها تجربة لا تُنزَّل بـ SteamCMD)."),
+                ("Disk write failure", "تعذرت الكتابة على القرص: تأكد من المساحة الفارغة ثم استأنف التنزيل."),
                 ("Not enough disk space", "لا توجد مساحة كافية على القرص لهذه اللعبة."),
-                ("Missing configuration", "ستيم لا يوفّر نسخة ويندوز من هذه اللعبة للتحميل."),
-                ("Invalid platform", "ستيم لا يوفّر نسخة ويندوز من هذه اللعبة للتحميل."),
-                ("No connection", "لا يوجد اتصال بخوادم ستيم: تأكد من الإنترنت ثم استأنف."))
+                ("Missing configuration", "Steam لا يوفّر نسخة Windows من هذه اللعبة للتنزيل."),
+                ("Invalid platform", "Steam لا يوفّر نسخة Windows من هذه اللعبة للتنزيل."),
+                ("No connection", "لا يوجد اتصال بخوادم Steam: تأكد من الإنترنت ثم استأنف."))
 
 
 def steamcmd_dir():
@@ -84,7 +84,7 @@ def uses_steamworks(root):
 
 def install_steamcmd(progress=None, step=print):
     """ينزّل SteamCMD للماك (حوالي 4 ميغابايت، مرة واحدة)، ثم يشغّله مرة ليحدّث نفسه."""
-    step("⏳ تحميل SteamCMD من Valve...")
+    step("⏳ تنزيل SteamCMD من Valve...")
     arc = download(STEAMCMD_URL, os.path.join(CACHE_DIR, "downloads", "steamcmd_osx.tar.gz"), progress)
     d = steamcmd_dir()
     safe_extract(arc, d)
@@ -111,8 +111,8 @@ _SCMD_FAIL_MSG = (("Invalid Password", "اسم الحساب أو كلمة الم
                   ("Auth Code", "رمز Steam Guard غير صحيح، أو انتهت مدته."),
                   ("Two-factor", "رمز Steam Guard غير صحيح، أو انتهت مدته."),
                   ("Rate Limit", "محاولات دخول كثيرة. انتظر نصف ساعة ثم حاول مرة أخرى."),
-                  ("Logon Denied", "رفض ستيم الدخول. تأكد من الحساب ثم حاول مرة أخرى."),
-                  ("No Connection", "لا يوجد اتصال بخوادم ستيم."))
+                  ("Logon Denied", "رفض Steam الدخول. تأكد من الحساب ثم حاول مرة أخرى."),
+                  ("No Connection", "لا يوجد اتصال بخوادم Steam."))
 
 
 def steamcmd_login_event(text):
@@ -121,7 +121,7 @@ def steamcmd_login_event(text):
     m = re.search(r"FAILED \(([^)]*)\)|Login Failure: ?(.*)", t)
     if m:
         why = m.group(1) or m.group(2) or ""
-        return "fail", next((v for k, v in _SCMD_FAIL_MSG if k.lower() in why.lower()), "تعذّر الدخول إلى ستيم: %s" % why)
+        return "fail", next((v for k, v in _SCMD_FAIL_MSG if k.lower() in why.lower()), "تعذر الدخول إلى Steam: %s" % why)
     if re.search(r"Logging in user .*\.\.\.OK|Waiting for user info\.\.\.OK|Logged in OK", t):
         m = _SCMD_SID.search(t)
         return "ok", str(76561197960265728 + int(m.group(1))) if m else ""
@@ -298,7 +298,7 @@ def steamcmd_download(j, stop, progress=None, log=print, popen=None):
                 ok = True
             elif line.startswith("ERROR!"):
                 err = next((t for k, t in _SCMD_ERRORS if k.lower() in line.lower()),
-                           "SteamCMD لم يكمل التحميل: %s" % line[:160])
+                           "SteamCMD لم يكمل التنزيل: %s" % line[:160])
     except DlStopped:
         try:
             p.terminate()
@@ -317,5 +317,5 @@ def steamcmd_download(j, stop, progress=None, log=print, popen=None):
             pass
         raise StoreError("LOGIN")
     if err or not ok:
-        raise StoreError(err or "SteamCMD توقف قبل اكتمال التحميل (الرمز %s). استأنف التحميل." % rc)
+        raise StoreError(err or "SteamCMD توقف قبل اكتمال التنزيل (الرمز %s). استأنف التنزيل." % rc)
     return dest

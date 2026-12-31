@@ -698,9 +698,9 @@ def build_game_menu(self, p, it):
         a.toggled.connect(lambda on: (lib_set(p, native=None, runner=None) if on else lib_set(p, native=False),
                                       main.refresh_library()))
     if how and how.get("kind") == "win":
-        r.addAction("🍷  اختيار تطبيق تشغيل لعبة ويندوز...", lambda *_: main.choose_runner(p, False))
+        r.addAction("🍷  اختيار تطبيق تشغيل لعبة Windows...", lambda *_: main.choose_runner(p, False))
         if sys.platform == "darwin" and builtin_ready():
-            r.addAction("🧩  مكونات ويندوز…", lambda *_: main.wine_packages_pick(p)).setToolTip(
+            r.addAction("🧩  مكونات Windows…", lambda *_: main.wine_packages_pick(p)).setToolTip(
                 "DirectX وVisual C++ وأصوات MIDI: تثبيت ما تحتاجه اللعبة يدوياً")
         if "gamehub" in detect_runners():
             r.addAction("📥  إضافة اللعبة إلى GameHub يدوياً", lambda *_: main.add_to_gamehub(p, how["target"]))
@@ -723,7 +723,7 @@ def build_game_menu(self, p, it):
             tl.addAction("📦  إضافات اللعبة…", lambda *_: main.dlc_ui(p))
     if os.path.isdir(p) and main.store_game_job(p):
         tl.addAction("🩺  التحقق من ملفات اللعبة وإصلاحها…", lambda *_: main.store_verify_ui(p))
-    tl.addAction("📤  إنشاء تقرير مشكلة (أرسله لي)", lambda *_: main.report_ui(p))
+    tl.addAction("📤  الإبلاغ عن مشكلة", lambda *_: main.report_ui(p))
     if it.get("engine") == "unity" and os.path.isdir(os.path.join(p, "BepInEx")):
         tl.addAction("🔤  مربعات بدل الحروف؟ اختر الخط…", lambda *_: main.tmp_font_cycle_ui(p))
         ucfg = os.path.join(p, "BepInEx", "config", "AutoTranslatorConfig.ini")
@@ -760,7 +760,7 @@ def steam_busy_for(self, p, title, kind="win"):
         text = "«%s» تعمل الآن. أغلقها أولاً ثم أعد المحاولة." % ((lib_get(busy[0]) or {}).get("name") or game_name(busy[0]))
     elif kind == "win" and any(j.get("state") in ("downloading", "queued", "installing") and j.get("store") == "steam"
                                for j in dl_jobs()):
-        text = "ستيم ينزّل لعبة الآن، وهذا يعيد تشغيله. أعد المحاولة بعد انتهاء التنزيل."
+        text = "Steam ينزّل لعبة الآن، وهذا يعيد تشغيله. أعد المحاولة بعد انتهاء التنزيل."
     if text:
         QtWidgets.QMessageBox.information(self, title, text)
     return bool(text)
@@ -775,7 +775,7 @@ def steam_verify_ui(self, p):
     if self.steam_busy_for(p, "التحقق من الملفات", kind):
         return
     ar = bool(e.get("done") or e.get("updated")) and not e.get("restored")
-    text = "يقارن ستيم ملفات «%s» بالنسخة الأصلية، وينزّل التالف والناقص منها فقط. حفظك لا يتغير." % name
+    text = "يقارن Steam ملفات «%s» بالنسخة الأصلية، وينزّل التالف والناقص منها فقط. حفظك لا يتغير." % name
     if ar:
         text += "\n\nملفات اللعبة التي عدّلها التعريب ترجع لأصلها، ثم يعيد البرنامج تعريبها من الذاكرة تلقائياً."
     if QtWidgets.QMessageBox.question(self, "التحقق من الملفات", text + "\n\nأبدأ الفحص؟") \
@@ -788,9 +788,9 @@ def steam_verify_ui(self, p):
 
     def then():
         if got[0]:
-            self.toast("✔ أُصلحت ملفات «%s»" % name, "نزّل ستيم %s بدل الملفات التالفة أو المعدّلة." % fmt_size(got[0]))
+            self.toast("✔ أُصلحت ملفات «%s»" % name, "نزّل Steam %s بدل الملفات التالفة أو المعدّلة." % fmt_size(got[0]))
         else:
-            self.toast("✔ ملفات «%s» سليمة" % name, "لم يجد ستيم ملفاً تالفاً أو ناقصاً.")
+            self.toast("✔ ملفات «%s» سليمة" % name, "لم يجد Steam ملفاً تالفاً أو ناقصاً.")
         if ar:
             self.game_updates_bg({p}, settled=True)
     self.install_runtime_ui(lambda pr, st: got.append(steamwin_verify(p, appid, pr, st)), "الملفات التالفة",
@@ -823,7 +823,7 @@ def uninstall_ui(self, p):
     def upd():
         info.setText("تبقى ملفات اللعبة في مكانها، ويمكنك إضافتها للمكتبة مرة أخرى في أي وقت." if keep.isChecked() else
                      ("سيفتح Steam نافذة إلغاء التثبيت ويحذف ملفات اللعبة بنفسه." if steam and IS_LINUX else
-                      "تُنقل ملفات اللعبة (ومعها التعريب) إلى سلة المهملات، وتُزال من ستيم. إن كان ستيم مفتوحاً يُغلق لحظة "
+                      "تُنقل ملفات اللعبة (ومعها التعريب) إلى سلة المهملات، وتُزال من Steam. إن كان Steam مفتوحاً يُغلق لحظة "
                       "ثم يعود في الخلفية." if steam else
                       "تُنقل ملفات اللعبة (ومعها التعريب) إلى سلة المهملات، ويمكنك استرجاعها منها."))
     keep.toggled.connect(lambda *_: upd())
@@ -919,7 +919,7 @@ def quit_app(self):
     if self.busy:
         msg += "\n\nفيه تعريب يعمل الآن — يُحفظ ما تُرجم ويكمل من حيث وقف حين تفتح البرنامج."
     if sys.platform == "darwin" and steamwin_installed() and steamwin_game_open():
-        msg += "\n\nلعبة تعمل عبر ستيم الآن: تُغلق النافذة، ويُغلق البرنامج وستيم بعد أن تنهي اللعبة."
+        msg += "\n\nلعبة تعمل عبر Steam الآن: تُغلق النافذة، ويُغلق البرنامج وSteam بعد أن تنهي اللعبة."
     if QtWidgets.QMessageBox.question(self, "إغلاق", msg) == QtWidgets.QMessageBox.StandardButton.Yes and self.close():
         QtWidgets.QApplication.quit()
 
@@ -936,7 +936,7 @@ def refine_toggle(self, p, on):
         ai = is_ai_provider(cfg.get("provider"))
         self.toast("فعّلت تحسين الترجمة لـ " + nm,
                    ("يبدأ في الخلفية بـ " + provider_spec(cfg.get("provider"))["name"]) if ai else
-                   "اختر خدمة ذكاء اصطناعي من الإعدادات ← الترجمة ليبدأ التحسين.", "ok", (), 6000)
+                   "اختر خدمة ذكاء اصطناعي من %s ليبدأ التحسين." % settings_path("translate"), "ok", (), 6000)
         QtCore.QTimer.singleShot(500, self.resume_refines)
     try:
         self.ops_refresh()
@@ -995,7 +995,7 @@ def set_play_state(self, p, state):
     bb = getattr(self, "big_play", None)  # الزر الكبير في وضع الشاشة الكبيرة
     if bb is not None:
         try:
-            bb.setText({"running": " إنهاء اللعبة", "starting": step or " جاري التشغيل…"}.get(state, " العب"))
+            bb.setText({"running": " إنهاء اللعبة", "starting": step or " جارٍ التشغيل…"}.get(state, " العب"))
             bb.setIcon(make_icon("stop" if state == "running" else "play", colors["on_accent"], 28))
             bb.setEnabled(state != "starting" and os.path.exists(p))
         except RuntimeError:
@@ -1011,7 +1011,7 @@ def set_play_state(self, p, state):
             b.setEnabled(True)
         elif state == "starting":
             b.setIcon(QtGui.QIcon())
-            b.setText(step or "جاري التشغيل…")
+            b.setText(step or "جارٍ التشغيل…")
             b.setEnabled(False)
         else:
             b.setIcon(make_icon("play", colors["on_accent"], 18))
@@ -1129,16 +1129,16 @@ def unsupported_offer(self, p, reason=None, partial=False):
     """لعبة لم يُعثر فيها على نصوص (أو نصوصها في صيغة/ضغط غير مدعوم): ترجمة الشاشة الآن + تقرير لدعمها.
     partial: عُرّب جزء (القوائم) وبقية النصوص لا نصلها — ترجمة الشاشة تكمل الباقي."""
     box = QtWidgets.QMessageBox(self)
-    box.setWindowTitle("تعريب جزئي" if partial else "تعذّر التعريب العادي" if reason else "لم يُعثر على نصوص")
+    box.setWindowTitle("تعريب جزئي" if partial else "تعذر التعريب العادي" if reason else "لم يُعثر على نصوص")
     box.setIcon(QtWidgets.QMessageBox.Icon.Information)
     box.setText(("عُرّب جزء من «%s»: %s." % (game_name(p), reason)) if partial else
-                ("تعذّر تعريب «%s» بالطريقة العادية: %s" % (game_name(p), reason)) if reason else
+                ("تعذر تعريب «%s» بالطريقة العادية: %s" % (game_name(p), reason)) if reason else
                 "ما عرفت مكان نصوص «%s» — غالباً محركها غير مدعوم بعد." % game_name(p))
     box.setInformativeText("العبها مترجمة الآن بـ«ترجمة الشاشة»: يقرأ البرنامج النص من الشاشة ويعرض العربية "
                            "فوقه (%s للتشغيل والإيقاف).\nوأرسل تقريراً بقائمة ملفاتها (بدون ملفات اللعبة نفسها) "
                            "لنضيف دعم محركها." % screen_hotkey_text())
     scr = box.addButton("🖥 العب بترجمة الشاشة", QtWidgets.QMessageBox.ButtonRole.AcceptRole)
-    send = box.addButton("📤 أرسل تقرير", QtWidgets.QMessageBox.ButtonRole.ActionRole)
+    send = box.addButton("📤 إرسال تقرير", QtWidgets.QMessageBox.ButtonRole.ActionRole)
     box.addButton("لاحقاً", QtWidgets.QMessageBox.ButtonRole.RejectRole)
     box.exec()
     if box.clickedButton() is scr:

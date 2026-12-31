@@ -79,9 +79,9 @@ def web_login(self, kind):
     بعد الدخول (والتحقق) يُربط الحساب تلقائياً. يعيد True إن رُبط."""
     if not self.web_ready():
         return None
-    dlg = QtWidgets.QProgressDialog("🔒 سجّل دخولك في نافذة %s التي فُتحت (صفحة المنصة الرسمية — البرنامج لا يرى كلمة المرور).\n"
+    dlg = QtWidgets.QProgressDialog("🔒 ادخل في نافذة %s التي فُتحت (صفحة المنصة الرسمية — البرنامج لا يرى كلمة المرور).\n"
                                     "تُغلق وحدها بعد الدخول." % STORE_NAMES.get(kind, kind), "إلغاء", 0, 0, self)
-    dlg.setWindowTitle("ربط %s" % STORE_NAMES.get(kind, kind))
+    dlg.setWindowTitle("الدخول إلى %s" % STORE_NAMES.get(kind, kind))
     dlg.setMinimumWidth(480)
     dlg.setWindowModality(Qt.WindowModality.WindowModal)
     state = {"res": None, "done": None, "err": None}
@@ -93,7 +93,7 @@ def web_login(self, kind):
                 k = res.get("kind")
                 if k == "steam":
                     acc, n = steam_link(res["steamid"], (store_account("steam") or {}).get("key", ""), cookie=res["cookie"])
-                    state["done"] = "✔ رُبط Steam%s — %d لعبة" % ((" «%s»" % acc["name"]) if acc.get("name") else "", n)
+                    state["done"] = "✔ دخلت إلى Steam%s: %d لعبة" % ((" «%s»" % acc["name"]) if acc.get("name") else "", n)
                 elif k == "f95":
                     c = load_cfg()
                     c["f95_cookie"] = res["cookie"]
@@ -106,11 +106,11 @@ def web_login(self, kind):
                     c = load_cfg()
                     c["itch_key"], c["itch_user"] = res["key"], nm
                     save_cfg(c)
-                    state["done"] = "✔ رُبط itch.io باسم «%s» — %d لعبة" % (nm, len(store_owned("itch", refresh=True)))
+                    state["done"] = "✔ دخلت إلى itch.io باسم «%s»: %d لعبة" % (nm, len(store_owned("itch", refresh=True)))
             except Exception as ex:  # noqa
                 state["err"] = str(ex) if isinstance(ex, StoreError) or re.search(r"[؀-ۿ]", str(ex)) else friendly_error(ex)
             self.bridge.ui.emit(loop.quit)
-        dlg.setLabelText("⏳ تم الدخول — جاري ربط الحساب وجلب ألعابك...")
+        dlg.setLabelText("⏳ دخلت بحسابك. جارٍ جلب ألعابك...")
         threading.Thread(target=job, daemon=True).start()
 
     def got(res):
@@ -119,7 +119,7 @@ def web_login(self, kind):
 
     def ended(crashed):
         if crashed:
-            state["err"] = "تعذر فتح نافذة المتصفح المدمج (التفاصيل في logs/web_helper.log) — أرسل «تقرير مشكلة»."
+            state["err"] = "تعذر فتح نافذة المتصفح المدمج (التفاصيل في logs/web_helper.log) — استخدم «الإبلاغ عن مشكلة»."
         loop.quit()
     page = self.web_login_page(kind, got, ended)
     dlg.canceled.connect(loop.quit)  # الدخول من المتصفح فقط: «إلغاء» يغلق نافذة الدخول
@@ -129,7 +129,7 @@ def web_login(self, kind):
     if state["res"] is None:
         self.web_page_close(page)
     if state["err"]:
-        QtWidgets.QMessageBox.warning(self, "ربط %s" % STORE_NAMES.get(kind, kind), state["err"])
+        QtWidgets.QMessageBox.warning(self, "الدخول إلى %s" % STORE_NAMES.get(kind, kind), state["err"])
         return False
     if state["done"]:
         self.toast(state["done"], "ألعابك الآن في المكتبة، والتي ليست على جهازك في «غير مثبتة»." if kind != "f95" else "",
@@ -232,7 +232,7 @@ def open_f95_store(self, url=None, pick=False):
             st["safe"] = True
             self.f95_proc = self.web_spawn(args, on_event, on_exit, safe=True)
         elif crashed:
-            self.toast("تعذر فتح متجر F95zone", "التفاصيل في logs/web_helper.log — أرسل «تقرير مشكلة».", tone="warn")
+            self.toast("تعذر فتح متجر F95zone", "التفاصيل في logs/web_helper.log — استخدم «الإبلاغ عن مشكلة».", tone="warn")
     args = {"mode": "store", "url": url or F95_STORE, "home": F95_STORE, "title": "F95zone",
             "owned": f95_lib_threads(), "web_hosts": dl_web_hosts(), "size": [1100, 760] if pick else [1280, 860],
             "pick": pick, "note": "اختر رابط التنزيل، والبرنامج يكمل التثبيت" if pick else

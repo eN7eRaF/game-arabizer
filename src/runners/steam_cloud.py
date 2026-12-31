@@ -9,7 +9,7 @@ _CLOUD_CONFLICT = "4"
 _CLOUD_ROOTS = {"2": ("Documents",), "3": ("AppData", "Local"), "4": ("AppData", "Roaming"), "9": ("Saved Games",),
                 "12": ("AppData", "LocalLow")}
 STEAM_CLOUD_WAITS = {  # ما يتوقف عنده ستيم غير التعارض، وما يفعله اللاعب
-    "syncfailed": "تعذرت مزامنة حفظك مع سحابة ستيم. أعد المحاولة، أو فعّل «اللعب بلا اتصال» من إعدادات اللعبة.",
+    "syncfailed": "تعذرت مزامنة حفظك مع سحابة Steam. أعد المحاولة، أو فعّل «اللعب بلا اتصال» من إعدادات اللعبة.",
     "pendingcloudsessions": "اللعبة مفتوحة على جهاز آخر، أو لم يكتمل رفع حفظها منه. أغلقها هناك وانتظر رفع الحفظ، ثم أعد "
                             "المحاولة.",
 }
@@ -68,7 +68,7 @@ def steam_cloud_backup(appid, game_dir):
             continue
         p = _steam_cloud_path(appid, name, x.get("root"), game_dir)
         if not p and x.get("syncstate") == _CLOUD_CONFLICT:
-            raise RuntimeError("لا يعرف البرنامج مكان حفظ هذه اللعبة على جهازك، فلن يغيّره. افتح ستيم وحل التعارض منه.")
+            raise RuntimeError("لا يعرف البرنامج مكان حفظ هذه اللعبة على جهازك، فلن يغيّره. افتح Steam وحل التعارض منه.")
         if p and os.path.isfile(p):
             dst = os.path.join(out, x.get("root") or "", *name.replace("\\", "/").split("/"))
             os.makedirs(os.path.dirname(dst), exist_ok=True)
@@ -80,7 +80,7 @@ def steam_cloud_resolve(appid, game_dir, keep):
     """يختار الحفظ الباقي: «here» نسخة هذا الجهاز (يرفعها ستيم)، أو «cloud» نسخة السحابة (ينزّلها). ستيم يجب أن يكون
     مغلقاً. حفظ الجهاز يُنسخ أولاً دائماً. يعيد مجلد النسخة."""
     if steamwin_running():
-        raise RuntimeError("ستيم ما زال يعمل. أعد المحاولة بعد لحظة.")
+        raise RuntimeError("Steam ما زال يعمل. أعد المحاولة بعد لحظة.")
     out = steam_cloud_backup(appid, game_dir)
     p, d, files = _steam_cloud_cache(appid)
     for x in files.values():

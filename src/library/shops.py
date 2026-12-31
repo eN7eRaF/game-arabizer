@@ -179,7 +179,7 @@ def shop_list(kind, page=1, search="", sort="", sel=None):
     pick = lambda *k: [v for i in k for v in sel.get(i) or []]  # noqa: E731
     if kind == "f95":
         if not _f95_cookie():
-            raise F95LoginNeeded("سجّل الدخول بحسابك في F95zone لتظهر ألعابه هنا.")
+            raise F95LoginNeeded("ادخل بحسابك في F95zone لتظهر ألعابه هنا.")
         rows, pages = f95_query(page, search, sort, pick("engine", "type", "status"), pick("tags"))
         meta = f95_meta()
         return [f95_item(r, meta) for r in rows], page < pages
@@ -281,7 +281,7 @@ def f95_query(page=1, search="", sort="date", prefixes=(), tags=(), rows=30):
         except Exception:  # noqa
             pass
         if b"logged in" in body:
-            raise F95LoginNeeded("قائمة F95zone تتطلب تسجيل الدخول بحسابك.")
+            raise F95LoginNeeded("قائمة F95zone تتطلب الدخول بحسابك.")
         raise
     try:
         with open(os.path.join(CACHE_DIR, "logs", "last_f95_list.json"), "wb") as f:
@@ -291,7 +291,7 @@ def f95_query(page=1, search="", sort="date", prefixes=(), tags=(), rows=30):
     data = json.loads(raw.decode("utf-8", "replace"))
     msg = data.get("msg")
     if isinstance(msg, str) and "log" in msg.lower():
-        raise F95LoginNeeded("قائمة F95zone تتطلب تسجيل الدخول بحسابك.")
+        raise F95LoginNeeded("قائمة F95zone تتطلب الدخول بحسابك.")
     msg = msg if isinstance(msg, dict) else {}
     return msg.get("data") or data.get("data") or [], int((msg.get("pagination") or {}).get("total") or 1)
 

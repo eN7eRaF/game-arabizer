@@ -55,7 +55,7 @@ def install_web_engine(prog=None, step=None):
         pass
     if not ok:
         tail = out[-1].splitlines()[-1] if out else ""
-        raise RuntimeError("تعذر تشغيل المتصفح المدمج بعد تثبيته.\n%s\n(التفاصيل في logs/webengine_install.log — أرسل «تقرير مشكلة»)"
+        raise RuntimeError("تعذر تشغيل المتصفح المدمج بعد تثبيته.\n%s\n(التفاصيل في logs/webengine_install.log — استخدم «الإبلاغ عن مشكلة»)"
                            % tail[:300])
 
 
@@ -259,7 +259,7 @@ def github_update_fetch(manual=False):
     try:
         rv = _http_raw(UPDATE_RAW + "version.txt?t=%d" % int(time.time()), timeout=15).decode("utf-8").strip()
     except Exception as ex:  # noqa
-        return ret("error", "تعذّر الاتصال بـ GitHub: %s" % ex)
+        return ret("error", "تعذر الاتصال بـ GitHub: %s" % ex)
     if not re.fullmatch(r"[0-9]+(\.[0-9]+)*", rv or ""):
         return ret("error", "رد غير متوقع من GitHub")
     inst = os.path.join(CACHE_DIR, "app", "arabizer.py")
@@ -273,10 +273,10 @@ def github_update_fetch(manual=False):
         txt = data.decode("utf-8")
         m = re.search(r'^VERSION = "([0-9.]+)"', txt[:4000], re.M)
         if not m or m.group(1) != rv:
-            return ret("error", "الملف المحمّل غير مكتمل، أعد المحاولة")
+            return ret("error", "الملف المنزّل غير مكتمل، أعد المحاولة")
         compile(txt, "arabizer.py", "exec")  # لا نثبّت ملفاً ناقصاً أو تالفاً
     except Exception as ex:  # noqa
-        return ret("error", "تعذّر تحميل التحديث: %s" % ex)
+        return ret("error", "تعذر تنزيل التحديث: %s" % ex)
     import shutil
     os.makedirs(os.path.dirname(inst), exist_ok=True)
     if os.path.isfile(inst):
