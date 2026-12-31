@@ -34,7 +34,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.197.3"
+VERSION = "5.197.4"
 
 PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل عند الفتح، ويُغلق البرنامج بعد انتهائها (اختصار Steam)
 # ---------------- ملاحظات التحديث (قسم «ملاحظات التحديث» في الإعدادات) ----------------
@@ -43,6 +43,12 @@ PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل ع
 # النوع من رقم الإصدار: آخر رقم 0 ← «تحديث كبير»، وغيره ← «إصلاح سريع» (يُغيَّر بـ "kind" عند الحاجة).
 
 PATCH_NOTES = [
+    {"v": "5.197.4", "date": "2026-12-31", "items": [
+        "ترجمة الشاشة في المتاجر: الكمية لا تُكتب فوق السعر، وكل حقل يبقى في مكانه",
+        "ما يظهر باهتاً من خلف النافذة لا يدخل في الترجمة، فلا تظهر كلمات غريبة مثل «جرد قلم»",
+        "رقم لم يُقرأ بوضوح يبقى كما هو في اللعبة بدل أن يُترجم كلمة، وقيمة الخصم بلونها",
+        "الترجمة تُكتب مكان النص بلا صندوق حين تكون حافة لوحة بجانبه، ولا يبقى طرف حرف تحتها",
+        "أسماء العتاد بمعناها: «خوذة زردية» و«خوذة صفائحية» بدل «خوذة السلسلة» و«خوذة اللوحة»"]},
     {"v": "5.197.3", "date": "2026-12-31", "items": [
         "macOS: فيديو المقدمة والمشاهد في ألعاب Unity التي تعمل عبر Steam، مثل Koumajou Remilia، يظهر بدل مساحة فارغة. "
         "يجهّز البرنامج ما يلزم وحده أول مرة (نحو 19 ميغابايت). نافذة Steam ‏(Shift+Tab) لا تعمل داخل هذه الألعاب",
@@ -43662,10 +43668,24 @@ def _number_like(t):
 _FIELD_RX = re.compile(r"(?:^|\s)([A-Z][\w'’]*(?: [A-Za-z][\w'’]*){0,2}):(?=\s*\S)")
 
 
+# حقول قيمتها عدد: ما قُرئ حروفاً بعدها رقم أخطأه القارئ («Price: no» هي 10)
+_COUNT_RX = r"(Price|Cost|Quantity|Amount|Qty|Discount)"
+
+
+def fix_fields(text):
+    """نقطتا الحقل كما كُتبتا في اللعبة: «Quantitya: 3» و«Discount; 49» و«Discount:/33» ← «Quantity: 3» و«Discount: 49» و«Discount: 33»."""
+    return re.sub(r"\b%s(?:a?:|a|;)[\s/|\\]*(?=\d)" % _COUNT_RX, r"\1: ", text)
+
+
+def _lost_count(t):
+    """عدد لم يُقرأ: «Quantity: az». الأصل على الشاشة أصدق من ترجمة رقم خاطئ."""
+    return bool(re.fullmatch(_COUNT_RX + r"(?:[ad]{1,2}|:\s*(?:/\s*\S*|[^\W\d]{1,2}))", t))
+
+
 def ocr_worth(s):
     """نص يستحق الترجمة؟ (لا أرقام ولا رموز ولا نص عربي أصلاً ولا معرّفات/تواريخ)."""
     t = (s or "").strip()
-    if not t or has_arabic(t):
+    if not t or has_arabic(t) or _lost_count(t):
         return False
     if _CJK_RX.search(t):  # 「はい。」: أكثرها علامات، وهي جواب كامل
         t = re.sub(r"[\u3000-\u303f\uff01-\uff0f\uff1a-\uff1f\u30fb]", "", t)
@@ -44034,10 +44054,12 @@ def field_ink(px, w, h, text, k):
     full = float(sum(map(_advance, text)))
     at = int(w * sum(map(_advance, text[:m.end()])) / full)
     far = [sorted(_dist(px[(y * w + x) * 3:(y * w + x) * 3 + 3], k["base"]) for y in range(h // 5, h * 4 // 5))[-2] for x in range(w)]
-    inked = [x for x in range(w) if far[x] > 50]
+    inked = [x for x in range(w) if far[x] > max(50, 0.4 * max(far))]  # لا ما يظهر باهتاً بجانبه من خلف النافذة
     words = inked and _word_gaps(far[inked[0]:inked[-1] + 1], max(far), text, 1)
-    a, b = words[m.group(0).count(" ")] if words else (at - max(1, h // 6), at + max(1, h // 6))
-    a, b = (a + inked[0], b + inked[0]) if words else (a, b)
+    a, b = words[m.group(0).count(" ")] if words else (0, 0)
+    a, b = a + inked[0] if words else 0, b + inked[0] if words else 0
+    if abs((a + b) / 2.0 - at) > 0.2 * w:  # جوف حرف واسع (D) لا المسافة: الباهت من خلف النافذة ملأها
+        a, b = at - max(1, h // 6), at + max(1, h // 6)
     out = []
     for a, b in ((0, a), (b, w)):
         part = [tuple(px[i:i + 3]) for y in range(h // 5, h * 4 // 5) for i in range((y * w + max(0, a)) * 3, (y * w + b) * 3, 3)]
@@ -44258,6 +44280,8 @@ def screen_groups(items):
         for i in left:  # اسم المتكلم: سطر قصير واحد فوق الجملة، لا قائمة ولا لوحة بلون آخر
             x, y, _w, h, lh = items[i][:5]
             a, b = items[i][7], first[7]
+            if re.match(r"[^:]{1,40}:\s*\S", items[i][6]):  # «الكمية: 5» حقل لا متكلم
+                continue
             if -0.3 * lh <= first[1] - (y + h) < 1.5 * lh and abs(x - first[0]) < 2 * lh and \
                     (not a or not b or _dist(a["base"], b["base"]) < 30) and not wall(i, g[0]):
                 name = i
@@ -44359,29 +44383,41 @@ def _word_gaps(far, peak, text, least):
     return None
 
 
+def line_tone(px, w, h):
+    """كم يبعد حبر السطر عن خلفيته: نص خلف نافذة شبه شفافة أبهت بكثير من نص النافذة."""
+    a, b = h // 5, h - h // 5  # بلا أعلاه وأسفله: قد يمسهما إطار أو سطر مجاور
+    far = _columns(px[a * w * 3:b * w * 3], w, b - a)
+    return sorted(far)[len(far) * 9 // 10]
+
+
+def _columns(px, w, h):
+    """أوضح ما في كل عمود من السطر."""
+    at = [(px[i], px[i + 1], px[i + 2]) for i in range(0, w * h * 3, 3)]
+    base = _dominant(at)[0]
+    return [sorted(_dist(at[y * w + x], base) for y in range(h))[-2] for x in range(w)]
+
+
 def cut_line(ln, px, w, h):
     """سطر واحد عند القارئ وهو في اللعبة أكثر من نص: «Quantity: 2 Price: 13 Discount: 3» حقول متجاورة، و«3medium» رقم التصق
     به ما يظهر باهتاً من خلف النافذة. يُقطع عند الفراغ الحقيقي في الصورة. px: بكسلات مربعه بمقاس w×h."""
     text = " ".join(ln["text"].split())
     if len(px) < w * h * 3 or w < 32:
         return [ln]
-    at = [(px[i], px[i + 1], px[i + 2]) for i in range(0, w * h * 3, 3)]
-    base = _dominant(at)[0]
-    far = [sorted(_dist(at[y * w + x], base) for y in range(h))[-2] for x in range(w)]  # أوضح ما في كل عمود
+    far = _columns(px, w, h)
     peak = sorted(far)[len(far) * 9 // 10]
     if peak < 90:
         return [ln]
     strong = [i for i, v in enumerate(far) if v > 0.4 * peak]
     x0, x1, end = strong[0], strong[-1] + 1, len(text)
     if w - x1 > 0.8 * h and sum(v > 0.12 * peak for v in far[x1:]) > 0.3 * (w - x1):  # ما بعده باهت كله
-        spots = [m.start() for m in re.finditer(r"(?<=[\d.!?)\s])(?=[A-Za-z])", text)]
+        spots = [m.start() for m in re.finditer(r"(?<=[\d.!?)\s/,])(?=[A-Za-z])", text)]
         full = float(sum(map(_advance, text)))
         want = [(abs(sum(map(_advance, text[:i])) / full - x1 / float(w)) * w, i) for i in spots]
         if want and min(want)[0] < 2.0 * h:
             end = min(want)[1]
     if end == len(text):
-        x1 = w
-    body = text[:end].rstrip()
+        x1 = min(w, int(x1 + 0.2 * h))
+    body = re.sub(r"(?<=\d)[\s/,|]+$", "", text[:end]).rstrip()
     marks = field_starts(body)
     if end == len(text) and not marks:
         return [ln]
@@ -44406,6 +44442,8 @@ def cut_line(ln, px, w, h):
         m = re.match(r"([A-Z][A-Za-z' ]+) (\d+)$", t)
         if marks and m and known_ui(m.group(1)):  # نقطتان لم تُقرآ: «Quantity 2»
             t = "%s: %s" % m.groups()
+        if marks and t.endswith(":"):  # قيمته على الشاشة ولم تُقرأ: يبقى الحقل كما هو
+            continue
         out.append(dict(ln, text=t, x=ln["x"] + a * k, w=(b - a) * k, cut=True))
     rest = text[end:].strip()
     if " " in rest:  # كلمة وحدها بقية جملة تغطيها النافذة: لا معنى لترجمتها
@@ -44416,6 +44454,7 @@ def cut_line(ln, px, w, h):
 def field_starts(text):
     """أماكن بداية الحقل الثاني وما بعده في «Quantity: 2 Price: 13 Discount: 3»، أو [] إن كان جملة عادية."""
     at = []
+    text += " 0" if text.endswith(":") else ""
     for m in _FIELD_RX.finditer(text):
         i, name = m.start(1), m.group(1)
         words = name.split(" ")
@@ -44433,14 +44472,14 @@ def field_starts(text):
 
 def may_cut(text):
     """هل يستحق السطر النظر في صورته؟ (سطر حقول، أو رقم ملتصق بكلمة)."""
-    return bool(field_starts(" ".join(text.split())) or re.search(r"\d[A-Za-z]{3,}", text))
+    return bool(field_starts(" ".join(text.split())) or re.search(r"\d(?:\s?[/,]\s?)?[A-Za-z]{3,}|\d [A-Za-z]{3,}$", text))
 
 
 def merge_lines(lines, cut=None):
     """يجمع أسطر OCR المتتالية في فقرات (جملة الحوار على سطرين تُترجم كجملة واحدة).
     lines: [{"text","x","y","w","h"}] بإحداثيات الصورة. يعيد الفقرات بالشكل نفسه مع lh (ارتفاع السطر) وn.
-    cut(سطر) ← أسطر: يقطع سطراً فيه أكثر من نص بالنظر في الصورة (cut_line)."""
-    ls = _join_row(l for l in lines if (l.get("text") or "").strip())
+    cut(سطر) ← أسطر: يقطع سطراً فيه أكثر من نص بالنظر في الصورة (cut_line)، وcut(سطر، ما فوقه) ← نسبة وضوحه إليه."""
+    ls = _join_row(dict(l, text=fix_fields(l["text"])) for l in lines if (l.get("text") or "").strip())
     if cut:
         ls = [q for l in ls for q in (cut(l) if may_cut(l["text"]) else [l])]
     ls.sort(key=lambda l: (l["y"], l["x"]))
@@ -44463,8 +44502,14 @@ def merge_lines(lines, cut=None):
             left = abs(ln["x"] - last["x"]) < 1.5 * lh
             mid = abs((ln["x"] + ln["w"] / 2.0) - (last["x"] + last["w"] / 2.0)) < 1.5 * lh
             if ov >= 0.3 * min(p["w"], ln["w"]) or left or mid:
-                best = p
+                tone = cut(ln, last) if cut else 1.0
+                if 0.5 < tone < 2.0:
+                    best = p
+                elif tone <= 0.5 and ln["text"].strip()[0].islower():
+                    ln = None  # بقية كلمات خلف النافذة تحت سطرها («pen Inventory»): لا معنى لترجمتها
                 break
+        if ln is None:
+            continue
         if best is None:
             paras.append({"x": ln["x"], "y": ln["y"], "w": ln["w"], "h": ln["h"], "lines": [ln], "_last": ln})
             continue
@@ -47435,8 +47480,29 @@ def known_field(text):
     a, val = known_ui(name.strip()), val.strip()
     if not sep or not a or not val:
         return None
-    b = val if not re.search(r"[^\W\d_]", val) else known_ui(val)
+    b = val if not re.search(r"[^\W\d_]", val) else known_ui(val) or known_item(val, True)
     return "%s: %s" % (a, b) if b else None
+
+
+# عتاد الألعاب: المترجم الآلي يأخذ المادة اسماً (Plate Helm «خوذة اللوحة»)، وهي صفة تتبع القطعة في التذكير والتأنيث
+_GEAR = {"helm": "خوذة", "helmet": "خوذة", "cap": "قبعة", "hood": "قلنسوة", "armor": "درع", "armour": "درع", "shield": "ترس",
+         "sword": "سيف", "dagger": "خنجر", "axe": "فأس", "mace": "هراوة", "bow": "قوس", "spear": "رمح", "staff": "عصا",
+         "ring": "خاتم", "boots": "حذاء", "gloves": "قفازات", "gauntlets": "قفازات", "belt": "حزام", "robe": "رداء",
+         "vest": "سترة", "cloak": "عباءة"}
+_GEAR_SHE = ("فأس", "عصا", "قفازات", "دروع")  # مؤنثة بلا تاء
+_MADE_OF = {"plate": "صفائحي", "chain": "زردي", "leather": "جلدي", "iron": "حديدي", "steel": "فولاذي", "silver": "فضي",
+            "golden": "ذهبي", "bronze": "برونزي", "wooden": "خشبي", "cloth": "قماشي", "padded": "مبطّن", "light": "خفيف",
+            "medium": "متوسط", "heavy": "ثقيل", "short": "قصير", "long": "طويل"}
+
+
+def known_item(text, kind=False):
+    """«Chain Helm» ← «خوذة زردية». kind: فئة لا قطعة («Heavy armor» ← «دروع ثقيلة»). أو None."""
+    made, _sp, gear = text.strip().rstrip(".").lower().partition(" ")
+    a, b = _GEAR.get(gear), _MADE_OF.get(made)
+    if not a or not b:
+        return None
+    a = "دروع" if kind and a == "درع" else a
+    return "%s %s%s" % (a, b, "ة" if a.endswith("ة") or a in _GEAR_SHE else "")
 
 
 class ScreenTranslator:
@@ -47490,7 +47556,7 @@ class ScreenTranslator:
             try:
                 if looks_like_name(text):
                     learn_name(text.strip())  # الاسم وحده على الشاشة (اسم المتكلم) يثبت كتابته داخل الجمل
-                tr = known_field(text) or self.live.peek(text, "none")
+                tr = known_field(text) or known_item(text) or self.live.peek(text, "none")
             except Exception:  # noqa
                 tr = None
             if tr:
@@ -54718,10 +54784,10 @@ def qt_gui():
                     not self.roll or all(self._flat(k) for k in looks))
                 if self.blend and calm:
                     done = self._lay(items, g, kind, "erase", cap)
-                    if done is None and kind != "talk" and len(g) > 1:  # خيار لا يتسع زره: هو وحده في صندوق، لا القائمة كلها
-                        for i in g:
-                            self._show(items, [i], "one", out, cap)
-                        return
+                if done is None and self.blend and kind != "talk" and len(g) > 1:  # خيار لا يتسع زره أو خلفه رسم: هو وحده في صندوق، لا القائمة كلها
+                    for i in g:
+                        self._show(items, [i], "one", out, cap)
+                    return
             if done is None:  # خلفية متحركة أو مزخرفة، أو نص لا يتسع مكانه
                 done = self._lay(items, g, kind, "box" if self.adapt and all(looks) else "dark", cap)
             for i, it in zip(g, done):
@@ -54799,6 +54865,16 @@ def qt_gui():
                 else:
                     m = max(0.0, min(l, r, 0.5 * w + 3 * lh) - 0.3 * lh)
                     spots.append((x - m, x + w + m, 0))
+            if mode == "erase":  # ما بجانبه في الصف مكانه له: لا تُكتب العربية فوقه
+                for k, (it, (l, r, side)) in enumerate(zip(its, spots)):
+                    for o in items:
+                        if o is it or min(it[1] + it[3], o[1] + o[3]) - max(it[1], o[1]) < 0.4 * min(it[4], o[4]):
+                            continue
+                        if o[0] >= it[0] + it[2] - 0.2 * lh:
+                            r = max(it[0] + it[2], min(r, o[0]))
+                        elif o[0] + o[2] <= it[0] + 0.2 * lh:
+                            l = min(it[0], max(l, o[0] + o[2]))
+                    spots[k] = (l, r, side)
             if mode != "erase":  # الصندوق: هامش داخله، ويمتد إلى الجانبين داخل النافذة ما لم يغطِّ ترجمة أخرى
                 spots = [self._widen(items, g, it, sp, kind, lh, x0, x1) for it, sp in zip(its, spots)]
             big = max(11, min(int(round(lh * 0.84)), cap or 80, 80))
@@ -54911,7 +54987,7 @@ def qt_gui():
             if mode == "erase":
                 room = [min(pad, v) for v in look.get("room") or (pad,) * 4]  # المحو لا يمس إطار الزر
                 rect = cover.adjusted(-room[0], -room[2], room[1], room[3])
-                patch, fg = self._patch(look["bg"], rect, pad, look.get("cut")), QtGui.QColor(*look["fg"])
+                patch, fg = self._patch(look["bg"], rect, pad, room, look.get("cut")), QtGui.QColor(*look["fg"])
                 fill = None
             else:
                 rect = cover.united(ink).adjusted(-0.45 * lh, -0.2 * lh, 0.45 * lh, 0.2 * lh)
@@ -54948,9 +55024,9 @@ def qt_gui():
             return its
 
         @staticmethod
-        def _patch(bg, rect, pad, cut=False):
-            """خلفية النص بلا حروفه، ممدودة بنعومة، وحوافها تذوب في اللعبة فلا يظهر لها إطار. cut: بجانبه حقل
-        ملاصق في السطر نفسه، فلا تذوب حافتاه الجانبيتان وإلا ظهر بينهما طرف حرف."""
+        def _patch(bg, rect, pad, room=None, cut=False):
+            """خلفية النص بلا حروفه، ممدودة بنعومة، وحوافها تذوب في اللعبة فلا يظهر لها إطار. room: ما زاد عن النص من كل
+        جهة، ولا تذوب الحافة إلا فيه وقليل بعده: ما ذاب فوق الحروف ظهر منها طرف (ذيل p، وآخر حرف من حقل ملاصق)."""
             w, h = max(1, int(round(rect.width()))), max(1, int(round(rect.height())))
             small = QtGui.QImage(len(bg[0]), len(bg), QtGui.QImage.Format.Format_RGB32)
             for j, line in enumerate(bg):
@@ -54962,11 +55038,11 @@ def qt_gui():
             p.setRenderHint(QtGui.QPainter.RenderHint.SmoothPixmapTransform)
             p.drawImage(QtCore.QRectF(0, 0, w, h), small)
             p.setCompositionMode(QtGui.QPainter.CompositionMode.CompositionMode_DestinationIn)
-            soft = 0.6 * pad
-            for x1, y1, size in ((0, h, h),) if cut else ((w, 0, w), (0, h, h)):
+            room, side = room or (pad,) * 4, 0 if cut else 0.3 * pad
+            for x1, y1, size, ends, more in ((w, 0, w, room[:2], side), (0, h, h, room[2:], 0.2 * pad)):
                 gr = QtGui.QLinearGradient(0, 0, x1, y1)
-                e = min(0.45, soft / size)
-                for at, al in ((0, 0), (e, 255), (1 - e, 255), (1, 0)):
+                a, b = [min(0.45, min(0.6 * pad, v + more) / size) for v in ends]
+                for at, al in ((0, 0 if a else 255), (a, 255), (1 - b, 255), (1, 0 if b else 255)):
                     gr.setColorAt(at, QtGui.QColor(0, 0, 0, al))
                 p.fillRect(QtCore.QRectF(0, 0, w, h), gr)
             p.end()
@@ -55426,15 +55502,22 @@ def qt_gui():
             bpl, raw = s.bytesPerLine(), bytes(s.constBits())
             return b"".join(raw[y * bpl:y * bpl + w * 3] for y in range(h))
 
-        def _cut(self, img, ln):
-            """سطر واحد فيه أكثر من نص: يُقطع كما هو في الصورة."""
+        def _cut(self, img, ln, above=None):
+            """سطر واحد فيه أكثر من نص: يُقطع كما هو في الصورة. above: السطر الذي فوقه ← نسبة وضوح السطر إليه."""
             try:
+                if above:
+                    tone = []
+                    for q in (ln, above):
+                        r = QtCore.QRectF(q["x"], q["y"], q["w"], q["h"]).toAlignedRect().intersected(img.rect())
+                        w, h = min(200, r.width()), min(24, r.height())
+                        tone.append(line_tone(self._pixels(img, r, w, h), w, h))
+                    return tone[0] / float(max(1, tone[1]))
                 r = QtCore.QRectF(ln["x"], ln["y"], ln["w"], ln["h"]).toAlignedRect().intersected(img.rect())
                 h = min(32, r.height())
                 w = min(900, r.width() * h // max(1, r.height()))
                 return cut_line(ln, self._pixels(img, r, w, h), w, h)
             except Exception:  # noqa — تحسين فقط
-                return [ln]
+                return 1.0 if above else [ln]
 
         def _no_icon(self, img, p):
             """يفصل يد المؤشر عن نص القائمة: تبقى ظاهرة ولا تدخل الترجمة."""
@@ -55480,10 +55563,10 @@ def qt_gui():
             except Exception:  # noqa — تحسين فقط
                 return p
 
-        def _look(self, img, p, kx, ky):
+        def _look(self, img, p, kx, ky, near=0.2):
             """لون الخلفية حول الفقرة ولون نصها من الصورة نفسها (عينات قليلة: أجزاء من الألف من الثانية)."""
             try:
-                m = max(2.0, min(p["lh"] * ky * 0.2, p.get("edge", 1e9) * 0.8))
+                m = max(2.0, min(p["lh"] * ky * near, p.get("edge", 1e9) * 0.8))
                 up, down = [min(m, max(0.0, v - 1)) for v in p.get("walls", (1e9, 1e9))]  # الإطار خارج ما يُقاس
                 mx = 0 if p.get("cut") or (p.get("look") or {}).get("cut") else m  # حقل ملاصق: هامشه آخر حرف من جاره
                 r = QtCore.QRectF(p["x"] * kx - mx, p["y"] * ky - up, p["w"] * kx + 2 * mx, p["h"] * ky + up + down)
@@ -55508,6 +55591,9 @@ def qt_gui():
                     if "walls" in p:  # عُرفت لوحته بين إطارين: خلفيته هادئة ولو مسّ القياس الإطار، والمحو يقف عنده
                         k["busy"] = min(k["busy"], 8)
                         k["room"][2:] = [max(0.0, min(v, u)) for v, u in zip(k["room"][2:], p["walls"])]
+                    if k["busy"] > SCREEN_BUSY and near > 0.1:  # قد يكون ما حوله حافة لوحة قريبة لا رسماً خلفه
+                        q = ScreenSession._look(self, img, p, kx, ky, 0.07)
+                        k = q if q and q["busy"] <= SCREEN_BUSY else k
                 return k
             except Exception:  # noqa — التلوين تحسين فقط: يبقى الصندوق الداكن
                 return None
@@ -55654,7 +55740,7 @@ def qt_gui():
                                           Qt.TransformationMode.SmoothTransformation)
                     if not (saved and whole and f == 1.0) or zone:
                         src.save(self.tmp, "PNG", 80)  # ضغط خفيف: المعتاد يأخذ نصف ثانية بملء الشاشة
-                    paras = self.lang.read(self.tmp, self.backend, lambda ln: self._cut(src, ln))
+                    paras = self.lang.read(self.tmp, self.backend, lambda ln, above=None: self._cut(src, ln, above))
                     if self.mac and whole:
                         paras = [p for p in paras if not in_title_bar(
                             dict(p, x=p["x"] * sx, y=p["y"] * sy, w=p["w"] * sx, h=p["h"] * sy), geom["w"], geom["h"], shown)]
@@ -55826,7 +55912,7 @@ def qt_gui():
             if fixed:
                 return fixed
             ask = self.ctx.ask(src)
-            tr = self.memory.from_game(src) or self.memory.get(ask)  # الخيار كما كتبته اللعبة، قبل صيغة السؤال عنه
+            tr = self.memory.from_game(src) or known_field(src) or known_item(src) or self.memory.get(ask)  # الخيار كما كتبته اللعبة، قبل صيغة السؤال عنه
             if tr and self.ctx.named(src, tr):
                 return self.ctx.names[src]
             if tr and self.ctx.person(src) and not self._skipped(screen_norm(src)):
@@ -76777,7 +76863,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 40), ('core/startup_guard.py', 844), ('core/telemetry.py', 1127), ('core/safe_archive.py', 1401), ('core/arabic_text.py', 1548), ('engines/formats_basic.py', 2033), ('engines/renpy_qsp_formats.py', 2664), ('engines/rgss_formats.py', 3404), ('engines/twine_tyrano_godot_formats.py', 4619), ('engines/more_engines.py', 5008), ('engines/web_story.py', 5813), ('engines/gamemaker.py', 6038), ('engines/system4.py', 6618), ('engines/electron_js.py', 7057), ('engines/pgmmv.py', 7543), ('translation/translator.py', 7883), ('engines/presets_detect.py', 9119), ('engines/html_unreal_wolf.py', 9644), ('engines/wolf_archive3.py', 11406), ('engines/godot_kirikiri.py', 11546), ('engines/artemis.py', 12404), ('engines/libgdx_java.py', 12730), ('platform/install_patches.py', 13417), ('engines/unity_infile.py', 14662), ('engines/fonts_live_hooks.py', 16653), ('engines/ue4ss_vtable_427.py', 19281), ('engines/ue4ss_compat.py', 19923), ('engines/ue_live_fonts.py', 20171), ('engines/ue_live_edit.py', 20429), ('engines/renpy_runtime.py', 20688), ('engines/renpy_web.py', 22108), ('translation/original_mode.py', 22212), ('translation/names_live_server.py', 22391), ('translation/controller.py', 23193), ('library/library.py', 24391), ('library/covers_sgdb.py', 25421), ('library/youtube.py', 26576), ('library/versions_discovery.py', 26718), ('library/store_secret.py', 27324), ('library/stores.py', 27405), ('library/settings_map.py', 28778), ('library/steam_agent.py', 28816), ('library/storage.py', 29046), ('library/downloads.py', 29238), ('library/steam_app.py', 29912), ('library/steamcmd.py', 29953), ('library/dl_engine.py', 30273), ('library/gog_files.py', 30708), ('library/epic_files.py', 31439), ('library/cloud_sync.py', 31958), ('library/gog_cloud.py', 32378), ('library/epic_cloud.py', 32564), ('library/gog_play.py', 32778), ('library/game_versions.py', 32856), ('library/shops.py', 33034), ('library/shop_front.py', 33615), ('runners/wine_nwjs.py', 33731), ('runners/rpgm_plugin_names.py', 34741), ('runners/wine_packages.py', 34848), ('runners/graphics.py', 35336), ('runners/wine_base.py', 35511), ('runners/steam_windows.py', 35629), ('runners/steam_library.py', 36484), ('runners/steam_verify.py', 36599), ('runners/steam_session.py', 36675), ('runners/steam_quiet.py', 36957), ('runners/steam_exit.py', 37002), ('runners/steam_offline.py', 37084), ('runners/steam_cloud.py', 37160), ('runners/steam_settings.py', 37254), ('library/steam_profile.py', 37482), ('library/store_card.py', 37663), ('library/steam_local.py', 37741), ('library/install_options.py', 37897), ('library/steam_uninstall.py', 38117), ('runners/qsp_mkxp.py', 38209), ('runners/godot_runner.py', 39556), ('runners/love_nw_runner.py', 39698), ('runners/electron_runner.py', 39879), ('support/reports.py', 40045), ('support/fd_watch.py', 40860), ('launch/plan.py', 40948), ('launch/needs.py', 41174), ('launch/session.py', 41232), ('launch/profile.py', 41306), ('launch/fallback.py', 41419), ('engines/renpy_sdk_xunity.py', 41457), ('translation/arabize_game.py', 41909), ('translation/chat_refine.py', 42557), ('translation/faithful_lines.py', 42715), ('translation/game_card.py', 42951), ('translation/game_world.py', 43029), ('translation/game_glossary.py', 43111), ('screen/screen_core.py', 43606), ('screen/screen_lang.py', 47159), ('screen/anti_cheat.py', 47367), ('screen/screen_translate.py', 47427), ('screen/screen_context.py', 47585), ('screen/screen_scroll.py', 47848), ('ui/cli.py', 48002), ('ui/tk_gui.py', 48072), ('ui/design_tokens.py', 48637), ('ui/nav_map.py', 48686), ('ui/qt_config.py', 48716), ('ui/qt_start.py', 49264), ('ui/widgets_basic.py', 49450), ('ui/widgets_pages.py', 51584), ('ui/widgets_shop.py', 53543), ('ui/widgets_dl.py', 53952), ('ui/widgets_platform.py', 54044), ('bigscreen/big_shelf.py', 54203), ('ui/screen_overlay.py', 54521), ('ui/web_portal.py', 56037), ('ui/main_window.py', 56088), ('bigscreen/main_bigscreen.py', 56461), ('ui/main_library.py', 56605), ('ui/main_lib_owned.py', 57422), ('ui/main_game_page.py', 57581), ('ui/main_game_sections.py', 58273), ('ui/main_game_layouts.py', 58539), ('ui/main_game_settings.py', 58754), ('ui/main_game_quality.py', 58865), ('ui/main_operations.py', 59032), ('ui/main_downloads.py', 60455), ('ui/main_dl_library.py', 61185), ('ui/main_dl_app.py', 61368), ('ui/main_game_update.py', 61455), ('ui/main_play.py', 61708), ('ui/main_steam.py', 62695), ('ui/main_platform.py', 62845), ('ui/main_steam_settings.py', 63189), ('ui/main_steam_card.py', 63370), ('ui/main_store_card.py', 63600), ('ui/main_store_game.py', 63739), ('ui/main_store_cloud.py', 63906), ('ui/main_epic.py', 64134), ('ui/main_store_play.py', 64184), ('ui/main_platform_settings.py', 64213), ('ui/main_store_settings.py', 64316), ('ui/main_steam_chat.py', 64376), ('ui/main_steam_exit.py', 64461), ('ui/main_steam_game.py', 64498), ('ui/launch_panel.py', 64869), ('ui/main_screen.py', 64960), ('update/main_update.py', 65663), ('ui/main_accounts_media.py', 65791), ('ui/main_stores.py', 66493), ('ui/main_shops.py', 67429), ('ui/main_shop_front.py', 67961), ('ui/main_shop_game.py', 68095), ('ui/install_dialog.py', 68276), ('ui/main_web.py', 68549), ('ui/main_store_login.py', 68792), ('ui/main_pages.py', 69031), ('ui/main_settings.py', 69547), ('ui/main_dialogs.py', 70212), ('ui/main_settings_extra.py', 70258), ('ui/main_nav.py', 70802), ('ui/main_jobs.py', 71088), ('ui/main_chat_refine.py', 71918), ('ui/main_glossary.py', 72091), ('ui/main_editor.py', 72381), ('ui/main_shared.py', 72777), ('bigscreen/gamepad.py', 73092), ('ui/qt_run.py', 74321), ('update/runtime_update.py', 74496), ('update/web_login_head.py', 74814), ('update/web_helper.py', 74926), ('update/steam_chat.py', 75485), ('update/sync.py', 75673), ('library/shared_library.py', 75903), ('update/icons.py', 76319), ('update/launch.py', 76781)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 40), ('core/startup_guard.py', 850), ('core/telemetry.py', 1133), ('core/safe_archive.py', 1407), ('core/arabic_text.py', 1554), ('engines/formats_basic.py', 2039), ('engines/renpy_qsp_formats.py', 2670), ('engines/rgss_formats.py', 3410), ('engines/twine_tyrano_godot_formats.py', 4625), ('engines/more_engines.py', 5014), ('engines/web_story.py', 5819), ('engines/gamemaker.py', 6044), ('engines/system4.py', 6624), ('engines/electron_js.py', 7063), ('engines/pgmmv.py', 7549), ('translation/translator.py', 7889), ('engines/presets_detect.py', 9125), ('engines/html_unreal_wolf.py', 9650), ('engines/wolf_archive3.py', 11412), ('engines/godot_kirikiri.py', 11552), ('engines/artemis.py', 12410), ('engines/libgdx_java.py', 12736), ('platform/install_patches.py', 13423), ('engines/unity_infile.py', 14668), ('engines/fonts_live_hooks.py', 16659), ('engines/ue4ss_vtable_427.py', 19287), ('engines/ue4ss_compat.py', 19929), ('engines/ue_live_fonts.py', 20177), ('engines/ue_live_edit.py', 20435), ('engines/renpy_runtime.py', 20694), ('engines/renpy_web.py', 22114), ('translation/original_mode.py', 22218), ('translation/names_live_server.py', 22397), ('translation/controller.py', 23199), ('library/library.py', 24397), ('library/covers_sgdb.py', 25427), ('library/youtube.py', 26582), ('library/versions_discovery.py', 26724), ('library/store_secret.py', 27330), ('library/stores.py', 27411), ('library/settings_map.py', 28784), ('library/steam_agent.py', 28822), ('library/storage.py', 29052), ('library/downloads.py', 29244), ('library/steam_app.py', 29918), ('library/steamcmd.py', 29959), ('library/dl_engine.py', 30279), ('library/gog_files.py', 30714), ('library/epic_files.py', 31445), ('library/cloud_sync.py', 31964), ('library/gog_cloud.py', 32384), ('library/epic_cloud.py', 32570), ('library/gog_play.py', 32784), ('library/game_versions.py', 32862), ('library/shops.py', 33040), ('library/shop_front.py', 33621), ('runners/wine_nwjs.py', 33737), ('runners/rpgm_plugin_names.py', 34747), ('runners/wine_packages.py', 34854), ('runners/graphics.py', 35342), ('runners/wine_base.py', 35517), ('runners/steam_windows.py', 35635), ('runners/steam_library.py', 36490), ('runners/steam_verify.py', 36605), ('runners/steam_session.py', 36681), ('runners/steam_quiet.py', 36963), ('runners/steam_exit.py', 37008), ('runners/steam_offline.py', 37090), ('runners/steam_cloud.py', 37166), ('runners/steam_settings.py', 37260), ('library/steam_profile.py', 37488), ('library/store_card.py', 37669), ('library/steam_local.py', 37747), ('library/install_options.py', 37903), ('library/steam_uninstall.py', 38123), ('runners/qsp_mkxp.py', 38215), ('runners/godot_runner.py', 39562), ('runners/love_nw_runner.py', 39704), ('runners/electron_runner.py', 39885), ('support/reports.py', 40051), ('support/fd_watch.py', 40866), ('launch/plan.py', 40954), ('launch/needs.py', 41180), ('launch/session.py', 41238), ('launch/profile.py', 41312), ('launch/fallback.py', 41425), ('engines/renpy_sdk_xunity.py', 41463), ('translation/arabize_game.py', 41915), ('translation/chat_refine.py', 42563), ('translation/faithful_lines.py', 42721), ('translation/game_card.py', 42957), ('translation/game_world.py', 43035), ('translation/game_glossary.py', 43117), ('screen/screen_core.py', 43612), ('screen/screen_lang.py', 47204), ('screen/anti_cheat.py', 47412), ('screen/screen_translate.py', 47472), ('screen/screen_context.py', 47651), ('screen/screen_scroll.py', 47914), ('ui/cli.py', 48068), ('ui/tk_gui.py', 48138), ('ui/design_tokens.py', 48703), ('ui/nav_map.py', 48752), ('ui/qt_config.py', 48782), ('ui/qt_start.py', 49330), ('ui/widgets_basic.py', 49516), ('ui/widgets_pages.py', 51650), ('ui/widgets_shop.py', 53609), ('ui/widgets_dl.py', 54018), ('ui/widgets_platform.py', 54110), ('bigscreen/big_shelf.py', 54269), ('ui/screen_overlay.py', 54587), ('ui/web_portal.py', 56123), ('ui/main_window.py', 56174), ('bigscreen/main_bigscreen.py', 56547), ('ui/main_library.py', 56691), ('ui/main_lib_owned.py', 57508), ('ui/main_game_page.py', 57667), ('ui/main_game_sections.py', 58359), ('ui/main_game_layouts.py', 58625), ('ui/main_game_settings.py', 58840), ('ui/main_game_quality.py', 58951), ('ui/main_operations.py', 59118), ('ui/main_downloads.py', 60541), ('ui/main_dl_library.py', 61271), ('ui/main_dl_app.py', 61454), ('ui/main_game_update.py', 61541), ('ui/main_play.py', 61794), ('ui/main_steam.py', 62781), ('ui/main_platform.py', 62931), ('ui/main_steam_settings.py', 63275), ('ui/main_steam_card.py', 63456), ('ui/main_store_card.py', 63686), ('ui/main_store_game.py', 63825), ('ui/main_store_cloud.py', 63992), ('ui/main_epic.py', 64220), ('ui/main_store_play.py', 64270), ('ui/main_platform_settings.py', 64299), ('ui/main_store_settings.py', 64402), ('ui/main_steam_chat.py', 64462), ('ui/main_steam_exit.py', 64547), ('ui/main_steam_game.py', 64584), ('ui/launch_panel.py', 64955), ('ui/main_screen.py', 65046), ('update/main_update.py', 65749), ('ui/main_accounts_media.py', 65877), ('ui/main_stores.py', 66579), ('ui/main_shops.py', 67515), ('ui/main_shop_front.py', 68047), ('ui/main_shop_game.py', 68181), ('ui/install_dialog.py', 68362), ('ui/main_web.py', 68635), ('ui/main_store_login.py', 68878), ('ui/main_pages.py', 69117), ('ui/main_settings.py', 69633), ('ui/main_dialogs.py', 70298), ('ui/main_settings_extra.py', 70344), ('ui/main_nav.py', 70888), ('ui/main_jobs.py', 71174), ('ui/main_chat_refine.py', 72004), ('ui/main_glossary.py', 72177), ('ui/main_editor.py', 72467), ('ui/main_shared.py', 72863), ('bigscreen/gamepad.py', 73178), ('ui/qt_run.py', 74407), ('update/runtime_update.py', 74582), ('update/web_login_head.py', 74900), ('update/web_helper.py', 75012), ('update/steam_chat.py', 75571), ('update/sync.py', 75759), ('library/shared_library.py', 75989), ('update/icons.py', 76405), ('update/launch.py', 76867)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)
