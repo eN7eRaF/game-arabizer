@@ -720,7 +720,7 @@ def build_game_menu(self, p, it):
     if os.path.isdir(p) and steam_verify_kind(it, p):
         tl.addAction("🩺  التحقق من ملفات اللعبة وإصلاحها…", lambda *_: main.steam_verify_ui(p))
         if steam_verify_kind(it, p) == "win":
-            tl.addAction("📦  إضافات اللعبة…", lambda *_: main.dlc_ui(p))
+            tl.addAction("📦  إضافات اللعبة…", lambda *_: main.addons_show(p))
     if os.path.isdir(p) and main.store_game_job(p):
         tl.addAction("🩺  التحقق من ملفات اللعبة وإصلاحها…", lambda *_: main.store_verify_ui(p))
     tl.addAction("📤  الإبلاغ عن مشكلة", lambda *_: main.report_ui(p))

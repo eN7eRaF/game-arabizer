@@ -17023,6 +17023,123 @@ class DesignTokens(unittest.TestCase):
         self.assertEqual(APP.DS_RAIL_W, 200)
 
 
+class SteamDlcCard(unittest.TestCase):
+    """بطاقة «إضافات اللعبة (DLC)»: ما يملكه اللاعب مما تعرضه صفحة Steam، والمثبت منه، وسعر ما لا يملكه."""
+
+    ITEMS = [
+        {"appid": 21, "success": 1, "visible": True, "type": 4, "name": "Echoes: Ashes",
+         "best_purchase_option": {"formatted_final_price": "18.98 SR", "formatted_original_price": "75.95 SR", "discount_pct": 75}},
+        {"appid": 22, "success": 1, "visible": True, "type": 11, "name": "Echoes Original Soundtrack",
+         "best_purchase_option": {"formatted_final_price": "7.18 SR"}},
+        {"appid": 23, "success": 1, "visible": True, "type": 4, "name": "Echoes - Digital Artbook", "is_free": True},
+        {"appid": 24, "success": 1, "visible": True, "type": 4, "name": "Echoes: Chapter V"},
+        {"appid": 25, "success": 1, "visible": False, "type": 4, "name": "Echoes: Hidden"},
+        {"appid": 26, "success": 8}]
+
+    def _fetch(self, more=()):
+        asked = []
+
+        def get(url, **k):
+            asked.append(url)
+            if "appdetails" in url:
+                return {"55": {"success": True, "data": {"name": "Echoes", "dlc": [21, 22, 23, 24, 26]}}}
+            return {"response": {"store_items": self.ITEMS}}
+        with mock.patch.object(APP, "_sreq", get):
+            return APP.steam_dlc_fetch("55", more), asked
+
+    def test_store_list(self):
+        got, asked = self._fetch(["25"])
+        self.assertEqual({x["id"]: (x["name"], x["kind"], x["price"], x["was"], x["free"]) for x in got["items"]}, {
+            "21": ("Ashes", "play", "18.98 SAR", "75.95 SAR", False),
+            "22": ("Original Soundtrack", "music", "7.18 SAR", "", False),
+            "23": ("Digital Artbook", "art", "", "", True),
+            "24": ("Chapter V", "play", "", "", False),
+            "25": ("Hidden", "play", "", "", False)})
+        self.assertEqual([x["id"] for x in got["items"] if x["shown"]], ["21", "22", "23", "24"])
+        self.assertIn("SA", APP.urllib.parse.unquote(asked[1]))
+
+    def test_store_failure_is_not_an_empty_list(self):
+        """رد Steam بلا بيانات: لا يُحفظ «لا إضافات» أسبوعاً."""
+        with mock.patch.object(APP, "_sreq", lambda *a, **k: {"55": {"success": False}}), self.assertRaises(RuntimeError):
+            APP.steam_dlc_fetch("55")
+        with mock.patch.object(APP, "_sreq", lambda *a, **k: None), self.assertRaises(RuntimeError):
+            APP.steam_dlc_fetch("55")
+
+    def test_no_dlc(self):
+        with mock.patch.object(APP, "_sreq", lambda *a, **k: {"55": {"success": True, "data": {"name": "Echoes"}}}):
+            store = APP.steam_dlc_fetch("55")
+        self.assertEqual(store["items"], [])
+        self.assertIsNone(APP.steam_dlc_card({"by": "win", "owned": {55}, "local": []}, store))
+
+    def test_owned_and_not(self):
+        store, _ = self._fetch(["25"])
+        local = [{"id": "21", "name": "Ashes", "down": 5, "disk": 7, "on": True},
+                 {"id": "25", "name": "Hidden", "down": 1, "disk": 2, "on": False}]
+        c = APP.steam_dlc_card({"by": "win", "owned": {55, 21, 25, 22}, "local": local}, store)
+        self.assertEqual((c["mine"], c["all"]), (3, 5))
+        r = {x["id"]: x for x in c["rows"]}
+        self.assertEqual({k: (x["own"], x["on"]) for k, x in r.items()}, {
+            "21": (True, True), "22": (True, None), "23": (False, None), "24": (False, None), "25": (True, False)})
+        self.assertEqual((r["21"]["disk"], r["21"]["url"]), (7, "https://store.steampowered.com/app/21/"))
+
+    def test_hidden_and_not_owned_stays_out(self):
+        store, _ = self._fetch(["25"])
+        c = APP.steam_dlc_card({"by": "win", "owned": {55}, "local": []}, store)
+        self.assertNotIn("25", [x["id"] for x in c["rows"]])
+        self.assertEqual((c["mine"], c["all"]), (0, 4))
+
+    def test_unknown_ownership_is_said(self):
+        store, _ = self._fetch()
+        c = APP.steam_dlc_card({"by": None, "owned": None, "local": []}, store)
+        self.assertIsNone(c["mine"])
+        self.assertEqual({x["own"] for x in c["rows"]}, {None})
+
+    def test_offline_shows_what_is_owned(self):
+        local = [{"id": "21", "name": "Ashes", "down": 5, "disk": 7, "on": True}]
+        c = APP.steam_dlc_card({"by": "win", "owned": {55, 21}, "local": local}, None)
+        self.assertEqual([(x["name"], x["own"], x["on"], x["price"]) for x in c["rows"]], [("Ashes", True, True, "")])
+        self.assertIsNone(c["all"])  # لا نعرف كم في المتجر
+
+    def test_facts_from_steam_app(self):
+        """لعبة ثبّتها تطبيق Steam: المثبت من سجلها، والملكية من تراخيصه هو لا من Steam المخفي."""
+        with tempfile.TemporaryDirectory() as d:
+            root, lib = os.path.join(d, "root"), os.path.join(d, "lib", "steamapps")
+            game = os.path.join(lib, "common", "Echoes")
+            os.makedirs(game)
+            os.makedirs(root)
+            with open(os.path.join(lib, "appmanifest_55.acf"), "w") as f:
+                f.write(APP.vdf_dump({"AppState": {"appid": "55", "name": "Echoes", "installdir": "Echoes", "InstalledDepots": {
+                    "11": {"size": "1"}, "210": {"size": "7", "dlcappid": "21"}, "211": {"size": "3", "dlcappid": "21"}},
+                    "UserConfig": {"DisabledDLC": "22"}}}))
+            seen = []
+            with mock.patch.object(APP, "steam_roots", lambda: [root]), \
+                    mock.patch.object(APP, "steam_owned_apps", lambda p=None: (seen.append(p), {55, 21, 22})[1]):
+                f = APP.game_dlc_facts(game, {"appid": "55"})
+            self.assertEqual((f["id"], f["by"], f["owned"]), ("55", "app", {55, 21, 22}))
+            self.assertEqual({x["id"]: (x["on"], x["disk"]) for x in f["local"]}, {"21": (True, 10), "22": (False, 0)})
+            self.assertEqual(seen, [os.path.join(root, "appcache", "packageinfo.vdf")])
+            # الرقم في مكتبتنا قد يكون لصورة الغلاف فقط: لعبة من خارج Steam لا بطاقة لها
+            self.assertIsNone(APP.game_dlc_facts(d, {"appid": "55"}))
+
+    def test_other_account_is_unknown(self):
+        """تراخيص Steam على هذا الجهاز لا تذكر اللعبة نفسها: حساب آخر، فلا نقول «لا تملكها»."""
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(APP, "steam_owned_apps", lambda p=None: {80}), \
+                mock.patch.object(APP, "steam_verify_kind", lambda *a: "win"), \
+                mock.patch.object(APP, "steam_dlc_state", lambda a: None):
+            f = APP.game_dlc_facts(d, {"appid": "55", "steamcmd": True})
+        self.assertEqual((f["by"], f["owned"], f["local"]), ("win", None, []))
+
+    def test_saved_result(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(APP, "CACHE_DIR", d):
+            self.assertIsNone(APP.steam_dlc_saved("55"))
+            store, _ = self._fetch()
+            APP.steam_dlc_save("55", store)
+            self.assertEqual(APP.steam_dlc_saved("55"), store)
+            self.assertFalse(APP.steam_dlc_old(store))
+            self.assertTrue(APP.steam_dlc_old(dict(store, t=store["t"] - 86400)))
+            self.assertTrue(APP.steam_dlc_old(None))
+
+
 class InstallOptions(unittest.TestCase):
     """خيارات نافذة التثبيت: ما تملكه من إضافات، الفروع، الحجم، وما يصل إلى سجل ستيم."""
 
