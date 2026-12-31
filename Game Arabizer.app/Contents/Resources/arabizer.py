@@ -34,7 +34,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.200.0"
+VERSION = "5.201.0"
 
 PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل عند الفتح، ويُغلق البرنامج بعد انتهائها (اختصار Steam)
 # ---------------- ملاحظات التحديث (قسم «ملاحظات التحديث» في الإعدادات) ----------------
@@ -43,6 +43,10 @@ PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل ع
 # النوع من رقم الإصدار: آخر رقم 0 ← «تحديث كبير»، وغيره ← «إصلاح سريع» (يُغيَّر بـ "kind" عند الحاجة).
 
 PATCH_NOTES = [
+    {"v": "5.201.0", "date": "2026-12-31", "items": [
+        "الدخول إلى itch.io بطريقته الرسمية: تفتح صفحته، توافق، ويكتمل الدخول وحده. لا مفتاح تنسخه، والصلاحية لقراءة ألعابك وتنزيلها فقط",
+        "لا يُنشأ مفتاح جديد في إعدادات حسابك في itch.io. من دخل من قبل يبقى داخلاً كما هو",
+        "إن لم يكن المتصفح المدمج مثبتاً أو تعذر فتحه، تدخل إلى itch.io من متصفح جهازك"]},
     {"v": "5.200.0", "date": "2026-12-31", "items": [
         "بطاقة itch.io في المكتبة مثل Steam وGOG وEpic Games: اسمك وصورتك، وعدد ألعابك والمثبت والمعرّب منها، وحالة الحساب",
         "إعدادات itch.io: مكان تثبيت ألعابه، وإصلاح القائمة والصور، وتغيير الحساب مع بقاء الحالي متصلاً حتى تنهي الدخول بالآخر",
@@ -26640,9 +26644,6 @@ def f95_logout():
     save_cfg(cfg)
 
 
-ITCH_KEYS_URL = "https://itch.io/user/settings/api-keys"
-
-
 def _itch_key():
     """مفتاح حساب itch.io: من الإعدادات (دخول بإصدار سابق لم يُنقل بعد)، ثم الذاكرة، ثم سلسلة المفاتيح. "" = لا حساب.
     لا يُسأل من خيط الواجهة (سلسلة المفاتيح قد تتأخر): وجود الحساب من store_account."""
@@ -38253,6 +38254,85 @@ def store_repair(kind):
         except OSError:
             pass
     return freed
+# ================= الدخول إلى itch.io بطريقته الرسمية (https://itch.io/docs/api/oauth) =================
+# اللاعب يوافق في صفحة itch.io، فتعود به إلى عنوان في هذا الجهاز وحده برمز يُستعمل مرة واحدة. لا سر للتطبيق: PKCE بدله.
+ITCH_CLIENT = "2a36aa0d75ae4f05b3395f95160def80"  # رقم التطبيق في itch.io، ليس سراً
+ITCH_CALLBACK = "/itch/callback"  # كما سُجّل في itch.io. المنفذ يتغير بسماح منه
+ITCH_AUTH_URL = "https://itch.io/user/oauth"
+# قراءة الاسم والألعاب والمجموعات وتنزيل الملفات. لا تعديل ولا شراء
+ITCH_SCOPES = "profile:me profile:owned profile:collections collection:view game:view:uploads"
+
+
+class ItchAuth:
+    """محاولة دخول واحدة: ‎.url‎ صفحة الموافقة. on_done(الرمز، الخطأ) مرة واحدة من خيط الخادم: "" و"access_denied" = رفض اللاعب."""
+
+    def __init__(self, on_done):
+        import base64
+        import hashlib
+        import secrets
+        import socketserver
+        from http.server import BaseHTTPRequestHandler
+        self.verifier, state, left = secrets.token_urlsafe(48), secrets.token_urlsafe(24), [on_done]
+
+        class Back(BaseHTTPRequestHandler):
+            timeout = 15  # المتصفح يفتح اتصالات لا يستعملها
+
+            def log_message(self, *a):  # الرمز في العنوان: لا يُكتب في السجل
+                pass
+
+            def do_GET(self):
+                u = urllib.parse.urlparse(self.path)
+                q = {k: v[0] for k, v in urllib.parse.parse_qs(u.query).items()}
+                code, err = q.get("code") or "", q.get("error") or ""
+                ours = u.path == ITCH_CALLBACK and secrets.compare_digest(q.get("state", "").encode(), state.encode()) and (code or err)
+                body = _itch_back_page(not err).encode() if ours else b""
+                self.send_response(200 if ours else 404)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Connection", "close")
+                self.end_headers()
+                self.wfile.write(body)
+                self.wfile.flush()
+                if ours:
+                    try:
+                        done = left.pop()
+                    except IndexError:  # أعاد فتح الصفحة
+                        return
+                    done(code, err)
+
+        class Srv(socketserver.ThreadingTCPServer):
+            daemon_threads = True
+        self.srv = Srv(("127.0.0.1", 0), Back)
+        self.back = "http://127.0.0.1:%d%s" % (self.srv.server_address[1], ITCH_CALLBACK)
+        chal = base64.urlsafe_b64encode(hashlib.sha256(self.verifier.encode()).digest()).rstrip(b"=").decode()
+        self.url = ITCH_AUTH_URL + "?" + urllib.parse.urlencode({
+            "client_id": ITCH_CLIENT, "scope": ITCH_SCOPES, "redirect_uri": self.back, "response_type": "code",
+            "code_challenge": chal, "code_challenge_method": "S256", "state": state})
+        threading.Thread(target=self.srv.serve_forever, kwargs={"poll_interval": 0.2}, daemon=True).start()
+
+    def login(self, code):
+        """يبدل الرمز بمفتاح دائم محدود الصلاحية، ثم يدخل به."""
+        r = _sreq("https://api.itch.io/oauth/token", form={
+            "grant_type": "authorization_code", "code": code, "code_verifier": self.verifier, "redirect_uri": self.back,
+            "client_id": ITCH_CLIENT})
+        if not r.get("access_token"):
+            raise StoreError("رد itch.io ناقص.", http=400)
+        return itch_login(r["access_token"])
+
+    def close(self):
+        def job():
+            self.srv.shutdown()
+            self.srv.server_close()
+        threading.Thread(target=job, daemon=True).start()
+
+
+def _itch_back_page(ok):
+    return ('<!DOCTYPE html><html lang="ar" dir="rtl"><meta charset="utf-8"><title>معرّب الألعاب</title>'
+            '<body style="margin:0;height:100vh;display:grid;place-items:center;background:#141414;color:#eee;'
+            'font:18px system-ui,sans-serif"><p>%s</p></body></html>'
+            % ("تمت الموافقة. ارجع إلى معرّب الألعاب، والدخول يكتمل هناك." if ok else
+               "لم يكتمل الدخول. أغلق هذه الصفحة وارجع إلى معرّب الألعاب."))
 # ---------------- بيانات ستيم المحفوظة على الجهاز: حجم اللعبة وإنجازاتها ----------------
 # ستيم لويندوز المخفي يحفظ بيانات ألعاب الحساب في appcache، فتُقرأ بلا إنترنت ولا مفتاح:
 #   appinfo/appinfo_XX.vdf      256 ملفاً: رأس 44 بايت، فهرس (80 بايت لكل لعبة)، جدول أسماء، ثم بياناتها (KeyValues)
@@ -57249,7 +57329,7 @@ def qt_gui():
         "steam": ("https://steamcommunity.com/login/home/?goto=%2Fmy%2F", "Steam — ادخل أو امسح الباركود بتطبيق Steam"),
         "epic": (EPIC_LOGIN_URL, "Epic Games — الدخول"),
         "gog": (GOG_LOGIN_URL, "GOG — الدخول"),
-        "itch": ("https://itch.io/login", "itch.io — الدخول"),
+        "itch": (ITCH_AUTH_URL, "itch.io — الدخول"),
         "f95": ("https://f95zone.to/login/", "F95zone — الدخول"),
     }
     F95_STORE = "https://f95zone.to/sam/latest_alpha/"
@@ -68077,7 +68157,7 @@ def qt_gui():
         # ---------- نافذة ربط حساب ----------
         def store_link_dialog(self, kind, manual=False):
             """ربط حساب منصة: صفحة الدخول الرسمية داخل البرنامج (بالتحقق بخطوتين وباركود Steam)، يُربط الحساب وحده بعدها.
-    manual: الطريقة القديمة (مفتاح API / لصق الرمز من متصفحك)."""
+    manual: الطريقة القديمة (لصق ما في صفحة متصفحك)."""
             if not manual and kind == "f95" and web_engine() is not None:
                 return self.f95_login_dialog()
             if not manual and kind == "steam" and sys.platform == "darwin":  # دخول واحد لقائمة الألعاب وSteamCMD
@@ -68123,18 +68203,6 @@ def qt_gui():
                 kr.addWidget(button("🔗 احصل على مفتاح", "link", lambda: self.open_url(STEAM_KEY_URL)))
                 lay.addLayout(kr)
                 fields["key"] = ke
-            elif kind == "itch":
-                lay.addWidget(label("الصق مفتاح API من صفحة إعدادات حسابك في itch.io. يقرأ البرنامج ألعابك المشتراة "
-                                    "وينزّلها مباشرة.", None, True))
-                kr = QtWidgets.QHBoxLayout()
-                ke = QtWidgets.QLineEdit()
-                ke.setEchoMode(QtWidgets.QLineEdit.EchoMode.Password)
-                ke.setLayoutDirection(ltr)
-                ke.setPlaceholderText("مفتاح API")
-                kr.addWidget(ke, 1)
-                kr.addWidget(button("🔗 احصل على مفتاح", "link", lambda: self.open_url(ITCH_KEYS_URL)))
-                lay.addLayout(kr)
-                fields["key"] = ke
             else:
                 url = EPIC_LOGIN_URL if kind == "epic" else GOG_LOGIN_URL
                 what = ("ستظهر صفحة فيها نص يبدأ بـ { ويحتوي authorizationCode — انسخه كله والصقه هنا."
@@ -68166,14 +68234,8 @@ def qt_gui():
                     sid = c.currentData() if c.currentIndex() >= 0 and c.currentText() == c.itemText(c.currentIndex()) else c.currentText()
                     acc, n = steam_link(sid or "", fields["key"].text())
                     return "✔ دخلت إلى Steam%s: %d لعبة" % ((" «%s»" % acc["name"]) if acc.get("name") else "", n)
-                if kind == "itch":
-                    try:
-                        acc = itch_login(fields["key"].text())
-                    except StoreError as ex:
-                        raise StoreError("المفتاح غير صالح.") if ex.http == 401 else ex
-                else:
-                    txt = fields["paste"].toPlainText()
-                    acc = epic_login(txt) if kind == "epic" else gog_login(txt)
+                txt = fields["paste"].toPlainText()
+                acc = epic_login(txt) if kind == "epic" else gog_login(txt)
                 games = store_owned(kind, refresh=True)
                 return "✔ دخلت إلى %s%s: %d لعبة" % (STORE_NAMES[kind], (" باسم «%s»" % acc["name"]) if acc.get("name") else "",
                                                    len(games))
@@ -70108,17 +70170,17 @@ def qt_gui():
         LOGIN_SITES = {"gog": ["gog.com"], "epic": ["epicgames.com"], "itch": ["itch.io"]}  # مواقع يُنسى دخولها حين يبدّل اللاعب حسابه
 
 
-        def web_login_page(self, kind, on_result, on_end, on_ready=None, why="", fresh=False):
+        def web_login_page(self, kind, on_result, on_end, on_ready=None, why="", fresh=False, url=None):
             """صفحة الدخول الرسمية في عملية مستقلة. on_result(النتيجة)، أو on_end إن أُغلقت قبله: False أغلقها اللاعب، True انهارت،
     "net" لم تُفتح الصفحة (بلا اتصال). fresh: الدخول بحساب آخر، فلا يدخل الموقع بالحساب الذي يتذكره.
     يعيد حالتها: ["pr"] العملية الجارية. انهيار أول مرة يعيد فتحها بوضع العملية الواحدة."""
-            url, title = WEB_LOGIN[kind]
+            first, title = WEB_LOGIN[kind]
             st = {"pr": None, "safe": False, "got": False}
             icon = ('<svg xmlns="http://www.w3.org/2000/svg" width="{s}" height="{s}" viewBox="0 0 24 24" fill="none" stroke="{c}" '
                     'stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">%s</svg>')
             logo = BRAND_SVG.get(BRAND_KIND.get(kind, ""))
             c = load_cfg()
-            args = {"mode": "login", "kind": kind, "url": url, "title": title, "size": self.LOGIN_SIZE.get(kind, [980, 760]),
+            args = {"mode": "login", "kind": kind, "url": url or first, "title": title, "size": self.LOGIN_SIZE.get(kind, [980, 760]),
                     "net_end": kind in STORE_LOGINS, "fresh": self.LOGIN_SITES.get(kind) if fresh else None,
                     "head": {"name": STORE_NAMES[kind], "why": why, "theme": c.get("theme", "dark"), "accent": c.get("accent"),
                              "logo": '<svg xmlns="http://www.w3.org/2000/svg" width="{s}" height="{s}" viewBox="0 0 24 24">'
@@ -70160,7 +70222,7 @@ def qt_gui():
 
 
         def store_login(self, kind, then=None, swap=False):
-            """الدخول إلى GOG أو Epic Games. then: ما يُكمل بعد نجاحه (مثل تنزيل توقف لأن الجلسة انتهت).
+            """الدخول إلى GOG أو Epic Games أو itch.io. then: ما يُكمل بعد نجاحه (مثل تنزيل توقف لأن الجلسة انتهت).
     swap: بحساب آخر، والحالي يبقى حتى ينجح الدخول."""
             old = getattr(self, "_store_login", None)
             if old and old["kind"] == kind and old["phase"] == "page":  # نافذتها مفتوحة خلف البرنامج: تظهر بدل ثانية
@@ -70168,7 +70230,8 @@ def qt_gui():
                 return
             if old:
                 old["close"]()
-            if not self.web_ready():
+            inside = self.web_ready(kind != "itch")  # itch.io يدخل من متصفح الجهاز أيضاً: لا يُطلب تثبيت المدمج لأجله
+            if not inside and kind != "itch":
                 return
             nm = STORE_NAMES[kind]
             d, v = self.ds_dialog("الدخول إلى " + nm, 440)
@@ -70241,6 +70304,7 @@ def qt_gui():
             def close():
                 s["closed"] = True
                 self.web_page_close(s["page"])
+                s.get("auth") and s["auth"].close()
                 if getattr(self, "_store_login", None) is s:
                     self._store_login = None
                 d.hide()
@@ -70248,9 +70312,24 @@ def qt_gui():
             s["close"] = close
             d.rejected.connect(lambda: s.get("closed") or close())
 
-            def page():
+            def page(web=inside):
                 info = (self.acct_info.get(kind) or ("",))[0] if store_account(kind) else ""
                 why = "ادخل بحسابك الآخر. يبقى الحالي متصلاً حتى تنهي الدخول." if swap else "انتهت جلسة %s. ألعابك المثبتة وتعريبها كما هي." % nm if info == "bad" or then else ""
+                url = None
+                if kind == "itch":
+                    s.get("auth") and s["auth"].close()
+                    try:
+                        au = s["auth"] = ItchAuth(lambda code, err: self.bridge.ui.emit(lambda: back(au, code, err)))
+                    except OSError as ex:
+                        fail(ex)
+                        return
+                    url = au.url
+                    if not web:
+                        self.open_url(url)
+                        show("browser", "globe", "text", "أكمل الدخول في متصفحك", "فتحنا صفحة itch.io فيه. وافق هناك، ويكتمل الدخول هنا وحده."
+                             + (" إن ظهر حسابك الحالي فاخرج منه في الموقع أولاً." if swap else ""),
+                             ("إلغاء", close), ("افتح الصفحة من جديد", lambda: self.open_url(url)), busy=True)
+                        return
                 show("open", "globe", "text", "نفتح صفحة " + nm, "تكتب بياناتك في الصفحة نفسها، وتُغلق وحدها بعد الدخول.",
                      ("إلغاء", close), busy=True)
 
@@ -70258,10 +70337,24 @@ def qt_gui():
                     if not s.get("closed") and s["phase"] == "open":
                         s["phase"] = "page"
                         d.hide()  # نافذة واحدة أمام اللاعب: صفحة الدخول
-                s["page"] = self.web_login_page(kind, lambda r: s.get("closed") or link(r), end, ready, why, swap)
+                s["page"] = self.web_login_page(kind, lambda r: s.get("closed") or link(r), end, ready, why, swap, url)
+
+            def back(au, code, err):
+                """عاد اللاعب من صفحة موافقة itch.io."""
+                if s.get("closed") or s.get("auth") is not au:
+                    return
+                pg = s["page"]
+                self.web_send((pg or {}).get("pr"), cmd="quit")  # تُغلق وحدها فيبقى دخول الموقع محفوظاً، وإلا تُنهى
+                QtCore.QTimer.singleShot(3000, lambda: self.web_page_close(pg))
+                if code:
+                    link({"code": code, "auth": au})
+                elif err == "access_denied":  # رفض بنفسه: كإغلاق الصفحة
+                    close()
+                else:
+                    fail(StoreError(err, http=400))
 
             def end(crashed):
-                if s.get("closed"):
+                if s.get("closed") or s["phase"] not in ("open", "page"):  # أغلقناها نحن: عاد الرمز
                     return
                 if crashed == "net":
                     fail(None)
@@ -70270,7 +70363,7 @@ def qt_gui():
                     close()
                     return
                 show("fail", "alert", "warn", "تعذر فتح صفحة الدخول", "نافذة المتصفح المدمج توقفت. ادخل من متصفحك، أو أرسل تقرير مشكلة.",
-                     ("إلغاء", close), ("ادخل من متصفحك", lambda: (close(), self.store_link_dialog(kind, manual=True))))
+                     ("إلغاء", close), ("ادخل من متصفحك", lambda: page(False) if kind == "itch" else (close(), self.store_link_dialog(kind, manual=True))))
 
             def link(res):
                 show("link", "refresh", "accent", "تم الدخول، نجلب ألعابك", "قد يأخذ هذا دقيقة إن كانت كثيرة.",
@@ -70287,7 +70380,7 @@ def qt_gui():
                 def job():
                     acc = n = err = None
                     try:
-                        acc = gog_login(res["url"]) if kind == "gog" else epic_login(res["text"]) if kind == "epic" else itch_login(res["key"])
+                        acc = gog_login(res["url"]) if kind == "gog" else epic_login(res["text"]) if kind == "epic" else res["auth"].login(res["code"])
                         try:
                             n = len(store_owned(kind, True, got))
                         except Exception as ex:  # noqa — دخل فعلاً: القائمة وحدها تأخرت
@@ -76539,7 +76632,7 @@ def web_helper_main(argv):
     QtGui.QShortcut(QtGui.QKeySequence("Ctrl+L"), w, lambda: (addr.setFocus(), addr.selectAll()))
     v.addWidget(findbar)
     v.addWidget(view, 1)
-    state = {"done": False, "thread": args.get("thread"), "gen": False, "pick": args.get("pick")}  # thread: للفحص التلقائي
+    state = {"done": False, "thread": args.get("thread"), "pick": args.get("pick")}  # thread: للفحص التلقائي
 
     def finish(**kw):
         if state["done"]:
@@ -76574,23 +76667,6 @@ def web_helper_main(argv):
         elif kind == "epic":
             if "/id/api/redirect" in u:
                 page.toPlainText(lambda t: "authorizationCode" in (t or "") and finish(kind="epic", text=t))
-        elif kind == "itch":
-            if "/user/settings/api-keys" in u:
-                key_js = ("(function(){var t=[];document.querySelectorAll('input,code,pre,td,span,div').forEach(function(e){"
-                          "var v=(e.value||e.textContent||'').trim();if(/^[A-Za-z0-9]{40}$/.test(v))t.push(v);});return t[0]||'';})()")
-                gen_js = ("(function(){var f=[].slice.call(document.forms).filter(function(f){return /api.keys/.test(f.action)})[0];"
-                          "if(f){f.submit();return 1}return 0})()")
-
-                def got(k):
-                    if k:
-                        finish(kind="itch", key=k)
-                    elif not state["gen"]:
-                        state["gen"] = True
-                        page.runJavaScript(gen_js, 0, lambda *_: None)
-                page.runJavaScript(key_js, 0, got)
-            elif "itch.io" in u and "/login" not in u and "/register" not in u and (
-                    cookies.get(("itch.io", "itchio_token")) or re.search(r"itch\.io/(my-feed|dashboard|my-purchases)", u)):
-                view.load(QtCore.QUrl(ITCH_KEYS_URL))
 
     sent = {"f95": None}
 
@@ -78113,7 +78189,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 40), ('core/startup_guard.py', 886), ('core/telemetry.py', 1169), ('core/safe_archive.py', 1454), ('core/arabic_text.py', 1601), ('engines/formats_basic.py', 2087), ('engines/renpy_qsp_formats.py', 2718), ('engines/rgss_formats.py', 3458), ('engines/twine_tyrano_godot_formats.py', 4673), ('engines/more_engines.py', 5062), ('engines/web_story.py', 5867), ('engines/gamemaker.py', 6092), ('engines/system4.py', 6672), ('engines/electron_js.py', 7111), ('engines/pgmmv.py', 7597), ('translation/translator.py', 7937), ('engines/presets_detect.py', 9173), ('engines/html_unreal_wolf.py', 9698), ('engines/wolf_archive3.py', 11460), ('engines/godot_kirikiri.py', 11600), ('engines/artemis.py', 12458), ('engines/libgdx_java.py', 12784), ('platform/install_patches.py', 13471), ('engines/unity_infile.py', 14849), ('engines/fonts_live_hooks.py', 16840), ('engines/ue4ss_vtable_427.py', 19468), ('engines/ue4ss_compat.py', 20110), ('engines/ue_live_fonts.py', 20358), ('engines/ue_live_edit.py', 20616), ('engines/renpy_runtime.py', 20875), ('engines/renpy_web.py', 22465), ('translation/original_mode.py', 22569), ('translation/names_live_server.py', 22748), ('translation/controller.py', 23576), ('library/library.py', 24776), ('library/covers_sgdb.py', 25862), ('library/youtube.py', 27026), ('library/versions_discovery.py', 27168), ('library/store_secret.py', 27774), ('library/stores.py', 27855), ('library/settings_map.py', 29289), ('library/steam_agent.py', 29327), ('library/storage.py', 29557), ('library/downloads.py', 29749), ('library/steam_app.py', 30423), ('library/steamcmd.py', 30464), ('library/dl_engine.py', 30784), ('library/gog_files.py', 31219), ('library/epic_files.py', 31950), ('library/cloud_sync.py', 32469), ('library/gog_cloud.py', 32889), ('library/epic_cloud.py', 33075), ('library/gog_play.py', 33289), ('library/game_versions.py', 33367), ('library/shops.py', 33545), ('library/shop_front.py', 34126), ('runners/wine_nwjs.py', 34242), ('runners/rpgm_plugin_names.py', 35252), ('runners/wine_packages.py', 35359), ('runners/graphics.py', 35847), ('runners/wine_base.py', 36022), ('runners/steam_windows.py', 36140), ('runners/steam_library.py', 36995), ('runners/steam_verify.py', 37110), ('runners/steam_session.py', 37186), ('runners/steam_quiet.py', 37468), ('runners/steam_exit.py', 37513), ('runners/steam_offline.py', 37595), ('runners/steam_cloud.py', 37671), ('runners/steam_settings.py', 37765), ('library/steam_profile.py', 37993), ('library/store_card.py', 38174), ('library/steam_local.py', 38256), ('library/install_options.py', 38412), ('library/game_facts.py', 38632), ('library/steam_uninstall.py', 38759), ('runners/qsp_mkxp.py', 38851), ('runners/godot_runner.py', 40198), ('runners/love_nw_runner.py', 40340), ('runners/electron_runner.py', 40521), ('support/report_clean.py', 40687), ('support/report_digest.py', 41010), ('support/reports.py', 41157), ('support/fd_watch.py', 41965), ('launch/plan.py', 42053), ('launch/needs.py', 42279), ('launch/session.py', 42337), ('launch/profile.py', 42411), ('launch/fallback.py', 42524), ('engines/renpy_sdk_xunity.py', 42562), ('translation/arabize_game.py', 43014), ('translation/chat_refine.py', 43664), ('translation/faithful_lines.py', 43822), ('translation/game_card.py', 44058), ('translation/game_world.py', 44136), ('translation/game_glossary.py', 44218), ('screen/screen_core.py', 44713), ('screen/screen_lang.py', 48305), ('screen/anti_cheat.py', 48513), ('screen/screen_translate.py', 48573), ('screen/screen_context.py', 48752), ('screen/screen_scroll.py', 49025), ('ui/cli.py', 49179), ('ui/tk_gui.py', 49249), ('ui/design_tokens.py', 49814), ('ui/nav_map.py', 49863), ('ui/qt_config.py', 49893), ('ui/qt_start.py', 50452), ('ui/widgets_basic.py', 50638), ('ui/widgets_pages.py', 52772), ('ui/widgets_shop.py', 54731), ('ui/widgets_dl.py', 55140), ('ui/widgets_platform.py', 55232), ('bigscreen/big_shelf.py', 55391), ('ui/screen_overlay.py', 55709), ('ui/web_portal.py', 57245), ('ui/main_window.py', 57296), ('bigscreen/main_bigscreen.py', 57669), ('ui/main_library.py', 57813), ('ui/main_lib_owned.py', 58620), ('ui/main_game_page.py', 58779), ('ui/main_game_sections.py', 59472), ('ui/main_game_layouts.py', 59738), ('ui/main_game_settings.py', 59953), ('ui/main_game_quality.py', 60064), ('ui/main_operations.py', 60231), ('ui/main_downloads.py', 61670), ('ui/main_dl_library.py', 62400), ('ui/main_dl_app.py', 62583), ('ui/main_game_update.py', 62670), ('ui/main_play.py', 62923), ('ui/main_steam.py', 63914), ('ui/main_platform.py', 64064), ('ui/main_steam_settings.py', 64408), ('ui/main_steam_card.py', 64589), ('ui/main_store_card.py', 64819), ('ui/main_store_game.py', 64959), ('ui/main_store_cloud.py', 65126), ('ui/main_epic.py', 65354), ('ui/main_store_play.py', 65404), ('ui/main_platform_settings.py', 65433), ('ui/main_store_settings.py', 65536), ('ui/main_steam_chat.py', 65599), ('ui/main_steam_exit.py', 65684), ('ui/main_steam_game.py', 65721), ('ui/main_game_addons.py', 66001), ('ui/launch_panel.py', 66196), ('ui/main_screen.py', 66287), ('update/main_update.py', 66992), ('ui/main_accounts_media.py', 67120), ('ui/main_stores.py', 67822), ('ui/main_shops.py', 68751), ('ui/main_shop_front.py', 69283), ('ui/main_shop_game.py', 69417), ('ui/install_dialog.py', 69598), ('ui/main_web.py', 69871), ('ui/main_store_login.py', 70106), ('ui/main_pages.py', 70345), ('ui/main_settings.py', 70861), ('ui/main_dialogs.py', 71526), ('ui/main_settings_extra.py', 71572), ('ui/main_nav.py', 72125), ('ui/main_jobs.py', 72411), ('ui/main_chat_refine.py', 73241), ('ui/main_glossary.py', 73414), ('ui/main_editor.py', 73704), ('ui/main_shared.py', 74100), ('bigscreen/gamepad.py', 74415), ('ui/qt_run.py', 75644), ('update/runtime_update.py', 75819), ('update/web_login_head.py', 76150), ('update/web_helper.py', 76262), ('update/steam_chat.py', 76821), ('update/sync.py', 77009), ('library/shared_library.py', 77239), ('update/icons.py', 77655), ('update/launch.py', 78117)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 40), ('core/startup_guard.py', 890), ('core/telemetry.py', 1173), ('core/safe_archive.py', 1458), ('core/arabic_text.py', 1605), ('engines/formats_basic.py', 2091), ('engines/renpy_qsp_formats.py', 2722), ('engines/rgss_formats.py', 3462), ('engines/twine_tyrano_godot_formats.py', 4677), ('engines/more_engines.py', 5066), ('engines/web_story.py', 5871), ('engines/gamemaker.py', 6096), ('engines/system4.py', 6676), ('engines/electron_js.py', 7115), ('engines/pgmmv.py', 7601), ('translation/translator.py', 7941), ('engines/presets_detect.py', 9177), ('engines/html_unreal_wolf.py', 9702), ('engines/wolf_archive3.py', 11464), ('engines/godot_kirikiri.py', 11604), ('engines/artemis.py', 12462), ('engines/libgdx_java.py', 12788), ('platform/install_patches.py', 13475), ('engines/unity_infile.py', 14853), ('engines/fonts_live_hooks.py', 16844), ('engines/ue4ss_vtable_427.py', 19472), ('engines/ue4ss_compat.py', 20114), ('engines/ue_live_fonts.py', 20362), ('engines/ue_live_edit.py', 20620), ('engines/renpy_runtime.py', 20879), ('engines/renpy_web.py', 22469), ('translation/original_mode.py', 22573), ('translation/names_live_server.py', 22752), ('translation/controller.py', 23580), ('library/library.py', 24780), ('library/covers_sgdb.py', 25866), ('library/youtube.py', 27027), ('library/versions_discovery.py', 27169), ('library/store_secret.py', 27775), ('library/stores.py', 27856), ('library/settings_map.py', 29290), ('library/steam_agent.py', 29328), ('library/storage.py', 29558), ('library/downloads.py', 29750), ('library/steam_app.py', 30424), ('library/steamcmd.py', 30465), ('library/dl_engine.py', 30785), ('library/gog_files.py', 31220), ('library/epic_files.py', 31951), ('library/cloud_sync.py', 32470), ('library/gog_cloud.py', 32890), ('library/epic_cloud.py', 33076), ('library/gog_play.py', 33290), ('library/game_versions.py', 33368), ('library/shops.py', 33546), ('library/shop_front.py', 34127), ('runners/wine_nwjs.py', 34243), ('runners/rpgm_plugin_names.py', 35253), ('runners/wine_packages.py', 35360), ('runners/graphics.py', 35848), ('runners/wine_base.py', 36023), ('runners/steam_windows.py', 36141), ('runners/steam_library.py', 36996), ('runners/steam_verify.py', 37111), ('runners/steam_session.py', 37187), ('runners/steam_quiet.py', 37469), ('runners/steam_exit.py', 37514), ('runners/steam_offline.py', 37596), ('runners/steam_cloud.py', 37672), ('runners/steam_settings.py', 37766), ('library/steam_profile.py', 37994), ('library/store_card.py', 38175), ('library/itch_oauth.py', 38257), ('library/steam_local.py', 38336), ('library/install_options.py', 38492), ('library/game_facts.py', 38712), ('library/steam_uninstall.py', 38839), ('runners/qsp_mkxp.py', 38931), ('runners/godot_runner.py', 40278), ('runners/love_nw_runner.py', 40420), ('runners/electron_runner.py', 40601), ('support/report_clean.py', 40767), ('support/report_digest.py', 41090), ('support/reports.py', 41237), ('support/fd_watch.py', 42045), ('launch/plan.py', 42133), ('launch/needs.py', 42359), ('launch/session.py', 42417), ('launch/profile.py', 42491), ('launch/fallback.py', 42604), ('engines/renpy_sdk_xunity.py', 42642), ('translation/arabize_game.py', 43094), ('translation/chat_refine.py', 43744), ('translation/faithful_lines.py', 43902), ('translation/game_card.py', 44138), ('translation/game_world.py', 44216), ('translation/game_glossary.py', 44298), ('screen/screen_core.py', 44793), ('screen/screen_lang.py', 48385), ('screen/anti_cheat.py', 48593), ('screen/screen_translate.py', 48653), ('screen/screen_context.py', 48832), ('screen/screen_scroll.py', 49105), ('ui/cli.py', 49259), ('ui/tk_gui.py', 49329), ('ui/design_tokens.py', 49894), ('ui/nav_map.py', 49943), ('ui/qt_config.py', 49973), ('ui/qt_start.py', 50532), ('ui/widgets_basic.py', 50718), ('ui/widgets_pages.py', 52852), ('ui/widgets_shop.py', 54811), ('ui/widgets_dl.py', 55220), ('ui/widgets_platform.py', 55312), ('bigscreen/big_shelf.py', 55471), ('ui/screen_overlay.py', 55789), ('ui/web_portal.py', 57325), ('ui/main_window.py', 57376), ('bigscreen/main_bigscreen.py', 57749), ('ui/main_library.py', 57893), ('ui/main_lib_owned.py', 58700), ('ui/main_game_page.py', 58859), ('ui/main_game_sections.py', 59552), ('ui/main_game_layouts.py', 59818), ('ui/main_game_settings.py', 60033), ('ui/main_game_quality.py', 60144), ('ui/main_operations.py', 60311), ('ui/main_downloads.py', 61750), ('ui/main_dl_library.py', 62480), ('ui/main_dl_app.py', 62663), ('ui/main_game_update.py', 62750), ('ui/main_play.py', 63003), ('ui/main_steam.py', 63994), ('ui/main_platform.py', 64144), ('ui/main_steam_settings.py', 64488), ('ui/main_steam_card.py', 64669), ('ui/main_store_card.py', 64899), ('ui/main_store_game.py', 65039), ('ui/main_store_cloud.py', 65206), ('ui/main_epic.py', 65434), ('ui/main_store_play.py', 65484), ('ui/main_platform_settings.py', 65513), ('ui/main_store_settings.py', 65616), ('ui/main_steam_chat.py', 65679), ('ui/main_steam_exit.py', 65764), ('ui/main_steam_game.py', 65801), ('ui/main_game_addons.py', 66081), ('ui/launch_panel.py', 66276), ('ui/main_screen.py', 66367), ('update/main_update.py', 67072), ('ui/main_accounts_media.py', 67200), ('ui/main_stores.py', 67902), ('ui/main_shops.py', 68813), ('ui/main_shop_front.py', 69345), ('ui/main_shop_game.py', 69479), ('ui/install_dialog.py', 69660), ('ui/main_web.py', 69933), ('ui/main_store_login.py', 70168), ('ui/main_pages.py', 70438), ('ui/main_settings.py', 70954), ('ui/main_dialogs.py', 71619), ('ui/main_settings_extra.py', 71665), ('ui/main_nav.py', 72218), ('ui/main_jobs.py', 72504), ('ui/main_chat_refine.py', 73334), ('ui/main_glossary.py', 73507), ('ui/main_editor.py', 73797), ('ui/main_shared.py', 74193), ('bigscreen/gamepad.py', 74508), ('ui/qt_run.py', 75737), ('update/runtime_update.py', 75912), ('update/web_login_head.py', 76243), ('update/web_helper.py', 76355), ('update/steam_chat.py', 76897), ('update/sync.py', 77085), ('library/shared_library.py', 77315), ('update/icons.py', 77731), ('update/launch.py', 78193)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)
