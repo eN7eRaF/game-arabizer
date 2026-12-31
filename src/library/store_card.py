@@ -1,5 +1,5 @@
 # @arabizer-part indent=0
-# ================= بيانات بطاقة المتجر (GOG): صاحب الحساب وأرقام ألعابه، ولغة التنزيل، والإصلاح =================
+# ================= بيانات بطاقة المتجر (GOG وEpic): صاحب الحساب وأرقام ألعابه، ولغة التنزيل، والإصلاح =================
 # لغات ألعاب GOG كما يسميها. الأولى المعتادة: الترجمة منها أدق
 GOG_LANGS = (("en", "الإنجليزية"), ("ar", "العربية"), ("fr", "الفرنسية"), ("de", "الألمانية"), ("es", "الإسبانية"),
              ("it", "الإيطالية"), ("br", "البرتغالية"), ("ru", "الروسية"), ("pl", "البولندية"), ("tr", "التركية"),
@@ -22,7 +22,8 @@ def _gog_avatar(url):
 
 
 def store_profile_fetch(kind):
-    """اسم صاحب الحساب وصورته من المنصة، ويحفظهما مع الحساب. لا يُحفظ من الرد غيرهما (فيه بريد اللاعب ورصيده)."""
+    """اسم صاحب الحساب وصورته من المنصة، ويحفظهما مع الحساب. لا يُحفظ من الرد غيرهما (فيه بريد اللاعب ورصيده).
+    Epic: الاسم يصل مع كل تجديد للرمز، ولا يعطي صورة."""
     if kind != "gog":
         return
     was = (store_account(kind) or {}).get("id")
@@ -62,10 +63,12 @@ def store_repair(kind):
             a = store_account(kind)
             if a and a.get("access"):
                 _store_set(kind, {k: v for k, v in a.items() if k not in ("access", "expires")})
+    if kind == "epic":
+        _epic_catalog_save({k: dict(v, t=0) for k, v in _epic_catalog_load().items()})
     new = store_owned(kind, True)
     store_profile_fetch(kind)
     freed = 0
-    urls = {g.get("image") for g in old + new} | {(store_account(kind) or {}).get("avatar")}
+    urls = {g.get(k) for g in old + new for k in ("image", "tall")} | {(store_account(kind) or {}).get("avatar")}
     for p in {media_file(u) for u in urls if u}:
         try:
             n = os.path.getsize(p)
