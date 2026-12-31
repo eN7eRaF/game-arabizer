@@ -1365,7 +1365,7 @@ def drive():
         keep_ = {k_: v_ for k_, v_ in app_mod.load_project(renpy, cb_)[1].memory.items() if term_ not in k_}
         app_mod.names_save(renpy, [[term_, "مصطلحي"]] + app_mod.names_load(renpy))
         n0_ = len(w.ops_done)
-        w.open_game(renpy)  # قد يبدأ القاموس من فتح الصفحة نفسها
+        w.open_game(renpy)
         yield 400
         assert w.findChild(QtWidgets.QComboBox, "namesRule") is not None, "قاعدة كتابة المصطلحات غير موجودة"
         assert any(en_ == term_ and ed_.text() == "مصطلحي" for en_, ed_ in w._name_edits), "المصطلح غير معروض"
@@ -1377,21 +1377,20 @@ def drive():
         now_ = app_mod.load_project(renpy, cb_)[1].memory
         assert now_[src_] == "جملة فيها مصطلحي هنا", now_[src_]
         assert all(now_.get(k_) == v_ for k_, v_ in keep_.items()), "تغيّرت جملة لا مصطلح فيها"
-        # لعبة عُرّبت قبل القاموس: يمر عليها البرنامج وحده، بلا فتح صفحتها ولا أي ضغطة من اللاعب
-        w.go(0)
-        inf_, pj_ = app_mod.load_project(renpy, cb_)
-        pj_.memory[src_] = "جملة فيها %s هنا" % term_
-        app_mod.save_project(inf_, pj_, {}, cb_)
+        # التعريب الأول وحده يبني القاموس: لا فتح الصفحة ولا إعادة الكتابة يعيدان قراءة نصوص اللعبة (أثقل جهاز المستخدم)
+        app_mod.lib_set(renpy, glossary_at=time.time())
+        w.glossary_after_job(renpy)
+        assert not w.glossary_queue, "أُعيد بناء قاموس مكتمل"
         app_mod.lib_set(renpy, glossary_at=None)
-        w.game_path = None
-        w.glossary_bg.start(0)
+        w.open_game(renpy)
+        yield 600
+        assert not w.glossary_queue and not w.glossary_root, "فتح صفحة لعبة سابقة بدأ قاموسها"
+        w.glossary_after_job(renpy)
+        assert w.glossary_queue == [renpy], "التعريب الأول لم يبنِ القاموس"
         t_end = time.time() + 40
-        while app_mod.load_project(renpy, cb_)[1].memory[src_] != "جملة فيها مصطلحي هنا":
-            assert time.time() < t_end, "قاموس اللعبة السابقة لم يعمل وحده"
+        while w.glossary_root or w.glossary_queue:
+            assert time.time() < t_end, "القاموس لم ينتهِ"
             yield 200
-        while w.glossary_root:
-            yield 200
-        assert w.glossary_bg.isActive(), "لا يعود المرور على الألعاب لاحقاً"
         # أكثر من 60 مصطلحاً: تعديل المعروض لا يحذف ما لا يظهر
         was_ = app_mod.names_load(renpy)
         kinds_ = [("Cyan", "سيان", "person"), ("Narshe", "نارشي", "place"), ("Cure Potion", "جرعة شفاء", "item")]

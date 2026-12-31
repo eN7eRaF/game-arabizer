@@ -1,7 +1,7 @@
 # @arabizer-part indent=8
 # ================= قاموس اللعبة في الخلفية (المنطق في translation/game_glossary.py) =================
 def glossary_queue_add(self, p):
-    """بعد التعريب، أو عند فتح صفحة اللعبة، أو بعد تعديل مصطلح: بلا سؤال ولا إشعار، وقبل ألعاب glossary_resume."""
+    """بعد التعريب أو بعد تعديل مصطلح: بلا سؤال ولا إشعار."""
     if p and p != self.glossary_root:
         if p in self.glossary_queue:
             self.glossary_queue.remove(p)
@@ -10,26 +10,11 @@ def glossary_queue_add(self, p):
     QtCore.QTimer.singleShot(0, self._next_glossary)
 
 
-def glossary_due(self, p, e):
-    """لعبة معرّبة لم يكتمل قاموسها (عُرّبت قبل 5.178.0، أو انقطع الإنترنت أثناء البحث)."""
-    return bool(p and (e.get("done") or 0) > 0 and not e.get("restored") and not e.get("original")
-                and cfg.get("auto_names", True) and not e.get("glossary_at") and p not in self.glossary_tried)
-
-
-def glossary_page_opened(self, p, e):
-    if self.glossary_due(p, e):
+def glossary_after_job(self, p):
+    """بعد تعريب ناجح: يُبنى القاموس في التعريب الأول، أو إن لم يكتمل، أو تغيّرت مصطلحاته. لا يمر على الألعاب
+    السابقة وحده: قراءة نصوص المكتبة كلها أثقلت جهاز المستخدم (5.179.1)."""
+    if not (lib_get(p) or {}).get("glossary_at") or (names_applied(p) or {}) != {x[0]: x[1] for x in names_load(p)}:
         self.glossary_queue_add(p)
-
-
-def glossary_resume(self):
-    """بعد فتح البرنامج ثم كل 3 ساعات: يمر وحده على كل الألعاب المعرّبة التي لم يكتمل قاموسها، بلا فتح صفحتها."""
-    self.glossary_bg.start(3 * 3600 * 1000)
-    self.glossary_tried.clear()
-    for e in lib_load():
-        p = e.get("path")
-        if self.glossary_due(p, e) and p != self.glossary_root and p not in self.glossary_queue and os.path.exists(p):
-            self.glossary_queue.append(p)  # بلا glossary_since: لا يؤخر التحسين بالذكاء الاصطناعي
-    self._next_glossary()
 
 
 def glossary_holds(self, p):
@@ -56,7 +41,6 @@ def _next_glossary(self):
             self._next_refine()
         return
     self.glossary_queue.remove(root)
-    self.glossary_tried.add(root)
     self.glossary_root, self.glossary_stop = root, threading.Event()
     stop, snap = self.glossary_stop, dict(cfg)
     since = self.glossary_since.setdefault(root, time.time())
@@ -94,9 +78,7 @@ def _next_glossary(self):
             if root not in self.glossary_queue:
                 self.glossary_since.pop(root, None)
             say(self.glossary_state(root))
-            # ما عرّبه اللاعب الآن يبدأ فوراً، والألعاب السابقة بينها مهلة فلا يثقل الجهاز
-            now = any(q in self.glossary_since for q in self.glossary_queue)
-            QtCore.QTimer.singleShot(500 if now else 15000, self._next_glossary)
+            QtCore.QTimer.singleShot(500, self._next_glossary)
             QtCore.QTimer.singleShot(800, self.resume_refines)
         self.bridge.ui.emit(done)
     threading.Thread(target=job, daemon=True).start()
@@ -121,7 +103,6 @@ def game_sec_names(self, p, e, sec):
         self._names_orig = {x[0]: x[1] for x in pairs}  # الكتابة الحالية = المطبّقة في الترجمات
         self._names_orig_for = p
     meta = glossary_meta(p)
-    self.glossary_page_opened(p, e)
     nbtns = [button("اكتشاف المصطلحات الآن", "pillBtn", lambda: self.detect_names_ui(p))]
     if pairs and (e.get("done") or 0) > 0:
         nbtns.append(button("✔ تطبيق على اللعبة", "pillBtn", lambda: self.apply_names_ui(p)))

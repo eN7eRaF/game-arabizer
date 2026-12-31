@@ -208,7 +208,7 @@ def apply_names_ui(self, p):
                 QtWidgets.QMessageBox.warning(self, "تطبيق الأسماء", friendly_error(ex))
                 return
             self.statusBar().showMessage("✔ تغيّرت الأسماء في %d نص — جاري تطبيقها على اللعبة…" % n, 8000)
-            self.glossary_tried.discard(p)
+            lib_set(p, glossary_at=None)  # بعد كتابة الملفات يُراجَع القاموس مرة
             self.start_job(p)  # يعيد كتابة ملفات اللعبة من الترجمات المحفوظة (بدون ترجمة جديدة)
         self.bridge.ui.emit(done)
     threading.Thread(target=job, daemon=True).start()

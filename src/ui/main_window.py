@@ -35,15 +35,11 @@ class Main(QtWidgets.QMainWindow):
         self.refine_paused = set()
         self.chat_root = None
         self.glossary_root, self.glossary_text, self.glossary_line = None, "", None
-        self.glossary_queue, self.glossary_since, self.glossary_tried = [], {}, set()
+        self.glossary_queue, self.glossary_since = [], {}
         self.glossary_stop = threading.Event()
         self.glossary_timer = QtCore.QTimer(self)
         self.glossary_timer.setSingleShot(True)
         self.glossary_timer.timeout.connect(self._next_glossary)
-        self.glossary_bg = QtCore.QTimer(self)
-        self.glossary_bg.setSingleShot(True)
-        self.glossary_bg.timeout.connect(self.glossary_resume)
-        self.glossary_bg.start(30000)
         self.refine_down = {}  # خدمة تعذرت ← (السبب، متى تُجرَّب من جديد، مفتاحها)
         self.refine_wait = {}  # لعبة توقف تحسينها (رصيد، اتصال) ← متى يُجرَّب من جديد
         self.refine_info = None
