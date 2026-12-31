@@ -94,6 +94,7 @@ translation/game_world.py
 translation/game_glossary.py
 screen/screen_core.py
 screen/screen_lang.py
+screen/anti_cheat.py
 screen/screen_translate.py
 ui/cli.py
 ui/tk_gui.py

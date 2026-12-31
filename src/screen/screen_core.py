@@ -1911,6 +1911,12 @@ class _X11:
         out.sort(key=lambda w: 0 if w["id"] == active else 1)
         return out
 
+    def hidden(self, wid):
+        """نافذة مصغّرة أو في سطح مكتب آخر؟ مكانها عند X11 يبقى كما كان، فالمكان وحده لا يقول ذلك."""
+        with self.lock:
+            return (self.prop(wid, "WM_STATE") or [1])[0] == 3 or \
+                self.atom("_NET_WM_STATE_HIDDEN") in (self.prop(wid, "_NET_WM_STATE") or [])
+
     def active(self):
         """النافذة النشطة، أو None (لا مدير نوافذ، أو تطبيق Wayland لا يراه X11)."""
         with self.lock:
@@ -1943,14 +1949,60 @@ def _win32_active():
             "h": rc.bottom - rc.top}
 
 
+def _win32_hidden(wid):
+    """نافذة مصغّرة، أو في سطح مكتب افتراضي آخر (cloaked)."""
+    import ctypes
+    from ctypes import wintypes as W
+    if ctypes.windll.user32.IsIconic(W.HWND(wid)):
+        return True
+    v = W.DWORD()
+    try:
+        return ctypes.windll.dwmapi.DwmGetWindowAttribute(W.HWND(wid), 14, ctypes.byref(v), 4) == 0 and bool(v.value)
+    except OSError:
+        return False
+
+
+def win_exclusive():
+    """ويندوز: برنامج يحتكر الشاشة كلها (Direct3D exclusive)؟ لا تظهر فوقه أي طبقة ولا يُصوَّر."""
+    try:
+        import ctypes
+        v = ctypes.c_int()
+        return ctypes.windll.shell32.SHQueryUserNotificationState(ctypes.byref(v)) == 0 and v.value == 3
+    except Exception:  # noqa
+        return False
+
+
+def window_points(w, screens):
+    """نافذة ببكسلات الجهاز (كما يعطيها ويندوز وX11) ← (x، y، عرض، ارتفاع بنقاط Qt، تكبير شاشتها).
+    screens: [(x، y، عرض، ارتفاع، تكبير)] بنقاط Qt. أصل كل شاشة عند Qt ببكسلات الجهاز، والتكبير لما داخلها وحده:
+    قسمة المكان كله على تكبير الشاشة الأولى كانت تضع الترجمة بعيداً عن اللعبة على الشاشة الثانية."""
+    def on(s):
+        x, y, sw, sh, d = s
+        return max(0, min(w["x"] + w["w"], x + sw * d) - max(w["x"], x)) * max(
+            0, min(w["y"] + w["h"], y + sh * d) - max(w["y"], y))
+    x, y, _w, _h, d = max(screens, key=on)
+    return (int(round(x + (w["x"] - x) / d)), int(round(y + (w["y"] - y) / d)),
+            max(1, int(round(w["w"] / d))), max(1, int(round(w["h"] / d))), d)
+
+
+def window_again(win):
+    """نافذة أخرى لعملية اللعبة نفسها (لعبة أعادت إنشاء نافذتها عند ملء الشاشة)، أو None."""
+    if not win.get("pid"):
+        return None
+    same = [w for w in list_windows() if w["pid"] == win["pid"] and w["id"] != win["id"]]
+    return max(same, key=lambda w: w["w"] * w["h"]) if same else None
+
+
 def game_view(win):
-    """(حال اللعبة كما في game_in_front، نافذتها الآن إن عُرفت). خفيفة: تُستدعى ثلاث مرات في الثانية.
+    """(حال اللعبة كما في game_in_front، أو "hidden" مصغّرة، نافذتها الآن إن عُرفت). خفيفة: تُستدعى ثلاث مرات في الثانية.
     ويندوز ولينكس: النافذة النشطة وحدها، فوقها طبقات شفافة لبرامج أخرى (NVIDIA وDiscord) لا تحجب شيئاً."""
     if sys.platform == "darwin":
         wins = _MacWindows.list()
         if not wins:
             return "front", None
         return game_in_front(win, wins, os.getpid()), next((w for w in wins if w["id"] == win["id"]), None)
+    if win.get("id") and (_win32_hidden(win["id"]) if os.name == "nt" else _X11.get().hidden(win["id"])):
+        return "hidden", None
     act = _win32_active() if os.name == "nt" else _X11.get().active()
     return game_in_front(win, [act, dict(win)] if act else [dict(win)]), None
 

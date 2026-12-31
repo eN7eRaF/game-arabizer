@@ -3867,6 +3867,26 @@ def drive():
         assert set(langs_) == {"ja"} and app_mod.screen_lang_get(key_) == "ja", (langs_, looks_)
         app_mod.screen_look, app_mod.ocr_image, app_mod.GameLang.read = look_, ocr_, plain_read
         ok("✔ ترجمة الشاشة: لغة اللعبة تُعرف وحدها وتُحفظ (%d نظرة، ثم القراءة بها)" % len(looks_))
+        # حماية ضد الغش: سؤال واحد لهذه اللعبة. «إلغاء» لا يشغّل شيئاً ولا يُعدّ جواباً
+        state["step"] = "screen anti cheat"
+        eac_ = os.path.join(renpy, "EasyAntiCheat")
+        os.makedirs(eac_)
+        asked_, says_ = [], [False, True]
+        w._screen_guard_ask = lambda name: (asked_.append(name), says_[len(asked_) - 1])[1]
+        app_state_ = QtWidgets.QApplication.applicationState
+        QtWidgets.QApplication.applicationState = staticmethod(lambda: Qt.ApplicationState.ApplicationActive)
+        try:
+            assert w.screen_start(renpy, win=fwin, grab=fake_grab) is None and w.screen is None, "بدأت بعد «إلغاء»"
+            for _ in range(2):
+                assert w.screen_start(renpy, win=fwin, grab=fake_grab) is not None
+                w.screen_toggle()
+                yield 200
+        finally:
+            QtWidgets.QApplication.applicationState = app_state_
+            del w._screen_guard_ask
+            os.rmdir(eac_)
+        assert asked_ == ["Easy Anti-Cheat"] * 2, "سُئل مع كل تشغيل: %s" % asked_
+        ok("✔ ترجمة الشاشة: تنبيه واحد في لعبة فيها حماية ضد الغش")
         # مناطق الترجمة: تُحدَّد على لقطة النافذة، تُحفظ للعبة، وتُقرأ وحدها
         state["step"] = "screen regions"
         s_ = w.screen_start(renpy, win=fwin, grab=fake_grab)
@@ -5249,7 +5269,8 @@ def drive():
     if deleted:
         print("::warning::%d خطأ «عنصر أُغلق قبل مؤقّته» (يتجاهلها البرنامج):%%0A%s"
               % (len(deleted), deleted[0].replace("\n", "%0A")[:1500]), flush=True)
-    print("✔ فحص الواجهة كاملاً نجح (%.0f ث)" % (time.time() - state["t"]))
+    # flush: بلا تفريغ يضيع السطر مع os._exit، فلا يُعرف من السجل هل انتهت العملية بخطأ قبل النجاح أم بعده
+    print("✔ فحص الواجهة كاملاً نجح (%.0f ث)" % (time.time() - state["t"]), flush=True)
 
 
 if __name__ == "__main__":
@@ -5260,4 +5281,5 @@ if __name__ == "__main__":
         rollback()
     if mode in ("drive", "all"):
         drive()
-    os._exit(0)  # خيوط الخلفية (أغلفة، شبكة) لا تؤخر انتهاء الفحص
+    A = sys.modules.get("arabizer_under_test")
+    (A._end_process if A else os._exit)(0)  # كما ينهي البرنامج نفسه: خيوط الخلفية لا تؤخر انتهاء الفحص

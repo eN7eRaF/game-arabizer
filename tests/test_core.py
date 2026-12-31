@@ -11622,6 +11622,40 @@ class ScreenLanguage(unittest.TestCase):
             self.assertFalse(APP.ocr_worth(junk), junk)
 
 
+class ScreenWindow(unittest.TestCase):
+    """المرحلة 6 من ترجمة الشاشة: مكان الطبقة على أي شاشة، والتنبيه للحماية ضد الغش. النافذة الحقيقية في test_screen_window.py."""
+
+    def test_place_on_each_screen(self):
+        def at(x, y, w, h, *screens):
+            return APP.window_points({"x": x, "y": y, "w": w, "h": h}, screens)
+        one = (0, 0, 1280, 720, 1.5)
+        self.assertEqual(at(150, 90, 900, 600, one), (100, 60, 600, 400, 1.5))
+        two = [(0, 0, 1280, 720, 1.5), (1920, 0, 1920, 1080, 1.0)]  # محمول مكبّر وبجانبه شاشة عادية
+        self.assertEqual(at(2000, 100, 1280, 720, *two), (2000, 100, 1280, 720, 1.0))
+        left = [(0, 0, 1920, 1080, 1.0), (-2560, 0, 1280, 720, 2.0)]  # شاشة 4K إلى اليسار
+        self.assertEqual(at(-2560, 0, 2560, 1440, *left), (-2560, 0, 1280, 720, 2.0))
+        self.assertEqual(at(-2360, 100, 800, 600, *left), (-2460, 50, 400, 300, 2.0))
+        self.assertEqual(at(1800, 0, 1000, 500, *two)[4], 1.0, "الشاشة التي فيها أكثر النافذة")
+
+    def test_anti_cheat_is_told_once(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.addCleanup(shutil.rmtree, APP.SCREEN_DIR, True)
+            os.makedirs(os.path.join(d, "Game", "Binaries", "Win64"))
+            open(os.path.join(d, "Game", "maybe.exe"), "w").close()
+            self.assertEqual(APP.anti_cheat_once(d), "")
+            self.assertEqual(APP.anti_cheat_once(None), "")
+            for n, want in (("start_protected_game.exe", "Easy Anti-Cheat"), ("BEService_x64.exe", "BattlEye"),
+                            ("GameMon64.des", "nProtect GameGuard")):
+                fp = os.path.join(d, "Game", "Binaries", "Win64", n)
+                open(fp, "w").close()
+                self.assertEqual(APP.anti_cheat(d), want)
+                if n != "GameMon64.des":
+                    os.remove(fp)
+            self.assertEqual(APP.anti_cheat_once(d), "nProtect GameGuard")
+            APP.anti_cheat_told(d)
+            self.assertEqual(APP.anti_cheat_once(d), "")
+
+
 class KoreanReader(unittest.TestCase):
     """الكورية: PP-OCRv6 يجد صناديقها ولا يقرؤها، فتُقرأ بنموذجها أو بـ Tesseract."""
 
@@ -14644,6 +14678,16 @@ class QuitDoesNotDrainPools(unittest.TestCase):
         code = code % os.path.dirname(os.path.abspath(__file__))
         r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=30)
         self.assertEqual(r.returncode, 3, r.stderr[-800:])
+
+    def test_exit_survives_dead_weak_proxy(self):
+        """المرور على كائنات الذاكرة يصادف وكيلاً ضعيفاً مات صاحبه: isinstance عليه خطأ، فيظهر «حدث خطأ» عند الإغلاق."""
+        code = ("import sys,weakref; sys.path.insert(0,%r); import harness as H; H.fresh_home(); A=H.load_app();\n"
+                "class T: pass\n"
+                "t=T(); p=weakref.proxy(t); del t\n"
+                "A._exit_after_gui(A._quit_fast(4))")
+        code = code % os.path.dirname(os.path.abspath(__file__))
+        r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=30)
+        self.assertEqual(r.returncode, 4, r.stderr[-800:])
 
     def test_exit_does_not_wait_for_interpreter_teardown(self):
         """جهاز المستخدم 5.152.0 ← 5.152.2: بعد التحديث فُتح الإصدار الجديد وبقي القديم مفتوحاً معه. النافذة أُغلقت
