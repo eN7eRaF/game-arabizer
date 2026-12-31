@@ -1887,11 +1887,12 @@ def drive():
             assert app_mod.dl_check_updates(["amazon:smoke"]) == ["amazon:smoke"]
             w.open_game(_aroot)
             yield 200
-            _b = [b_ for b_ in w.findChildren(QtWidgets.QPushButton) if b_.accessibleName() == "storeUpdateBtn" and b_.isVisible()]
-            assert _b and _b[0].text() == "تحديث", _b
+            _b = lambda: next((b_ for b_ in w.findChildren(QtWidgets.QPushButton)  # noqa: E731
+                               if b_.accessibleName() == "storeUpdateBtn" and b_.isVisible()), None)
+            assert _b() is not None and _b().text() == "تحديث"
             yield 400
             shot(w, "amazon-game-update")
-            _b[0].click()
+            _b().click()  # يُطلب من جديد: تحديث المكتبة أثناء الانتظار يعيد بناء صفحة اللعبة وأزرارها
             yield from until(lambda: app_mod.dl_load()["amazon:smoke"].get("installed_ver") == "V2" and not w.dl_active)
             assert os.path.isfile(os.path.join(_aroot, "new.txt")), app_mod.dl_load()["amazon:smoke"]
             w.open_game_settings(_aroot, "run")
