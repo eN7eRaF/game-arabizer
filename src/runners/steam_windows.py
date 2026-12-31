@@ -712,6 +712,14 @@ def _steamwin_dxmt_builtin(stack):
         _replace_if_changed(so, os.path.join(libw, "x86_64-unix", "winemetal.so"))
 
 
+def _wine_reg_values(wine, key, env):
+    """{اسم القيمة: نصها} لمفتاح في سجل Wine، أو {} إن لم يوجد."""
+    code, out = _run([wine, "reg", "query", key], 60, env)
+    if code:
+        return {}
+    return {m.group(1): m.group(2).strip() for m in re.finditer(r"(?m)^[ \t]+(\S+)[ \t]+REG_SZ\b[ \t]*([^\r\n]*)", out)}
+
+
 def steamwin_apply_graphics(exe_names, stack):
     """قبل تشغيل لعبة من ستيم: DXMT ← مكتباته builtin وإعداد AppDefaults لكل عملية من عملياتها (game_process_names:
     المشغّل وملف المحرك)؛ DXVK ← يُمسح إعدادها. ‏DXMT 0.71 ← يُمنع عنها Steam Overlay أيضاً: يطلب أمراً ناقصاً فيها
@@ -729,8 +737,17 @@ def steamwin_apply_graphics(exe_names, stack):
         values += [(star + n, "") for n in STEAM_OVERLAY_DLLS for star in ("", "*")]
     for name in names:
         key = "HKCU\\Software\\Wine\\AppDefaults\\%s\\DllOverrides" % name
-        _run([wine, "reg", "delete", key, "/f"], 60, env)  # إعداد طريقة سابقة. لا إعداد لها: يفشل الأمر ولا يضر
+        if not values:
+            _run([wine, "reg", "delete", key, "/f"], 60, env)  # لا إعداد لها أصلاً: يفشل الأمر وهو المطلوب
+            continue
+        # يُكتب الناقص فقط: مسح الإعداد ثم كتابته ترك لعبة تبدأ في تلك اللحظة بلا إعداد (Koumajou، أول تشغيل 5.197.2)
+        now = _wine_reg_values(wine, key, env)
+        for n in [star + d for d in STEAM_OVERLAY_DLLS for star in ("", "*")]:
+            if n in now and n not in dict(values):
+                _run([wine, "reg", "delete", key, "/v", n, "/f"], 60, env)
         for n, v in values:
+            if now.get(n) == v:
+                continue
             code, out = _run([wine, "reg", "add", key, "/v", n, "/d", v, "/f"], 60, env)
             if code:
                 raise RuntimeError("لم يُكتب إعداد DXMT لـ %s (%s): %s" % (name, code, out.strip()[-300:]))

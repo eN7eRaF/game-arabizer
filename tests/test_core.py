@@ -16099,10 +16099,32 @@ class UnityVideoOnSteam(unittest.TestCase):
         self.assertTrue(all("AppDefaults\\K.exe" in " ".join(c) for c in self.calls))
         self.assertEqual(open(os.path.join(self.lib, "x86_64-unix", "winemetal.so"), "rb").read(), b"0.71-winemetal.so")
         del self.calls[:]
-        APP.steamwin_apply_graphics("K.exe", "dxmt")  # عاد إلى 0.81: منع الـ Overlay يزول معه
-        self.assertIn("delete", self.calls[0])
-        self.assertFalse([c for c in self.calls if "overlay" in " ".join(c)])
+        with mock.patch.object(APP, "_run", self.registry(adds)):
+            APP.steamwin_apply_graphics("K.exe", "dxmt")  # عاد إلى 0.81: منع الـ Overlay يزول معه، وغيره لا يُمس
+        self.assertEqual(sorted(c[c.index("/v") + 1] for c in self.calls if "delete" in c),
+                         sorted(star + n for n in APP.STEAM_OVERLAY_DLLS for star in ("", "*")))
+        self.assertFalse([c for c in self.calls if "add" in c])
         self.assertEqual(open(os.path.join(self.lib, "x86_64-windows", "d3d11.dll"), "rb").read(), b"DXMT-d3d11")
+
+    def registry(self, values):
+        """_run وهمي: ‎reg query‎ يعيد هذه القيم بشكل Wine الحقيقي، والبقية تُسجَّل."""
+        def run(cmd, timeout=60, env=None):
+            self.calls.append(cmd)
+            if "query" in cmd:
+                return 0, "\r\n%s\r\n%s\r\n" % (cmd[3], "\r\n".join("    %s    REG_SZ    %s" % kv for kv in values.items()))
+            return 0, ""
+        return run
+
+    def test_right_settings_are_never_removed_during_launch(self):
+        """جهاز المستخدم (5.197.2، أول تشغيل): أُرسل تشغيلان، والثاني مسح إعداد اللعبة وهي تبدأ فبدأت بـ DXVK والفيديو
+        معطّل. الإعداد الصحيح يُقرأ ولا يُكتب."""
+        APP.steamwin_apply_graphics("K.exe", "dxmt_video")
+        self.assertFalse([c for c in self.calls if "delete" in c], self.calls)
+        adds = {c[c.index("/v") + 1]: c[c.index("/d") + 1] for c in self.calls if "add" in c}
+        del self.calls[:]
+        with mock.patch.object(APP, "_run", self.registry(adds)):
+            APP.steamwin_apply_graphics("K.exe", "dxmt_video")
+        self.assertEqual([c[2] for c in self.calls], ["query"])
 
     @unittest.skipIf(os.name == "nt", "ملفات مفتوحة على Windows لا تُستبدل؛ Wine ستيم على الماك فقط")
     def test_running_game_keeps_its_own_version(self):

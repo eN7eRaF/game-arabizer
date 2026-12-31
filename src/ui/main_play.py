@@ -895,6 +895,9 @@ def steam_prewarm(self, p):
 def steamwin_play(self, p):
     """لعبة ستيم محمية: ستيم لويندوز (يُثبَّت مرة، والدخول فيه مرة)، ومكونات ويندوز في بيئته، ثم ‎-applaunch‎."""
     e = lib_get(p) or {}
+    if p in getattr(self, "launching", ()) or p in self.ext_running:  # ضغطة ثانية: أمران لستيم على اللعبة نفسها
+        self.statusBar().showMessage("«%s» تبدأ أو تعمل الآن" % (e.get("name") or game_name(p)), 6000)
+        return
     if not steamwin_installed() or not steamwin_logged_in():  # معالج الدخول على صفحة «تشغيل الألعاب المحمية»
         self.steam_unified_login(lambda: self.steamwin_play(p), page=2)
         return
@@ -947,7 +950,7 @@ def steamwin_play(self, p):
                     note = "graphics %s failed: %s" % (stack, ex)
                 try:  # في سجل ستيم نفسه: بأي طريقة رسوميات بدأت هذه اللعبة، أو لماذا لم تُطبَّق
                     with open(slog, "a", encoding="utf-8") as f:
-                        f.write("[arabizer] %s %s\n" % (e["appid"], note))
+                        f.write("[arabizer] %s %s @%d\n" % (e["appid"], note, time.time()))
                 except OSError:
                     pass
             steamwin_launch(p, e["appid"], slog, step, cancelled=stop.is_set)
