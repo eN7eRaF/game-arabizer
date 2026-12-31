@@ -47,6 +47,9 @@ def clean_ocr(s):
 
 def _number_like(t):
     """عدد رسمه خط اللعبة كالحروف فقرأه القارئ حروفاً: o(o) هي 0(0)، وI(-I) هي 1(-1). كلمات (Oil، I) ليست كذلك."""
+    if re.fullmatch(r"I{2,3}", t):
+        return True  # 11، أو رقم جزء: كلاهما يبقى كما هو
+    t = re.sub(r"[ıІ]", "I", re.sub(r"[зЗ]", "3", t).replace("б", "6"))  # الرقم نفسه قُرئ أحياناً حرفاً روسياً
     return bool(re.fullmatch(r"[\doOIl|i()\[\]+\-−%/.,:\s]+", t) and re.search(r"[\d()\[\]+%/]", t)
                 and not re.search(r"(?![oO]{3})[oOIl|i]{3}", t))
 

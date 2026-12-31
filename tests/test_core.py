@@ -11596,7 +11596,7 @@ class LorenNotices(unittest.TestCase):
 
     def test_numbers_drawn_like_letters(self):
         """خط Loren يرسم 0 و1 كالحرفين o وI: ظهرت 0(0) «س (س)» و1(0) «أنا (س)»."""
-        for t in ("o(o)", "I(o)", "o (-I)", "5(4)%", "I/I", "+I %", "OO5OOO/2"):
+        for t in ("o(o)", "I(o)", "o (-I)", "5(4)%", "I/I", "+I %", "OO5OOO/2", "ı(O)", "II(I4)", "II", "o(б)"):
             self.assertFalse(APP.ocr_worth(t), t)
         for t in ("Oil", "Oil (I)", "Ill", "Io", "No (I)"):
             self.assertTrue(APP.ocr_worth(t), t)
