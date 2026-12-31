@@ -552,7 +552,10 @@ def find_launch(entry):
             return {"kind": "exe", "target": players[0]}
         if q:
             return {"kind": "open", "target": q[0]}
+    ge = epic_launch_exe(entry)
     if os.name == "nt":
+        if ge:
+            return {"kind": "exe", "target": ge}
         if exes:
             return {"kind": "exe", "target": max(exes, key=lambda p: _exe_score(p, root))}
         return None
@@ -594,7 +597,7 @@ def find_launch(entry):
         if rp:
             return {"kind": "renpy_sdk", "target": rp[0], "ver": rp[1],
                     "exe": max(exes, key=lambda p: _exe_score(p, root))}
-    gt = gog_launch_task(root)[0] if entry.get("source") == "GOG" else None  # كما حدده GOG: قد يكون داخل مجلد (DOSBOX)
+    gt = gog_launch_task(root)[0] if entry.get("source") == "GOG" else ge  # كما حدده GOG: قد يكون داخل مجلد (DOSBOX)
     if gt:
         return {"kind": "win", "target": gt}
     if exes:

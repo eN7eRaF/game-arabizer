@@ -123,8 +123,9 @@ def dl_enqueue(g, upload=None, opts=None):
                  image=g.get("image"), dl_key=g.get("dl_key"), dest=dest, status="queued", err=None, t=time.time())
         if g["store"] == "gog":  # تُحفظ مع اللعبة: تغيير اللغة لاحقاً لا يظهر كأنه تحديث لها
             j["lang"] = gog_lang()
+        if g["store"] in STORE_TOKENS:
             j["works"] = g.get("works") or j.get("works") or next(
-                (x.get("works") for x in store_owned_cached("gog") if x["key"] == g["key"]), None) or []
+                (x.get("works") for x in store_owned_cached(g["store"]) if x["key"] == g["key"]), None) or []
         if upload:
             j.update(upload_id=upload["id"], ext_host=upload.get("host") if upload.get("storage") == "external" else None)
         j.setdefault("files", [])
@@ -399,9 +400,9 @@ def dl_run(key, stop, progress=None, log=print):
                 raise
             dl_update(key, status="done", done_t=time.time(), err=None, net=None, login=None)
             return dest, None
-        if gog_files_mode(j):  # بالملفات: ينزّل الناقص والمختلف وحده
+        if j["store"] == "epic" or gog_files_mode(j):  # بالملفات: ينزّل الناقص والمختلف وحده
             said = lambda t, key=key: dl_update(key, net=t)  # noqa: E731
-            r = gog_files_run(j, stop, progress, log, said)
+            r = (epic_files_run if j["store"] == "epic" else gog_files_run)(j, stop, progress, log, said)
             if r:
                 dl_update(key, status="done", done_t=time.time(), err=None, net=None, **r[2])
                 return r[:2]
@@ -537,6 +538,9 @@ def dl_cancel(key, delete_files=True):
                 shutil.rmtree(adir, ignore_errors=True)
             if j["store"] == "gog" and j.get("dest"):  # ما نزل بالملفات، واللعبة المثبتة لا تُمس
                 shutil.rmtree(os.path.join(j["dest"], "_download"), ignore_errors=True)
+            if j["store"] == "epic" and j.get("fresh") and j.get("dest"):  # مجلد أنشأه هذا التنزيل ولم يكتمل
+                shutil.rmtree(j["dest"], ignore_errors=True)
+                epic_forget_gone(str(j["id"]))
         if j.get("installed_ver"):
             j.update(status="done", err=None, verify=None)
         else:
@@ -591,7 +595,7 @@ def dl_check_updates(keys=None):
     for key, j in list(dl_load().items()):
         if keys and key not in keys:
             continue
-        if j.get("status") != "done" or not j.get("installed_ver"):
+        if j.get("status") != "done" or not j.get("installed_ver") or j.get("store") == "epic":
             continue
         try:
             ver = gog_latest_ver(j) if gog_files_mode(j) else dl_resolve(j)[2]

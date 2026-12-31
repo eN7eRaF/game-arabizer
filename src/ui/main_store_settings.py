@@ -14,7 +14,7 @@ def store_section(self, kind):
     out = [self.set_group("الحساب", [srow("حسابك في " + nm, s.acc, self.set_ctl(s.enter, s.swap, s.out))])]
     s.where = label("", "setDesc", True)
     s.where.setTextFormat(Qt.TextFormat.PlainText)
-    rows = [] if kind == "epic" else [srow("مكان التثبيت", s.where, button("غيّره…", "pillBtn", lambda: self.store_root_pick(kind)))]
+    rows = [srow("مكان التثبيت", s.where, button("غيّره…", "pillBtn", lambda: self.store_root_pick(kind)))]
     if kind == "gog":
         s.lang = QtWidgets.QComboBox()
         s.lang.setObjectName("gogLang")
@@ -37,7 +37,7 @@ def store_section(self, kind):
         keep = [self.set_group("الحفظ", [srow(
             "الحفظ السحابي", "ينقل حفظ ألعابك بين أجهزتك عبر حساب GOG، في الألعاب التي تدعمه: ينزل قبل اللعب ويُرفع بعده. "
             "إن اختلف حفظ جهازين سألك أيهما يبقى، وما يُستبدل تُحفظ منه نسخة. هذا الخيار لهذا الجهاز وحده.", s.cloud)])]
-    s.more = ([self.set_group("التثبيت", rows)] if rows else []) + keep + [self.set_group("إن واجهت مشكلة", [
+    s.more = [self.set_group("التثبيت", rows)] + keep + [self.set_group("إن واجهت مشكلة", [
         srow("إصلاح بيانات " + nm, "إن لم تظهر ألعابك أو صورها: يجلب القائمة والصور من جديد. لا يمس حسابك ولا ألعابك ولا حفظك.",
              s.fix)])]
     self.store_settings_load()

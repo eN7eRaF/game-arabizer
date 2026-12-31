@@ -603,7 +603,7 @@ def wine_no_debugger(env):
     return env
 
 
-def builtin_command(wine, dxvk, exe, prefix, dx, copy_dlls=None, args=""):
+def builtin_command(wine, dxvk, exe, prefix, dx, copy_dlls=None, args="", more=()):
     """أمر sh: يجهّز البيئة أول مرة، ينسخ مكتبات الرسوميات إليها (copy_dlls من launch_env؛ بلاها DXVK لـ
     DirectX 10/11 كما كان)، ثم يشغّل اللعبة بوسائطها. لا يُكتب شيء في مجلد اللعبة."""
     q = lambda s: "'" + s.replace("'", "'\\''") + "'"  # noqa: E731
@@ -618,7 +618,7 @@ def builtin_command(wine, dxvk, exe, prefix, dx, copy_dlls=None, args=""):
     for src, sub in copy_dlls:
         lines.append("[ -d %s ] && cp -f %s %s/" % (q(os.path.join(win, sub)), q(src), q(os.path.join(win, sub))) + " || true")
     import shlex
-    lines.append("exec %s %s" % (q(wine), " ".join([q(exe)] + [q(a) for a in shlex.split(args or "")])))
+    lines.append("exec %s %s" % (q(wine), " ".join([q(exe)] + [q(a) for a in shlex.split(args or "") + list(more)])))
     return ["/bin/sh", "-c", "\n".join(lines)]
 
 
@@ -629,8 +629,10 @@ def fna_keyboard_env(env):
     return env
 
 
-def run_windows_exe(exe, kind, tool, root=None):
-    """يشغّل ملف exe عبر أداة التوافق. يعيد Popen (أو None إن تعذّر تتبّع العملية)."""
+def run_windows_exe(exe, kind, tool, root=None, more=()):
+    """يشغّل ملف exe عبر أداة التوافق. يعيد Popen (أو None إن تعذّر تتبّع العملية).
+    more: وسائط فيها دخول اللاعب إلى متجره: تصل اللعبة ولا تُكتب في السجل (يذهب مع «تقرير مشكلة»)."""
+    more = list(more)
     import subprocess
     try:
         if wolf_wine_softmode(root or os.path.dirname(exe)):
@@ -667,7 +669,7 @@ def run_windows_exe(exe, kind, tool, root=None):
         lf = open(logp, "w", encoding="utf-8", errors="replace")
         lf.write("$ %s\n" % " ".join(cmd))
         lf.flush()
-        p = subprocess.Popen(cmd, cwd=cwd, env=env, stdout=lf, stderr=subprocess.STDOUT)
+        p = subprocess.Popen(cmd + more, cwd=cwd, env=env, stdout=lf, stderr=subprocess.STDOUT)
         p.arabizer_log = logp
         return p
     if kind == "builtin":
@@ -706,6 +708,8 @@ def run_windows_exe(exe, kind, tool, root=None):
             wine_version(wine) or "?", dx or "?", stack, GRAPHICS_STACKS[stack]["ver"], env.get("WINEDLLOVERRIDES", ""),
             env.get("WINEDEBUG", ""), cmd[-1]))
         lf.flush()
+        if more:
+            cmd = builtin_command(wine, dxvk, exe, prefix, dx, copies, prof.get("args") or "", more)
         p = subprocess.Popen(cmd, cwd=cwd, env=env, stdout=lf, stderr=subprocess.STDOUT)
         p.arabizer_log = logp
         p.arabizer_graphics = stack  # لسلسلة البدائل (src/launch/fallback.py)
@@ -721,10 +725,10 @@ def run_windows_exe(exe, kind, tool, root=None):
             wine_kill_stale(tool)
             wine_copy_fonts(env["WINEPREFIX"])
             env.setdefault("WINEDEBUG", "err+all,fixme-all" + (",+loaddll" if overrides else ""))
-            p = subprocess.Popen([tool, exe], cwd=cwd, env=env, stdout=lf, stderr=subprocess.STDOUT)
+            p = subprocess.Popen([tool, exe] + more, cwd=cwd, env=env, stdout=lf, stderr=subprocess.STDOUT)
         else:
             b = _crossover_bottle(tool)
-            p = subprocess.Popen([tool] + (["--bottle", b] if b else []) + ["--cx-app", exe], cwd=cwd, env=env,
+            p = subprocess.Popen([tool] + (["--bottle", b] if b else []) + ["--cx-app", exe] + more, cwd=cwd, env=env,
                                  stdout=lf, stderr=subprocess.STDOUT)
         p.arabizer_log = logp
         return p

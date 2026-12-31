@@ -1639,6 +1639,72 @@ def drive():
             w.dl_forget("gog:77")
         ok("✔ لعبة GOG بالملفات: تنبيه النسخة الأحدث، والتحديث، والفحص، وإعادة التعريب بعدهما")
 
+        state["step"] = "epic game"  # لعبة Epic: من زرها في المتاجر إلى المكتبة، ثم التشغيل بدخول اللاعب. بلا إنترنت
+        _er = {n_: getattr(app_mod, n_) for n_ in ("epic_files_run", "epic_launch_args", "epic_game_for", "store_account",
+                                                   "launch_game", "plan_launch")}
+        _ed, _ea, _el, _et = [], [], [], w.toast
+        _eg = {"key": "epic:Smoke", "store": "epic", "id": "Smoke", "title": "Smoke Epic", "works": ["windows"], "url": None, "image": None}
+
+        def _erun(j_, stop, progress=None, log=print, say=None):
+            _ed.append(j_["dest"])
+            progress(5, 10)
+            os.makedirs(j_["dest"], exist_ok=True)
+            with open(os.path.join(j_["dest"], "index.html"), "w") as f_:
+                f_.write("<html></html>")
+            app_mod.store_install_set([j_["key"]], j_["dest"])
+            return j_["dest"], "✔ ثُبّتت اللعبة وأضيفت إلى مكتبتك.", {
+                "installed_ver": "1.4", "ver_name": "1.4", "epic_files": True, "did": "install", "changed": 0, "fresh": None}
+
+        class _EGame:
+            pid, returncode = 1, None
+
+            def poll(self):
+                return self.returncode
+        app_mod.epic_files_run = _erun
+        app_mod.store_account = lambda k_: {"name": "moayad", "id": "e1"} if k_ == "epic" else _er["store_account"](k_)
+        app_mod.epic_game_for = lambda p_: ("Smoke", {}) if _ed and p_ == _ed[0] else (None, None)
+        app_mod.plan_launch = lambda e_: {"needs": [], "error": None, "kind": "win"}
+        app_mod.epic_launch_args = lambda a_, stop=None: _ea.pop(0)
+        app_mod.launch_game = lambda e_: (_el.append((e_.get("store_args"), _EGame())) or _el[-1][1], None)
+        w.toast = lambda *a_, **k_: _said_e.append(a_[0]) or _et(*a_, **k_)
+        _said_e = []
+        try:
+            assert w.stores_action_text(_eg) == "حمّل وثبّت"
+            w.store_action(_eg)
+            yield 200
+            assert not _ed and w.inst_dlg.isVisible(), "بدأ التنزيل قبل اختيار مكان التثبيت"
+            shot(w.inst_dlg, "epic-install-sheet")
+            w.inst_dlg.ok.click()
+            yield from until(lambda: (app_mod.dl_load().get("epic:Smoke") or {}).get("status") == "done" and not w.dl_active)
+            assert app_mod.dl_load()["epic:Smoke"]["status"] == "done", app_mod.dl_load().get("epic:Smoke")
+            assert os.path.basename(os.path.dirname(_ed[0])) == "Epic", _ed
+            yield from until(lambda: app_mod.lib_get(_ed[0]))
+            assert app_mod.lib_get(_ed[0])["source"] == "Epic", "لم تُضف إلى المكتبة"
+            w.go(app_mod.PAGE_DOWNLOADS)
+            w.dl_page_refresh(True)
+            yield 200
+            _t = [b_.text() for b_ in w.dl_rows[("dl", "epic:Smoke")].findChildren(QtWidgets.QPushButton)]
+            assert "تحقق وأصلح" not in _t, _t  # لم يُدعم بعد: لا يظهر
+            shot(w, "epic-download")
+            _ea[:] = [(["-AUTH_PASSWORD=S1"], ""), ([], "تعذر الوصول إلى Epic الآن.")]
+            for want_ in (["-AUTH_PASSWORD=S1"], []):
+                _n = len(_el)
+                w.play(_ed[0], True, True)
+                yield from until(lambda: len(_el) > _n)
+                assert len(_el) == _n + 1 and _el[-1][0] == want_, (_el, want_)
+                _el[-1][1].returncode = 0
+                yield from until(lambda: _ed[0] not in w.sessions and _ed[0] not in getattr(w, "launching", ()))
+            assert not _ea and any("بلا دخول إلى Epic" in x_ for x_ in _said_e), _said_e
+        finally:
+            for n_, f_ in _er.items():
+                setattr(app_mod, n_, f_)
+            del w.toast
+            if _ed:
+                app_mod.lib_remove(_ed[0])
+            w.dl_forget("epic:Smoke")
+            w.go(0)
+        ok("✔ لعبة Epic: التثبيت من زرها، وإضافتها إلى المكتبة، والتشغيل بدخول اللاعب وبلا إنترنت")
+
         state["step"] = "gog cloud saves"  # الحفظ السحابي لألعاب GOG: قبل اللعب وبعده، والاختيار عند الاختلاف. بلا إنترنت
         _keep = {k: getattr(app_mod, k) for k in ("gog_cloud_sync", "gog_cloud_probe", "store_account", "launch_game", "plan_launch")}
         _gd2 = os.path.join(app_mod.store_games_dir("gog"), "Smoke Cloud")
@@ -2206,7 +2272,7 @@ def drive():
             shot(w, "epic-card")
             w.acct_info["epic"] = ("bad", None)
             w.store_cards_sync()
-            assert e_.again.isVisible() and "قائمة ألعابك" in e_.note.text()
+            assert e_.again.isVisible() and "لتنزيل الألعاب" in e_.note.text()
             for t_ in w.STORE_CARD_STATE.values():
                 e_.state.setText(t_[0])
                 yield 50
@@ -2224,6 +2290,7 @@ def drive():
             _es = w.store_set["epic"]
             assert "Moayad E" in _es.acc.text() and _es.swap.isVisible() and _es.fix.isVisible(), _es.acc.text()
             assert not hasattr(_es, "lang") and not hasattr(_es, "cloud"), "خيار من GOG في قسم Epic"
+            assert _es.where.isVisible() and "Epic" in _es.where.text(), _es.where.text()
             shot(_eh, "epic-settings")
             w.store_set["epic"] = _e0
             _eh.close()

@@ -11,7 +11,7 @@ def build_stores_state(self):
     t.setSingleShot(True)
     t.setInterval(120)
     t.timeout.connect(self.stores_art_arrived)
-    t = self.stores_watch_t = QtCore.QTimer(self)  # ألعاب طلبنا تثبيتها من Steam/Epic: نضيفها للمكتبة حين يكتمل التثبيت
+    t = self.stores_watch_t = QtCore.QTimer(self)  # ألعاب يكمل اللاعب تثبيتها بنفسه: نضيفها للمكتبة حين يكتمل التثبيت
     t.timeout.connect(self.stores_watch)
     t.start(45000)
     t = self.stores_busy_t = QtCore.QTimer(self)  # نسبة التحميل تتقدم وأنت تنظر
@@ -164,7 +164,7 @@ def stores_action_text(self, g):
         return "افتحها"
     if g.get("path"):
         return "أضفها إلى مكتبتك"
-    if g["store"] in ("gog", "itch"):
+    if g["store"] in ("gog", "epic", "itch"):
         return "حمّل وثبّت"
     if steam_needs_windows_copy(g):
         return "حمّل نسخة ويندوز"
@@ -212,35 +212,17 @@ def store_action(self, g):
             and steamwin_installed() and steamwin_logged_in():  # لها نسختان: لا نفتح تطبيق ستيم بلا سؤال
         self.steam_windows_download(g, mac=lambda: self.store_open_install(g))
         return
-    if g["store"] in ("steam", "epic"):
+    if g["store"] == "steam":
         self.store_open_install(g)
         return
     self.install_sheet(g, lambda opts: self.store_dl_start(g, opts))
 
 def store_open_install(self, g):
-    """يفتح تثبيت اللعبة في برنامج متجرها، وتُضاف إلى المكتبة وحدها بعد اكتماله."""
-    if g["store"] == "steam":
-        self.steam_app_install(g)
-        return
-    uri = store_install_uri(g)
-    if g["store"] == "epic" and (IS_LINUX or not store_launcher_present("epic")):
-        QtWidgets.QMessageBox.information(
-            self, g["title"], "تثبيت ألعاب Epic يحتاج برنامج Epic Games Launcher" +
-            (" — وعلى لينكس / Steam Deck استخدم برنامج Heroic (ادخل فيه بحساب Epic نفسه)." if IS_LINUX else
-             ".\nثبّته من epicgames.com ثم أعد المحاولة."))
-        if IS_LINUX:
-            return
-    if not uri:
-        self.open_url(g.get("url"))
-        return
-    self.open_url(uri)
-    self.stores_pending.add(g["key"])
-    self.stores_update_item(g["key"])
-    self.toast("فُتح التثبيت في %s" % STORE_NAMES[g["store"]],
-               "أكمل التثبيت هناك؛ ستظهر «%s» في مكتبتك تلقائياً عند اكتماله." % g["title"])
+    """يفتح تثبيت اللعبة في ستيم، وتُضاف إلى المكتبة وحدها بعد اكتماله."""
+    self.steam_app_install(g)
 
 def stores_watch(self):
-    """يتحقق من الألعاب التي فُتح تثبيتها في Steam/Epic: عند اكتماله تُضاف للمكتبة ويظهر إشعار."""
+    """يتحقق من الألعاب التي فُتح مثبّتها: عند اكتماله تُضاف للمكتبة ويظهر إشعار."""
     if not self.stores_pending or getattr(self, "_stores_watching", False):
         return
     self._stores_watching = True

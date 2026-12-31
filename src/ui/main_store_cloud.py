@@ -16,6 +16,23 @@ def store_cloud_playing(self, p):
     return p in self.sessions
 
 
+def play_hold(self, p, text, stop):
+    """خطوة قبل التشغيل تعمل في الخلفية: زر اللعب يعرضها، ويلغيها اللاعب (stop)."""
+    self.launching = getattr(self, "launching", set()) | {p}
+    self.launch_wait = dict(getattr(self, "launch_wait", {}), **{p: {"t0": time.time(), "text": "", "stop": stop}})
+    self.launch_ticker()
+    if self.game_path == p:
+        self.set_play_state(p, "starting")
+    self.play_step(p, text)
+
+
+def play_unhold(self, p):
+    self.launching = self.launching - {p}
+    self.launch_wait.pop(p, None)
+    if self.game_path == p:
+        self.set_play_state(p, "idle")
+
+
 def store_cloud_before(self, p, then):
     """ينزّل حفظ اللعبة قبل تشغيلها. True إن بدأت المزامنة، وthen() يكمل التشغيل بعدها."""
     ok = self.__dict__.setdefault("_cloud_ok", {})
@@ -29,12 +46,7 @@ def store_cloud_before(self, p, then):
         return False
     e = lib_get(p) or {}
     stop, moving, ended = threading.Event(), [], []
-    self.launching = getattr(self, "launching", set()) | {p}
-    self.launch_wait = dict(getattr(self, "launch_wait", {}), **{p: {"t0": time.time(), "text": "", "stop": stop}})
-    self.launch_ticker()
-    if self.game_path == p:
-        self.set_play_state(p, "starting")
-    self.play_step(p, "يزامن حفظك مع GOG")
+    self.play_hold(p, "يزامن حفظك مع GOG", stop)
 
     def say(text):
         moving.append(1)
@@ -46,10 +58,7 @@ def store_cloud_before(self, p, then):
         ended.append(1)
         off = stop.is_set()
         stop.set()  # ما بقي من مزامنة تأخرت لا يستبدل حفظاً واللعبة تعمل
-        self.launching = self.launching - {p}
-        self.launch_wait.pop(p, None)
-        if self.game_path == p:
-            self.set_play_state(p, "idle")
+        self.play_unhold(p)
         if off and not late:
             self.statusBar().showMessage("أُلغي التشغيل.", 6000)
             return

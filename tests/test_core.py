@@ -16373,5 +16373,190 @@ console.log(JSON.stringify(c.log));""" % json.dumps(js)
         self.assertEqual(r.stdout.strip(), "[[28,280],[14,560],[28,280]]", r.stderr[-800:])
 
 
+_EPIC_STUB = r'''
+import json, os, sys, time
+C = os.environ["LEGENDARY_CONFIG_PATH"]
+def load(n, d=None):
+    p = os.path.join(C, n)
+    return json.load(open(p, encoding="utf-8")) if os.path.exists(p) else d
+def main():
+    a, web = sys.argv[1:], load("web.json")
+    u = load("user.json")
+    with open(os.path.join(C, "seen.jsonl"), "a", encoding="utf-8") as f:
+        f.write(json.dumps({"args": a, "user": u, "mode": os.stat(os.path.join(C, "user.json")).st_mode & 0o777}) + "\n")
+    say = lambda t: print("[cli] INFO: " + t, file=sys.stderr, flush=True)
+    if "launch" in a:
+        app = a[a.index("launch") + 1]
+        if web.get("down") and "--offline" not in a:
+            raise SystemExit("no network")
+        print("loading")
+        print(json.dumps({"game_parameters": ["-game", '"-name=a b"'], "user_parameters": [],
+                          "egl_parameters": [] if "--offline" in a else ["-AUTH_PASSWORD=SECRET1", "-epicapp=" + app]}))
+        return
+    app, g = a[a.index("install") + 1], None
+    g = web["games"].get(app)
+    if web.get("say") or not g:
+        print(web.get("say") or "[cli] ERROR: Could not find", file=sys.stderr)
+        return
+    dest = os.path.join(a[a.index("--base-path") + 1], a[a.index("--game-folder") + 1])
+    os.makedirs(os.path.join(C, "metadata"), exist_ok=True)
+    os.makedirs(dest, exist_ok=True)
+    for n, x in web["games"].items():
+        json.dump({"app_name": n, "app_title": x["title"], "asset_infos": {"Windows": {}}, "metadata": x["meta"]},
+                  open(os.path.join(C, "metadata", n + ".json"), "w", encoding="utf-8"))
+    say("Download size: 10.00 MiB (Compression savings: 1%)")
+    for i, (rel, text) in enumerate(g["files"].items()):
+        p = os.path.join(dest, rel)
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        open(p, "w").write(text)
+        say(" - Downloaded: %.2f MiB, Written: 1.00 MiB" % (5.0 * (i + 1)))
+        if web.get("hang"):
+            time.sleep(60)
+    ins = load("installed.json", {})
+    ins[app] = {"app_name": app, "install_path": dest, "version": "1.4", "executable": g.get("exe", ""), "platform": "Windows",
+                "is_dlc": "mainGameItem" in g["meta"]}
+    json.dump(ins, open(os.path.join(C, "installed.json"), "w", encoding="utf-8"))
+'''
+
+
+class EpicFiles(unittest.TestCase):
+    """ألعاب Epic بأداة Legendary: أداة وهمية تعمل عملية حقيقية. التثبيت والإيقاف والإلغاء والتشغيل، ودخول اللاعب لا يبقى ولا يُكتب."""
+
+    def setUp(self):
+        self.tmp = os.path.realpath(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        home = os.path.join(self.tmp, "epic")
+        for n, v in (("CACHE_DIR", self.tmp), ("STORES_FILE", os.path.join(self.tmp, "stores.json")), ("EPIC_HOME", home),
+                     ("DL_STATE", os.path.join(self.tmp, "dl.json")), ("DL_BACKOFF", (0.01,)),
+                     ("_store_token", lambda kind, left=0: APP._store_access.update({kind: ("TOK", time.time() + 7200)}) or "TOK"),
+                     ("store_account", lambda k: {"name": "Moayad E", "id": "acc1"} if k == "epic" else None)):
+            self._patch(n, v)
+        old = dict(APP._store_access)
+        self.addCleanup(lambda: (APP._store_access.clear(), APP._store_access.update(old)))
+        _write(os.path.join(self._mk(home, "legendary-" + APP.LEGENDARY_VER, "legendary"), "cli.py"), _EPIC_STUB)
+        self.cfg = self._mk(home, "config")
+        self.root = os.path.join(self.tmp, "Games")
+        self.dest = os.path.join(self.root, "Fig")
+        self.games = {"Fig": {"title": "Fig", "exe": "bin/Fig.exe", "meta": {"id": "c1"},
+                              "files": {"bin/Fig.exe": "MZ", "data.pak": "x"}},
+                      "FigDlc": {"title": "Fig Extra", "meta": {"id": "c2", "mainGameItem": {"id": "c1"}}, "files": {"dlc/e.pak": "d"}}}
+        self.web()
+        APP.dl_enqueue({"store": "epic", "id": "Fig", "key": "epic:Fig", "title": "Fig", "works": ["windows"]},
+                       opts={"dest_root": self.root})
+
+    def _mk(self, *p):
+        d = os.path.join(*p)
+        os.makedirs(d, exist_ok=True)
+        return d
+
+    _patch = GogFiles._patch
+
+    def web(self, **k):
+        _write(os.path.join(self.cfg, "web.json"), json.dumps(dict(k, games=self.games)))
+
+    def seen(self):
+        with open(os.path.join(self.cfg, "seen.jsonl"), encoding="utf-8") as f:
+            return [json.loads(x) for x in f]
+
+    def run_it(self, stop=lambda: False, progress=None):
+        return APP.dl_run("epic:Fig", stop, progress)
+
+    def test_install_with_its_dlc(self):
+        prog = []
+        dest, msg = self.run_it(progress=lambda a, b: prog.append((a, b)))
+        self.assertEqual(dest, self.dest)
+        self.assertIn("ثُبّتت", msg)
+        j = APP.dl_load()["epic:Fig"]
+        self.assertEqual((j["status"], j["installed_ver"], j["epic_files"], j["os"]), ("done", "1.4", True, "windows"))
+        self.assertIsNone(j["fresh"])
+        self.assertTrue(os.path.isfile(os.path.join(dest, "dlc", "e.pak")))
+        self.assertIn((5 << 20, 10 << 20), prog)
+        self.assertEqual(APP.epic_game_for(os.path.join(dest, "bin"))[0], "Fig")
+        self.assertEqual(APP.epic_game_for(dest + "2"), (None, None))
+        e = {"path": dest, "source": "Epic"}
+        self.assertEqual(APP.find_launch(e)["target"], os.path.join(dest, "bin", "Fig.exe"))
+        shutil.rmtree(dest)  # حُذفت: التثبيت من جديد ينزّلها ولا تظنها الأداة مثبتة
+        APP.epic_forget_gone()
+        self.assertEqual(APP.epic_ours(), {})
+
+    def test_session_is_short_and_removed(self):
+        self.run_it()
+        for x in self.seen():
+            self.assertEqual((x["user"]["access_token"], x["user"]["refresh_token"], x["user"]["account_id"]), ("TOK", "", "acc1"))
+            if os.name != "nt":
+                self.assertEqual(x["mode"], 0o600)
+            self.assertNotIn("--import", x["args"])
+        self.assertFalse(os.path.exists(os.path.join(self.cfg, "user.json")))
+        with open(os.path.join(self.cfg, "config.ini"), encoding="utf-8") as f:
+            self.assertIn("disable_update_check = true", f.read())
+
+    def test_stop_then_resume_and_cancel(self):
+        self.web(hang=True)
+        go = []
+        t0 = time.time()
+        self.assertEqual(self.run_it(lambda: bool(go), lambda a, b: a and go.append(1)), (None, None))
+        self.assertLess(time.time() - t0, 25)  # أوقفت العملية نفسها ولم تُنتظر
+        self.assertEqual(APP.dl_load()["epic:Fig"]["status"], "paused")
+        self.assertFalse(os.path.exists(os.path.join(self.cfg, "user.json")))
+        self.web()
+        self.assertEqual(self.run_it()[0], self.dest)  # المجلد نفسه، لا «(Epic)» ثانٍ
+        APP.dl_cancel("epic:Fig")
+        self.assertTrue(os.path.isdir(self.dest))  # مثبتة: الإلغاء لا يمسها
+
+    def test_cancel_removes_the_unfinished_folder(self):
+        self.web(hang=True)
+        go = []
+        self.run_it(lambda: bool(go), lambda a, b: a and go.append(1))
+        self.assertTrue(os.path.isdir(self.dest))
+        APP.dl_cancel("epic:Fig")
+        self.assertFalse(os.path.exists(self.dest))
+
+    def test_other_game_with_the_same_folder(self):
+        _write(os.path.join(self._mk(self.dest), "mine.txt"), "x")
+        self.web(hang=True)
+        go = []
+        self.run_it(lambda: bool(go), lambda a, b: a and go.append(1))
+        self.assertTrue(os.path.isdir(self.dest + " (Epic)"))
+        APP.dl_cancel("epic:Fig")
+        self.assertEqual(os.listdir(self.dest), ["mine.txt"])
+        self.assertFalse(os.path.exists(self.dest + " (Epic)"))
+
+    def test_reasons(self):
+        for said, want in (("ERROR: The game is on a third-party store: UbisoftConnect", "Ubisoft Connect"),
+                           ("ERROR: Not enough available disk space! 1.00 GiB < 3.00 GiB", "المساحة لا تكفي"),
+                           ("ERROR: No write access to x", "مكاناً آخر"), ("ERROR: boom", "انقطع التنزيل")):
+            self.web(say=said)
+            dest, msg = self.run_it()
+            self.assertIsNone(dest)
+            self.assertIn(want, msg)
+            self.assertEqual(APP.dl_load()["epic:Fig"]["status"], "error")
+
+    def test_launch_args(self):
+        args, note = APP.epic_launch_args("Fig")
+        self.assertEqual((args, note), (["-game", "-name=a b", "-AUTH_PASSWORD=SECRET1", "-epicapp=Fig"], ""))
+        self.web(down=True)
+        args, note = APP.epic_launch_args("Fig")
+        self.assertEqual(args, ["-game", "-name=a b"])
+        self.assertIn("تعذر الوصول", note)
+        self.assertEqual(self.seen()[-1]["user"]["access_token"], "")
+
+    @unittest.skipIf(os.name == "nt", "تشغيل عبر Wine")
+    def test_login_reaches_the_game_but_no_log(self):
+        exe, got = os.path.join(self._mk(self.tmp, "g"), "Fig.exe"), os.path.join(self.tmp, "got.txt")
+        _write(exe, "MZ")
+        wine = os.path.join(self.tmp, "wine")
+        _write(wine, '#!/bin/sh\n[ "$1" = "%s" ] && printf "%%s\\n" "$@" > "%s"\nexit 0\n' % (exe, got))
+        os.chmod(wine, 0o755)
+        with mock.patch.object(APP, "wine_kill_stale", lambda *a: None), mock.patch.object(APP, "wine_copy_fonts", lambda *a: None):
+            p = APP.run_windows_exe(exe, "wine", wine, os.path.dirname(exe), ["-AUTH_PASSWORD=SECRET1", "-name=a b"])
+            p.wait(20)
+        with open(got) as f:
+            self.assertEqual(f.read().split("\n")[1:3], ["-AUTH_PASSWORD=SECRET1", "-name=a b"])
+        with open(p.arabizer_log, encoding="utf-8") as f:
+            self.assertNotIn("SECRET1", f.read())
+        cmd = APP.builtin_command(wine, "", exe, self.tmp, 11, [], "-w", ["-AUTH_PASSWORD=SECRET1", "-name=a b"])[-1]
+        self.assertTrue(cmd.endswith("'-w' '-AUTH_PASSWORD=SECRET1' '-name=a b'"), cmd[-200:])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
