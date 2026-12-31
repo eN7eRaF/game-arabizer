@@ -2479,10 +2479,22 @@ def screen_fold(k):
 _OCR_ALIKE = str.maketrans("i1|0q5", "lllogs")
 
 
+_STYLE_TAGS = re.compile(r"\{/?(?:i|b|u|s|w|p|nw|fast|cps|color|size|font|alpha|outlinecolor|k|vspace|space)(?:=[^{}]*)?\}"
+                         r"|</?(?:i|b|u|s|color|size|font|nobr|br)(?:[ =][^<>]*)?/?>", re.I)
+
+
 def game_translations(root):
-    """{مفتاح النص: ترجمته} مما عُرّبت به اللعبة: ترجمة الشاشة تعرضه بصياغته بلا طلب جديد. ما فيه متغيرات أو وسوم
-    لا يُقرأ من الشاشة كما كُتب، فيُترك."""
+    """{مفتاح النص: {النص: ترجمته}} مما عُرّبت به اللعبة: ترجمة الشاشة تعرضه بصياغته بلا طلب جديد. وسوم التنسيق تُحذف،
+    وما فيه متغيرات لا يُقرأ من الشاشة كما كُتب، فيُترك."""
     out = {}
+
+    def add(k, v):
+        if not isinstance(v, str) or not has_arabic(v):
+            return
+        k, v = (" ".join(_STYLE_TAGS.sub("", x).split()) for x in (clean_ocr(k), v))
+        n = screen_norm(k)
+        if n and n not in _WORD_NAMES and not re.search(r"[\[\]{}\\<>%\uFB50-\uFDFF\uFE70-\uFEFC]", k + v):
+            out.setdefault(n, {})[k] = v
     for fp in reversed(_memory_files(root)):  # ذاكرة اللعبة نفسها آخراً: هي الأحدث
         if os.path.abspath(fp) == os.path.abspath(_draft_path(root)):
             continue
@@ -2493,12 +2505,9 @@ def game_translations(root):
         except Exception:  # noqa
             continue
         for k, v in d.items() if isinstance(d, dict) else ():
-            if isinstance(v, str) and has_arabic(v) and not re.search(r"[\[\]{}\\<>%\uFB50-\uFDFF\uFE70-\uFEFC]", k + v):
-                out[screen_norm(k)] = " ".join(v.split())
+            add(k, v)
     for k, v in manual_load(root).items():  # ما كتبه اللاعب بيده أولاً
-        if isinstance(v, str) and has_arabic(v):
-            out[screen_norm(k)] = " ".join(v.split())
-    out.pop("", None)
+        add(k, v)
     return out
 
 
@@ -2554,9 +2563,13 @@ class ScreenMemory:
         self.game, self.game_folds = tr, folds
 
     def from_game(self, text):
-        """ترجمة النص من تعريب اللعبة، أو None."""
+        """ترجمة النص من تعريب اللعبة، أو None. النص نفسه بترقيمه أولاً («Stop» غير «Stop!!»)، ثم أقلها ترقيماً."""
         k = screen_norm(text)
-        return self.game.get(k) or (self.game.get(self.game_folds.get(screen_fold(k))) if len(k) >= 12 else None)
+        same = self.game.get(k) or (self.game.get(self.game_folds.get(screen_fold(k))) if len(k) >= 12 else None)
+        if not same:
+            return None
+        t = " ".join(text.split())
+        return same.get(t) or same[min(same, key=lambda s: (len(re.findall(r"[^\w\s]", s)), s.isupper() != t.isupper()))]
 
     def get(self, text):
         k = screen_norm(text)

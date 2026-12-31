@@ -11607,7 +11607,8 @@ class LorenNotices(unittest.TestCase):
         os.makedirs(os.path.join(root, APP.BACKUP_DIR))
         with open(os.path.join(root, APP.BACKUP_DIR, "memory.json"), "w", encoding="utf-8") as f:
             json.dump({"memory": {"Leave the shop": "غادر المتجر", "Hello [name]!": "أهلاً [name]!", "Elenor smiles at you.": "إلينور تبتسم لك.",
-                                  "Ok": "Ok", "Standard Dagger": "خنجر"}}, f, ensure_ascii=False)
+                                  "Ok": "Ok", "Standard Dagger": "خنجر", "Will": "سوف", "Stop!!": "قف!!",
+                                  "Stop": "توقف", "{i}Review your party{/i} first.": "{i}راجع فريقك{/i} أولاً."}}, f, ensure_ascii=False)
         m = APP.ScreenMemory("x", path=os.path.join(root, "m.json"))
         m.put("Leave the shop", "اترك المتجر")
         with mock.patch.object(APP, "manual_load", lambda r: {"Standard Dagger": "خنجر عادي"}):
@@ -11616,6 +11617,9 @@ class LorenNotices(unittest.TestCase):
         self.assertEqual(m.get("Standard Dagger"), "خنجر عادي")
         self.assertEqual(m.get("E1enor smiles at you"), "إلينور تبتسم لك.")
         self.assertIsNone(m.get("Hello name"))
+        self.assertIsNone(m.get("Will"))  # اسم القدرة أو الشخص لا يصير «سوف»
+        self.assertEqual((m.get("Stop"), m.get("Stop!!"), m.get("Stop.")), ("توقف", "قف!!", "توقف"))
+        self.assertEqual(m.get("Review your party first."), "راجع فريقك أولاً.")
         self.assertIsNone(m.get("Ok"))
         m.save()
         with open(m.path, encoding="utf-8") as f:

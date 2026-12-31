@@ -1261,7 +1261,7 @@ class ScreenSession(QtCore.QObject):
         if self.refiner:
             for p in self.paras:
                 if not p.get("held") and p["src"] not in self.ctx.fixed and self._tr(p["src"]) \
-                        and not self.memory.from_game(self.ctx.ask(p["src"])):
+                        and not (self.memory.from_game(p["src"]) or self.memory.from_game(self.ctx.ask(p["src"]))):
                     self.refiner.add(self.ctx.ask(p["src"]), self.ctx.scene())
         for src in wanted:
             ask = self.ctx.ask(src)
@@ -1284,7 +1284,7 @@ class ScreenSession(QtCore.QObject):
         if fixed:
             return fixed
         ask = self.ctx.ask(src)
-        tr = self.memory.get(ask)
+        tr = self.memory.from_game(src) or self.memory.get(ask)  # الخيار كما كتبته اللعبة، قبل صيغة السؤال عنه
         if tr and self.ctx.named(src, tr):
             return self.ctx.names[src]
         if tr and self.ctx.person(src) and not self._skipped(screen_norm(src)):
