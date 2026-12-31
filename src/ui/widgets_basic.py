@@ -359,6 +359,11 @@ ICON_SVG = {
     "play": '<path d="M8 5.5v13l10.5-6.5z" fill="{c}"/>',
     "stop": '<rect x="7" y="7" width="10" height="10" rx="2" fill="{c}"/>',
     "trash": '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>',
+    "viewCover": '<rect x="3" y="4" width="5" height="16" rx="1.2"/><rect x="9.5" y="4" width="5" height="16" rx="1.2"/>'
+                 '<rect x="16" y="4" width="5" height="16" rx="1.2"/>',
+    "viewWide": '<rect x="3" y="4" width="18" height="7" rx="1.5"/><rect x="3" y="13.5" width="18" height="7" rx="1.5"/>',
+    "viewMini": "".join('<rect x="%s" y="%s" width="4.4" height="4.4" rx="1"/>' % (x_, y_)
+                        for x_ in (3, 9.8, 16.6) for y_ in (3, 9.8, 16.6)),
     "dots": '<circle cx="12" cy="5" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="12" cy="19" r="1.4"/>',
     "plus": '<path d="M12 5v14M5 12h14"/>',
     "panel_open": '<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M15 4v16M9 10l-2 2 2 2"/>',
@@ -1315,6 +1320,8 @@ def empty_state(icon, title, desc, btn_text=None, cb=None, compact=False):
 class GlassFilters(QtWidgets.QFrame):
     """لوحة فلاتر زجاجية (مثل Filter في GameHub): ما خلفها يظهر ضبابياً، وكل مجموعة شرائح تختار عنصراً من
     قائمة منسدلة مخفية (فتبقى منطق الفلترة كما هو)، وزر «إعادة ضبط». تُغلق بالنقر خارجها أو Esc."""
+    GLASS = True  # ما خلفها يظهر ضبابياً. لوحة يتغير ما خلفها وهي مفتوحة: لون صلب
+
     def __init__(self, host, anchor, groups, on_change=None):
         super().__init__(host)
         self.setObjectName("glassPanel")
@@ -1365,7 +1372,7 @@ class GlassFilters(QtWidgets.QFrame):
         y = min(a.y(), max(8, self.host.height() - self.height() - 8))
         rect = QtCore.QRect(x, y, self.width(), self.height())
         try:  # لقطة لما خلف اللوحة، مصغّرة ثم مكبّرة = ضباب
-            self.bg = blur_pixmap(self.host.grab(rect), rect.width(), rect.height())
+            self.bg = blur_pixmap(self.host.grab(rect), rect.width(), rect.height()) if self.GLASS else None
         except Exception:  # noqa
             self.bg = None
         self.setGeometry(rect)
@@ -1417,7 +1424,7 @@ class GlassFilters(QtWidgets.QFrame):
         if self.bg is not None:
             p.drawPixmap(0, 0, self.bg)
         c = QtGui.QColor(colors.get("panel", "#1C1D1F"))
-        c.setAlpha(165)
+        c.setAlpha(165 if self.GLASS else 255)
         p.fillPath(path, c)
         p.setClipping(False)
         pen = QtGui.QPen(QtGui.QColor(255, 255, 255, 34))

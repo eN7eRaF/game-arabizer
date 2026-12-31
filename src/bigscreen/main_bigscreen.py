@@ -125,6 +125,7 @@ def set_big(self, on, remember=False):
     self.big_bar.setVisible(on)
     self.lib_kbd_sync()
     self.cont_card.setMinimumHeight(290 if on else 220)
+    self.lib_view_apply()
     self.refresh_library()  # التبويبات والأغلفة بمقاس الوضع الجديد
     self.stores_populate()
     self.side_wrap.setVisible(not on)
