@@ -110,10 +110,10 @@ def rollback():
     os.makedirs(appdir, exist_ok=True)
     src = open(H.APP, encoding="utf-8").read()
     cur = re.search(r'^VERSION = "([0-9.]+)"', src, re.M).group(1)
-    marker = 'minw = 210 if BIGMODE["on"] else self.MINW'
+    marker = "self.big_grid, self.lib_any = False, False"  # سطر من بناء المكتبة: يعمل عند كل فتح
     assert marker in src, "تغيّر السطر الذي يحاكي خطأ 5.60.1 — حدّث هذا الفحص"
     broken = re.sub(r'^VERSION = "[0-9.]+"', 'VERSION = "99.0.0"', src, count=1, flags=re.M)
-    broken = broken.replace(marker, 'minw = 210 if big["on"] else self.MINW', 1)
+    broken = broken.replace(marker, 'self.big_grid, self.lib_any = big_mode["on"], False', 1)
     with open(os.path.join(appdir, "arabizer.py"), "w", encoding="utf-8") as f:
         f.write(broken)  # «التحديث» الذي نزل للتو
     with open(os.path.join(appdir, "arabizer_prev.py"), "w", encoding="utf-8") as f:
