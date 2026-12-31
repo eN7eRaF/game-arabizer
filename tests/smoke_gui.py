@@ -4434,7 +4434,11 @@ def drive():
         w.report_form_game("")
         assert w.rep_ui["imgs"] == [] and not w.rep_ui["shots"].isVisible(), "صور لعبة بقيت لتقرير غيرها"
         w.report_form_game(rpgm)
-        w.report_form_shot()
+        # النافذة والتصوير وهميان: screencapture على الماك لا يصوّر نافذة الفحص
+        from unittest import mock as _mock
+        with _mock.patch.object(w, "_screen_pick_auto", lambda wins, p, fh: {"id": 1}), \
+                _mock.patch.object(w, "_window_png", lambda win: b"\x89PNG\r\n\x1a\nshot"):
+            w.report_form_shot()
         assert len(w.rep_ui["imgs"]) == 1, "«صوّر اللعبة الآن» من النموذج لم يرفق الصورة"
         w.report_form_clear_images()
         w.go(0)
