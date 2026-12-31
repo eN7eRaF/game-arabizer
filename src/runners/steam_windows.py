@@ -601,18 +601,103 @@ def steamwin_eula_html(url):
 
 
 STEAMWIN_DXMT_DLLS = ("dxgi", "d3d11", "d3d10core")
+STEAMWIN_DXMT = ("dxmt", "dxmt_video")
+STEAM_OVERLAY_DLLS = ("gameoverlayrenderer", "gameoverlayrenderer64")
+
+# فيديو ألعاب Unity (تقرير Koumajou، 2026-12-31): Unity يفك MP4 في جهاز D3D11 ويشارك صورته مع جهاز الرسم.
+# DXVK على الماك لا يدعم المشاركة، وDXMT منذ 0.72 يحتاج لها Wine 10.18 (وWine ستيم 10.0). DXMT 0.71 يشاركها داخل
+# العملية نفسها بأي Wine. جُرّب داخل اللعبة: اكتملت المقدمة. حين يصير Wine ستيم 10.18 أو أحدث يُعاد النظر فيه.
+SHARED_VIDEO_ERRORS = ("Failed to create shared resource", "Failed getting shared handle", "DeviceTexture: Invalid device handle")
 
 
-def steamwin_stack(profile, dx):
-    """طريقة رسوميات لعبة في ستيم لويندوز: DXMT إن اختيرت وهي جاهزة، وإلا DXVK الموجود في بيئة ستيم (كما كان)."""
-    return "dxmt" if graphics_pick(profile, dx) == "dxmt" and graphics_ready("dxmt") else "dxvk"
+def _unity_data_dirs(root):
+    try:
+        return [os.path.join(root, n) for n in os.listdir(root)
+                if n.endswith("_Data") and os.path.isdir(os.path.join(root, n))
+                and (os.path.isfile(os.path.join(root, "UnityPlayer.dll"))
+                     or os.path.isfile(os.path.join(root, n, "globalgamemanagers")))]
+    except OSError:
+        return []
 
 
-def _steamwin_dxmt_builtin():
+def _file_has(path, needle):
+    """هل في الملف هذا النص؟ قطعة قطعة، فلا يُحمَّل ملف كبير كله في الذاكرة."""
+    tail = b""
+    try:
+        with open(path, "rb") as f:
+            for blk in iter(lambda: f.read(1 << 20), b""):
+                if needle in tail + blk:
+                    return True
+                tail = blk[-(len(needle) - 1):]
+    except OSError:
+        pass
+    return False
+
+
+def unity_has_video(root):
+    """لعبة Unity فيها فيديو MP4: اسمه في كائن VideoClip داخل ملفات ‎.assets، أو ملف ‎.mp4 في StreamingAssets."""
+    for d in _unity_data_dirs(root):
+        for _r, _d, fs in os.walk(os.path.join(d, "StreamingAssets")):
+            if any(n.lower().endswith(".mp4") for n in fs):
+                return True
+        if any(n.endswith(".assets") and _file_has(os.path.join(d, n), b".mp4") for n in sorted(os.listdir(d))):
+            return True
+    return False
+
+
+def shared_video_failed(log_text, appid):
+    """هل ظهر خطأ مشاركة صورة الفيديو في آخر تشغيل لهذه اللعبة؟ (سجل ستيم مشترك بين ألعابه)"""
+    parts = re.split(r"(?m)^\[arabizer\] (\d+) graphics ", log_text or "")
+    last = next((parts[i + 1] for i in range(len(parts) - 2, 0, -2) if parts[i] == str(appid)), "")
+    return any(x in last for x in SHARED_VIDEO_ERRORS)
+
+
+def steamwin_video_check(root, appid):
+    """يسجّل في المكتبة أن فيديو اللعبة يحتاج المشاركة إن قاله سجل آخر تشغيل (فيديو داخل حزم لا يظهر اسمه في الملفات)."""
+    if (lib_get(root) or {}).get("unity_video") or not _unity_data_dirs(root):
+        return
+    try:
+        with open(os.path.join(CACHE_DIR, "logs", "steamwin.log"), "rb") as f:
+            f.seek(0, 2)
+            f.seek(max(0, f.tell() - (4 << 20)))
+            text = f.read().decode("utf-8", "replace")
+    except OSError:
+        return
+    if shared_video_failed(text, appid):
+        lib_set(root, unity_video=True)
+
+
+def steamwin_pick(profile, dx, root=None):
+    """طريقة رسوميات لعبة في ستيم لويندوز، ولو لم تُنزَّل بعد: لعبة Unity فيها فيديو ← DXMT 0.71، وغيرها كبقية الألعاب.
+    اختيار اللاعب يغلب."""
+    if root and dx == "11" and "graphics" not in (profile or {}).get("_user", ()) and graphics_installable("dxmt_video") \
+            and ((lib_get(root) or {}).get("unity_video") or unity_has_video(root)):
+        return "dxmt_video"
+    return graphics_pick(profile, dx)
+
+
+def steamwin_stack(profile, dx, root=None):
+    """الطريقة التي تُطبَّق الآن: DXMT إن اختيرت وهي جاهزة، وإلا DXVK الموجود في بيئة ستيم (كما كان)."""
+    st = steamwin_pick(profile, dx, root)
+    return st if st in STEAMWIN_DXMT and graphics_ready(st) else "dxvk"
+
+
+def _replace_if_changed(src, dst):
+    """ينسخ إلى ملف جديد ثم يضعه مكان القديم: لعبة DXMT تعمل بالنسخة الأخرى تبقى على ملفاتها المفتوحة."""
+    import filecmp
+    import shutil
+    if os.path.isfile(dst) and filecmp.cmp(src, dst, shallow=False):
+        return
+    tmp = "%s.%d.tmp" % (dst, os.getpid())
+    shutil.copy2(src, tmp)
+    os.replace(tmp, dst)
+
+
+def _steamwin_dxmt_builtin(stack):
     """DXMT مكتبات builtin في Wine ستيم (تحل محل d3d11 الخاص بـ Wine؛ النسخة الأصلية تُحفظ مرة بلاحقة ‎.wine-orig‎).
     لا تغيّر الألعاب الأخرى: كل ألعاب ستيم تحمّل DXVK native من البيئة (DllOverrides العامة)، إلا التي تختار builtin."""
     import shutil
-    d = graphics_ready("dxmt")
+    d = graphics_ready(stack)
     libw = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(steamwin_wine()))), "lib", "wine")
     for arch, sub in (("x64", "x86_64-windows"), ("x32", "i386-windows")):
         for n in STEAMWIN_DXMT_DLLS + ("winemetal",):
@@ -621,29 +706,49 @@ def _steamwin_dxmt_builtin():
                 continue
             if os.path.isfile(dst) and not os.path.isfile(dst + ".wine-orig"):
                 shutil.copy2(dst, dst + ".wine-orig")
-            shutil.copy2(src, dst)
+            _replace_if_changed(src, dst)
     so = os.path.join(d, "unix", "winemetal.so")
     if os.path.isfile(so) and os.path.isdir(os.path.join(libw, "x86_64-unix")):
-        shutil.copy2(so, os.path.join(libw, "x86_64-unix", "winemetal.so"))
+        _replace_if_changed(so, os.path.join(libw, "x86_64-unix", "winemetal.so"))
+
+
+def _wine_reg_values(wine, key, env):
+    """{اسم القيمة: نصها} لمفتاح في سجل Wine، أو {} إن لم يوجد."""
+    code, out = _run([wine, "reg", "query", key], 60, env)
+    if code:
+        return {}
+    return {m.group(1): m.group(2).strip() for m in re.finditer(r"(?m)^[ \t]+(\S+)[ \t]+REG_SZ\b[ \t]*([^\r\n]*)", out)}
 
 
 def steamwin_apply_graphics(exe_names, stack):
     """قبل تشغيل لعبة من ستيم: DXMT ← مكتباته builtin وإعداد AppDefaults لكل عملية من عملياتها (game_process_names:
-    المشغّل وملف المحرك)؛ DXVK ← يُمسح إعدادها. إعداد DXMT لم يُكتب ← RuntimeError بنص Wine، لا صمت."""
+    المشغّل وملف المحرك)؛ DXVK ← يُمسح إعدادها. ‏DXMT 0.71 ← يُمنع عنها Steam Overlay أيضاً: يطلب أمراً ناقصاً فيها
+    (SwapDeviceContextState) فتُغلق اللعبة بعد ثوانٍ. إعداد DXMT لم يُكتب ← RuntimeError بنص Wine، لا صمت."""
     wine = steamwin_wine()
     if not wine:
         return
     names = [exe_names] if isinstance(exe_names, str) else list(exe_names)
     env = steamwin_env()
-    if stack == "dxmt":
-        _steamwin_dxmt_builtin()
+    values = []
+    if stack in STEAMWIN_DXMT:
+        _steamwin_dxmt_builtin(stack)
+        values = [(n, "builtin") for n in STEAMWIN_DXMT_DLLS]
+    if stack == "dxmt_video":  # بالنجمة: ستيم يحمّلها بمسارها الكامل
+        values += [(star + n, "") for n in STEAM_OVERLAY_DLLS for star in ("", "*")]
     for name in names:
         key = "HKCU\\Software\\Wine\\AppDefaults\\%s\\DllOverrides" % name
-        if stack != "dxmt":
+        if not values:
             _run([wine, "reg", "delete", key, "/f"], 60, env)  # لا إعداد لها أصلاً: يفشل الأمر وهو المطلوب
             continue
-        for n in STEAMWIN_DXMT_DLLS:
-            code, out = _run([wine, "reg", "add", key, "/v", n, "/d", "builtin", "/f"], 60, env)
+        # يُكتب الناقص فقط: مسح الإعداد ثم كتابته ترك لعبة تبدأ في تلك اللحظة بلا إعداد (Koumajou، أول تشغيل 5.197.2)
+        now = _wine_reg_values(wine, key, env)
+        for n in [star + d for d in STEAM_OVERLAY_DLLS for star in ("", "*")]:
+            if n in now and n not in dict(values):
+                _run([wine, "reg", "delete", key, "/v", n, "/f"], 60, env)
+        for n, v in values:
+            if now.get(n) == v:
+                continue
+            code, out = _run([wine, "reg", "add", key, "/v", n, "/d", v, "/f"], 60, env)
             if code:
                 raise RuntimeError("لم يُكتب إعداد DXMT لـ %s (%s): %s" % (name, code, out.strip()[-300:]))
 

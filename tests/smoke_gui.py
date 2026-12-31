@@ -614,6 +614,9 @@ def drive():
             w.steamwin_play(_ug)
             yield from until(lambda: "Steam يبدأ" in w.game_play.text())
             assert "Steam يبدأ" in w.game_play.text() and not w.game_play.isEnabled(), w.game_play.text()
+            _n = len(_calls)
+            w.steamwin_play(_ug)  # ضغطة ثانية واللعبة تبدأ: لا أمر ثانٍ
+            assert w.launching == {_ug} and len(_calls) == _n, (_calls, w.launching)
             w.sync_running(_ug)  # تحديث المكتبة أو إعادة بناء الصفحة أثناء الانتظار لا يرجعان الزر لـ «العب»
             assert "Steam يبدأ" in w.game_play.text() and not w.game_play.isEnabled(), w.game_play.text()
             w.open_game(_ug)
@@ -626,7 +629,7 @@ def drive():
             assert not app_mod.lib_get(_ug).get("steam_offline")
             _seen.set()
             yield from until(lambda: _ug not in w.launching)
-            assert _calls[-1] == ("launch", "1229880"), _calls
+            assert _calls.count(("launch", "1229880")) == 1, _calls
             # انتظار طويل: الزر يعرض المدة ويصير «إلغاء»، والضغط يوقف التشغيل ويعيد «العب»
             _ca, app_mod.STEAM_CANCEL_AFTER = app_mod.STEAM_CANCEL_AFTER, 0
             _slow.append(1)

@@ -16020,6 +16020,130 @@ class SteamGameGraphics(unittest.TestCase):
         self.assertEqual(APP.steamwin_stack(dict(APP.LAUNCH_DEFAULTS), "9"), "dxvk")
 
 
+class UnityVideoOnSteam(unittest.TestCase):
+    """تقرير Koumajou Remilia (2026-12-31): فيديو المقدمة مساحة زرقاء فارغة. Unity يفك الفيديو في جهاز D3D11 ويشارك
+    صورته مع جهاز الرسم، وDXVK على الماك لا يدعم المشاركة، وDXMT 0.81 يحتاج لها Wine 10.18 (وWine ستيم 10.0)."""
+
+    setUp0, tearDown = SteamGameGraphics.setUp, SteamGameGraphics.tearDown
+
+    def setUp(self):
+        self.setUp0()
+        self.old = os.path.join(self.tmp, "dxmt071")
+        shutil.copytree(self.dx, self.old)
+        for r, _d, fs in os.walk(self.old):
+            for n in fs:
+                open(os.path.join(r, n), "wb").write(b"0.71-" + n.encode())
+        self.ready = {"dxmt": self.dx, "dxmt_video": self.old, "dxvk": "/dxvk"}
+        p = mock.patch.object(APP, "graphics_ready", lambda st: self.ready.get(st, ""))
+        p.start()
+        self.p.insert(0, p)
+        self.game = os.path.join(self.tmp, "Game")
+        self.data = os.path.join(self.game, "Game_Data")
+        os.makedirs(self.data)
+        open(os.path.join(self.game, "UnityPlayer.dll"), "wb").close()
+        self.prof = dict(APP.LAUNCH_DEFAULTS)
+
+    def clip(self, name="sharedassets0.assets", body=b"\0" * 90 + b"Assets/Movie/koumajo_OP_EN.mp4\0"):
+        with open(os.path.join(self.data, name), "wb") as f:
+            f.write(body)
+
+    def test_unity_game_with_video_takes_old_dxmt(self):
+        self.assertEqual(APP.steamwin_stack(self.prof, "11", self.game), "dxvk")  # بلا فيديو: كما كان
+        self.clip()
+        self.assertEqual(APP.steamwin_stack(self.prof, "11", self.game), "dxmt_video")
+        # ما اختاره البرنامج من قبل لا يمنعه، واختيار اللاعب يغلب
+        self.assertEqual(APP.steamwin_stack(dict(self.prof, graphics="dxmt"), "11", self.game), "dxmt_video")
+        self.assertEqual(APP.steamwin_stack(dict(self.prof, graphics="dxvk", _user=["graphics"]), "11", self.game), "dxvk")
+        self.assertEqual(APP.steamwin_stack(self.prof, "9", self.game), "dxvk")
+
+    def test_name_split_between_two_reads_is_found(self):
+        self.clip(body=b"\0" * ((1 << 20) - 2) + b".mp4\0")
+        self.assertTrue(APP.unity_has_video(self.game))
+
+    def test_streaming_assets_video(self):
+        d = os.path.join(self.data, "StreamingAssets", "movie")
+        os.makedirs(d)
+        open(os.path.join(d, "Intro.MP4"), "wb").close()
+        self.assertTrue(APP.unity_has_video(self.game))
+
+    def test_not_unity(self):
+        self.clip()
+        os.remove(os.path.join(self.game, "UnityPlayer.dll"))
+        os.rename(self.data, os.path.join(self.game, "stuff"))
+        self.assertFalse(APP.unity_has_video(self.game))
+
+    def test_log_of_last_launch_reveals_video_packed_in_bundles(self):
+        """فيديو داخل حزم مضغوطة لا يظهر اسمه في الملفات: خطأ المشاركة في سجل آخر تشغيل يكفي."""
+        bad = "err:   Failed to create shared resource: VK_KHR_EXTERNAL_MEMORY_WIN32 not supported\n"
+        log = "[arabizer] 11 graphics dxvk\n%s[arabizer] 22 graphics dxvk\ninfo: ok\n" % bad
+        self.assertTrue(APP.shared_video_failed(log, "11"))
+        self.assertFalse(APP.shared_video_failed(log, "22"))
+        self.assertFalse(APP.shared_video_failed(log, "1"))
+        self.assertFalse(APP.shared_video_failed(log + "[arabizer] 11 graphics dxmt_video\n", "11"))
+        self.assertTrue(APP.shared_video_failed("[arabizer] 5 graphics dxmt\nerr:   DeviceTexture: Invalid device handle\n", "5"))
+
+    def test_download_failed_falls_back(self):
+        self.clip()
+        self.ready["dxmt_video"] = None
+        self.assertEqual(APP.steamwin_pick(self.prof, "11", self.game), "dxmt_video")  # تُنزَّل أولاً
+        self.assertEqual(APP.steamwin_stack(self.prof, "11", self.game), "dxvk")
+        with mock.patch.object(APP, "_graphics_failed", lambda st, msg=None: "offline"):
+            self.assertEqual(APP.steamwin_pick(self.prof, "11", self.game), "dxvk")
+
+    def test_overlay_is_blocked_for_this_game_only(self):
+        """Steam Overlay يطلب من DXMT 0.71 أمراً ناقصاً (SwapDeviceContextState) فتُغلق اللعبة بعد 5 ثوانٍ."""
+        APP.steamwin_apply_graphics("K.exe", "dxmt_video")
+        adds = {c[c.index("/v") + 1]: c[c.index("/d") + 1] for c in self.calls if "add" in c}
+        self.assertEqual(adds, {"dxgi": "builtin", "d3d11": "builtin", "d3d10core": "builtin", "gameoverlayrenderer": "",
+                                "*gameoverlayrenderer": "", "gameoverlayrenderer64": "", "*gameoverlayrenderer64": ""})
+        self.assertTrue(all("AppDefaults\\K.exe" in " ".join(c) for c in self.calls))
+        self.assertEqual(open(os.path.join(self.lib, "x86_64-unix", "winemetal.so"), "rb").read(), b"0.71-winemetal.so")
+        del self.calls[:]
+        with mock.patch.object(APP, "_run", self.registry(adds)):
+            APP.steamwin_apply_graphics("K.exe", "dxmt")  # عاد إلى 0.81: منع الـ Overlay يزول معه، وغيره لا يُمس
+        self.assertEqual(sorted(c[c.index("/v") + 1] for c in self.calls if "delete" in c),
+                         sorted(star + n for n in APP.STEAM_OVERLAY_DLLS for star in ("", "*")))
+        self.assertFalse([c for c in self.calls if "add" in c])
+        self.assertEqual(open(os.path.join(self.lib, "x86_64-windows", "d3d11.dll"), "rb").read(), b"DXMT-d3d11")
+
+    def registry(self, values):
+        """_run وهمي: ‎reg query‎ يعيد هذه القيم بشكل Wine الحقيقي، والبقية تُسجَّل."""
+        def run(cmd, timeout=60, env=None):
+            self.calls.append(cmd)
+            if "query" in cmd:
+                return 0, "\r\n%s\r\n%s\r\n" % (cmd[3], "\r\n".join("    %s    REG_SZ    %s" % kv for kv in values.items()))
+            return 0, ""
+        return run
+
+    def test_right_settings_are_never_removed_during_launch(self):
+        """جهاز المستخدم (5.197.2، أول تشغيل): أُرسل تشغيلان، والثاني مسح إعداد اللعبة وهي تبدأ فبدأت بـ DXVK والفيديو
+        معطّل. الإعداد الصحيح يُقرأ ولا يُكتب."""
+        APP.steamwin_apply_graphics("K.exe", "dxmt_video")
+        self.assertFalse([c for c in self.calls if "delete" in c], self.calls)
+        adds = {c[c.index("/v") + 1]: c[c.index("/d") + 1] for c in self.calls if "add" in c}
+        del self.calls[:]
+        with mock.patch.object(APP, "_run", self.registry(adds)):
+            APP.steamwin_apply_graphics("K.exe", "dxmt_video")
+        self.assertEqual([c[2] for c in self.calls], ["query"])
+
+    @unittest.skipIf(os.name == "nt", "ملفات مفتوحة على Windows لا تُستبدل؛ Wine ستيم على الماك فقط")
+    def test_running_game_keeps_its_own_version(self):
+        """لعبة DXMT تعمل ثم تُفتح أخرى بنسخة ثانية: ملفات الأولى المفتوحة لا تتغير تحتها."""
+        APP.steamwin_apply_graphics("A.exe", "dxmt")
+        so = os.path.join(self.lib, "x86_64-unix", "winemetal.so")
+        with open(so, "rb") as f:
+            APP.steamwin_apply_graphics("B.exe", "dxmt_video")
+            self.assertEqual(f.read(), b"ELF")
+        ino = os.stat(so).st_ino
+        APP.steamwin_apply_graphics("B.exe", "dxmt_video")  # النسخة نفسها: لا يُكتب شيء
+        self.assertEqual(os.stat(so).st_ino, ino)
+
+    def test_old_dxmt_is_not_offered_or_used_elsewhere(self):
+        self.assertTrue(APP.GRAPHICS_STACKS["dxmt_video"]["steam_only"])
+        for dx in ("9", "11", "12"):
+            self.assertNotIn("dxmt_video", APP.graphics_auto_order(dx))
+
+
 class GraphicsReviewFixes(unittest.TestCase):
     """مراجعة 5.141.0: لا حلقات تشغيل بلا نهاية، واختيار اللاعب الذي فشل تنزيله يوقف التشغيل برسالة،
     وانهيار لا علاقة له بالرسوميات لا يبدّل طريقتها، وفشل تجهيز DXMT لا يمنع اللعبة."""

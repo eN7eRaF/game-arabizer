@@ -895,6 +895,9 @@ def steam_prewarm(self, p):
 def steamwin_play(self, p):
     """لعبة ستيم محمية: ستيم لويندوز (يُثبَّت مرة، والدخول فيه مرة)، ومكونات ويندوز في بيئته، ثم ‎-applaunch‎."""
     e = lib_get(p) or {}
+    if p in getattr(self, "launching", ()) or p in self.ext_running:  # ضغطة ثانية: أمران لستيم على اللعبة نفسها
+        self.statusBar().showMessage("«%s» تبدأ أو تعمل الآن" % (e.get("name") or game_name(p)), 6000)
+        return
     if not steamwin_installed() or not steamwin_logged_in():  # معالج الدخول على صفحة «تشغيل الألعاب المحمية»
         self.steam_unified_login(lambda: self.steamwin_play(p), page=2)
         return
@@ -919,8 +922,10 @@ def steamwin_play(self, p):
     exe = (find_launch(dict(e, launch="direct")) or {}).get("target") or ""
     prof = launch_profile(e)
     dx = game_dx_api(p, exe) if exe else ""
-    if graphics_pick(prof, dx) == "dxmt" and graphics_ready("dxmt") is None:  # أسرع طريقة لم تُنزَّل بعد: مرة واحدة
-        self.resolve_need(p, "NEED_GRAPHICS:dxmt")
+    steamwin_video_check(p, e["appid"])
+    pick = steamwin_pick(prof, dx, p)
+    if pick in STEAMWIN_DXMT and graphics_ready(pick) is None:  # طريقة لم تُنزَّل بعد: مرة واحدة
+        self.resolve_need(p, "NEED_GRAPHICS:" + pick)
         return
     self.statusBar().showMessage("⏳ تشغيل «%s» من Steam لنظام Windows..." % (e.get("name") or game_name(p)), 15000)
     self.launching = getattr(self, "launching", set()) | {p}  # حتى تبدأ عملية اللعبة أو يفشل التشغيل
@@ -937,7 +942,7 @@ def steamwin_play(self, p):
         err, clash = None, False
         try:
             if exe:  # طريقة الرسوميات لهذه اللعبة (DXMT أو DXVK) قبل أن يشغّلها ستيم؛ فشلها لا يمنع اللعب
-                stack = steamwin_stack(prof, dx)
+                stack = steamwin_stack(prof, dx, p)
                 try:
                     steamwin_apply_graphics(game_process_names(p, exe), stack)
                     note = "graphics %s" % stack
@@ -945,7 +950,7 @@ def steamwin_play(self, p):
                     note = "graphics %s failed: %s" % (stack, ex)
                 try:  # في سجل ستيم نفسه: بأي طريقة رسوميات بدأت هذه اللعبة، أو لماذا لم تُطبَّق
                     with open(slog, "a", encoding="utf-8") as f:
-                        f.write("[arabizer] %s %s\n" % (e["appid"], note))
+                        f.write("[arabizer] %s %s @%d\n" % (e["appid"], note, time.time()))
                 except OSError:
                     pass
             steamwin_launch(p, e["appid"], slog, step, cancelled=stop.is_set)
