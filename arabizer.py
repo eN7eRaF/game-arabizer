@@ -34,7 +34,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.191.0"
+VERSION = "5.192.0"
 
 PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل عند الفتح، ويُغلق البرنامج بعد انتهائها (اختصار Steam)
 # ---------------- ملاحظات التحديث (قسم «ملاحظات التحديث» في الإعدادات) ----------------
@@ -43,6 +43,11 @@ PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل ع
 # النوع من رقم الإصدار: آخر رقم 0 ← «تحديث كبير»، وغيره ← «إصلاح سريع» (يُغيَّر بـ "kind" عند الحاجة).
 
 PATCH_NOTES = [
+    {"v": "5.192.0", "date": "2026-12-31", "items": [
+        "الحفظ السحابي لألعاب Epic Games التي تدعمه: ينزل حفظك من حسابك قبل اللعب ويُرفع بعده، بلا مشغّل Epic",
+        "إن اختلف حفظ جهازين يسألك البرنامج أيهما يبقى، والحفظ الذي يُستبدل تُحفظ منه نسخة أولاً",
+        "بعد كل رفع يتأكد البرنامج أن حفظك وصل كاملاً، وإن انقطع أعاده في المرة التالية",
+        "حالته و«زامن الآن» في إعدادات اللعبة، وتوقفه من الإعدادات، قسم Epic Games"]},
     {"v": "5.191.0", "date": "2026-12-31", "items": [
         "ألعاب Epic Games تُحدَّث من البرنامج: تُفحص نسختها كل يوم، ويظهر «حدّث» في صفحة اللعبة، وينزل ما تغيّر وحده",
         "«تحقق وأصلح» لألعاب Epic: يقرأ ملفات اللعبة وينزّل التالف والناقص منها",
@@ -31126,7 +31131,7 @@ LEGENDARY_VER = "0.21.1"
 EPIC_OTHERS = {"ubisoftconnect": "Ubisoft Connect", "origin": "EA app", "the ea app": "EA app"}
 EPIC_HOME = os.path.join(CACHE_DIR, "epic")
 _EPIC_TOOL_LOCK, _EPIC_SES_LOCK = threading.Lock(), threading.Lock()
-_epic_runs = [0]  # عمليات تعمل الآن: رمز الوصول يُحذف بعد آخرها
+_epic_runs = {}  # {مجلد الأداة: عمليات تعمل فيه الآن}: رمز الوصول يُحذف بعد آخرها
 
 # الأب يغلق أنبوب الإدخال (إيقاف، أو أُغلق البرنامج) فتتوقف العملية وأبناؤها: وإلا بقي التنزيل يعمل وحده
 _EPIC_BOOT = """
@@ -31181,8 +31186,8 @@ def epic_tool(say=None):
         return d
 
 
-def _epic_session_file(offline):
-    """يكتب دخول الأداة: رمز وصول صالح نصف ساعة على الأقل، بلا رمز تجديد. offline: الاسم والرقم وحدهما."""
+def _epic_session_file(offline, cfg):
+    """يكتب دخول الأداة في مجلدها cfg: رمز وصول صالح نصف ساعة على الأقل، بلا رمز تجديد. offline: الاسم والرقم وحدهما."""
     import datetime
     tok, exp = "", 0
     if not offline:
@@ -31190,26 +31195,28 @@ def _epic_session_file(offline):
         exp = _store_access["epic"][1]
     acc = store_account("epic") or {}
     when = datetime.datetime.fromtimestamp(exp, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
-    os.makedirs(_epic_cfg(), exist_ok=True)
-    ini = _epic_cfg("config.ini")
+    os.makedirs(cfg, exist_ok=True)
+    ini = os.path.join(cfg, "config.ini")
     if not os.path.isfile(ini):
         _write_text(ini, "[Legendary]\ndisable_update_check = true\ndisable_update_notice = true\n")
-    tmp = _epic_cfg("user.json.new")
+    tmp = os.path.join(cfg, "user.json.new")
     with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as f:
         json.dump({"access_token": tok, "refresh_token": "", "expires_at": when, "account_id": acc.get("id") or "",
                    "displayName": acc.get("name") or ""}, f)
-    os.replace(tmp, _epic_cfg("user.json"))
+    os.replace(tmp, os.path.join(cfg, "user.json"))
 
 
-def epic_run(args, on_line=None, stop=None, offline=False, timeout=None, on_out=None):
-    """يشغّل الأداة حتى تنتهي. يعيد (رمز الخروج، الناتج، السجل). on_line: كل سطر من السجل، وon_out: من الناتج. DlStopped إن أوقفه اللاعب."""
+def epic_run(args, on_line=None, stop=None, offline=False, timeout=None, on_out=None, cfg=None):
+    """يشغّل الأداة حتى تنتهي. يعيد (رمز الخروج، الناتج، السجل). on_line: كل سطر من السجل، وon_out: من الناتج.
+    cfg: مجلد آخر للأداة غير مجلد التثبيت. DlStopped إن أوقفه اللاعب."""
     import subprocess
-    tool = epic_tool()
-    env = dict(os.environ, PYTHONPATH=tool, PYTHONUNBUFFERED="1", PYTHONUTF8="1", LEGENDARY_CONFIG_PATH=_epic_cfg())
+    tool, tz = epic_tool(), {"TZ": "UTC0"} if cfg else {}  # أسماء نسخ الحفظ أوقات بتوقيت غرينتش
+    cfg = cfg or _epic_cfg()
+    env = dict(os.environ, PYTHONPATH=tool, PYTHONUNBUFFERED="1", PYTHONUTF8="1", LEGENDARY_CONFIG_PATH=cfg, **tz)
     out, err, t0 = [], [], time.time()
     with _EPIC_SES_LOCK:
-        _epic_session_file(offline)
-        _epic_runs[0] += 1
+        _epic_session_file(offline, cfg)
+        _epic_runs[cfg] = _epic_runs.get(cfg, 0) + 1
     try:
         p = subprocess.Popen([sys.executable, "-c", _EPIC_BOOT] + args, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                              stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace", creationflags=_NOWIN,
@@ -31250,10 +31257,10 @@ def epic_run(args, on_line=None, stop=None, offline=False, timeout=None, on_out=
         return p.returncode, out, err
     finally:
         with _EPIC_SES_LOCK:
-            _epic_runs[0] -= 1
-            if not _epic_runs[0]:
+            _epic_runs[cfg] -= 1
+            if not _epic_runs[cfg]:
                 try:
-                    os.remove(_epic_cfg("user.json"))
+                    os.remove(os.path.join(cfg, "user.json"))
                 except OSError:
                     pass
 
@@ -31634,38 +31641,41 @@ def epic_launch_args(app, stop=None):
             _diag("legendary launch: " + "\n".join(err[-15:]))
             note = "تعذر الوصول إلى Epic الآن."
     return [], note
-# ================= الحفظ السحابي لألعاب GOG =================
-# GOG يصف مجلدات الحفظ لكل لعبة (remote-config)، ويحفظ كل ملف مضغوطاً بـ gzip باسم «المجلد/المسار»، وبصمته بصمة المضغوط لا
-# بصمة الحفظ. فلا نقارن البصمتين مباشرة: نحفظ بعد كل مزامنة سجلاً بما كان هنا وهناك، ونسأل: ما الذي تغيّر منذئذ؟
+# ================= الحفظ السحابي لألعاب المتاجر: المزامنة نفسها لكل متجر =================
+# كل متجر يصف مجلدات الحفظ وينقل الملفات (src/library/gog_cloud.py وsrc/library/epic_cloud.py)، والقرار هنا.
+# نحفظ بعد كل مزامنة سجلاً بما كان هنا وهناك، ونسأل: ما الذي تغيّر منذئذ؟
 #   هنا فقط ← يُرفع. هناك فقط ← ينزل. في الجهتين ← يُقارن المحتوى نفسه، فإن اختلف يختار اللاعب.
 # الحفظ مجموعة واحدة: لا نخلط ملفات من جهتين. وقبل أي استبدال أو حذف تُنسخ النسخة التي ستذهب، هنا كانت أو في السحابة.
 # انقطاع في الوسط آمن بلا علامات: ما وصل يصير متطابقاً فلا يُحسب تغييراً في المرة التالية.
-# واجهة غير رسمية: إن تعطلت تعمل اللعبة بحفظ الجهاز كما هو.
-GOG_CLOUD = "https://cloudstorage.gog.com/v1"
-GOG_REMOTE = "https://remote-config.gog.com/components/galaxy_client/clients/%s?component_version=2.0.45"
-# الخدمة لا تقبل إلا اسم برنامج GOG، و‎dont_sync_marker‎ كي لا يعدّ جهاز آخر ما رفعناه ملفاً رفعه هو
-GOG_CLOUD_UA = "GOGGalaxyCommunicationService/2.0.13.27 (Windows_32bit) dont_sync_marker/true installation_source/gog"
-GOG_CLOUD_GONE = "aadd86936a80ee8a369579c3926f1b3c"  # بصمة يضعها GOG مكان ملف حُذف
-GOG_CLOUD_INFO_AGE = 7 * 86400
-GOG_CLOUD_REV = 2  # يُرفع حين نعرف أماكن حفظ جديدة، فيُسأل من جديد عن ألعاب لم نعرف مكانها
-GOG_CLOUD_MAX = (5000, 512 << 20)  # ملفات وحجم: أكثر من هذا ليس مجلد حفظ
-GOG_CLOUD_KEEP = 10  # نسخ احتياطية تلقائية تبقى لكل لعبة. ما نُسخ عند اختيار اللاعب بين حفظين لا يُحذف أبداً
+# واجهات غير رسمية: إن تعطلت تعمل اللعبة بحفظ الجهاز كما هو.
+CLOUD_REV = 2  # يُرفع حين نعرف أماكن حفظ جديدة، فيُسأل من جديد عن ألعاب لم نعرف مكانها
+CLOUD_MAX = (5000, 512 << 20)  # ملفات وحجم: أكثر من هذا ليس مجلد حفظ
+CLOUD_KEEP = 10  # نسخ احتياطية تلقائية تبقى لكل لعبة. ما نُسخ عند اختيار اللاعب بين حفظين لا يُحذف أبداً
 _CLOUD_JUNK = {".ds_store", "thumbs.db", "desktop.ini"}
-_cloud_lock, _cloud_locks, _cloud_secret = threading.Lock(), {}, {}
+_cloud_lock, _cloud_locks = threading.Lock(), {}
 
 
-def gog_cloud_on():
-    return load_cfg().get("gog_cloud", True) is not False
+def store_cloud_on(kind):
+    return load_cfg().get(kind + "_cloud", True) is not False
+
+
+def cloud_key(j):
+    """مفتاح لعبة من سجل تنزيلها: رقمها في GOG، أو epic- قبل اسمها عند Epic."""
+    return ("epic-" if j["store"] == "epic" else "") + str(j["id"])
+
+
+def _cloud_kind(gid):
+    return ("epic", gid[5:]) if gid.startswith("epic-") else ("gog", gid)
 
 
 # ---------- السجل ----------
 def _cloud_state_path(gid):
-    return os.path.join(CACHE_DIR, "gog_cloud", "%s.json" % gid)
+    return os.path.join(CACHE_DIR, _cloud_kind(gid)[0] + "_cloud", "%s.json" % _cloud_kind(gid)[1])
 
 
-def gog_cloud_state(gid):
+def cloud_state(gid):
     """سجل اللعبة: info (مجلدات الحفظ من GOG)، files (آخر مزامنة)، t (وقتها)، need (ما ينتظر: conflict أو retry)،
-    ok (هل لها حفظ سحابي نعرف مكانه؟)."""
+    ok (هل لها حفظ سحابي نعرف مكانه؟)، sending (رفع إلى Epic لم يُتأكد من وصوله)."""
     try:
         with open(_cloud_state_path(gid), encoding="utf-8") as f:
             d = json.load(f)
@@ -31673,67 +31683,20 @@ def gog_cloud_state(gid):
         return {}
     if not isinstance(d, dict):
         return {}
-    if d.get("ok") is False and d.get("rev") != GOG_CLOUD_REV:
+    if d.get("ok") is False and d.get("rev") != CLOUD_REV:
         del d["ok"]
     return d
 
 
 def _cloud_state_set(gid, **kw):
     with _cloud_lock:
-        d = dict(gog_cloud_state(gid), rev=GOG_CLOUD_REV, **kw)
+        d = dict(cloud_state(gid), rev=CLOUD_REV, **kw)
         p = _cloud_state_path(gid)
         os.makedirs(os.path.dirname(p), exist_ok=True)
         with open(p + ".tmp", "w", encoding="utf-8") as f:
             json.dump(d, f, ensure_ascii=False)
         os.replace(p + ".tmp", p)
     return d
-
-
-# ---------- ما يقوله GOG عن اللعبة ----------
-def gog_cloud_info(gid, os_, full=True):
-    """{client, locs: [[الاسم، المكان]]} لنسخة اللعبة على هذا النظام (windows أو osx)، وlocs فارغة إن لم يكن لها حفظ سحابي.
-    full: للمزامنة نفسها، فيلزم سر اللعبة في الذاكرة."""
-    old = (gog_cloud_state(gid).get("info") or {}).get(os_)
-    if old and time.time() - old["t"] < GOG_CLOUD_INFO_AGE and (not full or not old["locs"] or old["client"] in _cloud_secret):
-        return old
-    b = gog_build(gid, os_)
-    meta = gog_json(b["link"]) if b else {}
-    client, locs = str(meta.get("clientId") or ""), []
-    if client and meta.get("clientSecret"):
-        _cloud_secret[client] = meta["clientSecret"]  # علني في وصف اللعبة، ولا حاجة لحفظه
-        try:
-            d = gog_json(GOG_REMOTE % urllib.parse.quote(client, safe=""))
-        except DlLinkExpired:  # 404: لا إعداد لهذه اللعبة
-            d = {}
-        c = ((d.get("content") or {}).get("Windows" if os_ == "windows" else "MacOS") or {}).get("cloudStorage") or {}
-        if c.get("enabled"):
-            locs = [[str(x.get("name") or ""), str(x.get("location") or "")] for x in c.get("locations") or []]
-            if not locs and os_ == "windows":  # المكان الذي تحفظ فيه مكتبة GOG نفسها. مكانه على الماك غير مؤكد فلا نخمّنه
-                locs = [["__default", "<?APPLICATION_DATA_LOCAL?>/GOG.com/Galaxy/Applications/%s/Storage/Shared/Files" % client]]
-    info = {"client": client, "locs": locs, "t": time.time()}
-    _cloud_state_set(gid, info=dict(gog_cloud_state(gid).get("info") or {}, **{os_: info}))
-    return info
-
-
-def _cloud_token(client):
-    """(رمز اللعبة، رقم الحساب). رمز خاص باللعبة وحدها يبقى في الذاكرة، ولا يمس جلسة الحساب ولا رمزه (without_new_session)."""
-    _gog_token()  # يجدد رمز الحساب إن انتهى، أو يقول إن الجلسة انتهت
-    with _STORE_LOCK["gog"]:
-        a = store_account("gog") or {}
-        ref = a.get("refresh") or secret_load("gog")
-        if not ref:
-            raise StoreError("انتهت جلسة GOG. ادخل من جديد.")
-        try:
-            r = _sreq("https://auth.gog.com/token?" + urllib.parse.urlencode({
-                "client_id": client, "client_secret": _cloud_secret[client], "grant_type": "refresh_token", "refresh_token": ref,
-                "without_new_session": "1"}))
-        except StoreError as ex:
-            _diag("gog cloud token: HTTP %s" % ex.http)
-            r = {}
-    user = str(r.get("user_id") or a.get("id") or "")
-    if not r.get("access_token") or not user:
-        raise StoreError("لم يقبل GOG الدخول إلى حفظ هذه اللعبة الآن.")
-    return r["access_token"], user
 
 
 # ---------- مكان الحفظ على الجهاز ----------
@@ -31753,7 +31716,7 @@ def _win_known_dir(guid, fallback):
 
 
 def _cloud_user_dirs(home):
-    """متغيرات GOG داخل مجلد مستخدم ويندوز (في Wine أو Proton)."""
+    """مجلدات المستخدم المعروفة، بأسمائها عند GOG، داخل مجلد مستخدم ويندوز (في Wine أو Proton)."""
     j = lambda *x: os.path.join(home, *x)  # noqa: E731
     return {"SAVED_GAMES": j("Saved Games"), "DOCUMENTS": j("Documents"), "APPLICATION_DATA_LOCAL": j("AppData", "Local"),
             "APPLICATION_DATA_LOCAL_LOW": j("AppData", "LocalLow"), "APPLICATION_DATA_ROAMING": j("AppData", "Roaming")}
@@ -31782,8 +31745,8 @@ def _cloud_wine_ready(prefix, wine):
     return _cloud_wine_home(prefix)
 
 
-def gog_cloud_where(entry, root, make=False):
-    """(النظام، متغيرات GOG ومجلداتها) للعبة كما تُشغَّل على هذا الجهاز، أو None إن كانت تُشغَّل بطريقة لا نعرف أين تحفظ فيها.
+def cloud_where(entry, root, make=False):
+    """(النظام، {اسم المجلد المعروف عند GOG: مكانه}) للعبة كما تُشغَّل على هذا الجهاز، أو None إن كانت تُشغَّل بطريقة لا نعرف أين تحفظ فيها.
     make: يجهز بيئة Wine إن لم تُنشأ؛ بلاه يعيد المكان المتوقع. root: مجلد تثبيت اللعبة."""
     plan = plan_launch(entry)
     k = plan["kind"]
@@ -31840,6 +31803,323 @@ def _ci_join(base, parts):
     return base
 
 
+def _cloud_key(n):
+    """اسم واحد لما يختلف بحالة الحروف أو بطريقة كتابة الحرف المركب وحدها."""
+    import unicodedata
+    return unicodedata.normalize("NFC", n).casefold()
+
+
+def _cloud_local(dirs, mine=None):
+    """ملفات الحفظ على الجهاز: {«المجلد/المسار»: (المكان، الحجم، وقت التعديل)}. mine(المسار): هل هو من الحفظ؟ والمتجر يحدده."""
+    out, total = {}, 0
+    for name, d in dirs.items():
+        def fail(ex):
+            if not isinstance(ex, (FileNotFoundError, NotADirectoryError)):  # مجلد لا يُقرأ ليس مجلداً فارغاً
+                raise StoreError("لا يستطيع البرنامج قراءة مجلد الحفظ: " + friendly_error(ex))
+        for dp, dns, fns in os.walk(d, onerror=fail):
+            dns.sort()
+            for n in fns:
+                p = os.path.join(dp, n)
+                if n.lower() in _CLOUD_JUNK or n.startswith("._") or n.endswith(".arabizer-part") or os.path.islink(p):
+                    continue
+                rel = os.path.relpath(p, d).replace(os.sep, "/")
+                if mine and not mine(rel):
+                    continue
+                try:
+                    st = os.stat(p)
+                except OSError:  # حُذف بين القراءتين
+                    continue
+                out[name + "/" + rel] = (p, st.st_size, st.st_mtime)
+                total += st.st_size
+                if len(out) > CLOUD_MAX[0] or total > CLOUD_MAX[1]:
+                    raise StoreError("مجلد حفظ هذه اللعبة أكبر من أن يُزامن.")
+    return out
+
+
+# ---------- النسخ الاحتياطية ----------
+def cloud_backups(gid):
+    """مجلد النسخ الاحتياطية لحفظ اللعبة، أو None إن لم تكن نسخة."""
+    d = os.path.join(CACHE_DIR, "save-backups", "%s-%s" % _cloud_kind(gid))
+    return d if os.path.isdir(d) and os.listdir(d) else None
+
+
+def _cloud_backup_dir(gid, chosen):
+    """مجلد جديد لنسخة اليوم. chosen: اختار اللاعب بين حفظين، فلا تُحذف هذه النسخة أبداً."""
+    import shutil
+    base = os.path.join(CACHE_DIR, "save-backups", "%s-%s" % _cloud_kind(gid))
+    os.makedirs(base, exist_ok=True)
+    auto = sorted(n for n in os.listdir(base) if n.endswith(" auto"))
+    for n in auto[:max(0, len(auto) - CLOUD_KEEP + 1)]:
+        shutil.rmtree(os.path.join(base, n), True)
+    stamp, i = time.strftime("%Y-%m-%d %H.%M.%S"), 0
+    while True:
+        out = os.path.join(base, stamp + (".%d" % i if i else "") + (" chosen" if chosen else " auto"))
+        try:
+            os.mkdir(out)
+            return out
+        except FileExistsError:
+            i += 1
+
+
+def _cloud_write(p, data, mtime=0):
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    tmp = p + ".arabizer-part"
+    with open(tmp, "wb") as f:
+        f.write(data)
+        f.flush()
+        os.fsync(f.fileno())
+    if mtime:
+        os.utime(tmp, (mtime, mtime))
+    os.replace(tmp, p)
+
+
+# ---------- المزامنة ----------
+def _cloud_read(p):
+    """(المحتوى، بصمته) لملف حفظ."""
+    import hashlib
+    try:
+        with open(p, "rb") as f:
+            b = f.read()
+    except OSError as ex:
+        raise StoreError("لا يستطيع البرنامج قراءة ملف الحفظ: " + friendly_error(ex))
+    return b, hashlib.md5(b).hexdigest()
+
+
+def cloud_sync(gid, entry, root, keep=None, busy=None, stop=None, say=None):
+    """يزامن حفظ لعبة. يعيد {"state": ...}:
+      none: لا حفظ سحابي لها أو لا نعرف مكانه. ok: لا جديد. up / down: رُفع أو نزل، ومعه n عدد الملفات.
+      conflict: تغيّر في الجهتين ولم يُمس شيء، ومعه here وcloud (وقت أحدث ملف في كل جهة).
+    backup في الرد: مجلد نسخة ما استُبدل. keep: جواب اللاعب عند الاختلاف، «here» أو «cloud». busy(): هل تعمل اللعبة الآن؟ لا
+    يُستبدل حفظها وهي تعمل. say(نص): بدأ نقل الملفات. StoreError إن تعذرت، وحينها لا يضيع شيء."""
+    with _cloud_lock:
+        lock = _cloud_locks.setdefault(gid, threading.Lock())
+    with lock:
+        try:
+            r = _cloud_sync(gid, entry, root, keep, busy or (lambda: False), stop or (lambda: False), say or (lambda t: None))
+        except Exception as ex:  # noqa — أي عطل هنا لا يمنع اللعب
+            _diag("cloud save %s: %r" % (gid, ex))
+            if cloud_state(gid).get("need") != "conflict":
+                _cloud_state_set(gid, need="retry")
+            raise ex if isinstance(ex, StoreError) else StoreError("تعذرت مزامنة الحفظ: " + friendly_error(ex))
+        _cloud_state_set(gid, ok=r["state"] != "none", need="conflict" if r["state"] == "conflict" else None)
+        return r
+
+
+def _cloud_open(gid, entry, root, make):
+    """(مجلدات الحفظ على الجهاز، enter(say، stop) تفتح سحابتها وتعيد (رقم الحساب، السحابة))، أو None إن لم يكن لها حفظ نعرف مكانه."""
+    where = cloud_where(entry, root, make)
+    if not where:
+        return None
+    kind, app = _cloud_kind(gid)
+    if kind == "epic":
+        dirs = epic_cloud_dirs(app, *where)
+        user = (store_account("epic") or {}).get("id") or ""
+        return (dirs, lambda say, stop: (user, _EpicCloud(gid, app, user, say, stop))) if dirs else None
+    info = gog_cloud_info(gid, where[0], full=make)
+    dirs = gog_cloud_dirs(info["locs"], where[1]) if info["locs"] else None
+
+    def enter(_say, _stop):
+        token, user = _cloud_token(info["client"])
+        return user, _GogCloud(token, user, info["client"])
+    return (dirs, enter) if dirs else None
+
+
+def cloud_probe(gid, entry, root):
+    """هل للعبة حفظ سحابي نعرف مكانه؟ يُسأل قبل أول مزامنة، ولا يقرأ الحفظ."""
+    if cloud_where(entry, root):  # وإلا لم يكتمل تجهيز تشغيلها بعد، فلا جواب يُحفظ
+        _cloud_state_set(gid, ok=bool(_cloud_open(gid, entry, root, False)))
+
+
+def _cloud_sync(gid, entry, root, keep, busy, stop, say):
+    found = _cloud_open(gid, entry, root, True)
+    if not found:
+        return {"state": "none"}
+    dirs = found[0]
+    user, cloud = found[1](say, stop)
+    name = STORE_NAMES[_cloud_kind(gid)[0]]
+    there = cloud.files(dirs)
+    st = cloud_state(gid)
+    rec = st.get("files") or {} if st.get("user") == user and st.get("dirs") == dirs else {}  # حساب آخر أو مكان آخر: كأنها أول مرة
+
+    def scan(there):
+        names = {_cloud_key(n): n for n in list(rec) + list(there)}
+        return {names.get(_cloud_key(n), n): v for n, v in _cloud_local(dirs, cloud.mine).items()}
+    here = scan(there)
+    md5, got = {}, {}
+
+    def same(n):  # لم يتغير هنا منذ آخر مزامنة؟
+        p, size, mt = here[n]
+        r = rec.get(n)
+        md5[n] = r["md5"] if r and r["size"] == size and abs(r["mtime"] - mt) < 0.001 else _cloud_read(p)[1]
+        return bool(r) and r["md5"] == md5[n]
+
+    def halt():
+        if stop():
+            raise StoreError("أُوقفت المزامنة.")
+
+    def fetch(n):
+        if n not in got:
+            halt()
+            say("ينزّل حفظك من " + name)
+            got[n] = cloud.get(n, there[n][0])
+        return got[n]
+    mine = {n for n in here if not same(n)}
+    theirs = {n for n in there if (rec.get(n) or {}).get("hash") != there[n][0]}
+    if here and there:  # حُذف من جهة وبقي غيره فيها: حذفه اللاعب. أما جهة فارغة كلها فلعبة ثُبّتت من جديد، لا حذف
+        mine |= {n for n in rec if n not in here and n in there}
+        theirs |= {n for n in rec if n not in there and n in here}
+    else:
+        mine, theirs = set(here), set(there)
+    if cloud.redo and here:  # آخر ما في السحابة رفعٌ لنا لم يكتمل: يُعاد كله
+        mine, theirs = set(here) | set(there), set()
+    if mine and theirs:
+        for n in sorted(theirs):  # المحتوى نفسه في الجهتين ليس اختلافاً
+            if n in here and n in there and _cloud_md5(fetch(n)[0]) == md5[n]:
+                mine.discard(n)
+                theirs.discard(n)
+    if mine and theirs and not keep:
+        def newest(ns, side, i):
+            return max([side[n][i] for n in ns if n in side] or [v[i] for v in side.values()] or [0])
+        return {"state": "conflict", "here": newest(mine, here, 2), "cloud": newest(theirs, there, 1)}
+    if keep and not (here if keep == "here" else there):
+        raise StoreError("الحفظ الذي اخترته لم يعد موجوداً. لم يتغير شيء.")
+    out = {"state": "ok", "n": 0, "backup": None}
+    halt()
+    if keep == "here" or (mine and keep != "cloud"):
+        if keep:  # يصير ما في السحابة مثل هذا الجهاز تماماً
+            mine = {n for n in here if n not in there or n in mine or (n in theirs and _cloud_md5(fetch(n)[0]) != md5[n])}
+            mine |= set(there) - set(here)
+        if mine:
+            say("يرفع حفظك إلى " + name)
+            back, sent, now5 = _cloud_push(gid, cloud, here, there, mine, bool(keep), halt)
+            there = cloud.files(dirs)
+            for n, h in sent.items():
+                got.pop(n, None)
+                if there.get(n, ("",))[0] != h and (n not in there or _cloud_md5(cloud.get(n, there[n][0])[0]) != now5[n]):
+                    raise StoreError("تغيّر الحفظ في السحابة أثناء الرفع. أعد المزامنة.")
+            md5.update(now5)
+            out.update(state="up", n=len(mine), backup=back)
+    elif theirs or (mine and keep):
+        gone = {n for n in (here if keep else theirs) if n in here and n not in there}
+        data = {n: fetch(n) for n in sorted(there) if n in theirs or n in mine or n not in here}
+        back = _cloud_backup_dir(gid, bool(keep)) if here else None
+        for n, v in here.items():
+            _cloud_write(os.path.join(back, "device", *n.split("/")), _cloud_read(v[0])[0], v[2])
+        halt()
+        if busy():
+            raise StoreError("اللعبة تعمل الآن. ينزل حفظ السحابة بعد أن تغلقها.")
+        if set(_cloud_local(dirs, cloud.mine).values()) != set(here.values()):
+            raise StoreError("تغيّر الحفظ على جهازك أثناء المزامنة. أعد المزامنة.")
+        for n, (b, mt) in data.items():
+            loc, rel = n.split("/", 1)
+            _cloud_write(here[n][0] if n in here else _ci_join(dirs[loc], rel.split("/")), b, mt or there[n][1])
+            md5[n] = _cloud_md5(b)
+        for n in gone:
+            os.remove(here[n][0])
+        out.update(state="down", n=len(data) + len(gone), backup=back)
+        here = {}
+    files = {}
+    for n, v in scan(there).items():
+        if n in there and n in md5:  # تغيّر بعد أن قرأناه: وقته صفر فيُقرأ محتواه في المرة التالية
+            files[n] = {"md5": md5[n], "size": v[1], "mtime": v[2] if here.get(n, v)[1:] == v[1:] else 0, "hash": there[n][0]}
+    _cloud_state_set(gid, user=user, dirs=dirs, files=files, t=time.time())
+    return out
+
+
+def _cloud_md5(b):
+    import hashlib
+    return hashlib.md5(b).hexdigest()
+
+
+def _cloud_push(gid, cloud, here, there, names, chosen, halt):
+    """يرفع ملفات الجهاز ويحذف من السحابة ما حُذف هنا. يعيد (مجلد النسخة، بصمات ما رُفع، بصمات محتواه)."""
+    out, sent, md5 = None, {}, {}
+    if cloud.blank:  # تقول السحابة إنها فارغة: نتأكد قبل أن نكتب فوق حفظ لم نره
+        try:
+            cloud.raw(min(names))
+        except StoreError as ex:
+            if ex.http != 404:
+                raise
+        else:
+            raise StoreError("لم تصل قائمة الحفظ كاملة. أعد المزامنة.")
+    data = {n: _cloud_read(here[n][0]) for n in sorted(names) if n in here}
+    for n in sorted(set(names) & set(there)):  # النسخة التي ستُستبدل في السحابة، مفكوكة، أو كما هي إن كانت تالفة
+        halt()
+        out = out or _cloud_backup_dir(gid, chosen)
+        p = os.path.join(out, "cloud", *n.split("/"))
+        try:
+            _cloud_write(p, *cloud.get(n, there[n][0]))
+        except StoreError as ex:
+            if ex.http or not getattr(ex, "bad_file", False):
+                raise
+            _cloud_write(p + ".gz", cloud.raw(n)[0])
+    for n in sorted(data):
+        halt()
+        sent[n], md5[n] = cloud.put(n, data[n][0], here[n][2]), data[n][1]
+    for n in sorted(set(names) - set(here)):  # الحذف آخراً: انقطاع قبله يترك ملفاً زائداً لا ناقصاً
+        cloud.delete(n)
+    halt()
+    cloud.flush()
+    return out, sent, md5
+# ================= الحفظ السحابي لألعاب GOG =================
+# GOG يصف مجلدات الحفظ لكل لعبة (remote-config)، ويحفظ كل ملف مضغوطاً بـ gzip باسم «المجلد/المسار»، وبصمته بصمة المضغوط لا
+# بصمة الحفظ، فلا تُقارن البصمتان مباشرة. ما يُرفع وما ينزل ومتى يُسأل اللاعب: src/library/cloud_sync.py.
+GOG_CLOUD = "https://cloudstorage.gog.com/v1"
+GOG_REMOTE = "https://remote-config.gog.com/components/galaxy_client/clients/%s?component_version=2.0.45"
+# الخدمة لا تقبل إلا اسم برنامج GOG، و‎dont_sync_marker‎ كي لا يعدّ جهاز آخر ما رفعناه ملفاً رفعه هو
+GOG_CLOUD_UA = "GOGGalaxyCommunicationService/2.0.13.27 (Windows_32bit) dont_sync_marker/true installation_source/gog"
+GOG_CLOUD_GONE = "aadd86936a80ee8a369579c3926f1b3c"  # بصمة يضعها GOG مكان ملف حُذف
+GOG_CLOUD_INFO_AGE = 7 * 86400
+_cloud_secret = {}
+
+
+# ---------- ما يقوله GOG عن اللعبة ----------
+def gog_cloud_info(gid, os_, full=True):
+    """{client, locs: [[الاسم، المكان]]} لنسخة اللعبة على هذا النظام (windows أو osx)، وlocs فارغة إن لم يكن لها حفظ سحابي.
+    full: للمزامنة نفسها، فيلزم سر اللعبة في الذاكرة."""
+    old = (cloud_state(gid).get("info") or {}).get(os_)
+    if old and time.time() - old["t"] < GOG_CLOUD_INFO_AGE and (not full or not old["locs"] or old["client"] in _cloud_secret):
+        return old
+    b = gog_build(gid, os_)
+    meta = gog_json(b["link"]) if b else {}
+    client, locs = str(meta.get("clientId") or ""), []
+    if client and meta.get("clientSecret"):
+        _cloud_secret[client] = meta["clientSecret"]  # علني في وصف اللعبة، ولا حاجة لحفظه
+        try:
+            d = gog_json(GOG_REMOTE % urllib.parse.quote(client, safe=""))
+        except DlLinkExpired:  # 404: لا إعداد لهذه اللعبة
+            d = {}
+        c = ((d.get("content") or {}).get("Windows" if os_ == "windows" else "MacOS") or {}).get("cloudStorage") or {}
+        if c.get("enabled"):
+            locs = [[str(x.get("name") or ""), str(x.get("location") or "")] for x in c.get("locations") or []]
+            if not locs and os_ == "windows":  # المكان الذي تحفظ فيه مكتبة GOG نفسها. مكانه على الماك غير مؤكد فلا نخمّنه
+                locs = [["__default", "<?APPLICATION_DATA_LOCAL?>/GOG.com/Galaxy/Applications/%s/Storage/Shared/Files" % client]]
+    info = {"client": client, "locs": locs, "t": time.time()}
+    _cloud_state_set(gid, info=dict(cloud_state(gid).get("info") or {}, **{os_: info}))
+    return info
+
+
+def _cloud_token(client):
+    """(رمز اللعبة، رقم الحساب). رمز خاص باللعبة وحدها يبقى في الذاكرة، ولا يمس جلسة الحساب ولا رمزه (without_new_session)."""
+    _gog_token()  # يجدد رمز الحساب إن انتهى، أو يقول إن الجلسة انتهت
+    with _STORE_LOCK["gog"]:
+        a = store_account("gog") or {}
+        ref = a.get("refresh") or secret_load("gog")
+        if not ref:
+            raise StoreError("انتهت جلسة GOG. ادخل من جديد.")
+        try:
+            r = _sreq("https://auth.gog.com/token?" + urllib.parse.urlencode({
+                "client_id": client, "client_secret": _cloud_secret[client], "grant_type": "refresh_token", "refresh_token": ref,
+                "without_new_session": "1"}))
+        except StoreError as ex:
+            _diag("gog cloud token: HTTP %s" % ex.http)
+            r = {}
+    user = str(r.get("user_id") or a.get("id") or "")
+    if not r.get("access_token") or not user:
+        raise StoreError("لم يقبل GOG الدخول إلى حفظ هذه اللعبة الآن.")
+    return r["access_token"], user
+
+
 def gog_cloud_dirs(locs, where):
     """{اسم المجلد في السحابة: مكانه على الجهاز}، أو None إن لم نعرف مكان واحد منها: لا نزامن نصف حفظ."""
     out = {}
@@ -31861,36 +32141,6 @@ def gog_cloud_dirs(locs, where):
             return None
         out[name] = p
     return out or None
-
-
-def _cloud_key(n):
-    """اسم واحد لما يختلف بحالة الحروف أو بطريقة كتابة الحرف المركب وحدها."""
-    import unicodedata
-    return unicodedata.normalize("NFC", n).casefold()
-
-
-def _cloud_local(dirs):
-    """ملفات الحفظ على الجهاز: {«المجلد/المسار»: (المكان، الحجم، وقت التعديل)}."""
-    out, total = {}, 0
-    for name, d in dirs.items():
-        def fail(ex):
-            if not isinstance(ex, (FileNotFoundError, NotADirectoryError)):  # مجلد لا يُقرأ ليس مجلداً فارغاً
-                raise StoreError("لا يستطيع البرنامج قراءة مجلد الحفظ: " + friendly_error(ex))
-        for dp, dns, fns in os.walk(d, onerror=fail):
-            dns.sort()
-            for n in fns:
-                p = os.path.join(dp, n)
-                if n.lower() in _CLOUD_JUNK or n.startswith("._") or n.endswith(".arabizer-part") or os.path.islink(p):
-                    continue
-                try:
-                    st = os.stat(p)
-                except OSError:  # حُذف بين القراءتين
-                    continue
-                out[name + "/" + os.path.relpath(p, d).replace(os.sep, "/")] = (p, st.st_size, st.st_mtime)
-                total += st.st_size
-                if len(out) > GOG_CLOUD_MAX[0] or total > GOG_CLOUD_MAX[1]:
-                    raise StoreError("مجلد حفظ هذه اللعبة أكبر من أن يُزامن.")
-    return out
 
 
 # ---------- الخادم ----------
@@ -31931,6 +32181,7 @@ class _GogCloud:
         self.url = "/".join((GOG_CLOUD, urllib.parse.quote(user, safe=""), urllib.parse.quote(client, safe="")))
         self.hd = {"Authorization": "Bearer " + token, "User-Agent": GOG_CLOUD_UA, "X-Object-Meta-User-Agent": GOG_CLOUD_UA}
         self.blank = False  # GOG يقول 404 لا قائمة فارغة
+        self.mine, self.redo = None, False
 
     def _at(self, name):
         return self.url + "/" + urllib.parse.quote(name, safe="/")
@@ -31994,212 +32245,222 @@ class _GogCloud:
             if ex.http != 404:
                 raise
 
-
-# ---------- النسخ الاحتياطية ----------
-def gog_cloud_backups(gid):
-    """مجلد النسخ الاحتياطية لحفظ اللعبة، أو None إن لم تكن نسخة."""
-    d = os.path.join(CACHE_DIR, "save-backups", "gog-%s" % gid)
-    return d if os.path.isdir(d) and os.listdir(d) else None
-
-
-def _cloud_backup_dir(gid, chosen):
-    """مجلد جديد لنسخة اليوم. chosen: اختار اللاعب بين حفظين، فلا تُحذف هذه النسخة أبداً."""
-    import shutil
-    base = os.path.join(CACHE_DIR, "save-backups", "gog-%s" % gid)
-    os.makedirs(base, exist_ok=True)
-    auto = sorted(n for n in os.listdir(base) if n.endswith(" auto"))
-    for n in auto[:max(0, len(auto) - GOG_CLOUD_KEEP + 1)]:
-        shutil.rmtree(os.path.join(base, n), True)
-    stamp, i = time.strftime("%Y-%m-%d %H.%M.%S"), 0
-    while True:
-        out = os.path.join(base, stamp + (".%d" % i if i else "") + (" chosen" if chosen else " auto"))
-        try:
-            os.mkdir(out)
-            return out
-        except FileExistsError:
-            i += 1
+    def flush(self):
+        """كل ملف وصل وحده."""
+# ================= الحفظ السحابي لألعاب Epic Games، بأداة Legendary =================
+# Epic يحفظ كل مرة نسخة كاملة من مجلد الحفظ باسم وقتها، ولا يبدّل ما قبلها. والأداة تقارن الوقت وحده، وتمسح المجلد قبل أن
+# تنزّل، ولا تنظر هل وصل ما رفعته. فلا تُعطى مجلد اللعبة أبداً: تنزّل إلى مجلد عندنا وترفع منه، والمقارنة والنسخ الاحتياطية
+# والسؤال في src/library/cloud_sync.py كما لألعاب GOG. وبعد الرفع تُنزَّل النسخة وتُقارن.
+# لكل لعبة مجلد أداة وحده: فلا ينتظر الحفظ تنزيلاً يعمل، ولا يكتب في سجل ما ثُبّت.
+EPIC_SAVES = "https://datastorage-public-service-liveegs.live.use1a.on.epicgames.com/api/v1/access/egstore/savesync/%s/%s/manifests/"
+EPIC_SAVE_NAME = "%Y.%m.%d-%H.%M.%S"
 
 
-def _cloud_write(p, data, mtime=0):
-    os.makedirs(os.path.dirname(p), exist_ok=True)
-    tmp = p + ".arabizer-part"
-    with open(tmp, "wb") as f:
-        f.write(data)
-        f.flush()
-        os.fsync(f.fileno())
-    if mtime:
-        os.utime(tmp, (mtime, mtime))
-    os.replace(tmp, p)
-
-
-# ---------- المزامنة ----------
-def _cloud_read(p):
-    """(المحتوى، بصمته) لملف حفظ."""
-    import hashlib
+def epic_cloud_attrs(app):
+    """وصف حفظ اللعبة كما نزل مع تثبيتها: {CloudSaveFolder، CloudSaveFolder_MAC، CloudIncludeList، CloudExcludeList}."""
     try:
-        with open(p, "rb") as f:
-            b = f.read()
-    except OSError as ex:
-        raise StoreError("لا يستطيع البرنامج قراءة ملف الحفظ: " + friendly_error(ex))
-    return b, hashlib.md5(b).hexdigest()
+        with open(_epic_cfg("metadata", app + ".json"), encoding="utf-8") as f:
+            a = json.load(f)["metadata"].get("customAttributes") or {}
+        return {k: str(v.get("value") or "") for k, v in a.items() if k.startswith("Cloud") and isinstance(v, dict)}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return {}
 
 
-def gog_cloud_sync(gid, entry, root, keep=None, busy=None, stop=None, say=None):
-    """يزامن حفظ لعبة. يعيد {"state": ...}:
-      none: لا حفظ سحابي لها أو لا نعرف مكانه. ok: لا جديد. up / down: رُفع أو نزل، ومعه n عدد الملفات.
-      conflict: تغيّر في الجهتين ولم يُمس شيء، ومعه here وcloud (وقت أحدث ملف في كل جهة).
-    backup في الرد: مجلد نسخة ما استُبدل. keep: جواب اللاعب عند الاختلاف، «here» أو «cloud». busy(): هل تعمل اللعبة الآن؟ لا
-    يُستبدل حفظها وهي تعمل. say(نص): بدأ نقل الملفات. StoreError إن تعذرت، وحينها لا يضيع شيء."""
-    with _cloud_lock:
-        lock = _cloud_locks.setdefault(gid, threading.Lock())
-    with lock:
-        try:
-            r = _cloud_sync(gid, entry, root, keep, busy or (lambda: False), stop or (lambda: False), say or (lambda t: None))
-        except Exception as ex:  # noqa — أي عطل هنا لا يمنع اللعب
-            _diag("gog cloud %s: %r" % (gid, ex))
-            if gog_cloud_state(gid).get("need") != "conflict":
-                _cloud_state_set(gid, need="retry")
-            raise ex if isinstance(ex, StoreError) else StoreError("تعذرت مزامنة الحفظ: " + friendly_error(ex))
-        _cloud_state_set(gid, ok=r["state"] != "none", need="conflict" if r["state"] == "conflict" else None)
-        return r
+def epic_cloud_has(app):
+    a = epic_cloud_attrs(app)
+    return bool(a.get("CloudSaveFolder") or a.get("CloudSaveFolder_MAC"))
 
 
-def gog_cloud_probe(gid, entry, root):
-    """هل للعبة حفظ سحابي نعرف مكانه؟ يُسأل قبل أول مزامنة، ولا يقرأ الحفظ."""
-    where = gog_cloud_where(entry, root)
-    if where:  # وإلا لم يكتمل تجهيز تشغيلها بعد، فلا جواب يُحفظ
-        info = gog_cloud_info(gid, where[0], full=False)
-        _cloud_state_set(gid, ok=bool(info["locs"] and gog_cloud_dirs(info["locs"], where[1])))
+def _epic_save_rules(attrs):
+    """(ما يدخل في الحفظ، ما لا يدخل) كما وصفته اللعبة."""
+    return tuple([x.strip().replace("\\", "/").casefold() for x in attrs.get(k, "").split(",") if x.strip()]
+                 for k in ("CloudIncludeList", "CloudExcludeList"))
 
 
-def _cloud_sync(gid, entry, root, keep, busy, stop, say):
-    where = gog_cloud_where(entry, root, make=True)
-    info = gog_cloud_info(gid, where[0]) if where else {}
-    dirs = gog_cloud_dirs(info["locs"], where[1]) if info.get("locs") else None
-    if not dirs:
-        return {"state": "none"}
-    token, user = _cloud_token(info["client"])
-    cloud = _GogCloud(token, user, info["client"])
-    there = cloud.files(dirs)
-    st = gog_cloud_state(gid)
-    rec = st.get("files") or {} if st.get("user") == user and st.get("dirs") == dirs else {}  # حساب آخر أو مكان آخر: كأنها أول مرة
+def _epic_save_file(rel, rules):
+    """هل هذا الملف من الحفظ؟ القاعدة: مجلد (ينتهي بـ /)، أو نهاية الاسم، أو نمط فيه نجوم."""
+    from fnmatch import fnmatchcase
+    rel = rel.casefold()
 
-    def scan(there):
-        names = {_cloud_key(n): n for n in list(rec) + list(there)}
-        return {names.get(_cloud_key(n), n): v for n, v in _cloud_local(dirs).items()}
-    here = scan(there)
-    md5, got = {}, {}
+    def hit(ps):
+        return any(p.endswith("/") and rel.startswith(p) or rel.endswith(p) or fnmatchcase(rel, p) for p in ps)
+    yes, no = rules
+    return (not yes or hit(yes)) and not hit(no)
 
-    def same(n):  # لم يتغير هنا منذ آخر مزامنة؟
-        p, size, mt = here[n]
-        r = rec.get(n)
-        md5[n] = r["md5"] if r and r["size"] == size and abs(r["mtime"] - mt) < 0.001 else _cloud_read(p)[1]
-        return bool(r) and r["md5"] == md5[n]
 
-    def halt():
-        if stop():
-            raise StoreError("أُوقفت المزامنة.")
-
-    def fetch(n):
-        if n not in got:
-            halt()
-            say("ينزّل حفظك من GOG")
-            got[n] = cloud.get(n, there[n][0])
-        return got[n]
-    mine = {n for n in here if not same(n)}
-    theirs = {n for n in there if (rec.get(n) or {}).get("hash") != there[n][0]}
-    if here and there:  # حُذف من جهة وبقي غيره فيها: حذفه اللاعب. أما جهة فارغة كلها فلعبة ثُبّتت من جديد، لا حذف
-        mine |= {n for n in rec if n not in here and n in there}
-        theirs |= {n for n in rec if n not in there and n in here}
+def epic_cloud_dirs(app, os_, where):
+    """{"save": مجلد الحفظ على الجهاز}، أو None إن لم نعرف مكانه بيقين. os_ وwhere من cloud_where."""
+    a = epic_cloud_attrs(app)
+    parts = [x for x in a.get("CloudSaveFolder_MAC" if os_ == "osx" else "CloudSaveFolder", "").replace("\\", "/").split("/")
+             if x not in ("", ".")]
+    if not parts:
+        return None
+    if os_ == "osx":
+        home = where.get("HOME")
+        known = {"{appdata}": where.get("APPLICATION_SUPPORT"), "{userlibrary}": home and os.path.join(home, "Library")}
     else:
-        mine, theirs = set(here), set(there)
-    if mine and theirs:
-        for n in sorted(theirs):  # المحتوى نفسه في الجهتين ليس اختلافاً
-            if n in here and n in there and _cloud_md5(fetch(n)[0]) == md5[n]:
-                mine.discard(n)
-                theirs.discard(n)
-    if mine and theirs and not keep:
-        def newest(ns, side, i):
-            return max([side[n][i] for n in ns if n in side] or [v[i] for v in side.values()] or [0])
-        return {"state": "conflict", "here": newest(mine, here, 2), "cloud": newest(theirs, there, 1)}
-    if keep and not (here if keep == "here" else there):
-        raise StoreError("الحفظ الذي اخترته لم يعد موجوداً. لم يتغير شيء.")
-    out = {"state": "ok", "n": 0, "backup": None}
-    halt()
-    if keep == "here" or (mine and keep != "cloud"):
-        if keep:  # يصير ما في السحابة مثل هذا الجهاز تماماً
-            mine = {n for n in here if n not in there or n in mine or (n in theirs and _cloud_md5(fetch(n)[0]) != md5[n])}
-            mine |= set(there) - set(here)
-        if mine:
-            say("يرفع حفظك إلى GOG")
-            back, sent, now5 = _cloud_push(gid, cloud, here, there, mine, bool(keep), halt)
-            there = cloud.files(dirs)
-            for n, h in sent.items():
-                got.pop(n, None)
-                if there.get(n, ("",))[0] != h and (n not in there or _cloud_md5(cloud.get(n, there[n][0])[0]) != now5[n]):
-                    raise StoreError("تغيّر الحفظ في السحابة أثناء الرفع. أعد المزامنة.")
-            md5.update(now5)
-            out.update(state="up", n=len(mine), backup=back)
-    elif theirs or (mine and keep):
-        gone = {n for n in (here if keep else theirs) if n in here and n not in there}
-        data = {n: fetch(n) for n in sorted(there) if n in theirs or n in mine or n not in here}
-        back = _cloud_backup_dir(gid, bool(keep)) if here else None
-        for n, v in here.items():
-            _cloud_write(os.path.join(back, "device", *n.split("/")), _cloud_read(v[0])[0], v[2])
-        halt()
-        if busy():
-            raise StoreError("اللعبة تعمل الآن. ينزل حفظ السحابة بعد أن تغلقها.")
-        if set(_cloud_local(dirs).values()) != set(here.values()):
-            raise StoreError("تغيّر الحفظ على جهازك أثناء المزامنة. أعد المزامنة.")
-        for n, (b, mt) in data.items():
-            loc, rel = n.split("/", 1)
-            _cloud_write(here[n][0] if n in here else _ci_join(dirs[loc], rel.split("/")), b, mt or there[n][1])
-            md5[n] = _cloud_md5(b)
-        for n in gone:
-            os.remove(here[n][0])
-        out.update(state="down", n=len(data) + len(gone), backup=back)
-        here = {}
-    files = {}
-    for n, v in scan(there).items():
-        if n in there and n in md5:  # تغيّر بعد أن قرأناه: وقته صفر فيُقرأ محتواه في المرة التالية
-            files[n] = {"md5": md5[n], "size": v[1], "mtime": v[2] if here.get(n, v)[1:] == v[1:] else 0, "hash": there[n][0]}
-    _cloud_state_set(gid, user=user, dirs=dirs, files=files, t=time.time())
-    return out
+        home = os.path.expanduser("~") if os.name == "nt" else os.path.dirname(where.get("SAVED_GAMES") or "")
+        known = {"{appdata}": where.get("APPLICATION_DATA_LOCAL"), "{usersavedgames}": where.get("SAVED_GAMES"), "{userprofile}": home}
+    known.update({"{installdir}": where["INSTALL"], "{userdir}": where.get("DOCUMENTS")})
+    base = known.get(parts[0].lower())
+    acc = (store_account("epic") or {}).get("id") or ""
+    rest = [acc if x.lower() == "{epicid}" else x for x in parts[1:]]
+    if not base or not all(rest) or any(re.search(r'[{}*?<>|"%:]', x) for x in rest):
+        _diag("epic cloud: unknown save place %r" % "/".join(parts))
+        return None
+    full = os.path.normpath(os.path.join(base, *rest))  # فيه ‎..‎ كثيراً: ‎{AppData}/../LocalLow
+    inst = parts[0].lower() == "{installdir}"
+    if inst and full == os.path.normpath(base):  # حفظ في مجلد اللعبة نفسه: لا يصح إلا إن سمّت اللعبة ملفاته
+        yes = _epic_save_rules(a)[0]
+        return {"save": full} if yes and all(x.strip("*./") for x in yes) else None
+    top = next((os.path.normpath(x) for x in ([base] if inst else [base, home]) if x and full.startswith(os.path.normpath(x) + os.sep)),
+               None)
+    if not top or any(x and (os.path.normpath(x) + os.sep).startswith(full + os.sep) for x in list(known.values()) + list(where.values())):
+        _diag("epic cloud: refused save place %r" % "/".join(parts))  # مجلد عام كالمستندات ليس مجلد حفظ
+        return None
+    p = _ci_join(top, os.path.relpath(full, top).split(os.sep))
+    return None if os.path.lexists(p) and not os.path.isdir(p) else {"save": p}
 
 
-def _cloud_md5(b):
-    import hashlib
-    return hashlib.md5(b).hexdigest()
+class _EpicCloud:
+    """آخر نسخة من حفظ لعبة واحدة في Epic، ونسختها عندنا في copy-الاسم."""
 
+    def __init__(self, gid, app, user, say, stop):
+        self.gid, self.app, self.user, self.say, self.stop = gid, app, user, say, stop
+        self.home = os.path.join(EPIC_HOME, "saves", app)
+        self.stage = os.path.join(self.home, "stage")
+        rules = _epic_save_rules(epic_cloud_attrs(app))
+        self.mine = lambda rel: _epic_save_file(rel, rules)
+        self.blank, self.redo, self.at, self.new = False, False, "", {}
+        self.sent = False
 
-def _cloud_push(gid, cloud, here, there, names, chosen, halt):
-    """يرفع ملفات الجهاز ويحذف من السحابة ما حُذف هنا. يعيد (مجلد النسخة، بصمات ما رُفع، بصمات محتواه)."""
-    out, sent, md5 = None, {}, {}
-    if cloud.blank:  # تقول السحابة إنها فارغة: نتأكد قبل أن نكتب فوق حفظ لم نره
+    def latest(self):
+        """اسم آخر نسخة في السحابة، أو ""."""
         try:
-            cloud.raw(min(names))
+            d = _sreq(EPIC_SAVES % (urllib.parse.quote(self.user, safe=""), urllib.parse.quote(self.app, safe="")),
+                      headers={"Authorization": "bearer " + _store_token("epic")}, ua=EPIC_UA)["files"]
+            ns = sorted((str(v["lastModified"]), k.rsplit("/", 1)[-1][:-9]) for k, v in d.items() if k.endswith(".manifest"))
         except StoreError as ex:
-            if ex.http != 404:
+            if not ex.http:  # انتهت الجلسة، أو لا اتصال: رسالته للاعب
                 raise
-        else:
-            raise StoreError("لم تصل قائمة الحفظ من GOG كاملة. أعد المزامنة.")
-    data = {n: _cloud_read(here[n][0]) for n in sorted(names) if n in here}
-    for n in sorted(set(names) & set(there)):  # النسخة التي ستُستبدل في السحابة، مفكوكة، أو كما هي إن كانت تالفة
-        halt()
-        out = out or _cloud_backup_dir(gid, chosen)
-        p = os.path.join(out, "cloud", *n.split("/"))
+            _diag("epic saves: %s" % ex)
+            raise StoreError("تعذر الوصول إلى سحابة Epic الآن.", http=ex.http)
+        except (KeyError, TypeError, AttributeError, ValueError) as ex:
+            _diag("epic saves: %r" % ex)
+            raise StoreError("لم أفهم قائمة الحفظ من Epic.")
+        if ns:
+            self._time(ns[-1][1])
+        return ns[-1][1] if ns else ""
+
+    @staticmethod
+    def _time(name):
+        import calendar
         try:
-            _cloud_write(p, *cloud.get(n, there[n][0]))
-        except StoreError as ex:
-            if ex.http or not getattr(ex, "bad_file", False):
-                raise
-            _cloud_write(p + ".gz", cloud.raw(n)[0])
-    for n in sorted(data):
-        halt()
-        sent[n], md5[n] = cloud.put(n, data[n][0], here[n][2]), data[n][1]
-    for n in sorted(set(names) - set(here)):  # الحذف آخراً: انقطاع قبله يترك ملفاً زائداً لا ناقصاً
-        cloud.delete(n)
-    return out, sent, md5
+            return calendar.timegm(time.strptime(name, EPIC_SAVE_NAME))
+        except ValueError:
+            raise StoreError("لم أفهم قائمة الحفظ من Epic.")
+
+    def _run(self, *how):
+        """يشغّل الأداة على مجلدنا (stage). يعيد سجلها."""
+        cfg = os.path.join(self.home, "config")
+        rec = epic_ours().get(self.app)
+        if not rec:
+            raise StoreError("اللعبة ليست مثبتة من هذا البرنامج.")
+        os.makedirs(os.path.join(cfg, "metadata"), exist_ok=True)
+        with open(_epic_cfg("metadata", self.app + ".json"), encoding="utf-8") as f:
+            _write_text(os.path.join(cfg, "metadata", self.app + ".json"), f.read())
+        _write_text(os.path.join(cfg, "installed.json"), json.dumps({self.app: dict(rec, save_path=self.stage)}))
+        try:
+            rc, _out, log = epic_run(["sync-saves", self.app, "--yes"] + list(how), None, self.stop, False, 300, cfg=cfg)
+        except DlStopped:
+            raise StoreError("أُوقفت المزامنة.")
+        if rc:
+            _diag("legendary saves: " + "\n".join(log[-15:]))
+        return rc, "\n".join(log)
+
+    def _copy(self):
+        """نسختنا المكتملة من السحابة: (مجلدها، اسمها)، أو (None, "")."""
+        ds = sorted(glob.glob(os.path.join(glob.escape(self.home), "copy-*")), key=os.path.getmtime)
+        return (ds[-1], os.path.basename(ds[-1])[5:]) if ds else (None, "")
+
+    def _fetch(self, name):
+        """ينزّل آخر نسخة، ولا يعتمدها إلا كاملة."""
+        import shutil
+        shutil.rmtree(self.stage, ignore_errors=True)
+        os.makedirs(self.stage)
+        self.say("يتأكد أن حفظك وصل إلى Epic" if self.sent else "ينزّل حفظك من Epic Games")
+        rc, log = self._run("--force-download", "--skip-upload")
+        if rc or name + ".manifest" not in log or "Successfully completed savegame download" not in log or \
+                re.search(r"(?m)\b(ERROR|CRITICAL|FATAL):|not in file list", log):
+            _diag("epic save %s: %s" % (name, log[-900:]))
+            ex = StoreError("وصل حفظ ناقص من Epic. لم يتغير شيء على جهازك.")
+            ex.bad_file = "Downloading" in log
+            raise ex
+        old = self._copy()[0]
+        new = os.path.join(self.home, "copy-" + name)
+        os.replace(self.stage, new)
+        os.utime(new)
+        if old and old != new:
+            shutil.rmtree(old, ignore_errors=True)
+
+    def files(self, dirs):
+        """{"save/المسار": (بصمة محتواه، وقت النسخة)}."""
+        name = self.latest()
+        self.redo = False
+        mine = name and cloud_state(self.gid).get("sending") == name  # رفعناها نحن وانقطعنا قبل أن نتأكد منها
+        d, have = self._copy()
+        if name and have != name:
+            try:
+                self._fetch(name)
+                d = self._copy()[0]
+            except StoreError as ex:
+                if not mine or not getattr(ex, "bad_file", False):
+                    raise
+                self.redo = True
+        if self.sent and (self.redo or name == self.at):
+            raise StoreError("لم يصل حفظك إلى Epic كاملاً. يُعاد في المرة القادمة.")
+        if mine and not self.redo:
+            _cloud_state_set(self.gid, sending=None)
+        self.at, self.dir, self.when = name, d if name else None, self._time(name) if name else 0
+        self.all = {}
+        for _loc, (p, _size, _mt) in _cloud_local({"save": self.dir}).items() if self.dir else ():
+            rel = os.path.relpath(p, self.dir).replace(os.sep, "/")
+            if gog_rel(rel) != rel:
+                raise StoreError("في سحابة هذه اللعبة ملف باسم لا يصلح على هذا الجهاز.")
+            self.all["save/" + rel] = p
+        self.new = {n: _cloud_read(p)[0] for n, p in self.all.items()}
+        return {n: (_cloud_md5(b), self.when) for n, b in self.new.items() if self.mine(n[5:])}
+
+    def get(self, name, want):
+        return _cloud_read(self.all[name])[0], self.when
+
+    def put(self, name, data, mtime):
+        self.new[name] = data
+        self.newest = max(getattr(self, "newest", 0), mtime)
+        return _cloud_md5(data)
+
+    def delete(self, name):
+        self.new.pop(name, None)
+
+    def flush(self):
+        """يرفع المجموعة كلها نسخة جديدة، بوقت آخر حفظ، وبعد كل ما في السحابة: فتبقى هي الأخيرة لكل جهاز وبرنامج."""
+        import shutil
+        if not any(self.new.values()):
+            raise StoreError("ملفات الحفظ فارغة، فلم تُرفع.")
+        t = int(min(getattr(self, "newest", 0) or time.time(), time.time()))
+        if t <= self.when:
+            t = max(int(time.time()), self.when + 1)
+        shutil.rmtree(self.stage, ignore_errors=True)
+        for n, b in self.new.items():
+            _cloud_write(os.path.join(self.stage, *n[5:].split("/")), b, t)
+        if self.latest() != self.at:
+            raise StoreError("تغيّر الحفظ في السحابة أثناء الرفع. أعد المزامنة.")
+        _cloud_state_set(self.gid, sending=time.strftime(EPIC_SAVE_NAME, time.gmtime(t)))
+        self.sent = True
+        rc, log = self._run("--force-upload", "--skip-download", "--disable-filters")
+        if rc or "Finished uploading savegame" not in log:
+            _diag("epic save up: " + log[-900:])
+            raise StoreError("لم يصل حفظك إلى Epic كاملاً. يُعاد في المرة القادمة.")
 # ================= وقت اللعب والإنجازات كما يسجلها GOG =================
 # قراءة فقط: لا نرسل إلى GOG وقتاً ولا إنجازاً. واجهة غير رسمية: إن تعطلت بقي آخر ما عُرف.
 # الطلب برقم اللعبة في خدمات GOG (clientId) لا برقم المنتج: به ترد قائمة الإنجازات فارغة كأن لا إنجازات لها.
@@ -59770,7 +60031,8 @@ def qt_gui():
                     self._upd_skip = skipped | {p}  # لا نسأل مرة ثانية في هذه الجلسة
             if self.store_files_hold(p, lambda: self.play(p, True, True)):
                 return
-            if self.store_cloud_before(p, lambda: self.play(p, True, True)) or self.epic_before(p, lambda: self.play(p, True, True)):
+            if self.store_cloud_before(p, lambda: self.play(p, True, True)) or \
+                    self.epic_before(p, lambda: (self._cloud_ok.update({p: time.time()}), self.play(p, True, True))):  # زامن قبل الدخول، فلا يعيدها
                 return
             try:  # تبديل «بلغتها الأصلية / بالعربية» من إصدار سابق ترك ملفات اللعبة ناقصة (ألعاب WOLF): تُكمَل قبل التشغيل
                 for _br in find_backups(p):
@@ -61927,17 +62189,17 @@ def qt_gui():
                         self.dl_page_refresh(True)
                 self.bridge.ui.emit(done)
             threading.Thread(target=job, daemon=True).start()
-        # ================= الحفظ السحابي لألعاب GOG: قبل اللعب وبعده، والاختيار بين حفظين، وحالته في صفحة اللعبة =================
-        # المزامنة نفسها في src/library/gog_cloud.py. لا إشعار حين تنجح: حالتها في صفحة اللعبة. ولا تمنع اللعب إن تعطلت.
-        STORE_CLOUD_WAIT = 30  # ثوانٍ ننتظر فيها ردّ GOG قبل اللعب. بعدها تبدأ اللعبة بحفظ الجهاز
+        # ================= الحفظ السحابي لألعاب GOG وEpic Games: قبل اللعب وبعده، والاختيار بين حفظين، وحالته في صفحة اللعبة =================
+        # المزامنة نفسها في src/library/cloud_sync.py. لا إشعار حين تنجح: حالتها في صفحة اللعبة. ولا تمنع اللعب إن تعطلت.
+        STORE_CLOUD_WAIT = 30  # ثوانٍ ننتظر فيها ردّ المتجر قبل اللعب. بعدها تبدأ اللعبة بحفظ الجهاز
 
 
         def store_cloud_job(self, p):
-            """سجل اللعبة إن كان حفظها يُزامَن من هنا: ثبّتها البرنامج من GOG، والحساب مرتبط، والخيار مفعّل. وإلا None."""
-            if not gog_cloud_on() or not store_account("gog"):
+            """سجل اللعبة إن كان حفظها يُزامَن من هنا: ثبّتها البرنامج من متجرها، والحساب مرتبط، والخيار مفعّل. وإلا None."""
+            j = gog_job_for(p) or epic_job_for(p)
+            if not j or not store_cloud_on(j["store"]) or not store_account(j["store"]) or not os.path.isdir(j.get("dest") or ""):
                 return None
-            j = gog_job_for(p)
-            return j if j and os.path.isdir(j.get("dest") or "") else None
+            return j if j["store"] == "gog" or epic_cloud_has(str(j["id"])) else None
 
 
         def store_cloud_playing(self, p):
@@ -61967,14 +62229,14 @@ def qt_gui():
             if time.time() - ok.pop(p, 0) < 600:  # زامن للتو، أو اختار اللاعب اللعب بلا مزامنة
                 return False
             j = self.store_cloud_job(p)
-            st = gog_cloud_state(j["id"]) if j else {}
+            st = cloud_state(cloud_key(j)) if j else {}
             if not j or p in getattr(self, "launching", ()):
                 return False
             if st.get("ok") is False and any(time.time() - x["t"] < GOG_CLOUD_INFO_AGE for x in (st.get("info") or {}).values()):
                 return False
             e = lib_get(p) or {}
             stop, moving, ended = threading.Event(), [], []
-            self.play_hold(p, "يزامن حفظك مع GOG", stop)
+            self.play_hold(p, "يزامن حفظك مع " + STORE_NAMES[j["store"]], stop)
 
             def say(text):
                 moving.append(1)
@@ -62002,13 +62264,13 @@ def qt_gui():
                 r = err = None
                 try:
                     if not plan_launch(e)["needs"]:  # ينقصها ما يُثبَّت أولاً: يعود التشغيل إلى هنا بعده
-                        r = gog_cloud_sync(j["id"], e, j["dest"], stop=stop.is_set, say=say, busy=lambda: self.store_cloud_playing(p))
+                        r = cloud_sync(cloud_key(j), e, j["dest"], stop=stop.is_set, say=say, busy=lambda: self.store_cloud_playing(p))
                 except StoreError as ex:
                     err = str(ex)
                 self.bridge.ui.emit(lambda: finish(r, err))
             threading.Thread(target=job, daemon=True).start()
             QtCore.QTimer.singleShot(self.STORE_CLOUD_WAIT * 1000, lambda: moving or stop.is_set() or finish(
-                None, "لم يرد GOG في الوقت المناسب.", True))
+                None, "لم يرد %s في الوقت المناسب." % STORE_NAMES[j["store"]], True))
             return True
 
 
@@ -62016,7 +62278,7 @@ def qt_gui():
             """يرفع الحفظ بعد إغلاق اللعبة، في الخلفية. tell: طلبه اللاعب بنفسه فتُقال له النتيجة."""
             j = self.store_cloud_job(p)
             now = self.__dict__.setdefault("_cloud_busy", set())
-            if not j or p in now or (not tell and gog_cloud_state(j["id"]).get("ok") is False):
+            if not j or p in now or (not tell and cloud_state(cloud_key(j)).get("ok") is False):
                 return
             now.add(p)
             e = lib_get(p) or {}
@@ -62024,14 +62286,14 @@ def qt_gui():
             def job():
                 r = err = None
                 try:
-                    r = gog_cloud_sync(j["id"], e, j["dest"], busy=lambda: self.store_cloud_playing(p))
+                    r = cloud_sync(cloud_key(j), e, j["dest"], busy=lambda: self.store_cloud_playing(p))
                 except StoreError as ex:
                     err = str(ex)
                 self.bridge.ui.emit(lambda: done(r, err))
 
             def done(r, err):
                 now.discard(p)
-                name = e.get("name") or game_name(p)
+                name, shop = e.get("name") or game_name(p), STORE_NAMES[j["store"]]
                 state = (r or {}).get("state")
                 if state == "conflict":
                     if tell:
@@ -62040,13 +62302,13 @@ def qt_gui():
                         self.toast("حفظ «%s» مختلف في السحابة" % name, "تغيّر على جهاز آخر أيضاً. لم يُستبدل شيء.", "warn",
                                    [("اختر الحفظ", lambda: self.store_cloud_pick(p, r))], 20000)
                 elif tell:
-                    text = err or {"up": "رُفع حفظك إلى GOG.", "down": "نزل حفظك من GOG.", "ok": "حفظك هنا وفي GOG متطابق.",
+                    text = err or {"up": "رُفع حفظك إلى %s." % shop, "down": "نزل حفظك من %s." % shop, "ok": "حفظك هنا وفي %s متطابق." % shop,
                                    "none": "لا يعرف البرنامج مكان حفظ هذه اللعبة بعد."}[state]
                     self.toast("الحفظ السحابي", text, "warn" if err or state == "none" else "ok")
                 elif err:
                     self.statusBar().showMessage("لم يُرفع حفظ «%s»: %s" % (name, err), 10000)
                 elif state == "up":
-                    self.statusBar().showMessage("رُفع حفظ «%s» إلى GOG." % name, 6000)
+                    self.statusBar().showMessage("رُفع حفظ «%s» إلى %s." % (name, shop), 6000)
                 self.store_cloud_shown(p)
             threading.Thread(target=job, daemon=True).start()
 
@@ -62075,8 +62337,8 @@ def qt_gui():
                                    actions=[("افتح المجلد", lambda: self.open_folder(back))])
                     self.store_cloud_shown(p)
                     play()
-                self.install_runtime_ui(lambda _pr, _st: got.append(gog_cloud_sync(
-                    j["id"], e, j["dest"], keep, busy=lambda: self.store_cloud_playing(p))), "الحفظ السحابي",
+                self.install_runtime_ui(lambda _pr, _st: got.append(cloud_sync(
+                    cloud_key(j), e, j["dest"], keep, busy=lambda: self.store_cloud_playing(p))), "الحفظ السحابي",
                     "⏳ ينسخ حفظك احتياطياً ثم يزامنه…", ok, title="الحفظ السحابي")
 
             def play():
@@ -62092,7 +62354,7 @@ def qt_gui():
         def store_cloud_text(self, p):
             """حالة الحفظ السحابي بجملة، أو "" إن لم يكن للعبة حفظ سحابي."""
             j = self.store_cloud_job(p)
-            st = gog_cloud_state(j["id"]) if j else {}
+            st = cloud_state(cloud_key(j)) if j else {}
             if not st.get("ok"):
                 return ""
             if st.get("need") == "conflict":
@@ -62104,20 +62366,20 @@ def qt_gui():
 
 
         def store_cloud_probe(self, p):
-            """أول مرة تُفتح فيها صفحة اللعبة: هل لها حفظ سحابي؟ يُسأل GOG في الخلفية ثم يظهر سطره."""
+            """أول مرة تُفتح فيها صفحة اللعبة: هل لها حفظ سحابي؟ يُسأل المتجر في الخلفية ثم يظهر سطره."""
             j = self.store_cloud_job(p)
             seen = self.__dict__.setdefault("_cloud_probed", set())
-            if not j or p in seen or "ok" in gog_cloud_state(j["id"]):
+            if not j or p in seen or "ok" in cloud_state(cloud_key(j)):
                 return
             seen.add(p)
             e = lib_get(p) or {}
 
             def job():
                 try:
-                    gog_cloud_probe(j["id"], e, j["dest"])
+                    cloud_probe(cloud_key(j), e, j["dest"])
                 except Exception as ex:  # noqa — يُسأل ثانية في التشغيل القادم للبرنامج أو عند اللعب
                     _diag("gog cloud probe: %r" % ex)
-                if gog_cloud_state(j["id"]).get("ok"):
+                if cloud_state(cloud_key(j)).get("ok"):
                     self.bridge.ui.emit(lambda: self.store_cloud_shown(p))
             threading.Thread(target=job, daemon=True).start()
 
@@ -62128,8 +62390,8 @@ def qt_gui():
             if not text:
                 self.store_cloud_probe(p)
                 return None
-            back = gog_cloud_backups(j["id"])
-            now = button("اختر الحفظ…" if gog_cloud_state(j["id"]).get("need") == "conflict" else "زامن الآن", "pillBtn",
+            back = cloud_backups(cloud_key(j))
+            now = button("اختر الحفظ…" if cloud_state(cloud_key(j)).get("need") == "conflict" else "زامن الآن", "pillBtn",
                          lambda: self.store_cloud_now(p))
             now.setAccessibleName("storeCloudNow")
             return self.set_row("الحفظ السحابي", "\u200f" + text + ". ينزل قبل اللعب ويُرفع بعده.", self.set_ctl(*(
@@ -62140,13 +62402,14 @@ def qt_gui():
             if self.store_cloud_playing(p):
                 self.toast("اللعبة تعمل الآن", "يُزامن حفظها وحده بعد أن تغلقها.", "warn")
                 return
-            self.statusBar().showMessage("يزامن حفظك مع GOG…", 20000)
+            j = self.store_cloud_job(p)
+            self.statusBar().showMessage("يزامن حفظك مع %s…" % STORE_NAMES[j["store"]] if j else "", 20000)
             self.store_cloud_after(p, True)
 
 
-        def gog_cloud_toggle(self, on):
+        def store_cloud_toggle(self, kind, on):
             c = load_cfg()
-            c["gog_cloud"] = cfg["gog_cloud"] = bool(on)
+            c[kind + "_cloud"] = cfg[kind + "_cloud"] = bool(on)
             save_cfg(c)
 
 
@@ -62261,16 +62524,14 @@ def qt_gui():
                 rows.append(srow("لغة الألعاب", "اللغة التي تنزل بها اللعبة ثم تُعرّب، لما تثبّته من الآن. الإنجليزية أدق للترجمة، "
                                  "وتنزل بها اللعبة إن لم تتوفر لغتك.", s.lang))
             s.fix = button("إصلاح", "pillBtn", lambda: self.store_repair_ui(kind))
-            keep = []
-            if kind == "gog":
-                s.cloud = Switch()
-                s.cloud.setObjectName("gogCloud")
-                s.cloud.setAccessibleName("الحفظ السحابي لألعاب GOG")
-                s.cloud.setChecked(gog_cloud_on())
-                s.cloud.toggled.connect(self.gog_cloud_toggle)
-                keep = [self.set_group("الحفظ", [srow(
-                    "الحفظ السحابي", "ينقل حفظ ألعابك بين أجهزتك عبر حساب GOG، في الألعاب التي تدعمه: ينزل قبل اللعب ويُرفع بعده. "
-                    "إن اختلف حفظ جهازين سألك أيهما يبقى، وما يُستبدل تُحفظ منه نسخة. هذا الخيار لهذا الجهاز وحده.", s.cloud)])]
+            s.cloud = Switch()
+            s.cloud.setObjectName(kind + "Cloud")
+            s.cloud.setAccessibleName("الحفظ السحابي لألعاب " + nm)
+            s.cloud.setChecked(store_cloud_on(kind))
+            s.cloud.toggled.connect(lambda on: self.store_cloud_toggle(kind, on))
+            keep = [self.set_group("الحفظ", [srow(
+                "الحفظ السحابي", "ينقل حفظ ألعابك بين أجهزتك عبر حساب %s، في الألعاب التي تدعمه: ينزل قبل اللعب ويُرفع بعده. "
+                "إن اختلف حفظ جهازين سألك أيهما يبقى، وما يُستبدل تُحفظ منه نسخة. هذا الخيار لهذا الجهاز وحده." % nm, s.cloud)])]
             s.more = [self.set_group("التثبيت", rows)] + keep + [self.set_group("إن واجهت مشكلة", [
                 srow("إصلاح بيانات " + nm, "إن لم تظهر ألعابك أو صورها: يجلب القائمة والصور من جديد. لا يمس حسابك ولا ألعابك ولا حفظك.",
                      s.fix)])]
@@ -74774,7 +75035,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 40), ('core/startup_guard.py', 796), ('core/telemetry.py', 1079), ('core/safe_archive.py', 1353), ('core/arabic_text.py', 1500), ('engines/formats_basic.py', 1981), ('engines/renpy_qsp_formats.py', 2612), ('engines/rgss_formats.py', 3352), ('engines/twine_tyrano_godot_formats.py', 4567), ('engines/more_engines.py', 4956), ('engines/web_story.py', 5761), ('engines/gamemaker.py', 5986), ('engines/system4.py', 6566), ('engines/electron_js.py', 7005), ('engines/pgmmv.py', 7491), ('translation/translator.py', 7831), ('engines/presets_detect.py', 9050), ('engines/html_unreal_wolf.py', 9575), ('engines/wolf_archive3.py', 11334), ('engines/godot_kirikiri.py', 11474), ('engines/artemis.py', 12332), ('engines/libgdx_java.py', 12658), ('platform/install_patches.py', 13345), ('engines/unity_infile.py', 14590), ('engines/fonts_live_hooks.py', 16581), ('engines/ue4ss_vtable_427.py', 19209), ('engines/ue4ss_compat.py', 19851), ('engines/ue_live_fonts.py', 20099), ('engines/ue_live_edit.py', 20357), ('engines/renpy_runtime.py', 20616), ('engines/renpy_web.py', 21860), ('translation/original_mode.py', 21964), ('translation/names_live_server.py', 22143), ('translation/controller.py', 22916), ('library/library.py', 24109), ('library/covers_sgdb.py', 25139), ('library/youtube.py', 26294), ('library/versions_discovery.py', 26436), ('library/store_secret.py', 27042), ('library/stores.py', 27123), ('library/steam_agent.py', 28497), ('library/storage.py', 28727), ('library/downloads.py', 28919), ('library/steam_app.py', 29593), ('library/steamcmd.py', 29634), ('library/dl_engine.py', 29954), ('library/gog_files.py', 30389), ('library/epic_files.py', 31120), ('library/gog_cloud.py', 31637), ('library/gog_play.py', 32203), ('library/game_versions.py', 32281), ('library/shops.py', 32459), ('library/shop_front.py', 33040), ('runners/wine_nwjs.py', 33156), ('runners/rpgm_plugin_names.py', 34166), ('runners/wine_packages.py', 34273), ('runners/graphics.py', 34761), ('runners/wine_base.py', 34930), ('runners/steam_windows.py', 35048), ('runners/steam_library.py', 35798), ('runners/steam_verify.py', 35913), ('runners/steam_session.py', 35989), ('runners/steam_quiet.py', 36271), ('runners/steam_exit.py', 36316), ('runners/steam_offline.py', 36398), ('runners/steam_cloud.py', 36474), ('runners/steam_settings.py', 36568), ('library/steam_profile.py', 36796), ('library/store_card.py', 36977), ('library/steam_local.py', 37055), ('library/install_options.py', 37211), ('library/steam_uninstall.py', 37431), ('runners/qsp_mkxp.py', 37523), ('runners/godot_runner.py', 38870), ('runners/love_nw_runner.py', 39012), ('runners/electron_runner.py', 39193), ('support/reports.py', 39359), ('support/fd_watch.py', 40174), ('launch/plan.py', 40262), ('launch/needs.py', 40488), ('launch/session.py', 40546), ('launch/profile.py', 40620), ('launch/fallback.py', 40733), ('engines/renpy_sdk_xunity.py', 40771), ('translation/arabize_game.py', 41223), ('translation/chat_refine.py', 41871), ('translation/faithful_lines.py', 42029), ('translation/game_card.py', 42265), ('translation/game_world.py', 42343), ('translation/game_glossary.py', 42425), ('screen/screen_core.py', 42920), ('screen/screen_lang.py', 45977), ('screen/screen_translate.py', 46185), ('ui/cli.py', 46332), ('ui/tk_gui.py', 46402), ('ui/design_tokens.py', 46967), ('ui/nav_map.py', 47016), ('ui/qt_config.py', 47046), ('ui/qt_start.py', 47594), ('ui/widgets_basic.py', 47780), ('ui/widgets_pages.py', 49885), ('ui/widgets_shop.py', 51841), ('ui/widgets_dl.py', 52250), ('ui/widgets_platform.py', 52342), ('bigscreen/big_shelf.py', 52500), ('ui/screen_overlay.py', 52818), ('ui/web_portal.py', 54060), ('ui/main_window.py', 54111), ('bigscreen/main_bigscreen.py', 54483), ('ui/main_library.py', 54627), ('ui/main_lib_owned.py', 55443), ('ui/main_game_page.py', 55602), ('ui/main_game_sections.py', 56294), ('ui/main_game_layouts.py', 56560), ('ui/main_game_settings.py', 56775), ('ui/main_game_quality.py', 56886), ('ui/main_operations.py', 57053), ('ui/main_downloads.py', 58474), ('ui/main_dl_library.py', 59204), ('ui/main_dl_app.py', 59387), ('ui/main_game_update.py', 59474), ('ui/main_play.py', 59727), ('ui/main_steam.py', 60708), ('ui/main_platform.py', 60858), ('ui/main_steam_settings.py', 61207), ('ui/main_steam_card.py', 61393), ('ui/main_store_card.py', 61623), ('ui/main_store_game.py', 61763), ('ui/main_store_cloud.py', 61930), ('ui/main_epic.py', 62157), ('ui/main_store_play.py', 62207), ('ui/main_store_settings.py', 62236), ('ui/main_steam_chat.py', 62333), ('ui/main_steam_exit.py', 62418), ('ui/main_steam_game.py', 62455), ('ui/launch_panel.py', 62826), ('ui/main_screen.py', 62915), ('update/main_update.py', 63595), ('ui/main_accounts_media.py', 63723), ('ui/main_stores.py', 64474), ('ui/main_shops.py', 65410), ('ui/main_shop_front.py', 65942), ('ui/main_shop_game.py', 66076), ('ui/install_dialog.py', 66257), ('ui/main_web.py', 66530), ('ui/main_store_login.py', 66773), ('ui/main_pages.py', 67012), ('ui/main_dialogs.py', 68143), ('ui/main_settings_extra.py', 68189), ('ui/main_nav.py', 68808), ('ui/main_jobs.py', 69093), ('ui/main_chat_refine.py', 69923), ('ui/main_glossary.py', 70096), ('ui/main_editor.py', 70386), ('ui/main_shared.py', 70782), ('bigscreen/gamepad.py', 71097), ('ui/qt_run.py', 72326), ('update/runtime_update.py', 72501), ('update/web_login_head.py', 72811), ('update/web_helper.py', 72923), ('update/steam_chat.py', 73482), ('update/sync.py', 73670), ('library/shared_library.py', 73900), ('update/icons.py', 74316), ('update/launch.py', 74778)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 40), ('core/startup_guard.py', 801), ('core/telemetry.py', 1084), ('core/safe_archive.py', 1358), ('core/arabic_text.py', 1505), ('engines/formats_basic.py', 1986), ('engines/renpy_qsp_formats.py', 2617), ('engines/rgss_formats.py', 3357), ('engines/twine_tyrano_godot_formats.py', 4572), ('engines/more_engines.py', 4961), ('engines/web_story.py', 5766), ('engines/gamemaker.py', 5991), ('engines/system4.py', 6571), ('engines/electron_js.py', 7010), ('engines/pgmmv.py', 7496), ('translation/translator.py', 7836), ('engines/presets_detect.py', 9055), ('engines/html_unreal_wolf.py', 9580), ('engines/wolf_archive3.py', 11339), ('engines/godot_kirikiri.py', 11479), ('engines/artemis.py', 12337), ('engines/libgdx_java.py', 12663), ('platform/install_patches.py', 13350), ('engines/unity_infile.py', 14595), ('engines/fonts_live_hooks.py', 16586), ('engines/ue4ss_vtable_427.py', 19214), ('engines/ue4ss_compat.py', 19856), ('engines/ue_live_fonts.py', 20104), ('engines/ue_live_edit.py', 20362), ('engines/renpy_runtime.py', 20621), ('engines/renpy_web.py', 21865), ('translation/original_mode.py', 21969), ('translation/names_live_server.py', 22148), ('translation/controller.py', 22921), ('library/library.py', 24114), ('library/covers_sgdb.py', 25144), ('library/youtube.py', 26299), ('library/versions_discovery.py', 26441), ('library/store_secret.py', 27047), ('library/stores.py', 27128), ('library/steam_agent.py', 28502), ('library/storage.py', 28732), ('library/downloads.py', 28924), ('library/steam_app.py', 29598), ('library/steamcmd.py', 29639), ('library/dl_engine.py', 29959), ('library/gog_files.py', 30394), ('library/epic_files.py', 31125), ('library/cloud_sync.py', 31644), ('library/gog_cloud.py', 32064), ('library/epic_cloud.py', 32250), ('library/gog_play.py', 32464), ('library/game_versions.py', 32542), ('library/shops.py', 32720), ('library/shop_front.py', 33301), ('runners/wine_nwjs.py', 33417), ('runners/rpgm_plugin_names.py', 34427), ('runners/wine_packages.py', 34534), ('runners/graphics.py', 35022), ('runners/wine_base.py', 35191), ('runners/steam_windows.py', 35309), ('runners/steam_library.py', 36059), ('runners/steam_verify.py', 36174), ('runners/steam_session.py', 36250), ('runners/steam_quiet.py', 36532), ('runners/steam_exit.py', 36577), ('runners/steam_offline.py', 36659), ('runners/steam_cloud.py', 36735), ('runners/steam_settings.py', 36829), ('library/steam_profile.py', 37057), ('library/store_card.py', 37238), ('library/steam_local.py', 37316), ('library/install_options.py', 37472), ('library/steam_uninstall.py', 37692), ('runners/qsp_mkxp.py', 37784), ('runners/godot_runner.py', 39131), ('runners/love_nw_runner.py', 39273), ('runners/electron_runner.py', 39454), ('support/reports.py', 39620), ('support/fd_watch.py', 40435), ('launch/plan.py', 40523), ('launch/needs.py', 40749), ('launch/session.py', 40807), ('launch/profile.py', 40881), ('launch/fallback.py', 40994), ('engines/renpy_sdk_xunity.py', 41032), ('translation/arabize_game.py', 41484), ('translation/chat_refine.py', 42132), ('translation/faithful_lines.py', 42290), ('translation/game_card.py', 42526), ('translation/game_world.py', 42604), ('translation/game_glossary.py', 42686), ('screen/screen_core.py', 43181), ('screen/screen_lang.py', 46238), ('screen/screen_translate.py', 46446), ('ui/cli.py', 46593), ('ui/tk_gui.py', 46663), ('ui/design_tokens.py', 47228), ('ui/nav_map.py', 47277), ('ui/qt_config.py', 47307), ('ui/qt_start.py', 47855), ('ui/widgets_basic.py', 48041), ('ui/widgets_pages.py', 50146), ('ui/widgets_shop.py', 52102), ('ui/widgets_dl.py', 52511), ('ui/widgets_platform.py', 52603), ('bigscreen/big_shelf.py', 52761), ('ui/screen_overlay.py', 53079), ('ui/web_portal.py', 54321), ('ui/main_window.py', 54372), ('bigscreen/main_bigscreen.py', 54744), ('ui/main_library.py', 54888), ('ui/main_lib_owned.py', 55704), ('ui/main_game_page.py', 55863), ('ui/main_game_sections.py', 56555), ('ui/main_game_layouts.py', 56821), ('ui/main_game_settings.py', 57036), ('ui/main_game_quality.py', 57147), ('ui/main_operations.py', 57314), ('ui/main_downloads.py', 58735), ('ui/main_dl_library.py', 59465), ('ui/main_dl_app.py', 59648), ('ui/main_game_update.py', 59735), ('ui/main_play.py', 59988), ('ui/main_steam.py', 60970), ('ui/main_platform.py', 61120), ('ui/main_steam_settings.py', 61469), ('ui/main_steam_card.py', 61655), ('ui/main_store_card.py', 61885), ('ui/main_store_game.py', 62025), ('ui/main_store_cloud.py', 62192), ('ui/main_epic.py', 62420), ('ui/main_store_play.py', 62470), ('ui/main_store_settings.py', 62499), ('ui/main_steam_chat.py', 62594), ('ui/main_steam_exit.py', 62679), ('ui/main_steam_game.py', 62716), ('ui/launch_panel.py', 63087), ('ui/main_screen.py', 63176), ('update/main_update.py', 63856), ('ui/main_accounts_media.py', 63984), ('ui/main_stores.py', 64735), ('ui/main_shops.py', 65671), ('ui/main_shop_front.py', 66203), ('ui/main_shop_game.py', 66337), ('ui/install_dialog.py', 66518), ('ui/main_web.py', 66791), ('ui/main_store_login.py', 67034), ('ui/main_pages.py', 67273), ('ui/main_dialogs.py', 68404), ('ui/main_settings_extra.py', 68450), ('ui/main_nav.py', 69069), ('ui/main_jobs.py', 69354), ('ui/main_chat_refine.py', 70184), ('ui/main_glossary.py', 70357), ('ui/main_editor.py', 70647), ('ui/main_shared.py', 71043), ('bigscreen/gamepad.py', 71358), ('ui/qt_run.py', 72587), ('update/runtime_update.py', 72762), ('update/web_login_head.py', 73072), ('update/web_helper.py', 73184), ('update/steam_chat.py', 73743), ('update/sync.py', 73931), ('library/shared_library.py', 74161), ('update/icons.py', 74577), ('update/launch.py', 75039)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)
