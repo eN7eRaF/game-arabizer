@@ -523,6 +523,10 @@ def open_game_build(self, p):
     cloud_ = steamwin_cloud_state(e["appid"]) if e.get("steamcmd") and e.get("appid") and steamwin_installed() else None
     if cloud_:  # من سجل ستيم لويندوز نفسه
         facts.append(("الحفظ السحابي", "متزامن، %s" % fmt_ago(cloud_)))
+    elif exists and self.store_cloud_text(p):
+        facts.append(("الحفظ السحابي", self.store_cloud_text(p)))
+    elif exists:
+        self.store_cloud_probe(p)
     B["details"], rows_ = self.game_facts(facts + [
         ("الخدمة", prov), ("الخط", ""),
         ("وقت اللعب", "%s، آخرها %s" % (pt_, ago_) if pt_ and ago_ else pt_ or ("أقل من دقيقة، %s" % ago_ if ago_ else "لم تُلعب بعد"))])

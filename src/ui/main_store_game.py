@@ -99,10 +99,11 @@ def game_sec_store(self, p, e, sec):
     state = "نسخة أحدث متوفرة." if j.get("update_ver") else "تُفحص كل يوم، ويظهر الجديد هنا وفي صفحة اللعبة."
     upd = button("حدّث", "accentPill", lambda: self.store_game_update(j["key"])) if j.get("update_ver") else \
         button("افحص الآن", "pillBtn", lambda: self.dl_check_updates_ui([j["key"]]))
+    cloud = self.store_cloud_row(p, j)
     sec["run"].append(self.set_group("متجر " + STORE_NAMES[j["store"]], [
         self.set_row("نسخة اللعبة", "\u200f" + ("عندك \u2068%s\u2069. " % have if have else "") + state, upd),
         self.set_row("ملفات اللعبة", "يفحصها البرنامج وينزّل التالف والناقص منها وحده.",
-                     button("تحقق وأصلح…", "pillBtn", lambda: self.store_verify_ui(p)))]))
+                     button("تحقق وأصلح…", "pillBtn", lambda: self.store_verify_ui(p)))] + ([cloud] if cloud else [])))
 
 
 def store_updates_bg(self):
