@@ -88,6 +88,7 @@ translation/arabize_game.py
 translation/chat_refine.py
 translation/faithful_lines.py
 translation/game_card.py
+translation/game_world.py
 translation/game_glossary.py
 screen/screen_core.py
 screen/screen_lang.py

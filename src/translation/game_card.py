@@ -13,7 +13,8 @@ _TONES = (  # (النمط، أقل عدد جمل، أقل نسبة من الجم
     (re.compile(r"\b(?:gonna|wanna|gotta|ain't|dude|bro|lol|omg|yeah|nah|kinda|sorta)\b", re.I), 3, .02, "casual modern speech"),
     (_ADULT_RX, 3, .004, "adult content"),
     (_YOUNG_RX, 3, .002, "some characters may be children or students"))
-_AGE_CLAIM = re.compile(r"\b18\b|\beighteen\b|\badults? only\b|\blegal age\b|\bof age\b|\byears? old\b|\bconsenting\b", re.I)
+_AGE_CLAIM = re.compile(r"\b18\b|\beighteen\b|\badults? only\b|\blegal age\b|\bof age\b|\byears? old\b|\bconsenting\b|"
+                        r"١٨|بالغ|راشد|ثمانية عشر|ثماني عشرة|سن الرشد|السن القانوني", re.I)
 
 
 def card_text_clean(s, room=500):
@@ -72,13 +73,7 @@ def card_ensure(root, proj):
 def game_card(root):
     """(نص البطاقة للنموذج، {المصطلح: نوعه بالإنجليزية})."""
     meta = glossary_meta(root)
-    c = meta.get("card") or {}
-    about = c.get("about") or ""
-    if not about:
-        try:
-            about = card_text_clean((game_media(dict(lib_get(root) or {}, path=root), allow_net=False) or {}).get("desc"))
-        except Exception:  # noqa
-            about = ""
+    c, about = meta.get("card") or {}, card_view(root)["about"]
     lines = (["About the game: " + about] if about else []) + \
             (["Tone, from the game's own lines: " + "; ".join(c["tone"]) + "."] if c.get("tone") else [])
     return "\n".join(lines), {en: _KIND_EN[t["kind"]] for en, t in meta["terms"].items() if (t or {}).get("kind") in _KIND_EN}

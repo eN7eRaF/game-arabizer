@@ -270,6 +270,7 @@ def glossary_build(info, proj, cfg, cb, stop=None):
     root = info["root"]
     meta, pairs = glossary_meta(root), [x[:2] for x in names_load(root)]
     terms, ar_of, now = meta["terms"], dict(pairs), time.time()
+    first, off = dict(ar_of), terms_removed(root)
     cand = glossary_candidates(info, proj)
     uses = _term_uses([t for t in cand if t not in ar_of], [t for t in proj.sources() if t])
     ask = [t for t in list(dict.fromkeys(list(ar_of) + list(cand)))[:400] if t not in set(meta.get("asked") or ())]
@@ -291,7 +292,7 @@ def glossary_build(info, proj, cfg, cb, stop=None):
     for en in list(dict.fromkeys(list(ar_of) + list(cand))):
         t = terms.get(en) or {}
         kind = cand.get(en) or kinds.get(en) or t.get("kind") or ("person" if en in labels else None)
-        if not kind or is_kin(en):
+        if not kind or is_kin(en) or en in off:
             continue
         src = "اللعبة" if cand.get(en) else "الويكي" if en in kinds or en in labels else t.get("src") or ""
         if en in ar_of:
@@ -332,7 +333,10 @@ def glossary_build(info, proj, cfg, cb, stop=None):
             old = [x for x in dict.fromkeys((t.get("old") or []) + [ar_of.get(en), sound.get(en), m]) if x and x != ar]
             terms[en] = {"kind": kind, "src": src, "ar": ar, "how": [kind, rule], "old": old}
             ar_of[en] = ar
-        names_save(root, [[a, b] for a, b in ar_of.items()])
+        cur = {x[0]: x[1] for x in names_load(root)}  # البحث يأخذ دقائق: ما عدّله اللاعب أو حذفه أثناءها يبقى كما صار
+        off = terms_removed(root)
+        cur.update({a: b for a, b in ar_of.items() if b != first.get(a) and cur.get(a) == first.get(a) and a not in off})
+        names_save(root, [[a, b] for a, b in cur.items()])
     glossary_meta_save(root, meta)
     return meta, searched
 
