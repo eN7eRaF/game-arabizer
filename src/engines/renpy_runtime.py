@@ -53,13 +53,56 @@ RENPY_CHARNAME = re.compile(r'Character\(\s*(?:_\(\s*)?"((?:[^"\\]|\\.)+)"')
 RENPY_UNDERSCORE = re.compile(r'_\(\s*"((?:[^"\\]|\\.)*)"\s*\)')
 
 
+_CODE_LIT = re.compile(r"""\#[^\n]*|([uUbBrR]{0,2})(\"{3}|'{3}|"|')((?:\\.|(?!\2).)*)\2""", re.S)
+_CODE_JOIN = re.compile(r"(?:\s|\\\n)*")
+
+
+def _code_text_ok(s):
+    """نص داخل كود اللعبة يراه اللاعب («Standard Curved Dagger»)، لا معرّف ولا ملف ولا اسم صورة («loren happy»)؟
+    الاستبدال عند العرض فقط، فالزائد يكلّف ترجمته ولا يغيّر منطق اللعبة."""
+    t = s.strip()
+    if not looks_translatable(s) or re.search(r"==|\w\(\)|://|\.[a-z][a-z0-9]{1,3}$", t) or "/" in t and " " not in t.split("/")[0]:
+        return False
+    first = next(c for c in t if c.isalpha())
+    return not first.islower() or bool(re.search(r"[.!?:%\n]", t)) or len(t.split()) > 2
+
+
+def renpy_code_texts(code, add):
+    """نصوص العرض من كود بايثون في اللعبة: Item("Dagger", "Damage")، والقوائم والقواميس، والأجزاء المتجاورة نصاً واحداً."""
+    lits = []  # (بداية، نهاية، النص)
+    for m in _CODE_LIT.finditer(code):
+        if m.group(2) is None or "b" in m.group(1).lower():
+            continue
+        body = m.group(3)
+        if "r" not in m.group(1).lower():
+            try:
+                q = m.group(2)
+                body = _ast.literal_eval(q + body + q)
+            except (SyntaxError, ValueError):
+                body = body.replace("\\n", "\n").replace('\\"', '"').replace("\\'", "'")
+        if lits and _CODE_JOIN.fullmatch(code, lits[-1][1], m.start()):
+            lits[-1] = (lits[-1][0], m.end(), lits[-1][2] + body)
+        else:
+            lits.append((m.start(), m.end(), body))
+    for a, b, text in lits:
+        before = code[max(0, a - 80):a].rstrip(" \t")
+        if re.search(r"[=!]=$|[\w\])]\[$", before) or re.match(r"\s*[=!]=", code[b:b + 8]):
+            continue  # مقارنة، أو مفتاح قاموس: stats["Damage"]
+        if code[a:a + 3] in ('"""', "'''") and (not before or before[-1] in "\n:"):
+            continue  # شرح الدالة أو الصنف
+        if _code_text_ok(text):
+            add(text)
+
+
 def _renpy_scan_text(txt, add):
-    in_python = 0
+    in_python, block = 0, []
     for line in txt.splitlines():
         s = line.strip()
         ind = len(line) - len(line.lstrip())
         if in_python and s and ind <= in_python - 1:
             in_python = 0
+        if in_python or re.match(r"(?:\$|define\b|default\b)|(?:textbutton|text|label|tooltip)\s+[^\"\s]", s):
+            block.append(line)
         if re.match(r"^(init\s.*)?python\b.*:$|^\$?\s*python\s*:", s) or s.startswith("init python"):
             in_python = ind + 1
         for m in RENPY_UNDERSCORE.finditer(line):
@@ -83,6 +126,7 @@ def _renpy_scan_text(txt, add):
                 and not (len(words) == 1 and re.search(r"[A-Za-z][.!?~\u2026]+$", text.strip())):
             continue  # كلمة صغيرة وحدها قيمة خاصية، إلا جملة متحدث بعلامة ترقيم: ‎t "wait..."‎
         add(text)
+    renpy_code_texts("\n".join(block), add)
 
 
 def renpy_extract(game_dir, log=None, names=None):
@@ -203,6 +247,7 @@ def _safe_reconstructor(cls, base=None, state=None):
     return _PDummy()
 
 
+import ast as _ast
 import pickle as _pickle
 
 
@@ -401,8 +446,10 @@ def rpyc_strings(tree, add, code_seen=None):
             code = code_of(o)
             if code:
                 m = _LIT_RE.match(code)
-                if m:
-                    add(m.group(2).replace('\\"', '"').replace("\\'", "'"))
+                if m:  # النص كما تراه اللعبة: ‎\\n سطر جديد لا حرفان
+                    add(re.sub(r"\\(.)", lambda e: {"n": "\n", "t": "\t"}.get(e.group(1), e.group(1)), m.group(2), flags=re.S))
+                else:
+                    renpy_code_texts(code, add)
                 for m in _CHAR_RE.finditer(code):
                     add(m.group(2))
                 if code_seen:
@@ -504,7 +551,7 @@ init 999 python:
                 r = _ar_live(s)
             if r:
                 try:
-                    renpy.invoke_in_main_thread(renpy.restart_interaction)
+                    getattr(renpy, "invoke_in_main_thread", lambda _f: _f())(renpy.restart_interaction)
                 except Exception:
                     pass
         finally:
@@ -540,6 +587,12 @@ init 999 python:
         except Exception:
             return None
 
+    # التشكيل يُرسم في غير مكانه مع RTL في Ren'Py، والرموز الخفية (U+200B…) تظهر مربعات أو فراغاً واسعاً في القديم
+    _AR_MARKS = _ar_re.compile(u"[\u064B-\u0652\u0670\u200B-\u200F\u2060\uFEFF]")
+
+    def _ar_clean(t):
+        return _AR_MARKS.sub(u"", t)
+
     def _ar_tr(s, live):
         if not isinstance(s, _ar_text) or not s.strip():
             return s
@@ -552,8 +605,7 @@ init 999 python:
                 _ar_pending.add(s)  # يكمل في الخلفية ويُحفظ للمرة القادمة
                 _ar_spawn(_ar_bg, s)
         if t:
-            # التشكيل (التنوين والحركات) يُرسم في غير مكانه مع RTL في Ren'Py، فنحذفه
-            t = _ar_re.sub(u"[\u064B-\u0652\u0670]", u"", t)
+            t = _ar_clean(t)
         return t or s
 
     _ar_old_say = config.say_menu_text_filter
@@ -776,25 +828,132 @@ init 999 python:
             return s
     config.say_menu_text_filter = _ar_say
 
+    # <screens>
+    # نصوص الشاشات (القوائم والأسماء) تصل عبر config.replace_text: كل قطعة بين الوسوم والأسطر وحدها، وبعد وضع قيم
+    # المتغيرات. Ren'Py حتى 6.99.12.2 لا يستدعيها إلا إن كان في اللعبة وسم نص خاص (تقرير Loren)
+    try:
+        if not config.custom_text_tags:
+            config.custom_text_tags["arabizer_none"] = lambda tag, value, contents: contents
+    except Exception as _e:
+        _ar_fail("text tags", _e)
+
+    _AR_CUT = _ar_re.compile(r"(\{[^{}]*\}|\n)")
+    _AR_SLOT = _ar_re.compile(r"\[[^\[\]]+\]|%(?:\(\w+\))?[-+0-9.]*[sdif]")
+    _AR_NUM = _ar_re.compile(r"([-+]?\d+(?:[.,:/]\d+)*%?)")
+    _ar_seg = {}    # قطعة من نص فيه وسوم أو أسطر -> ترجمتها
+    _ar_forms = []  # (أحرف القالب، تعبيره، ترجمته): «Price: [price]»
+    _ar_form_of = {}
+
+    def _ar_letters(s):
+        return sum(1 for ch in s if ch.isalpha())
+
+    def _ar_add_form(k, v):
+        lit = _ar_letters(_AR_SLOT.sub("", k))
+        if len(k) > 120 or lit < 2 or sorted(_AR_SLOT.findall(k)) != sorted(_AR_SLOT.findall(v)):
+            return
+        out, at = "", 0
+        for m in _AR_SLOT.finditer(k):
+            out += _ar_re.escape(k[at:m.start()]) + "(.+?)"
+            at = m.end()
+        # قالب قصير («[a] of [b]») للأرقام وحدها: وإلا طابق كل جملة فيها of
+        _ar_forms.append((lit, _ar_re.compile("^" + out + _ar_re.escape(k[at:]) + "$"), k, v))
+
+    def _ar_index():
+        for k, v in list(_ar_map.items()):
+            if not isinstance(v, _ar_text) or k[:1] in (u"\x01", u"\x02") or "{{" in k or "%%" in k:
+                continue
+            a, b = _AR_CUT.split(k), _AR_CUT.split(v)
+            if a[1::2] != b[1::2]:
+                continue
+            for x, y in zip(a[0::2], b[0::2]):
+                x, y = x.strip(), y.strip()
+                if not y or not _ar_letters(x):
+                    continue
+                if x != k:
+                    _ar_seg.setdefault(x, y)
+                if "[" in x or "%" in x:
+                    _ar_add_form(x, y)
+        _ar_forms.sort(key=lambda f: -f[0])
+    try:
+        _ar_index()
+    except Exception as _e:
+        _ar_fail("index", _e)
+
+    def _ar_look(s):
+        # ترجمة محفوظة لهذه القطعة نفسها، وتبقى المسافات حولها كما هي
+        core = s.strip()
+        if not core:
+            return None
+        t = _ar_tr(core, False)
+        if t is core or t == core:
+            t = _ar_seg.get(core)
+        if not t:
+            return None
+        i = s.index(core)
+        return s[:i] + _ar_clean(t).strip() + s[i + len(core):]
+
+    def _ar_ask(s):
+        if isinstance(s, _ar_text) and s not in _ar_pending and _ar_ui_ok(s) \
+                and _ar_req is not None and _ar_time.time() >= _ar_state["down"]:
+            _ar_pending.add(s)
+            _ar_spawn(_ar_bg, s)
+
+    def _ar_form(s):
+        if s not in _ar_form_of:
+            if len(_ar_form_of) > 4000:
+                _ar_form_of.clear()
+            _ar_form_of[s] = None
+            for lit, rx, k, v in _ar_forms:
+                m = rx.match(s)
+                if m and (lit > 3 or not any(_ar_letters(x) for x in m.groups())):
+                    _ar_form_of[s] = (k, v, m.groups())
+                    break
+        hit = _ar_form_of[s]
+        if hit is None:
+            return None
+        k, v, vals = hit
+        left = list(zip(_AR_SLOT.findall(k), vals))
+
+        def _put(m):
+            i = [x[0] for x in left].index(m.group(0))
+            x = left.pop(i)[1]
+            t = _ar_look(x)
+            if t is None and _ar_letters(x):
+                _ar_ask(x)
+            return t or x
+        return _ar_clean(_AR_SLOT.sub(_put, v))
+
+    def _ar_screen(s):
+        t = _ar_look(s)
+        if t is None and _ar_forms:
+            core = s.strip()
+            t = _ar_form(core)
+            if t is not None:
+                i = s.index(core)
+                t = s[:i] + t + s[i + len(core):]
+        if t is None and _AR_NUM.search(s):  # «Discount: 3» وفي الكود "Discount: " + str(n)
+            parts = [x if i % 2 or not _ar_letters(x) else _ar_look(x) for i, x in enumerate(_AR_NUM.split(s))]
+            if None not in parts:
+                t = "".join(parts)
+        return t
+
     _ar_old_rep = config.replace_text
     def _ar_rep(s):
-        # أسماء الشخصيات ونصوص القوائم: تُترجم في الخلفية ثم تُحدَّث الشاشة
+        # ما لا ترجمة له يُترجم في الخلفية ثم تُحدَّث الشاشة
         if _ar_old_rep is not None:
             s = _ar_old_rep(s)
         try:
-            t = _ar_tr(s, False)
+            if not isinstance(s, _ar_text) or not _ar_letters(s):
+                return s
+            t = _ar_screen(s)
+            if t is not None:
+                return t
+            _ar_ask(s)
         except Exception as _e:
             _ar_fail("replace", _e)
-            return s
-        try:
-            if t is s and isinstance(s, _ar_text) and s not in _ar_pending and _ar_ui_ok(s) \
-                    and _ar_req is not None and _ar_time.time() >= _ar_state["down"]:
-                _ar_pending.add(s)
-                _ar_spawn(_ar_bg, s)
-        except Exception as _e:
-            _ar_fail("background", _e)
-        return t
+        return s
     config.replace_text = _ar_rep
+    # </screens>
 
     # خط يدعم العربية بدلاً من أي خط تستخدمه اللعبة (حتى لو كانت ملفاتها مضغوطة .rpa)
     _AR_FONT, _AR_FONT_B = "@FONT@", "@FONTB@"
@@ -821,6 +980,23 @@ init 999 python:
     import sys as _ar_sys
     _ar_diag("Arabizer @VER@ | Ren'Py %s | Python %s | font=%s | rtl=%s | translations=%d" % (
         getattr(renpy, "version_string", "?"), _ar_sys.version.split()[0], _AR_FONT, config.rtl, len(_ar_map)))
+
+    # <laam_alef>
+    # ترتيب العربية في Ren'Py 7 والأقدم يضع بعد كل لام-ألف (لا، إلا، الأب) الرمز U+FEFF، ولا يوجد في الخطوط: مربع (Loren)
+    try:
+        import renpy.text.text as _ar_tt
+        _ar_old_vis = getattr(_ar_tt, "log2vis", None)
+
+        def _ar_log2vis(*a, **k):
+            r = _ar_old_vis(*a, **k)
+            if isinstance(r, tuple) and r and isinstance(r[0], _ar_text):
+                r = (r[0].replace(u"\ufeff", u""),) + r[1:]
+            return r
+        if _ar_old_vis is not None:
+            _ar_tt.log2vis = _ar_log2vis
+    except Exception as _e:
+        _ar_diag("log2vis: %r" % (_e,))
+    # </laam_alef>
 
     # <fontgroup>
     # خط الحوار في بعض الألعاب «مجموعة خطوط» (FontGroup): خط للحروف اللاتينية والمسافة وخط لغيرها. Ren'Py يقطّع

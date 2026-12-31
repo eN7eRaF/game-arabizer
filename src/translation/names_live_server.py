@@ -468,7 +468,16 @@ def renpy_load_memory(info, extra_dirs=()):
         except Exception:  # noqa
             pass
     # الترجمات القديمة قد تكون مُعالجة (حروف متصلة معكوسة)؛ Ren'Py يحتاج النص الطبيعي
-    return {k: v for k, v in mem.items() if not re.search(r"[\uFB50-\uFDFF\uFE70-\uFEFF]", v)}
+    mem = {k: _drop_stray_tokens(k, v) for k, v in mem.items()}
+    return {k: v for k, v in mem.items() if v and not re.search(r"[\uFB50-\uFDFF\uFE70-\uFEFF]", v)}
+
+
+def _drop_stray_tokens(src, tr):
+    """ترجمة محفوظة بقي فيها قوس حماية: «ضعيف⟦weak⟧» ← «ضعيف» (الأصل مكرر بعدها). وغيرها تُترجم من جديد (None)."""
+    if "⟦" not in tr or "⟦" in src:
+        return tr
+    out = tr.replace("⟦%s⟧" % src, "").strip()
+    return out if out and "⟦" not in out and "⟧" not in out else None
 
 
 # ---------------- خادم الترجمة المباشرة (يستقبل نصوص اللعبة من XUnity) ----------------
