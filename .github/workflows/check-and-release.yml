@@ -109,6 +109,9 @@ jobs:
       - name: ترجمة الشاشة — قارئ لينكس وستيم دك (واحتياط ويندوز) يُثبَّت ويقرأ
         if: github.event_name == 'pull_request'   # ينزّل من PyPI: لا يوقف النشر بعد الدمج
         run: python tests/test_screen_reader.py
+      - name: ترجمة الشاشة — لغة اللعبة تُعرف وحدها (اليابانية والكورية بنموذجها)
+        if: github.event_name == 'pull_request'
+        run: python tests/test_screen_lang.py
 
   mac:
     # نفس فحوص الواجهة + الفحص الأساسي على جهاز ماك واحد، في طلب الدمج فقط (انظر أعلى الملف):
@@ -142,6 +145,8 @@ jobs:
           SMOKE_SHOTS: smoke-shots
       - name: ترجمة الشاشة فوق لعبة بملء الشاشة (نوافذ وتصوير وقراءة حقيقية)
         run: python tests/test_screen_mac.py
+      - name: ترجمة الشاشة — لغة اللعبة تُعرف وحدها (اليابانية والكورية)
+        run: python tests/test_screen_lang.py
       - name: صور الواجهة من الفحص (للمراجعة قبل الدمج)
         if: always()
         uses: actions/upload-artifact@v4

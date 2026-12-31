@@ -11266,12 +11266,12 @@ class RapidOcrBackend(unittest.TestCase):
         lang_err = RuntimeError("لغة غير مثبتة")
         with mock.patch.object(APP, "ocr_windows", mock.Mock(side_effect=lang_err)), \
                 mock.patch.object(APP, "rapidocr_available", lambda: True), \
-                mock.patch.object(APP, "ocr_rapid", lambda png: [{"text": "Welcome home, traveler.", "x": 1, "y": 1,
-                                                                   "w": 90, "h": 20, "conf": 90}]):
+                mock.patch.object(APP, "ocr_rapid", lambda png, lang: [{"text": "Welcome home, traveler.", "x": 1, "y": 1,
+                                                                         "w": 90, "h": 20, "conf": 90}]):
             self.assertEqual([p["text"] for p in APP.ocr_image("x.png", "winocr")], ["Welcome home, traveler."])
 
     def test_fallback_and_install(self):
-        def boom(png):
+        def boom(png, lang):
             raise RuntimeError("model broken")
         tess = [{"text": "It's the Roc!", "x": 5, "y": 5, "w": 100, "h": 20, "conf": 90}]
         with mock.patch.object(APP, "ocr_rapid", boom), mock.patch.object(APP, "tesseract_binary", lambda: "/t"), \
@@ -11380,6 +11380,186 @@ class ReaderV6(unittest.TestCase):
         self.assertFalse(APP.rapid_probe(), "لا يُعاد مع الإصدار نفسه")
         with mock.patch.object(APP, "VERSION", "999.0"):
             self.assertTrue(APP.rapid_probe())
+
+
+class ScreenLanguage(unittest.TestCase):
+    """المرحلة 5 من ترجمة الشاشة: لغة اللعبة تُعرف وحدها وتُحفظ. القارئ هنا مصنوع: يعيد ما يعطيه الفحص."""
+    EN = "Welcome to the village, traveler."
+    JA = "長老は夜明けからあなたを待っています。"
+    KO = "장로님이 새벽부터 당신을 기다리고 있습니다."
+
+    def setUp(self):
+        shutil.rmtree(APP.SCREEN_DIR, ignore_errors=True)
+        self.looks, self.reads, self.now = [], [], ""
+
+        def look(png, be, lang, other=True):
+            self.looks.append(lang)
+            return self.lines(), APP.letters_lang([self.now]), False
+
+        def read(png, be, lang):
+            self.reads.append(lang)
+            return self.lines()
+        for n, f in (("screen_look", look), ("ocr_image", read), ("screen_log", lambda m: None)):
+            p = mock.patch.object(APP, n, f)
+            p.start()
+            self.addCleanup(p.stop)
+        self.addCleanup(shutil.rmtree, APP.SCREEN_DIR, True)
+
+    def lines(self):
+        return [{"text": self.now, "x": 10, "y": 10, "w": 300, "h": 20}] if self.now else []
+
+    def feed(self, g, *texts):
+        for self.now in texts:
+            g.read("x.png", "vision")
+        return g.lang, g.sure
+
+    def test_letters_decide(self):
+        for want, texts in (("ja", [self.JA]), ("ja", ["はじめから", "設定"]), ("ko", [self.KO, "HP 120", "Save"]), ("ko", ["새 게임"]),
+                            ("zh", ["开始游戏", "设置"]), ("ru", ["Добро пожаловать"]), ("en", [self.EN]), ("en", ["Déjà vu, monsieur"]),
+                            ("", ["120 / 300", "HP"]), ("", ["設定"]), ("", ["مرحباً بك في القرية"]), ("en", [self.EN * 3, "咎"])):
+            self.assertEqual(APP.letters_lang(texts), want, texts)
+
+    def test_learned_from_two_screens_then_saved_for_this_game_only(self):
+        g = APP.GameLang("loren")
+        self.assertEqual(self.feed(g, self.JA), ("ja", False))
+        self.assertEqual(self.feed(g, self.JA), ("ja", False), "الشاشة نفسها ليست دليلاً ثانياً")
+        self.assertEqual(APP.screen_lang_get("loren"), "")
+        self.assertEqual(self.feed(g, "この剣を持って、村を出なさい。"), ("ja", True))
+        self.assertEqual((APP.screen_lang_get("loren"), APP.screen_lang_get("other")), ("ja", ""))
+        n = len(self.looks)
+        self.feed(g, self.JA, self.JA)
+        self.assertEqual((len(self.looks), self.reads[-1]), (n, "ja"), "بعد أن تثبت: القراءة العادية بلغتها")
+        g = APP.GameLang("loren")
+        self.assertEqual((g.lang, g.sure), ("ja", True))
+
+    def test_english_menu_does_not_move_a_japanese_game(self):
+        APP.screen_lang_set("g", "ja")
+        g = APP.GameLang("g")
+        for i in range(5):
+            g.learn("en", "%s %s" % (self.EN, "abcde"[i]))
+        self.assertEqual((g.lang, g.sure), ("ja", True))
+        g.learn("ja", self.JA)
+        self.assertEqual(g.votes, {})
+        for i in range(6):  # ستّ شاشات إنجليزية ولا يابانية بينها: تُرجمت اللعبة أو تغيّرت لغتها
+            g.learn("en", "%s %s" % (self.EN, "abcdef"[i]))
+        self.assertEqual((g.lang, APP.screen_lang_get("g")), ("en", "en"))
+
+    def test_wrong_saved_language_corrects_itself(self):
+        APP.screen_lang_set("g", "en")
+        g = APP.GameLang("g")
+        self.feed(g, self.EN)
+        n = len(self.looks)
+        self.feed(g, "", "")
+        self.assertEqual(len(self.looks), n)
+        self.assertEqual(self.feed(g, self.KO), ("ko", False), "قراءتان بلا نص: ينظر من جديد")
+        self.assertEqual(self.feed(g, self.KO + " 네"), ("ko", True))
+
+    def test_player_choice_wins(self):
+        APP.screen_lang_set("g", "ja")
+        g = APP.GameLang("g", "fr")
+        self.assertEqual(self.feed(g, self.JA, self.KO), ("fr", True))
+        self.assertEqual((self.looks, self.reads), ([], ["fr", "fr"]))
+
+    def test_look_that_cannot_work_here_stops(self):
+        g = APP.GameLang("g")
+        with mock.patch.object(APP, "screen_look", side_effect=RuntimeError("vision failed")) as m:
+            self.feed(g, *[self.EN] * 6)
+        self.assertEqual((m.call_count, len(self.reads)), (3, 6))
+
+    def test_hint_from_game_files(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(APP.game_lang_hint(d), "")
+            os.makedirs(os.path.join(d, "www", "data"))
+            fp = os.path.join(d, "www", "data", "System.json")
+            for txt, want in (("ニューゲーム コンティニュー オプション ゲーム終了 たたかう にげる 攻撃 防御 装備", "ja"),
+                              ("New Game Continue Options Quit Fight Escape Attack Guard Equip", ""),
+                              ("لعبة جديدة متابعة الخيارات إنهاء اللعبة قتال هروب هجوم دفاع تجهيز المهارات ニューゲーム", "")):
+                with open(fp, "w", encoding="utf-8") as f:
+                    json.dump({"gameTitle": txt, "terms": {"commands": txt.split()}}, f, ensure_ascii=False)
+                self.assertEqual(APP.game_lang_hint(d), want, txt)
+            os.remove(fp)
+            with open(os.path.join(d, "first.ks"), "wb") as f:
+                f.write((self.JA * 4).encode("cp932"))
+            self.assertEqual(APP.game_lang_hint(d), "ja")
+            g = APP.GameLang("g", root=d)
+            self.now = ""
+            g.read("x.png", "tesseract")
+            self.assertEqual((g.lang, g.sure, self.looks), ("ja", False, ["ja"]), "اقتراح لا يُحفظ حتى تؤكده الشاشة")
+
+    def test_japanese_lines_join_without_space(self):
+        ps = APP.merge_lines([{"text": "長老は夜明けからあなたを", "x": 90, "y": 610, "w": 360, "h": 30},
+                              {"text": "待っています。", "x": 90, "y": 655, "w": 200, "h": 30}])
+        self.assertEqual([p["text"] for p in ps], [self.JA])
+        self.assertTrue(APP.ocr_worth("「はい。」"))
+        for junk in ("「。」", "120", "——"):
+            self.assertFalse(APP.ocr_worth(junk), junk)
+
+
+class KoreanReader(unittest.TestCase):
+    """الكورية: PP-OCRv6 يجد صناديقها ولا يقرؤها، فتُقرأ بنموذجها أو بـ Tesseract."""
+
+    @staticmethod
+    def row(text, w, score=0.9, h=30):
+        return [[[10, 10], [10 + w, 10], [10 + w, 10 + h], [10, 10 + h]], text, score]
+
+    def test_unread_boxes(self):
+        self.assertEqual(APP.rapid_unread([self.row(".", 430), self.row(",  .", 240, .55), self.row("咎", 93)]), 3)
+        self.assertEqual(APP.rapid_unread([self.row("HP 120", 80), self.row("村長", 54), self.row("8", 30, .4),
+                                           self.row("長老は夜明けからあなたを", 276), self.row("New Game", 160)]), 0)
+
+    def test_second_reader_only_when_needed(self):
+        ko = [{"text": ScreenLanguage.KO, "x": 1, "y": 1, "w": 400, "h": 30}]
+        asked = []
+        for raw, other, want in (([self.row(ScreenLanguage.EN, 480)], True, ("en", False)), ([self.row(".", 430)], True, ("ko", True)),
+                                 ([self.row(".", 430)], False, ("", False)), ([self.row(ScreenLanguage.JA, 480)], True, ("ja", False))):
+            del asked[:]
+            with mock.patch.object(APP, "rapid_raw", lambda png: raw), mock.patch.object(APP, "rapidocr_available", lambda: True), \
+                    mock.patch.object(APP, "ocr_korean", lambda png, fetch=True: (asked.append(fetch), ko)[1]):
+                r = APP.screen_look("x.png", "rapidocr", "auto", other)
+            self.assertEqual(r[1:], want)
+            self.assertEqual(asked, [True] if want[0] == "ko" else [])
+
+    def test_windows_keeps_its_fast_reader_for_english(self):
+        win = [{"text": ScreenLanguage.EN, "x": 1, "y": 1, "w": 400, "h": 30}]
+        with mock.patch.object(APP, "rapidocr_available", lambda: True), mock.patch.object(APP, "ocr_windows", lambda png, lg: win), \
+                mock.patch.object(APP, "rapid_raw", lambda png: [self.row(ScreenLanguage.EN, 480)]):
+            self.assertIs(APP.screen_look("x.png", "winocr", "auto")[0], win)
+            with mock.patch.object(APP, "rapid_raw", lambda png: [self.row(ScreenLanguage.JA, 480)]):
+                self.assertEqual(APP.screen_look("x.png", "winocr", "auto")[1], "ja")
+
+    def test_model_is_checked_and_fallback_is_tesseract(self):
+        d = APP._rapid_dir()
+        shutil.rmtree(d, ignore_errors=True)
+        os.makedirs(d)
+        self.addCleanup(shutil.rmtree, d, True)
+        got = []
+
+        def fetch(url, dest, **k):
+            got.append(url)
+            with open(dest, "wb") as f:
+                f.write(b"not the model")
+        said = []
+        tess = [{"text": "네", "x": 1, "y": 1, "w": 9, "h": 9}]
+        with mock.patch.object(APP, "rapid_installed", lambda k: True), mock.patch.object(APP, "_RAPID", {"fails": 0}), \
+                mock.patch.object(APP, "download", fetch), mock.patch.object(APP, "screen_log", said.append), \
+                mock.patch.object(APP, "tesseract_binary", lambda: "/t"), mock.patch.object(APP, "ocr_tesseract", lambda png, lang: tess):
+            self.assertIs(APP.ocr_rapid("x.png", "ko"), tess)
+            t_end = time.time() + 5
+            while len(said) < 2 and time.time() < t_end:
+                time.sleep(0.01)
+            self.assertIs(APP.ocr_rapid("x.png", "ko"), tess)
+            self.assertEqual((len(got), os.listdir(d)), (1, []), "ملف غير النموذج لا يبقى، ولا يُعاد التنزيل مع كل لقطة")
+            with open(os.path.join(d, os.path.basename(APP.RAPID_KO_URL)), "wb") as f:
+                f.write(b"x")
+            with open(os.path.join(d, "mode"), "w") as f:
+                f.write("ok")
+            self.addCleanup(APP.readers_shut)
+            with mock.patch.object(APP, "RAPID_PY", FAKE_READER):
+                self.assertEqual([l["text"] for l in APP.ocr_rapid("x.png", "ko")], ["Read by ko"])
+                p = APP._KoReader._inst.p
+                self.assertIsNone(APP._RapidReader._inst)
+                APP.readers_shut()
+            self.assertIsNotNone(p.poll())
 
 
 class ReadOnlyWhatChanged(unittest.TestCase):

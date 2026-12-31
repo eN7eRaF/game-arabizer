@@ -446,7 +446,7 @@ class ScreenSession(QtCore.QObject):
         self.win = dict(win)
         self.root = root
         self.backend = backend or screen_backend()[0]
-        self.src_lang = (cfg.get("source_lang") or "auto").strip() or "auto"
+        self.lang = GameLang(screen_mem_key(root, win), (cfg.get("source_lang") or "auto").strip(), root)
         self.memory = ScreenMemory(screen_mem_key(root, win))
         self.regions = screen_regions_get(screen_mem_key(root, win))  # مناطق القراءة (فارغة = النافذة كلها)
         self.tr = ScreenTranslator(main.live)
@@ -503,7 +503,7 @@ class ScreenSession(QtCore.QObject):
             prov = cfg.get("live_fast_provider", "google") + " (بدل %s أثناء اللعب)" % prov
         screen_log("— بدء: %s | قراءة: %s | الترجمة: %s | لغة: %s" % (
             window_label(self.win), "%s %s" % (self.backend, rapid_kind()) if self.backend == "rapidocr" else self.backend,
-            prov, self.src_lang))
+            prov, self.lang.lang))
         self.place(self.win)
         self.accessory = False
         if QtGui.QGuiApplication.platformName() == "cocoa":
@@ -536,7 +536,7 @@ class ScreenSession(QtCore.QObject):
         self.tr.close()
         self.memory.save()
         if self.backend in ("rapidocr", "winocr"):  # في الخلفية: قد تكون قراءة جارية
-            threading.Thread(target=_RapidReader.shut, daemon=True).start()
+            threading.Thread(target=readers_shut, daemon=True).start()
         try:
             self.overlay.remote_stop()
             self.overlay.hide()
@@ -892,7 +892,7 @@ class ScreenSession(QtCore.QObject):
         """الجزء المتغير وحده للقارئ الذي يعمل على المعالج (لينكس وستيم دك): صندوق الحوار لا الشاشة كلها.
         والشاشة كلها كل 10 ثوانٍ، فلا يبقى خطأ قراءة قديم."""
         last = self.last
-        if self.backend != "rapidocr" or self.sig is None or not last or time.time() - self.t_full > 10 \
+        if self.backend != "rapidocr" or not self.lang.sure or self.sig is None or not last or time.time() - self.t_full > 10 \
                 or last["size"] != (img.width(), img.height()):
             return None
         return changed_zone(last["sig"], sig, img.width(), img.height(), last["paras"])
@@ -947,7 +947,7 @@ class ScreenSession(QtCore.QObject):
                                       Qt.TransformationMode.SmoothTransformation)
                 if not (saved and whole and f == 1.0) or zone:
                     src.save(self.tmp, "PNG")
-                paras = ocr_image(self.tmp, self.backend, self.src_lang)
+                paras = self.lang.read(self.tmp, self.backend)
                 if self.mac and whole:
                     paras = [p for p in paras if not in_title_bar(
                         dict(p, x=p["x"] * sx, y=p["y"] * sy, w=p["w"] * sx, h=p["h"] * sy), geom["w"], geom["h"], shown)]
@@ -984,7 +984,7 @@ class ScreenSession(QtCore.QObject):
             self.main.bridge.ui.emit(lambda e=e: (setattr(self, "busy", False), self.fail(e)))
         finally:
             if not self.alive and self.backend in ("rapidocr", "winocr"):
-                _RapidReader.shut()  # توقفت الجلسة أثناء القراءة: لا تبقى عملية القارئ بعدها
+                readers_shut()  # توقفت الجلسة أثناء القراءة: لا تبقى عملية القارئ بعدها
 
     # ---------- العرض والترجمة ----------
     def apply(self, geom, paras, sig, changed=True, look=None, quiet=False):
