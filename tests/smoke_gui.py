@@ -3509,6 +3509,64 @@ def drive():
         app_mod.ocr_image = ocr_
         yield 200
         ok("✔ ترجمة الشاشة: يُقرأ الجزء الذي تغيّر وحده، ويبقى ما خارجه")
+        # حوار يُكتب حرفاً حرفاً (25 حرفاً في الثانية) ومشهد يتحرك فوقه: كل جملة تُطلب وتُعرض مرة واحدة
+        state["step"] = "screen typed dialogue"
+        lines_ = ["The captain said the northern road is closed. We must cross the frozen lake before sunrise.",
+                  "Bring two lanterns, and do not wake the guards.", "Is somebody hiding behind the old mill?"]
+        t0_, tick_ = time.time(), [0]
+
+        def typed_():
+            t_ = time.time() - t0_
+            for l_ in lines_:
+                n_ = int(t_ * 25)
+                if n_ < len(l_) + 50:  # تبقى ثانيتين بعد أن تكتمل
+                    return l_[:max(1, n_)]
+                t_ -= (len(l_) + 50) / 25.0
+            return lines_[-1]
+
+        def typed_grab(win):
+            tick_[0] += 1
+            img = QtGui.QImage(800, 450, QtGui.QImage.Format.Format_RGB32)
+            img.fill(QtGui.QColor(20, 30, 40))
+            p_ = QtGui.QPainter(img)
+            p_.fillRect((tick_[0] * 60) % 700, 60, 80, 80, QtGui.QColor(200, 90, 40))  # المشهد يتحرك
+            f_ = QtGui.QFont()
+            f_.setPixelSize(22)
+            p_.setFont(f_)
+            p_.setPen(QtGui.QColor(240, 240, 240))
+            now_ = typed_()
+            p_.drawText(QtCore.QRect(60, 340, 680, 80), Qt.TextFlag.TextWordWrap, now_)
+            p_.end()
+            img.setText("line", now_)
+            return img
+        reads_, ocr_ = [], app_mod.ocr_image
+
+        def typed_ocr(png, be, lang="auto"):
+            now_ = QtGui.QImage(png).text("line")
+            reads_.append(now_)
+            n_ = 1 + len(now_) // 60
+            return [{"text": now_, "x": 60, "y": 344, "w": min(660, 11 * len(now_)), "h": 26 * n_, "lh": 24, "n": n_}]
+        app_mod.ocr_image = typed_ocr
+        s_ = w.screen_start(renpy, win=fwin, grab=typed_grab)
+        s_.timer.setInterval(700)  # خيار «سريعة»: أكثر ما يظهر معه الوميض
+        asked_, shown_ = [], []
+        sub_, set_ = s_.tr.submit, s_.overlay.set_items
+        s_.tr.submit = lambda text, *a: (asked_.append(text), sub_(text, *a))
+        s_.overlay.set_items = lambda items: (shown_.append(items[0][6] if items else ""), set_(items))
+        t_end = time.time() + 30
+        while time.time() - t0_ < sum(len(l_) + 50 for l_ in lines_) / 25.0:
+            assert time.time() < t_end
+            yield 100
+        app_mod.ocr_image = ocr_
+        w.screen_toggle()
+        yield 200
+        steps_ = [x_ for i_, x_ in enumerate(shown_) if x_ and (i_ == 0 or shown_[i_ - 1] != x_)]
+        ok("حوار يُكتب: %d لقطة، %d قراءة، %d طلب، %d ترجمة معروضة" % (tick_[0], len(reads_), len(asked_), len(steps_)))
+        full_ = [l_ for l_ in asked_ if l_ in lines_]
+        assert sorted(full_) == sorted(lines_), "جمل كاملة لم تُطلب مرة واحدة: %s" % asked_
+        assert len(asked_) <= 9, "طلبات لنصف جملة: %s" % asked_
+        assert len(steps_) == 3, "الترجمة تومض: %s" % steps_
+        ok("✔ ترجمة الشاشة: الحوار الذي يُكتب حرفاً حرفاً يُترجم حين يكتمل، بلا وميض")
         # مناطق الترجمة: تُحدَّد على لقطة النافذة، تُحفظ للعبة، وتُقرأ وحدها
         state["step"] = "screen regions"
         s_ = w.screen_start(renpy, win=fwin, grab=fake_grab)
