@@ -18974,6 +18974,15 @@ class AmazonFiles(AmazonBase):
         self.assertNotIn("FUEL_DIR", APP.amazon_launch({"source": "Amazon Games", "path": self.dest}, "")[2])
 
     @unittest.skipIf(os.name == "nt", "تشغيل عبر Wine")
+    def test_name_as_on_disk(self):
+        """قرص الماك وويندوز لا يفرّق بين الحروف: المسار المخالف «موجود»، ويبقى الاسم كما هو على القرص."""
+        os.makedirs(os.path.join(self.tmp, "Bin"))
+        _write(os.path.join(self.tmp, "Bin", "Hero.exe"), "")
+        real = os.path.exists
+        with mock.patch.object(os.path, "exists", lambda p: str(p).startswith(self.tmp) or real(p)):
+            self.assertEqual(APP._path_any_case(self.tmp, "bin/hero.exe"), os.path.join(self.tmp, "Bin", "Hero.exe"))
+        self.assertEqual(APP._path_any_case(self.tmp, "no/x.exe"), os.path.join(self.tmp, "no", "x.exe"))
+
     def test_env_and_folder_reach_the_game(self):
         self.run_it()
         exe, got, wine = os.path.join(self.dest, "Bin", "Hero.exe"), os.path.join(self.tmp, "got.txt"), os.path.join(self.tmp, "wine")

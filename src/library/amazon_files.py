@@ -291,13 +291,11 @@ def _path_any_case(root, rel):
     """المسار كما هو على القرص: fuel.json يكتبه بحروف قد تخالف أسماء الملفات (ويندوز لا يفرّق)."""
     p = root
     for x in rel.split("/"):
-        q = os.path.join(p, x)
-        if not os.path.exists(q):
-            try:
-                x = next((n for n in os.listdir(p) if n.lower() == x.lower()), x)
-            except OSError:
-                pass
-        p = os.path.join(p, x)
+        try:
+            names = os.listdir(p)  # لا exists: قرص الماك وويندوز يقبل الاسم المخالف فلا يُعرف الصحيح
+        except OSError:
+            names = []
+        p = os.path.join(p, x if x in names else next((n for n in names if n.lower() == x.lower()), x))
     return p
 
 
