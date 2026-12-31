@@ -59,6 +59,7 @@ class ChatRefine:
         self.root, self.cfg = root, cfg
         self.quiet = Callbacks(log=lambda m: None, status=lambda m: None)
         self.info, self.proj = load_project(root, self.quiet)
+        card_ensure(root, self.proj)
         self.tr = make_translator(cfg, root)
         self.lock = threading.Lock()
         e, seen, mine = lib_get(root) or {}, _chat_seen_load(root), manual_load(root)
@@ -92,7 +93,7 @@ class ChatRefine:
         h = hashlib.md5("\x00".join(self.sent).encode("utf-8")).hexdigest()
         self.code = "".join(chr(97 + int(x, 16)) for x in h[:3])  # يميّز رد هذه الدفعة من رد قديم في الحافظة
         self.items = {n: (s,) + self.tr._mask(s) for n, s in enumerate(self.sent, 1)}
-        self.text = self.tr._prompt(chat=True) + "\n\n" + json.dumps(
+        self.text = self.tr._prompt(chat=True, masked=[m for _, m, _ in self.items.values()]) + "\n\n" + json.dumps(
             {"%s-%d" % (self.code, n): m for n, (_, m, _) in self.items.items()}, ensure_ascii=False, indent=0)
         return self.text
 

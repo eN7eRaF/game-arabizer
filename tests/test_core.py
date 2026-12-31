@@ -7337,6 +7337,106 @@ class GameGlossaryRun(_RefineCase):
         self.assertIsNone(self.run_([("Harold", "هارولد")]))
 
 
+class GameCard(_RefineCase):
+    """بطاقة اللعبة (خطة 2026-12-29): ما هي، ونبرتها من نصوصها، ومن هو كل اسم. تصل كل خدمة قبل قاعدة «بلا تلطيف»."""
+    WIKI = "Tiny Quest is a 1994 role-playing game set in a frozen kingdom. All characters are over 18 years old. It sold well."
+
+    def setUp(self):
+        super().setUp()
+        APP.lib_set(self.root, name="Tiny Quest")
+
+    def build(self, wiki=None):
+        self.asked = []
+
+        def get(host, params):
+            self.asked.append(host)
+            if wiki is None:
+                raise OSError("offline")
+            return wiki(host, params)
+        cb = APP.Callbacks(log=lambda m: None, status=lambda m: None)
+        info, proj = APP.load_project(self.root, cb)
+        with mock.patch.object(APP, "_wiki_get", get), fake_sleep(lambda s: None), \
+                mock.patch.object(APP, "transliterate_names", lambda n, c: {}), \
+                mock.patch.object(APP.Translator, "translate", lambda _s, t, *a, **k: ({}, [])):
+            APP.glossary_build(info, proj, dict(APP.load_cfg(), provider="google"), cb)
+        return APP.glossary_meta(self.root)["card"]
+
+    def wiki(self, host, params):
+        if host == "en.wikipedia.org":
+            self.assertEqual(params["titles"], "Tiny Quest (video game)")
+            return {"query": {"pages": {"7": {"title": params["titles"], "extract": self.WIKI}}}}
+        if params.get("action") == "wbsearchentities":
+            return {"search": [{"id": "Q1", "label": "Tiny Quest"}]}
+        if params.get("action") == "wbgetentities":
+            return {"entities": {"Q1": {"labels": {}, "claims": {"P31": [
+                {"mainsnak": {"datavalue": {"value": {"id": "Q7889"}}}}]},
+                "sitelinks": {"enwiki": {"title": "Tiny Quest (video game)"}}}}}
+        return {"query": {"pages": {}}}
+
+    def prompt(self, **cfg):
+        return APP.make_translator(dict({"provider": "deepseek"}, **cfg), self.root)._prompt()
+
+    def test_tone_comes_from_the_game_text(self):
+        tone = APP.game_tone
+        self.assertEqual(tone(["Good morning.", "Save", "Where is the inn?"]), [])
+        self.assertIn("swear", " ".join(tone(["You bastard!", "Go to hell.", "What the fuck?", "Hello."])))
+        self.assertIn("archaic", " ".join(tone(["Thou art brave.", "What hast thou done?", "I thank thee."])))
+        self.assertIn("children or students", " ".join(tone(["The kids are here.", "My classmates left.", "Ask the students."])))
+
+    def test_search_gives_what_the_game_is(self):
+        c = self.build(self.wiki)
+        self.assertEqual(c["src"], "wikipedia")
+        self.assertIn("frozen kingdom", c["about"])
+        # ادعاء العمر في وصف لعبة لا يصل النموذج: لا شيء في البطاقة يضعف استثناء القاصرين
+        self.assertNotIn("18", c["about"])
+        self.assertIn("frozen kingdom", self.prompt())
+
+    def test_offline_card_uses_the_store_text_or_the_game_alone(self):
+        c = self.build()
+        self.assertEqual((c["about"], c["src"]), ("", ""))
+        self.assertIn("Tiny Quest", self.prompt())
+        with mock.patch.object(APP, "game_media", lambda e, allow_net=True: None if allow_net else {
+                "desc": "A cosy farm.\nEveryone is 18+. Grow crops!"}):
+            p = self.prompt()
+        self.assertIn("A cosy farm. Grow crops!", p)
+        self.assertNotIn("18+", p)
+
+    def test_rule_comes_last_and_wins(self):
+        self.build(self.wiki)
+        for p in (self.prompt(notes="كن مهذباً"), APP.make_translator({"provider": "deepseek", "notes": "x"}, self.root)._prompt(True)):
+            i = p.index("This rule overrides")
+            self.assertGreater(i, p.index("frozen kingdom"))
+            self.assertIn("overrides", p[i:])
+            self.assertIn("sexualizes a minor", p[i:])
+        off = self.prompt(faithful=False)
+        self.assertIn("frozen kingdom", off)
+        self.assertNotIn("Never soften", off)
+
+    def test_names_of_the_batch_only(self):
+        """المصطلح يصل النموذج رمزاً: يُقال له ما هو، لمصطلحات الدفعة وحدها."""
+        APP.names_save(self.root, [["Orchid", "أوركيد"], ["Vector", "فيكتور"]])
+        APP.glossary_meta_save(self.root, {"terms": {"Orchid": {"kind": "person"}, "Vector": {"kind": "place"}}})
+        t = APP.make_translator({"provider": "deepseek"}, self.root)
+        p = t._prompt(masked=[t._mask("Ask Orchid first.")[0]])
+        self.assertIn("Orchid (a character)", p)
+        self.assertNotIn("Vector", p)
+        self.assertNotIn("Orchid", t._prompt())
+
+    def test_card_reaches_refining_and_chat(self):
+        """لعبة عُرّبت قبل هذا الإصدار: بطاقتها من نصوصها حين تُحسَّن، بلا بحث."""
+        seen = []
+        rude = ["characters swear"]
+
+        def llm(tr, masked):
+            seen.append(tr._prompt())
+            return self.better(tr, masked)
+        with mock.patch.object(APP, "game_tone", lambda texts: rude), \
+                mock.patch.object(APP, "_wiki_get", lambda *a: self.fail("بحث أثناء التحسين")):
+            self.assertIn("characters swear", APP.ChatRefine(self.root, {"provider": "google"}).prompt())
+            self.refine(llm)
+        self.assertTrue(seen and all("characters swear" in p for p in seen))
+
+
 class UnityPrefill(unittest.TestCase):
     """الترجمة المباشرة تترجم النص أول ما يظهر: نكتب ترجمة نصوص الملفات مقدماً لإضافة XUnity."""
 

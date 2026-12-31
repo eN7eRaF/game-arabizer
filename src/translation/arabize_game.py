@@ -490,6 +490,7 @@ def refine_game(root, cfg, cb, stop, chunk=40, save_every=100, down=None):
         return 0
     quiet = Callbacks(log=lambda m: None, status=lambda m: None)
     info, proj = load_project(root, quiet)
+    card_ensure(root, proj)
     have = set(proj.sources())
     # بترتيب ظهورها في اللعبة (لا أبجدياً): كل دفعة مقطع متصل، فيفهم النموذج السياق والمتكلم
     todo = [s for s in dict.fromkeys(proj.sources()) if s in drafts]

@@ -135,7 +135,7 @@ def _wikidata_entities(ids, props):
 
 def wiki_game(name, appid=""):
     """اللعبة في Wikidata برقم Steam، وإلا بالاسم مع التأكد أنها لعبة فيديو: {"wikis": أسماء ويكياتها، "ar": أسماء
-    شخصياتها المنشورة بالعربية}. لعبة لا صفحة لها: قائمتان فارغتان."""
+    شخصياتها المنشورة بالعربية، "page": صفحتها في ويكيبيديا}. لعبة لا صفحة لها: قائمتان فارغتان."""
     ids = []
     if appid and str(appid).isdigit():
         d = _wiki_get("www.wikidata.org", {"action": "query", "list": "search", "srlimit": 3,
@@ -146,10 +146,11 @@ def wiki_game(name, appid=""):
     if by_name and name:
         d = _wiki_get("www.wikidata.org", {"action": "wbsearchentities", "search": name, "language": "en", "limit": 5})
         ids = [x.get("id") for x in d.get("search") or [] if _slug(x.get("label")) == _slug(name)]
-    out = {"wikis": [], "ar": {}}
-    for ent in _wikidata_entities([x for x in ids if x][:5], "labels|claims").values() if ids else ():
+    out = {"wikis": [], "ar": {}, "page": ""}
+    for ent in _wikidata_entities([x for x in ids if x][:5], "labels|claims|sitelinks").values() if ids else ():
         if by_name and not {"Q7889", "Q7058673", "Q21125433"} & set(_claims(ent, "P31")):  # لعبة فيديو، أو سلسلة، أو مشروع
             continue
+        out["page"] = ((ent.get("sitelinks") or {}).get("enwiki") or {}).get("title") or ""
         out["wikis"] = [w.split(":", 1)[0] for w in _claims(ent, "P6262") if ":" in w]
         for c in _wikidata_entities(_claims(ent, "P674")[:50], "labels").values():
             en, ar = _label(c, "en"), _label(c, "ar")
@@ -221,22 +222,26 @@ def wiki_kinds(slug, terms, game="", stop=None):
 
 
 def glossary_search(root, terms, stop=None):
-    """({المصطلح: نوعه}، {الاسم: المنشور بالعربية}، الويكي أو ""، هل اكتمل البحث). خطأ الشبكة لا يُرمى."""
+    """({المصطلح: نوعه}، {الاسم: المنشور بالعربية}، الويكي أو ""، مقدمتها في ويكيبيديا، هل اكتمل البحث). خطأ الشبكة لا يُرمى."""
     e = lib_get(root) or {}
     name = clean_game_name(e.get("name") or game_name(root))
     try:
         appid = e.get("appid") or steam_appid_for(root) or ""
     except Exception:  # noqa
         appid = ""
-    found, ok = {"wikis": [], "ar": {}}, True
+    found, ok, about = {"wikis": [], "ar": {}}, True, ""
     try:
         found = wiki_game(name, appid)
     except Exception as ex:  # noqa
         _diag("glossary wikidata: %r" % ex)
         ok = False
+    try:
+        about = card_text_clean(wiki_intro(found.get("page")))
+    except Exception as ex:  # noqa
+        _diag("glossary wikipedia: %r" % ex)
     for slug in wiki_slugs(name, found["wikis"]):
         if stop is not None and stop.is_set():
-            return {}, {}, "", False
+            return {}, {}, "", "", False
         try:
             kinds = wiki_kinds(slug, terms, name, stop)
         except Exception as ex:  # noqa
@@ -244,8 +249,8 @@ def glossary_search(root, terms, stop=None):
             ok = ok and (isinstance(ex, ValueError) or getattr(ex, "code", 0) in (404, 410))
             continue
         if kinds:
-            return kinds, found["ar"], slug, True
-    return {}, found["ar"], "", ok
+            return kinds, found["ar"], slug, about, True
+    return {}, found["ar"], "", about, ok
 
 
 # ---------------- اختيار العربية ----------------
@@ -268,16 +273,19 @@ def glossary_build(info, proj, cfg, cb, stop=None):
     cand = glossary_candidates(info, proj)
     uses = _term_uses([t for t in cand if t not in ar_of], [t for t in proj.sources() if t])
     ask = [t for t in list(dict.fromkeys(list(ar_of) + list(cand)))[:400] if t not in set(meta.get("asked") or ())]
-    kinds, labels, searched = {}, meta.get("labels") or {}, False
+    kinds, labels, searched, about = {}, meta.get("labels") or {}, False, ""
     if ask:
         cb.status("يبحث عن اللعبة ومصطلحاتها…")
-        kinds, got, wiki, searched = glossary_search(root, ask, stop)
+        kinds, got, wiki, about, searched = glossary_search(root, ask, stop)
         labels.update(got)
         if searched:
             meta.update(asked=sorted(set(meta.get("asked") or ()) | set(ask)), wiki=wiki or meta.get("wiki") or "",
                         labels=labels, searched=now)
     if stop is not None and stop.is_set():
         return meta, False
+    card = meta.get("card") or {}
+    meta["card"] = {"about": about or card.get("about") or "", "src": "wikipedia" if about else card.get("src") or "",
+                    "tone": game_tone(proj.sources())}
     rule = (lib_get(root) or {}).get("names_rule") or "kind"
     todo = {}
     for en in list(dict.fromkeys(list(ar_of) + list(cand))):
