@@ -34,7 +34,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.197.4"
+VERSION = "5.197.5"
 
 PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل عند الفتح، ويُغلق البرنامج بعد انتهائها (اختصار Steam)
 # ---------------- ملاحظات التحديث (قسم «ملاحظات التحديث» في الإعدادات) ----------------
@@ -43,6 +43,12 @@ PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل ع
 # النوع من رقم الإصدار: آخر رقم 0 ← «تحديث كبير»، وغيره ← «إصلاح سريع» (يُغيَّر بـ "kind" عند الحاجة).
 
 PATCH_NOTES = [
+    {"v": "5.197.5", "date": "2026-12-31", "rearabize": True, "items": [
+        "ألعاب Ren'Py القديمة مثل Loren The Amazon Princess: اسم الشخصية داخل الحوار يظهر بالعربية لا «Elenor»",
+        "الجملة التي يتغير ضميرها حسب الشخصية تُترجم بصيغة المذكر وصيغة المؤنث، وتظهر الصحيحة منهما أثناء اللعب",
+        "ترجمة أفسدت متغيراً من متغيرات لعبة Ren'Py لا توقف اللعبة: تُصحَّح أو يظهر الأصل",
+        "الحوار في ألعاب Ren'Py القديمة يبدأ من اليمين، والجملة الطويلة تُقسم على سطرين داخل الصندوق",
+        "«Will» بجانب «Strength» و«Skill» في ألعاب Ren'Py هي «الإرادة» لا «سوف»"]},
     {"v": "5.197.4", "date": "2026-12-31", "items": [
         "ترجمة الشاشة في المتاجر: الكمية لا تُكتب فوق السعر، وكل حقل يبقى في مكانه",
         "ما يظهر باهتاً من خلف النافذة لا يدخل في الترجمة، فلا تظهر كلمات غريبة مثل «جرد قلم»",
@@ -1676,6 +1682,7 @@ TOKEN_RE = re.compile(r"""(
   | \{[^{}\n]{0,80}\}                  # {0} {name} {b} (Ren'Py, C#, Godot)
   | \[/?[A-Za-z_](?:[\w!:\#=\-]|\.(?=\w))*(?:\([^\[\]\n]*\)[\w.!:]*)?\]   # [var] [b] [p.name] [gender('he','she')]
   | [\[\]]                           # أقواس مفردة حول جمل الحوار: [النص] تبقى في مكانها
+  | %\([A-Za-z_]\w*\)[-+0\#]*\d*(?:\.\d+)?[sdifr]      # Ren'Py القديم وبايثون: %(name)s
   | %(?:\d+\$)?[-+ 0\#]*\d*(?:\.\d+)?[sdifuxXeEgGcp@%]   # printf
   | \$\{?[A-Za-z_]\w*\}?               # $var ${var}
   | &[a-zA-Z]+;|&\#\d+;                # كيانات HTML
@@ -20886,6 +20893,7 @@ def renpy_extract(game_dir, log=None, names=None):
                 stats["fail"] += 1
     if names is not None:
         names += who.names()
+    out = list(dict.fromkeys(f for s in out for f in (renpy_gender_forms(s, who.values) or [s])))
     if log:
         log("Ren'Py: قُرئ %(rpy)d سكربت نصي و %(rpyc)d سكربت مُجهّز و %(rpa)d أرشيف (تعذر %(fail)d)" % stats)
     return out
@@ -21088,12 +21096,44 @@ class RenpySpeakers:
                 var = re.fullmatch(r"\[(\w+)\]", v)
                 if var:
                     used.append(var.group(1))
+                elif v in self.values and v[:1].islower():  # DynamicCharacter("pname"): اسم المتغير لا الاسم
+                    used.append(v)
                 elif "[" not in v and "{" not in v:
                     out.append(v)
             used += [w for w in re.findall(r"\b[A-Za-z_]\w*", self._STR.sub(" ", arg)) if w not in params]
             for w in used:
                 out += self.values.get(w, [])
         return list(dict.fromkeys(n.strip() for n in out if n.strip()))
+
+
+# كلمات تتبع جنس الشخصية: (مذكر، مؤنث، جمع). «‎%(He)s ran» لا تُترجم صحيحة والضمير متغير، فالعربية تغيّر الفعل معه
+_GENDER = (("he", "she", "they"), ("him", "her", "them"), ("his", "her", "their"), ("his", "hers", "theirs"),
+           ("himself", "herself", "themself"), ("he's", "she's", "they're"), ("man", "woman"), ("boy", "girl"),
+           ("guy", "girl"), ("sir", "madam"), ("mister", "miss"), ("lord", "lady"))
+_GENDER_WORDS = frozenset(w for row in _GENDER for w in row)
+_GENDER_VAR = re.compile(r"(?<!\[)\[(\w+)\]|(?<!%)%\((\w+)\)s")
+
+
+def renpy_gender_forms(text, values):
+    """الجملة بصيغة كل جنس مكان متغيرات الضمائر: «‎%(He)s hit %(him)s» ← «He hit him» و«She hit her». values قيم المتغيرات
+    كما في كود اللعبة. [] إن لم يكن فيها ضمير متغير، أو لم تُعرف صيغتاه."""
+    def words(name):
+        vals = [v for v in values.get(name, ()) if v.lower() in _GENDER_WORDS]
+        if values.get(name) and not vals:
+            return None  # المتغير لشيء آخر
+        low = name.rsplit("_", 1)[-1].lower()
+        for row in _GENDER:
+            if vals and {v.lower() for v in vals} <= set(row) and (len(set(vals)) > 1 or low in row) or not vals and low == row[0] and row in _GENDER[:5]:
+                cap = (vals or [name.rsplit("_", 1)[-1]])[0]
+                put = str.upper if cap.isupper() and len(cap) > 1 else str.capitalize if cap[:1].isupper() else str
+                return tuple(put(w) for w in row)
+        return None
+    found = {m.group(0): words(m.group(1) or m.group(2)) for m in _GENDER_VAR.finditer(text)}
+    found = {k: v for k, v in found.items() if v}
+    out = []
+    for g in range(2 if found else 0):
+        out.append(_GENDER_VAR.sub(lambda m: found[m.group(0)][g] if m.group(0) in found else m.group(0), text))
+    return out
 
 
 def rpyc_strings(tree, add, code_seen=None):
@@ -21362,7 +21402,7 @@ init 999 python:
         line = _AR_TAG.sub(u"", line)
         out = []
         for tok in line.split(u" "):
-            if u"[" in tok or not tok:
+            if u"[" in tok or u"%(" in tok or not tok:
                 m = _ar_re.match(r"^(.*\])([^\w\[\]]+)$", tok, _ar_re.S | _ar_re.U)
                 out.append(m.group(2)[::-1] + m.group(1) if m else tok)
                 continue
@@ -21457,7 +21497,10 @@ init 999 python:
     # <names>
     # الجملة تُترجم وفيها [ava] كما هو، ثم يضع Ren'Py قيمة المتغير («Ava»، أو ما كتبه اللاعب) بحروفها اللاتينية
     # وسط العربية (تقرير Best Mom: «أسماء الشخصيات لا تتعرب بالحوار»). نضع نحن ترجمة القيمة مكان المتغير.
-    _AR_VAR = _ar_re.compile(u"(?<!\\[)\\[([A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)*)\\]")
+    # والقديم %(pname)s: يضع قيمته Ren'Py حتى مع النمط الجديد [ava] (config.old_substitutions)
+    _AR_VAR = _ar_re.compile(u"(?<!\\[)\\[([A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)*)\\]"
+                             u"|(?<!%)%\\(([A-Za-z_][A-Za-z0-9_]*)\\)s")
+    _AR_GENDER = frozenset(u"@GENDER@".split(u"|"))
 
     def _ar_var_text(path):
         try:
@@ -21478,8 +21521,8 @@ init 999 python:
         # الاسم من خدمة الأسماء في البرنامج فقط، ويُحفظ بمفتاح خاص (\x02 + الاسم). لا نأخذه من الترجمات العامة:
         # فيها «ترجمات» للأسماء ليست أسماء (Jasper ← «أمي»)، وبها صارت كل الشخصيات «أمي» في 5.150.2
         def _one(m):
-            v = _ar_var_text(m.group(1))
-            if v is None:
+            v = _ar_var_text(m.group(1) or m.group(2))
+            if v is None or v.lower() in _AR_GENDER:
                 return m.group(0)
             t = _ar_map.get(u"\x02" + v)
             if t is None and v not in _ar_name_no:
@@ -21495,16 +21538,46 @@ init 999 python:
             if not t or not _ar_is_ar(t) or u"[" in t or u"{" in t:
                 return m.group(0)
             return _ar_re.sub(u"[\u064B-\u0652\u0670]", u"", t)
-        return _AR_VAR.sub(_one, r) if u"[" in r else r
+        return _AR_VAR.sub(_one, r) if u"[" in r or u"%(" in r else r
+
+    def _ar_gender(s):
+        # الضمير المتغير (%(he)s، [his]) يُكتب بقيمته قبل البحث: «She hit her» لها ترجمتها بصيغة المؤنث
+        def _one(m):
+            v = _ar_var_text(m.group(1) or m.group(2))
+            return v if v is not None and v.lower() in _AR_GENDER else m.group(0)
+        return _AR_VAR.sub(_one, s) if u"[" in s or u"%(" in s else s
+
+    _AR_PCT = _ar_re.compile(u"%%|%\\([A-Za-z_][A-Za-z0-9_]*\\)[-+0#]*[0-9]*(?:\\.[0-9]+)?[sdifr]")
+
+    def _ar_percent(src, r):
+        # Ren'Py يحسب «النص % المتغيرات» بعدنا، فترجمة فيها %(هو) أو % مفردة توقف اللعبة (تقرير Loren). المفردة تُضاعف،
+        # وما فيه متغير ليس في الأصل يُرفض (None) ويبقى الأصل
+        if u"%" not in r or not getattr(config, "old_substitutions", False):
+            return r
+        known = _AR_PCT.findall(src)
+        if u"%(" in _AR_PCT.sub(u"", r) or any(x != u"%%" and x not in known for x in _AR_PCT.findall(r)):
+            return None
+        out, at = u"", 0
+        for m in _AR_PCT.finditer(r):
+            out += r[at:m.start()].replace(u"%", u"%%") + m.group(0)
+            at = m.end()
+        return out + r[at:].replace(u"%", u"%%")
     # </names>
 
     def _ar_say(s):
         if _ar_old_say is not None:
             s = _ar_old_say(s)
         try:
-            r = _ar_tr(s, True)
+            q = _ar_gender(s)
+            r = _ar_tr(q, True)
+            if r is q:  # بلا ترجمة بصيغتها: القديمة إن وُجدت، وإلا الأصل
+                r = _ar_tr(s, False)
             if r is not s:
-                r = _ar_names(r)
+                r = _ar_percent(s, _ar_names(r))
+                if r is None:
+                    _ar_map.pop(s, None)
+                    _ar_map.pop(q, None)
+                    r = s
             if r is not s and _ar_old_bidi and _AR_STYLE.search(r):
                 # Ren'Py 7: كل مقطع بنمط مختلف ({i}…{/i}) يُرتَّب وحده، فتنقلب الجملة حوله وتضيع المسافات (Summertime Saga)
                 r = _AR_STYLE.sub(u"", r)
@@ -21977,7 +22050,11 @@ init 1000 python:
         if isinstance(_nx, int) and 0 <= _nx < _sw and not _ar_plate and "namebox" in (getattr(config, "character_id_prefixes", None) or []):
             _extra["namebox_xpos"] = _sw - _nx
             _extra["namebox_xanchor"] = 1.0 - float(getattr(_gui, "name_xalign", 0.0) or 0.0)
-        _prev = config.say_arguments_callback
+        _by_call, _prev = True, None
+        try:
+            _prev = config.say_arguments_callback
+        except Exception:  # Ren'Py القديم (6.99.10) بلا هذا المتغير: كان الخطأ يوقف بقية الإعداد فتخرج الجملة عن الشاشة
+            _by_call = False
 
         def _ar_say_args(who, *args, **kwargs):
             if _prev is not None:
@@ -22001,7 +22078,8 @@ init 1000 python:
                     continue
                 kwargs.setdefault(_kk, _vv)
             return args, kwargs
-        config.say_arguments_callback = _ar_say_args
+        if _by_call:
+            config.say_arguments_callback = _ar_say_args
         try:
             _sz = None
             try:
@@ -22023,6 +22101,17 @@ init 1000 python:
             if isinstance(_sz, int) and _sz > 0:
                 _ar_wrap_n[0] = int(_ww / (_sz * 0.6))
             _ar_wrap_w[0] = _ww
+            if not _by_call:  # المحاذاة من النمط نفسه، بعرض ما نقسم به الأسطر
+                try:  # ولا تخرج عن صندوق الحوار إن كان أضيق
+                    _w = style.window
+                    _ww = min(_ww, _sw - sum(int(getattr(_w, _k) or 0) for _k in (
+                        "left_margin", "right_margin", "left_padding", "right_padding")))
+                    _ar_wrap_w[0] = _ww
+                    _ar_wrap_n[0] = int(_ww / (_sz * 0.6))
+                except Exception:
+                    pass
+                style.say_dialogue.min_width = int(_ww)
+                style.say_dialogue.text_align = 1.0
         except Exception:
             pass
         _ar_diag("rtl say callback: %r wrap=%d w=%d m=%r" % (_extra, _ar_wrap_n[0], _ar_wrap_w[0], _ar_measure(u"\u0645\u0631\u062d\u0628\u0627 test")))
@@ -22045,7 +22134,7 @@ init 1000 python:
 
 def renpy_script_text(font="DejaVuSans.ttf", bold="DejaVuSans-Bold.ttf"):
     return (RENPY_SCRIPT.replace("@PORT@", str(LIVE_PORT)).replace("@FONTB@", bold).replace("@FONT@", font)
-            .replace("@VER@", VERSION).replace("@FONTS@", ""))
+            .replace("@GENDER@", "|".join(sorted(_GENDER_WORDS))).replace("@VER@", VERSION).replace("@FONTS@", ""))
 
 
 def live_tr_on(root):
@@ -22713,8 +22802,32 @@ def match_lines(src, tr):
     return sep.join(lines)
 
 
+_PCT_VAR = re.compile(r"%\([A-Za-z_]\w*\)[-+0#]*\d*(?:\.\d+)?[sdifr]")
+_PCT_ANY = re.compile(r"%\s?\([^()\n]*\)(?:[-+0#]*\d*(?:\.\d+)?[sdifr])?")
+
+
+def _repair_pct(src, tr):
+    """متغيرات Ren'Py القديم ‎%(pname)s: المترجم يغيّر الاسم داخلها («%(هو)») فتتوقف اللعبة (تقرير Loren). التالف يعود
+    إن عُرف أيها هو (الناقص متغير واحد)، وإلا تُرفض الترجمة."""
+    left = _PCT_VAR.findall(src or "")
+    if not left:
+        return tr
+    bad = []
+    for m in _PCT_ANY.finditer(tr):
+        if m.group(0) in left:
+            left.remove(m.group(0))
+        else:
+            bad.append(m.span())
+    if len(bad) != len(left) or len(set(left)) > 1:
+        return None
+    for a, b in reversed(bad):
+        tr = tr[:a] + left[0] + tr[b:]
+    return tr
+
+
 def repair_interp(src, tr):
     """Ren'Py: ما بين [ ] كود يُنفَّذ و{ } وسوم؛ إن غيّرها المترجم نعيدها كما في الأصل، أو نرفض الترجمة."""
+    tr = _repair_pct(src, tr) if tr else tr
     if not tr:
         return tr
     for rx in (_RPY_INTERP, _RPY_TAG):
@@ -22864,6 +22977,7 @@ def renpy_load_memory(info, extra_dirs=()):
             pass
     # الترجمات القديمة قد تكون مُعالجة (حروف متصلة معكوسة)؛ Ren'Py يحتاج النص الطبيعي
     mem = {k: _drop_stray_tokens(k, v) for k, v in mem.items()}
+    mem = {k: _repair_pct(k, v) for k, v in mem.items() if v}  # تلفت متغيراتها: تُترجم من جديد
     return {k: v for k, v in mem.items() if v and not re.search(r"[\uFB50-\uFDFF\uFE70-\uFEFF]", v)}
 
 
@@ -23005,7 +23119,8 @@ class LiveServer:
                 self.memory[text] = known_ui(text) or name_translit(text)
         with self.lock:
             t = self.memory.get(text)
-            if t and names_wrong(text, t):  # ترجمة قديمة كُتب فيها الاسم خطأً: نعيد ترجمتها بالاسم الصحيح
+            # ترجمة قديمة كُتب فيها الاسم خطأً، أو تلفت متغيراتها: نعيد ترجمتها
+            if t and (names_wrong(text, t) or not _repair_pct(text, t)):
                 self.memory.pop(text, None)
                 t = None
             if not t:
@@ -23782,7 +23897,7 @@ def translate_project(proj, cfg, cb, todo=None, draft_root=None):
         if live:
             for _s in proj.missing():
                 _t = live.get(_s)
-                if _t and has_arabic(_t) and code_intact(_s, _t) and not tag_word_left(_s, _t):
+                if _t and has_arabic(_t) and code_intact(_s, _t) and not tag_word_left(_s, _t) and _repair_pct(_s, _t):
                     proj.memory[_s] = _t
     todo = proj.missing() if todo is None else list(todo)
     if not todo:
@@ -23961,6 +24076,8 @@ def speakers_apply(info, proj, cfg, pairs):
     for n in speakers:  # ولو لم يكن من النصوص المستخرجة: قد يُترجم أثناء اللعب
         if fixed.get(n) and n not in mine:
             proj.memory[n] = fixed[n]
+        if name_tr_plausible(n, proj.memory.get(n)):  # والاسم داخل الحوار (‎%(pname)s) من نفس الكتابة، والبرنامج مغلق أيضاً
+            proj.memory["\x02" + n] = proj.memory[n]
 
 
 def find_names(info, proj=None):
@@ -42032,6 +42149,8 @@ def arabize_game(folder, cfg, cb):
         proj.memory = mem
         cb.stage(2)
         ensure_names(info, proj, cfg, cb)
+        mine = manual_load(info["root"])
+        proj.memory.update({k: v for k, v in stat_labels(texts).items() if k not in mine and k not in info["speakers"]})
         translate_project(proj, cfg, cb, draft_root=info["root"])
         cb.stage(3)
         renpy_install(info, proj.memory, cb.log)
@@ -47673,6 +47792,16 @@ def screen_stats(srcs):
     if len({w for w in words.values() if w in _STAT_SURE}) < 2:
         return {}
     return {s: _STAT_AR[w] + (m[s].group(2) or "").rstrip() for s, w in words.items() if w in _STAT_AR}
+
+
+def stat_labels(texts, near=8):
+    """كذلك لنصوص ملفات اللعبة بترتيبها: «Will» بجانب «Strength» و«Skill» في الكود خاصية، لا «سوف» (تقرير Loren)."""
+    out = {}
+    for i, s in enumerate(texts):
+        m = _STAT_RX.match(s)
+        if m and m.group(1).lower() in _STAT_AR:
+            out.update({k: v for k, v in screen_stats(texts[max(0, i - near):i + near + 1]).items() if k == s})
+    return out
 
 
 _OPEN_END = re.compile(r"(?:^|[\s,;.])(I|l|1|\||[Ww]e|[Yy]ou|[Hh]e|[Ss]he|[Tt]hey|[Ii]t)\s*(?:\.{2,}|…|-{1,2}|—)[\s\"'”’]*$")
@@ -76863,7 +76992,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 40), ('core/startup_guard.py', 850), ('core/telemetry.py', 1133), ('core/safe_archive.py', 1407), ('core/arabic_text.py', 1554), ('engines/formats_basic.py', 2039), ('engines/renpy_qsp_formats.py', 2670), ('engines/rgss_formats.py', 3410), ('engines/twine_tyrano_godot_formats.py', 4625), ('engines/more_engines.py', 5014), ('engines/web_story.py', 5819), ('engines/gamemaker.py', 6044), ('engines/system4.py', 6624), ('engines/electron_js.py', 7063), ('engines/pgmmv.py', 7549), ('translation/translator.py', 7889), ('engines/presets_detect.py', 9125), ('engines/html_unreal_wolf.py', 9650), ('engines/wolf_archive3.py', 11412), ('engines/godot_kirikiri.py', 11552), ('engines/artemis.py', 12410), ('engines/libgdx_java.py', 12736), ('platform/install_patches.py', 13423), ('engines/unity_infile.py', 14668), ('engines/fonts_live_hooks.py', 16659), ('engines/ue4ss_vtable_427.py', 19287), ('engines/ue4ss_compat.py', 19929), ('engines/ue_live_fonts.py', 20177), ('engines/ue_live_edit.py', 20435), ('engines/renpy_runtime.py', 20694), ('engines/renpy_web.py', 22114), ('translation/original_mode.py', 22218), ('translation/names_live_server.py', 22397), ('translation/controller.py', 23199), ('library/library.py', 24397), ('library/covers_sgdb.py', 25427), ('library/youtube.py', 26582), ('library/versions_discovery.py', 26724), ('library/store_secret.py', 27330), ('library/stores.py', 27411), ('library/settings_map.py', 28784), ('library/steam_agent.py', 28822), ('library/storage.py', 29052), ('library/downloads.py', 29244), ('library/steam_app.py', 29918), ('library/steamcmd.py', 29959), ('library/dl_engine.py', 30279), ('library/gog_files.py', 30714), ('library/epic_files.py', 31445), ('library/cloud_sync.py', 31964), ('library/gog_cloud.py', 32384), ('library/epic_cloud.py', 32570), ('library/gog_play.py', 32784), ('library/game_versions.py', 32862), ('library/shops.py', 33040), ('library/shop_front.py', 33621), ('runners/wine_nwjs.py', 33737), ('runners/rpgm_plugin_names.py', 34747), ('runners/wine_packages.py', 34854), ('runners/graphics.py', 35342), ('runners/wine_base.py', 35517), ('runners/steam_windows.py', 35635), ('runners/steam_library.py', 36490), ('runners/steam_verify.py', 36605), ('runners/steam_session.py', 36681), ('runners/steam_quiet.py', 36963), ('runners/steam_exit.py', 37008), ('runners/steam_offline.py', 37090), ('runners/steam_cloud.py', 37166), ('runners/steam_settings.py', 37260), ('library/steam_profile.py', 37488), ('library/store_card.py', 37669), ('library/steam_local.py', 37747), ('library/install_options.py', 37903), ('library/steam_uninstall.py', 38123), ('runners/qsp_mkxp.py', 38215), ('runners/godot_runner.py', 39562), ('runners/love_nw_runner.py', 39704), ('runners/electron_runner.py', 39885), ('support/reports.py', 40051), ('support/fd_watch.py', 40866), ('launch/plan.py', 40954), ('launch/needs.py', 41180), ('launch/session.py', 41238), ('launch/profile.py', 41312), ('launch/fallback.py', 41425), ('engines/renpy_sdk_xunity.py', 41463), ('translation/arabize_game.py', 41915), ('translation/chat_refine.py', 42563), ('translation/faithful_lines.py', 42721), ('translation/game_card.py', 42957), ('translation/game_world.py', 43035), ('translation/game_glossary.py', 43117), ('screen/screen_core.py', 43612), ('screen/screen_lang.py', 47204), ('screen/anti_cheat.py', 47412), ('screen/screen_translate.py', 47472), ('screen/screen_context.py', 47651), ('screen/screen_scroll.py', 47914), ('ui/cli.py', 48068), ('ui/tk_gui.py', 48138), ('ui/design_tokens.py', 48703), ('ui/nav_map.py', 48752), ('ui/qt_config.py', 48782), ('ui/qt_start.py', 49330), ('ui/widgets_basic.py', 49516), ('ui/widgets_pages.py', 51650), ('ui/widgets_shop.py', 53609), ('ui/widgets_dl.py', 54018), ('ui/widgets_platform.py', 54110), ('bigscreen/big_shelf.py', 54269), ('ui/screen_overlay.py', 54587), ('ui/web_portal.py', 56123), ('ui/main_window.py', 56174), ('bigscreen/main_bigscreen.py', 56547), ('ui/main_library.py', 56691), ('ui/main_lib_owned.py', 57508), ('ui/main_game_page.py', 57667), ('ui/main_game_sections.py', 58359), ('ui/main_game_layouts.py', 58625), ('ui/main_game_settings.py', 58840), ('ui/main_game_quality.py', 58951), ('ui/main_operations.py', 59118), ('ui/main_downloads.py', 60541), ('ui/main_dl_library.py', 61271), ('ui/main_dl_app.py', 61454), ('ui/main_game_update.py', 61541), ('ui/main_play.py', 61794), ('ui/main_steam.py', 62781), ('ui/main_platform.py', 62931), ('ui/main_steam_settings.py', 63275), ('ui/main_steam_card.py', 63456), ('ui/main_store_card.py', 63686), ('ui/main_store_game.py', 63825), ('ui/main_store_cloud.py', 63992), ('ui/main_epic.py', 64220), ('ui/main_store_play.py', 64270), ('ui/main_platform_settings.py', 64299), ('ui/main_store_settings.py', 64402), ('ui/main_steam_chat.py', 64462), ('ui/main_steam_exit.py', 64547), ('ui/main_steam_game.py', 64584), ('ui/launch_panel.py', 64955), ('ui/main_screen.py', 65046), ('update/main_update.py', 65749), ('ui/main_accounts_media.py', 65877), ('ui/main_stores.py', 66579), ('ui/main_shops.py', 67515), ('ui/main_shop_front.py', 68047), ('ui/main_shop_game.py', 68181), ('ui/install_dialog.py', 68362), ('ui/main_web.py', 68635), ('ui/main_store_login.py', 68878), ('ui/main_pages.py', 69117), ('ui/main_settings.py', 69633), ('ui/main_dialogs.py', 70298), ('ui/main_settings_extra.py', 70344), ('ui/main_nav.py', 70888), ('ui/main_jobs.py', 71174), ('ui/main_chat_refine.py', 72004), ('ui/main_glossary.py', 72177), ('ui/main_editor.py', 72467), ('ui/main_shared.py', 72863), ('bigscreen/gamepad.py', 73178), ('ui/qt_run.py', 74407), ('update/runtime_update.py', 74582), ('update/web_login_head.py', 74900), ('update/web_helper.py', 75012), ('update/steam_chat.py', 75571), ('update/sync.py', 75759), ('library/shared_library.py', 75989), ('update/icons.py', 76405), ('update/launch.py', 76867)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 40), ('core/startup_guard.py', 856), ('core/telemetry.py', 1139), ('core/safe_archive.py', 1413), ('core/arabic_text.py', 1560), ('engines/formats_basic.py', 2046), ('engines/renpy_qsp_formats.py', 2677), ('engines/rgss_formats.py', 3417), ('engines/twine_tyrano_godot_formats.py', 4632), ('engines/more_engines.py', 5021), ('engines/web_story.py', 5826), ('engines/gamemaker.py', 6051), ('engines/system4.py', 6631), ('engines/electron_js.py', 7070), ('engines/pgmmv.py', 7556), ('translation/translator.py', 7896), ('engines/presets_detect.py', 9132), ('engines/html_unreal_wolf.py', 9657), ('engines/wolf_archive3.py', 11419), ('engines/godot_kirikiri.py', 11559), ('engines/artemis.py', 12417), ('engines/libgdx_java.py', 12743), ('platform/install_patches.py', 13430), ('engines/unity_infile.py', 14675), ('engines/fonts_live_hooks.py', 16666), ('engines/ue4ss_vtable_427.py', 19294), ('engines/ue4ss_compat.py', 19936), ('engines/ue_live_fonts.py', 20184), ('engines/ue_live_edit.py', 20442), ('engines/renpy_runtime.py', 20701), ('engines/renpy_web.py', 22203), ('translation/original_mode.py', 22307), ('translation/names_live_server.py', 22486), ('translation/controller.py', 23314), ('library/library.py', 24514), ('library/covers_sgdb.py', 25544), ('library/youtube.py', 26699), ('library/versions_discovery.py', 26841), ('library/store_secret.py', 27447), ('library/stores.py', 27528), ('library/settings_map.py', 28901), ('library/steam_agent.py', 28939), ('library/storage.py', 29169), ('library/downloads.py', 29361), ('library/steam_app.py', 30035), ('library/steamcmd.py', 30076), ('library/dl_engine.py', 30396), ('library/gog_files.py', 30831), ('library/epic_files.py', 31562), ('library/cloud_sync.py', 32081), ('library/gog_cloud.py', 32501), ('library/epic_cloud.py', 32687), ('library/gog_play.py', 32901), ('library/game_versions.py', 32979), ('library/shops.py', 33157), ('library/shop_front.py', 33738), ('runners/wine_nwjs.py', 33854), ('runners/rpgm_plugin_names.py', 34864), ('runners/wine_packages.py', 34971), ('runners/graphics.py', 35459), ('runners/wine_base.py', 35634), ('runners/steam_windows.py', 35752), ('runners/steam_library.py', 36607), ('runners/steam_verify.py', 36722), ('runners/steam_session.py', 36798), ('runners/steam_quiet.py', 37080), ('runners/steam_exit.py', 37125), ('runners/steam_offline.py', 37207), ('runners/steam_cloud.py', 37283), ('runners/steam_settings.py', 37377), ('library/steam_profile.py', 37605), ('library/store_card.py', 37786), ('library/steam_local.py', 37864), ('library/install_options.py', 38020), ('library/steam_uninstall.py', 38240), ('runners/qsp_mkxp.py', 38332), ('runners/godot_runner.py', 39679), ('runners/love_nw_runner.py', 39821), ('runners/electron_runner.py', 40002), ('support/reports.py', 40168), ('support/fd_watch.py', 40983), ('launch/plan.py', 41071), ('launch/needs.py', 41297), ('launch/session.py', 41355), ('launch/profile.py', 41429), ('launch/fallback.py', 41542), ('engines/renpy_sdk_xunity.py', 41580), ('translation/arabize_game.py', 42032), ('translation/chat_refine.py', 42682), ('translation/faithful_lines.py', 42840), ('translation/game_card.py', 43076), ('translation/game_world.py', 43154), ('translation/game_glossary.py', 43236), ('screen/screen_core.py', 43731), ('screen/screen_lang.py', 47323), ('screen/anti_cheat.py', 47531), ('screen/screen_translate.py', 47591), ('screen/screen_context.py', 47770), ('screen/screen_scroll.py', 48043), ('ui/cli.py', 48197), ('ui/tk_gui.py', 48267), ('ui/design_tokens.py', 48832), ('ui/nav_map.py', 48881), ('ui/qt_config.py', 48911), ('ui/qt_start.py', 49459), ('ui/widgets_basic.py', 49645), ('ui/widgets_pages.py', 51779), ('ui/widgets_shop.py', 53738), ('ui/widgets_dl.py', 54147), ('ui/widgets_platform.py', 54239), ('bigscreen/big_shelf.py', 54398), ('ui/screen_overlay.py', 54716), ('ui/web_portal.py', 56252), ('ui/main_window.py', 56303), ('bigscreen/main_bigscreen.py', 56676), ('ui/main_library.py', 56820), ('ui/main_lib_owned.py', 57637), ('ui/main_game_page.py', 57796), ('ui/main_game_sections.py', 58488), ('ui/main_game_layouts.py', 58754), ('ui/main_game_settings.py', 58969), ('ui/main_game_quality.py', 59080), ('ui/main_operations.py', 59247), ('ui/main_downloads.py', 60670), ('ui/main_dl_library.py', 61400), ('ui/main_dl_app.py', 61583), ('ui/main_game_update.py', 61670), ('ui/main_play.py', 61923), ('ui/main_steam.py', 62910), ('ui/main_platform.py', 63060), ('ui/main_steam_settings.py', 63404), ('ui/main_steam_card.py', 63585), ('ui/main_store_card.py', 63815), ('ui/main_store_game.py', 63954), ('ui/main_store_cloud.py', 64121), ('ui/main_epic.py', 64349), ('ui/main_store_play.py', 64399), ('ui/main_platform_settings.py', 64428), ('ui/main_store_settings.py', 64531), ('ui/main_steam_chat.py', 64591), ('ui/main_steam_exit.py', 64676), ('ui/main_steam_game.py', 64713), ('ui/launch_panel.py', 65084), ('ui/main_screen.py', 65175), ('update/main_update.py', 65878), ('ui/main_accounts_media.py', 66006), ('ui/main_stores.py', 66708), ('ui/main_shops.py', 67644), ('ui/main_shop_front.py', 68176), ('ui/main_shop_game.py', 68310), ('ui/install_dialog.py', 68491), ('ui/main_web.py', 68764), ('ui/main_store_login.py', 69007), ('ui/main_pages.py', 69246), ('ui/main_settings.py', 69762), ('ui/main_dialogs.py', 70427), ('ui/main_settings_extra.py', 70473), ('ui/main_nav.py', 71017), ('ui/main_jobs.py', 71303), ('ui/main_chat_refine.py', 72133), ('ui/main_glossary.py', 72306), ('ui/main_editor.py', 72596), ('ui/main_shared.py', 72992), ('bigscreen/gamepad.py', 73307), ('ui/qt_run.py', 74536), ('update/runtime_update.py', 74711), ('update/web_login_head.py', 75029), ('update/web_helper.py', 75141), ('update/steam_chat.py', 75700), ('update/sync.py', 75888), ('library/shared_library.py', 76118), ('update/icons.py', 76534), ('update/launch.py', 76996)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)

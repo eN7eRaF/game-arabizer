@@ -119,6 +119,8 @@ def arabize_game(folder, cfg, cb):
         proj.memory = mem
         cb.stage(2)
         ensure_names(info, proj, cfg, cb)
+        mine = manual_load(info["root"])
+        proj.memory.update({k: v for k, v in stat_labels(texts).items() if k not in mine and k not in info["speakers"]})
         translate_project(proj, cfg, cb, draft_root=info["root"])
         cb.stage(3)
         renpy_install(info, proj.memory, cb.log)
