@@ -10388,6 +10388,12 @@ class Telemetry(unittest.TestCase):
         self.assertIn("Segmentation fault", ev["message"]["formatted"])
         self.assertEqual(ev["tags"]["crashed_version"], "5.89.3")
         self.assertEqual(ev["level"], "fatal")
+        # الخيط المنهار يُكتب آخراً: لا يُنسب الانهيار إلى أول خيط في السجل (Sentry APP-T)
+        self.assertTrue(APP.tel_report_prev_crash(
+            "Game Arabizer 5.180.0\nFatal Python error: Segmentation fault\n\nThread 0x2 (most recent call first):\n"
+            '  File "/x/selectors.py", line 415 in select\n\nCurrent thread 0x1 (most recent call first):\n'
+            '  File "/x/arabizer.py", line 69157 in qt_gui\n\nExtension modules: shiboken6.Shiboken (total: 1)\n'))
+        self.assertIn("(في qt_gui)", self.sent[-1]["message"]["formatted"])
         # Traceback عادي (أُرسل وقت حدوثه) في جلسة بلا CLEAN_EXIT ليس انهياراً
         self.assertFalse(APP.tel_report_prev_crash("Game Arabizer 5.91.0\nTraceback (most recent call last):\n"
                                                    "AttributeError: 'bool' object has no attribute 'cancel'\n"))
@@ -13040,6 +13046,96 @@ class DlEngine(unittest.TestCase):
             self.assertFalse(rx.search(n), n)
 
 
+class GogPlay(unittest.TestCase):
+    """وقت اللعب والإنجازات من GOG بخادم وهمي: ما لا يعطيه لا يظهر، والعطل لا يمسح ما عُرف، ولا تختلط الحسابات."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.acc, self.client, self.calls, self.bad = {"id": "U1"}, "C9", [], {}
+        self.minutes = 754
+        self.items = [
+            {"achievement_key": "A", "visible": True, "name": "Early", "description": "d1", "date_unlocked": None,
+             "image_url_unlocked": "https://images.gog.com/a_on.jpg", "image_url_locked": "https://images.gog.com/a_off.jpg"},
+            {"achievement_key": "B", "visible": True, "name": "Old", "description": "d2", "date_unlocked": "2020-01-02T03:04:05+0000",
+             "image_url_unlocked": "https://images.gog.com/b_on.jpg", "image_url_locked": "https://images.gog.com/b_off.jpg"},
+            {"achievement_key": "C", "visible": False, "name": "New", "description": "d3", "date_unlocked": "2021-01-02T03:04:05+0000",
+             "image_url_unlocked": "https://images.gog.com/c_on.jpg", "image_url_locked": "https://images.gog.com/c_off.jpg"},
+            {"achievement_key": "D", "visible": False, "name": "Secret", "description": "d4", "date_unlocked": None}]
+        for n, v in (("CACHE_DIR", self.tmp), ("_gog_token", lambda: "MAIN"), ("_sreq", self._req),
+                     ("store_account", lambda k: self.acc),
+                     ("gog_cloud_info", lambda gid, os_, full=True: {"client": self.client if os_ == "windows" else "", "locs": []})):
+            p_ = mock.patch.object(APP, n, v)
+            p_.start()
+            self.addCleanup(p_.stop)
+
+    def _req(self, url, headers=None, **k):
+        self.assertEqual(headers["Authorization"], "Bearer MAIN")
+        m = re.fullmatch(r"https://gameplay\.gog\.com/clients/C9/users/(U\d)/(sessions|achievements)(\?.*)?", url)
+        self.assertTrue(m, url)
+        self.calls.append(m.group(2))
+        if m.group(2) in self.bad:
+            raise APP.StoreError("x", http=self.bad[m.group(2)])
+        return {"time_sum": self.minutes} if m.group(2) == "sessions" else {"total_count": len(self.items), "items": self.items}
+
+    def test_minutes_and_achievements(self):
+        self.assertEqual(APP.gog_play("77"), {})
+        self.assertTrue(APP.gog_play_fetch("77"))
+        d = APP.gog_play("77")
+        self.assertEqual(APP.fmt_playtime(d["secs"]), APP.fmt_playtime(754 * 60))  # GOG يعدّ بالدقائق
+        self.assertEqual([(a["name"], a["done"], a["hidden"]) for a in d["ach"]],
+                         [("New", True, True), ("Old", True, False), ("Early", False, False), ("Secret", False, True)])
+        self.assertEqual(d["ach"][1]["t"], 1577934245)
+        self.assertEqual([a["url"][-9:] for a in d["ach"]], ["/c_on.jpg", "/b_on.jpg", "a_off.jpg", ""])
+        self.assertEqual(d["ach"][1]["icon"], APP.media_file("https://images.gog.com/b_on.jpg"))
+        self.assertFalse(APP.gog_play_fetch("77"))  # لا جديد: لا تُعاد الصفحة
+        self.minutes += 5
+        self.assertTrue(APP.gog_play_fetch("77"))
+
+    def test_nothing_known_shows_nothing(self):
+        self.bad = {"sessions": 404, "achievements": 404}  # لم يلعبها قط ولا إنجازات لها
+        self.assertFalse(APP.gog_play_fetch("77"))
+        self.assertEqual((APP.gog_play("77")["secs"], APP.gog_play("77")["ach"]), (0, []))
+        self.client, self.calls = "", []
+        self.assertFalse(APP.gog_play_fetch("78"))  # لعبة بلا رقم في خدمات GOG: لا طلب
+        self.assertEqual(self.calls, [])
+
+    def test_failure_keeps_what_was_known(self):
+        APP.gog_play_fetch("77")
+        was = APP.gog_play("77")
+        for bad in ({"sessions": 500}, {"achievements": 500}, {"sessions": 401, "achievements": 401}):
+            self.bad = bad
+            with self.assertRaises(APP.StoreError):
+                APP.gog_play_fetch("77")
+            self.assertEqual(APP.gog_play("77"), was)
+
+    def test_another_account_or_none(self):
+        APP.gog_play_fetch("77")
+        self.acc = {"id": "U2"}
+        self.assertEqual(APP.gog_play("77"), {})
+        self.acc = None
+        self.assertEqual(APP.gog_play("77"), {})
+
+    def test_account_switched_during_the_request(self):
+        def req(url, headers=None, **k):
+            self.acc = {"id": "U2"}
+            return {"time_sum": 5} if url.endswith("sessions") else {"items": []}
+        with mock.patch.object(APP, "_sreq", req):
+            self.assertFalse(APP.gog_play_fetch("77"))
+        self.assertEqual(APP.gog_play("77"), {})
+
+    def test_game_id_from_job_or_install_record(self):
+        g = os.path.join(self.tmp, "G", "Hero")
+        os.makedirs(os.path.join(g, "game"))
+        with mock.patch.object(APP, "gog_job_for", lambda p: None), \
+                mock.patch.object(APP, "stores_load", lambda: {"installs": {"gog:55": g, "itch:9": g}}), \
+                mock.patch.object(APP, "_gog_installed", lambda: {}):
+            self.assertEqual(APP.gog_id_for(os.path.join(g, "game")), "55")
+            self.assertEqual(APP.gog_id_for(g + "2"), "")
+        with mock.patch.object(APP, "gog_job_for", lambda p: {"id": 77}):
+            self.assertEqual(APP.gog_id_for(g), "77")
+
+
 class GogCloud(unittest.TestCase):
     """الحفظ السحابي لألعاب GOG بخادم وهمي: لا يضيع حفظ، ولا استبدال بلا نسخة، ولا اختيار بين حفظين بلا اللاعب."""
 
@@ -13351,6 +13447,10 @@ class GogCloud(unittest.TestCase):
         i = APP.gog_cloud_info("8", "windows")
         self.assertEqual(i["locs"][0][0], "__default")
         self.assertEqual(APP.gog_cloud_info("9", "osx")["locs"], [])  # لا إعداد للماك
+        APP._cloud_state_set("5", ok=False)
+        self.assertIs(APP.gog_cloud_state("5")["ok"], False)
+        with mock.patch.object(APP, "GOG_CLOUD_REV", 99):  # إصدار يعرف أماكن أكثر: «لا نعرف مكانه» القديمة لا تبقى جواباً
+            self.assertNotIn("ok", APP.gog_cloud_state("5"))
 
     def test_places_by_runner(self):
         where = self.__class__._where
@@ -13366,7 +13466,10 @@ class GogCloud(unittest.TestCase):
             self.plan = plan("win", runner="proton")
             self.assertIn(os.path.join("pfx", "drive_c", "users", "steamuser"), where(e, self.root)[1]["DOCUMENTS"])
             self.plan = plan("app")
-            self.assertEqual(where(e, self.root)[0], "osx")
+            os_, d = where(e, self.root)
+            self.assertEqual(os_, "osx")
+            self.assertEqual(APP.gog_cloud_dirs([["saves", "<?HOME?>/.config/StardewValley"]], d),  # كما يعلنه GOG فعلاً
+                             {"saves": os.path.join(os.path.expanduser("~"), ".config", "StardewValley")})
             self.plan = plan("nwjs")
             self.assertEqual(where(e, self.root), ("windows", {"INSTALL": self.root}))
             for p_ in (plan("win", runner="gamehub"), plan("win", needs=["NEED_BUILTIN"]), plan("renpy_sdk"), plan("bin"),

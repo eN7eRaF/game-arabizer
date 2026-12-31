@@ -34,7 +34,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.184.0"
+VERSION = "5.185.0"
 
 PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل عند الفتح، ويُغلق البرنامج بعد انتهائها (اختصار Steam)
 # ---------------- ملاحظات التحديث (قسم «ملاحظات التحديث» في الإعدادات) ----------------
@@ -43,6 +43,10 @@ PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل ع
 # النوع من رقم الإصدار: آخر رقم 0 ← «تحديث كبير»، وغيره ← «إصلاح سريع» (يُغيَّر بـ "kind" عند الحاجة).
 
 PATCH_NOTES = [
+    {"v": "5.185.0", "date": "2026-12-31", "items": [
+        "ألعاب GOG: صفحة اللعبة تعرض وقت لعبك المسجّل في حسابك في GOG، وإنجازاتها بأيقوناتها وأسمائها بالعربية. وما لا يعرفه GOG عن اللعبة لا يظهر",
+        "وقت اللعب من البرنامج يبقى وحده: لا يُرسل إلى GOG ولا يُجمع مع رقمه",
+        "أُصلح: Stardew Valley من GOG على الماك لم يكن حفظها السحابي يُزامن"]},
     {"v": "5.184.0", "date": "2026-12-31", "items": [
         "ترجمة الشاشة في الألعاب التي تكتب حوارها حرفاً حرفاً: الجملة تُترجم مرة واحدة حين تكتمل، فلا تظهر ترجمات ناقصة تتبدل مع كل كلمة",
         "ترجمة الجملة تبقى ثابتة إن أخطأ القارئ في حرف مرة واحدة، أو فاته النص لحظة فوق خلفية تتحرك",
@@ -1293,7 +1297,8 @@ def tel_report_prev_crash(log_text):
     m = re.search(r"Fatal Python error: ([^\n]+)", log_text) or \
         re.search(r"\n(\w+(?:Error|Exception)[^\n]*)\n(?!.*\n\w+(?:Error|Exception))", log_text, re.S)
     head = m.group(1).strip() if m else "انهيار بلا رسالة"
-    where = re.findall(r'File "[^"]*", line (\d+) in (\w+)', log_text)
+    # الخيط المنهار «Current thread» يُكتب بعد الخيوط السليمة: مكان الانهيار أول سطر فيه، لا أول سطر في السجل
+    where = re.findall(r'File "[^"]*", line (\d+) in (\w+)', log_text[max(0, log_text.rfind("\nCurrent thread 0x")):])
     fn = where[0][1] if where else ""
     return tel_capture_msg("انهيار في الجلسة السابقة: %s%s" % (head, (" (في %s)" % fn) if fn else ""), level="fatal",
                            tags={"kind": "crash", "crashed_version": ver.group(1) if ver else None},
@@ -31054,6 +31059,7 @@ GOG_REMOTE = "https://remote-config.gog.com/components/galaxy_client/clients/%s?
 GOG_CLOUD_UA = "GOGGalaxyCommunicationService/2.0.13.27 (Windows_32bit) dont_sync_marker/true installation_source/gog"
 GOG_CLOUD_GONE = "aadd86936a80ee8a369579c3926f1b3c"  # بصمة يضعها GOG مكان ملف حُذف
 GOG_CLOUD_INFO_AGE = 7 * 86400
+GOG_CLOUD_REV = 2  # يُرفع حين نعرف أماكن حفظ جديدة، فيُسأل من جديد عن ألعاب لم نعرف مكانها
 GOG_CLOUD_MAX = (5000, 512 << 20)  # ملفات وحجم: أكثر من هذا ليس مجلد حفظ
 GOG_CLOUD_KEEP = 10  # نسخ احتياطية تلقائية تبقى لكل لعبة. ما نُسخ عند اختيار اللاعب بين حفظين لا يُحذف أبداً
 _CLOUD_JUNK = {".ds_store", "thumbs.db", "desktop.ini"}
@@ -31075,14 +31081,18 @@ def gog_cloud_state(gid):
     try:
         with open(_cloud_state_path(gid), encoding="utf-8") as f:
             d = json.load(f)
-        return d if isinstance(d, dict) else {}
     except (OSError, ValueError):
         return {}
+    if not isinstance(d, dict):
+        return {}
+    if d.get("ok") is False and d.get("rev") != GOG_CLOUD_REV:
+        del d["ok"]
+    return d
 
 
 def _cloud_state_set(gid, **kw):
     with _cloud_lock:
-        d = dict(gog_cloud_state(gid), **kw)
+        d = dict(gog_cloud_state(gid), rev=GOG_CLOUD_REV, **kw)
         p = _cloud_state_path(gid)
         os.makedirs(os.path.dirname(p), exist_ok=True)
         with open(p + ".tmp", "w", encoding="utf-8") as f:
@@ -31197,7 +31207,7 @@ def gog_cloud_where(entry, root, make=False):
         return _cloud_wine_home(pfx) or os.path.join(pfx, "drive_c", "users", "user")
     if k == "app":
         h = os.path.expanduser("~")
-        return "osx", {"INSTALL": root, "DOCUMENTS": os.path.join(h, "Documents"),
+        return "osx", {"INSTALL": root, "HOME": h, "DOCUMENTS": os.path.join(h, "Documents"),
                        "APPLICATION_SUPPORT": os.path.join(h, "Library", "Application Support")}
     if k == "exe" and os.name == "nt":
         h = os.path.expanduser("~")
@@ -31602,6 +31612,84 @@ def _cloud_push(gid, cloud, here, there, names, chosen, halt):
     for n in sorted(set(names) - set(here)):  # الحذف آخراً: انقطاع قبله يترك ملفاً زائداً لا ناقصاً
         cloud.delete(n)
     return out, sent, md5
+# ================= وقت اللعب والإنجازات كما يسجلها GOG =================
+# قراءة فقط: لا نرسل إلى GOG وقتاً ولا إنجازاً. واجهة غير رسمية: إن تعطلت بقي آخر ما عُرف.
+# الطلب برقم اللعبة في خدمات GOG (clientId) لا برقم المنتج: به ترد قائمة الإنجازات فارغة كأن لا إنجازات لها.
+GOG_PLAY = "https://gameplay.gog.com/clients/%s/users/%s/%s"
+GOG_PLAY_AGE = 600  # ثوانٍ قبل أن يُسأل GOG ثانية عند فتح صفحة اللعبة
+
+
+def _gog_play_path(gid):
+    return os.path.join(CACHE_DIR, "gog_play", "%s.json" % gid)
+
+
+def gog_id_for(path):
+    """رقم اللعبة في GOG إن كانت من ألعابه (ثبّتها البرنامج أو Heroic)، أو ""."""
+    j = gog_job_for(path)
+    if j:
+        return str(j["id"])
+    p = os.path.abspath(path)
+    inst = {k[4:]: d for k, d in (stores_load().get("installs") or {}).items() if k.startswith("gog:")}
+    for gid, d in dict(_gog_installed(), **inst).items():
+        d = os.path.abspath(d)
+        if p == d or p.startswith(d + os.sep):
+            return str(gid)
+    return ""
+
+
+def _gog_play_load(gid):
+    """المحفوظ للحساب المرتبط الآن، أو {}."""
+    user = (store_account("gog") or {}).get("id")
+    try:
+        with open(_gog_play_path(gid), encoding="utf-8") as f:
+            d = json.load(f)
+        return d if user and d.get("user") == user else {}
+    except (OSError, ValueError, AttributeError):
+        return {}
+
+
+def gog_play(gid):
+    """{t, secs: وقت اللعب في GOG، ach: الإنجازات} من المحفوظ، بلا إنترنت. {} إن لم يُسأل بعد لهذا الحساب.
+    الإنجازات بشكل steam_achievements، ومعها url أيقونتها."""
+    d = _gog_play_load(gid)
+    if d:
+        d["ach"] = [dict(a, icon=media_file(a["url"]) if a["url"] else "") for a in d["ach"]]
+    return d
+
+
+def gog_play_fetch(gid):
+    """يسأل GOG ويحفظ الجواب. True إن تغيّر ما يُعرض. StoreError إن تعذر، ويبقى المحفوظ كما هو."""
+    user = (store_account("gog") or {}).get("id")
+    client = gog_cloud_info(gid, "windows", full=False)["client"] or gog_cloud_info(gid, "osx", full=False)["client"]
+    secs, ach = 0, []
+    if not user:
+        return False
+    if client:
+        hd = {"Authorization": "Bearer " + _gog_token()}
+
+        def ask(what):
+            try:
+                return _sreq(GOG_PLAY % (urllib.parse.quote(client, safe=""), user, what), headers=hd)
+            except StoreError as ex:
+                if ex.http == 404:  # لم يلعبها عبر GOG، أو لا إنجازات لها
+                    return {}
+                raise
+        secs = int(ask("sessions").get("time_sum") or 0) * 60  # بالدقائق
+        for a in ask("achievements").get("items") or []:
+            done = bool(a.get("date_unlocked"))
+            ach.append({"name": str(a.get("name") or ""), "desc": str(a.get("description") or ""), "done": done,
+                        "hidden": a.get("visible") is False, "t": int(_cloud_time(a.get("date_unlocked"))) if done else 0,
+                        "url": str(a.get("image_url_unlocked" if done else "image_url_locked") or "")})
+        ach.sort(key=lambda a: (not a["done"], -a["t"]))
+    if (store_account("gog") or {}).get("id") != user:  # تبدّل الحساب أثناء الطلب
+        return False
+    old = _gog_play_load(gid)
+    p = _gog_play_path(gid)
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    with open(p + ".tmp", "w", encoding="utf-8") as f:
+        json.dump({"user": user, "t": time.time(), "secs": secs, "ach": ach}, f, ensure_ascii=False)
+    os.replace(p + ".tmp", p)
+    return (secs, ach) != (old.get("secs") or 0, old.get("ach") or [])
 # ---------------- تحديث الألعاب: النسخة الجديدة بجانب القديمة، وكلاهما إصدار لبطاقة واحدة ----------------
 # زر «تحديث» في صفحة اللعبة ينزّل النسخة الجديدة إلى مجلد جديد (لا تُلمس القديمة)، ثم يجعل المجلدين إصدارين
 # لبطاقة واحدة في المكتبة (مثل الألعاب ذات الأجزاء)، وينقل الحفظ وإعدادات التشغيل، ويعرّب الجديد فقط
@@ -54950,9 +55038,14 @@ def qt_gui():
                 facts.append(("الحفظ السحابي", self.store_cloud_text(p)))
             elif exists:
                 self.store_cloud_probe(p)
+            gog_pt = fmt_playtime(self.store_play(p).get("secs"))
             B["details"], rows_ = self.game_facts(facts + [
                 ("الخدمة", prov), ("الخط", ""),
-                ("وقت اللعب", "%s، آخرها %s" % (pt_, ago_) if pt_ and ago_ else pt_ or ("أقل من دقيقة، %s" % ago_ if ago_ else "لم تُلعب بعد"))])
+                ("وقت اللعب", "%s، آخرها %s" % (pt_, ago_) if pt_ and ago_ else pt_ or ("أقل من دقيقة، %s" % ago_ if ago_ else
+                                                                                       "لم تُلعب من البرنامج بعد" if gog_pt else "لم تُلعب بعد"))]
+                + ([("وقت اللعب في GOG", gog_pt)] if gog_pt else []))
+            if gog_pt:
+                rows_["وقت اللعب في GOG"][1].setToolTip("ما سجّله GOG في حسابك. اللعب من هذا البرنامج يُحسب في «وقت اللعب» وحده.")
             font_row = rows_["الخط"]  # يُعرف بعد فحص التعريب (quality_render)
             for x_ in font_row:
                 x_.hide()
@@ -54961,8 +55054,8 @@ def qt_gui():
             try:
                 ach = self.ach_block(e)
                 if ach is not None:
-                    B["ach"] = ach
-            except Exception as ex:  # noqa — بيانات ستيم المحفوظة لا تمنع فتح الصفحة
+                    B["ach"], B["ach_title"] = ach, "إنجازات " + self.ach_of(e)[0]
+            except Exception as ex:  # noqa — بيانات المنصة المحفوظة لا تمنع فتح الصفحة
                 print("achievements:", ex)
             more = button("", "pillIcon", None, "خيارات: إزالة التعريب، فتح مجلد اللعبة، إرسال تقرير")  # بجانب «إعدادات اللعبة»
             more.setAccessibleName("gameMoreBtn")
@@ -55484,7 +55577,7 @@ def qt_gui():
             info = group("معلومات اللعبة" if hub else B.get("info_title") or "التشغيل والمعلومات", ("details",), True)
             links = group("روابط التنزيل", ("links",), True)
             dl = group("التنزيل", ("dl",), True)
-            ach = group("إنجازات ستيم", ("ach",), True)
+            ach = group(B.get("ach_title") or "الإنجازات", ("ach",), True)
             play = B.get("play")
             two = QtWidgets.QBoxLayout(QtWidgets.QBoxLayout.Direction.LeftToRight)
             side = QtWidgets.QWidget()
@@ -60926,6 +61019,35 @@ def qt_gui():
             """يغلق البرنامج بعد أن يُرفع حفظ اللعبة، وينتظره دقيقة على الأكثر."""
             QtCore.QTimer.singleShot(1500, lambda: self.close_after_cloud(p, until)
                                      if p in self.__dict__.get("_cloud_busy", ()) and time.time() < until else self.close())
+        # ================= وقت اللعب والإنجازات من GOG في صفحة اللعبة =================
+        # البيانات في src/library/gog_play.py. تُعرض من المحفوظ فوراً، ويُسأل GOG في الخلفية حين تُفتح الصفحة.
+        # لا رسالة إن تعذر: يبقى آخر ما عُرف، وما لا يعطيه GOG لا يظهر.
+
+
+        def store_play(self, p):
+            """{gid, secs, ach} للعبة من GOG بحساب مرتبط، أو {}. ويجدد المحفوظ إن قدم."""
+            gid = gog_id_for(p) if store_account("gog") else ""
+            if not gid:
+                return {}
+            d = gog_play(gid)
+            busy = self.__dict__.setdefault("_gog_play_busy", {})
+            if time.time() - max(d.get("t") or 0, busy.get(gid, 0)) > GOG_PLAY_AGE:
+                busy[gid] = time.time()  # حتى مع العطل: لا يُسأل مع كل فتح للصفحة
+                threading.Thread(target=self.store_play_job, args=(p, gid), daemon=True).start()
+            return dict(d, gid=gid)
+
+
+        def store_play_job(self, p, gid):
+            try:
+                new = gog_play_fetch(gid)
+                for a in gog_play(gid).get("ach", ())[:self.ACH_PAGE]:  # أيقونات الصفحة قبل ظهورها
+                    if a["url"] and not os.path.isfile(a["icon"]):
+                        new = bool(fetch_media_file(a["url"])) or new
+            except Exception as ex:  # noqa — يُسأل ثانية لاحقاً
+                _diag("gog play %s: %r" % (gid, ex))
+                return
+            if new:
+                self.bridge.ui.emit(lambda: self.game_path == p and self.pages.currentIndex() == 4 and self.open_game(p))
         # ================= الإعدادات ← GOG: الحساب، ومكان التثبيت، ولغة الألعاب، والإصلاح =================
         def store_section(self, kind):
             """بطاقات القسم. بلا حساب مرتبط يبقى صف الدخول وحده."""
@@ -61353,11 +61475,20 @@ def qt_gui():
             return d
 
 
+        ACH_PAGE = 5  # كم أيقونة إنجاز في صفحة اللعبة
+
+
+        def ach_of(self, e):
+            """(اسم المنصة، مفتاح الترجمة المحفوظة، الإنجازات) من ستيم أو GOG. القائمة فارغة إن لم تُعرف للعبة إنجازات."""
+            if e.get("appid") and e.get("steamcmd") and steamwin_installed():
+                return "ستيم", e["appid"], steam_achievements(e["appid"])
+            d = self.store_play(e.get("path") or "")
+            return "GOG", "gog-%s" % d.get("gid"), d.get("ach") or []
+
+
         def ach_block(self, e):
-            """بطاقة الإنجازات: كم فُتح منها، وآخر ما فُتح، وزر القائمة. None إن لم تكن للعبة إنجازات محفوظة عند ستيم."""
-            if not (e.get("appid") and e.get("steamcmd") and steamwin_installed()):
-                return None
-            items = steam_achievements(e["appid"])
+            """بطاقة الإنجازات: كم فُتح منها، وآخر ما فُتح، وزر القائمة. None إن لم تُعرف للعبة إنجازات."""
+            items = self.ach_of(e)[2]
             if not items:
                 return None
             n = sum(1 for a in items if a["done"])
@@ -61375,7 +61506,7 @@ def qt_gui():
             v.addWidget(bar)
             row = QtWidgets.QHBoxLayout()
             row.setSpacing(DS_SPACE[2])
-            for a in items[:5]:
+            for a in items[:self.ACH_PAGE]:
                 ic = self.ach_icon(a, 40)
                 ic.setToolTip(a["name"])
                 row.addWidget(ic)
@@ -61387,22 +61518,45 @@ def qt_gui():
         def ach_icon(self, a, size):
             lb = QtWidgets.QLabel()
             lb.setFixedSize(size, size)
+            lb.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            self.ach_icon_fill(lb, a, size)
+            return lb
+
+
+        def ach_icon_fill(self, lb, a, size):
             dpr = self.devicePixelRatioF()
             pm = QtGui.QPixmap(a["icon"]) if a["icon"] and os.path.isfile(a["icon"]) else QtGui.QPixmap()
-            if pm.isNull():  # ستيم لم ينزّل أيقونته بعد
+            if pm.isNull():  # لم تنزل أيقونته بعد
                 pm = make_icon("target", colors["muted"], 22).pixmap(22, 22)
             else:
                 pm = pm.scaled(int(size * dpr), int(size * dpr), Qt.AspectRatioMode.KeepAspectRatio,
                                Qt.TransformationMode.SmoothTransformation)
                 pm.setDevicePixelRatio(dpr)
             lb.setPixmap(pm)
-            lb.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            return lb
+
+
+        def ach_icons_get(self, todo, size):
+            """ينزّل في الخلفية أيقونات القائمة التي لم تنزل بعد. todo: [(الإنجاز، مكان أيقونته)]."""
+            def show(a, lb):
+                try:
+                    self.ach_icon_fill(lb, a, size)
+                except RuntimeError:  # أُغلقت النافذة
+                    pass
+
+            def one(x):
+                if fetch_media_file(x[0]["url"]):
+                    self.bridge.ui.emit(lambda: show(*x))
+
+            def job():
+                from concurrent.futures import ThreadPoolExecutor
+                with ThreadPoolExecutor(4) as ex:
+                    list(ex.map(one, todo))
+            threading.Thread(target=job, daemon=True).start()
 
 
         def ach_dialog(self, e):
             """كل الإنجازات: المفتوحة أولاً. الأسماء والأوصاف بالعربية بخدمة الترجمة المختارة (تُحفظ فلا تُترجم مرتين)."""
-            items = steam_achievements(e["appid"])
+            _nm, key, items = self.ach_of(e)
             d = self.steam_dlg = QtWidgets.QDialog(self)
             d.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
             d.setWindowTitle("إنجازات %s" % (e.get("name") or ""))
@@ -61429,12 +61583,16 @@ def qt_gui():
             bv.setContentsMargins(0, 0, 0, 0)
             bv.setSpacing(DS_SPACE[1])
             right = Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignAbsolute
+            late = []
             for a in items:
                 f = QtWidgets.QFrame()
                 h = QtWidgets.QHBoxLayout(f)
                 h.setContentsMargins(0, DS_SPACE[2], 0, DS_SPACE[2])
                 h.setSpacing(DS_SPACE[3])
-                h.addWidget(self.ach_icon(a, 48), 0, Qt.AlignmentFlag.AlignTop)
+                ic = self.ach_icon(a, 48)
+                h.addWidget(ic, 0, Qt.AlignmentFlag.AlignTop)
+                if a.get("url") and not os.path.isfile(a["icon"]):
+                    late.append((a, ic))
                 tv = QtWidgets.QVBoxLayout()
                 tv.setSpacing(2)
                 nm = label("", "acctName", True)
@@ -61457,7 +61615,7 @@ def qt_gui():
                     ds.setText("\u200f" + ("إنجاز مخفي: يظهر وصفه حين تفتحه" if secret else ar.get(a["desc"], a["desc"])))
                     ds.setVisible(bool(secret or a["desc"]))
             texts = [t for a in items for t in (a["name"], a["desc"]) if t and not has_arabic(t)]
-            saved = ach_ar_load(e["appid"])
+            saved = ach_ar_load(key)
             fill(saved)
             todo = [t for t in dict.fromkeys(texts) if t not in saved]
             if todo and cfg.get("desc_ar", True) is not False:
@@ -61466,7 +61624,7 @@ def qt_gui():
                         res, _ = make_live_translator(cfg, None).translate(todo)
                     except Exception:  # noqa — تبقى بلغتها، وتُترجم حين تُفتح القائمة مرة أخرى
                         return
-                    ar = ach_ar_save(e["appid"], dict(saved, **{k: x for k, x in res.items() if x}))
+                    ar = ach_ar_save(key, dict(saved, **{k: x for k, x in res.items() if x}))
 
                     def show():
                         try:
@@ -61477,6 +61635,8 @@ def qt_gui():
                 threading.Thread(target=job, daemon=True).start()
             sa.setWidget(box)
             v.addWidget(sa, 1)
+            if late:
+                self.ach_icons_get(late, 48)
             d.show()
         # ================= «خصائص التشغيل» لألعاب ويندوز (الرسوميات والأداء) =================
         # كل خيار أوله «تلقائي»: البرنامج يختار ويجرّب البدائل وحده (src/launch/). ما يغيّره اللاعب هنا يُحفظ في
@@ -73343,7 +73503,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 40), ('core/startup_guard.py', 765), ('core/telemetry.py', 1048), ('core/safe_archive.py', 1321), ('core/arabic_text.py', 1468), ('engines/formats_basic.py', 1949), ('engines/renpy_qsp_formats.py', 2580), ('engines/rgss_formats.py', 3320), ('engines/twine_tyrano_godot_formats.py', 4535), ('engines/more_engines.py', 4924), ('engines/web_story.py', 5729), ('engines/gamemaker.py', 5954), ('engines/system4.py', 6534), ('engines/electron_js.py', 6973), ('engines/pgmmv.py', 7459), ('translation/translator.py', 7799), ('engines/presets_detect.py', 9009), ('engines/html_unreal_wolf.py', 9534), ('engines/wolf_archive3.py', 11293), ('engines/godot_kirikiri.py', 11433), ('engines/artemis.py', 12291), ('engines/libgdx_java.py', 12617), ('platform/install_patches.py', 13304), ('engines/unity_infile.py', 14549), ('engines/fonts_live_hooks.py', 16540), ('engines/ue4ss_vtable_427.py', 19168), ('engines/ue4ss_compat.py', 19810), ('engines/ue_live_fonts.py', 20058), ('engines/ue_live_edit.py', 20316), ('engines/renpy_runtime.py', 20575), ('engines/renpy_web.py', 21819), ('translation/original_mode.py', 21923), ('translation/names_live_server.py', 22102), ('translation/controller.py', 22875), ('library/library.py', 24066), ('library/covers_sgdb.py', 25096), ('library/youtube.py', 26251), ('library/versions_discovery.py', 26393), ('library/store_secret.py', 26996), ('library/stores.py', 27077), ('library/steam_agent.py', 28427), ('library/storage.py', 28657), ('library/downloads.py', 28849), ('library/steam_app.py', 29517), ('library/steamcmd.py', 29558), ('library/dl_engine.py', 29878), ('library/gog_files.py', 30313), ('library/gog_cloud.py', 31044), ('library/game_versions.py', 31605), ('library/shops.py', 31783), ('library/shop_front.py', 32364), ('runners/wine_nwjs.py', 32480), ('runners/rpgm_plugin_names.py', 33486), ('runners/wine_packages.py', 33593), ('runners/graphics.py', 34081), ('runners/wine_base.py', 34250), ('runners/steam_windows.py', 34368), ('runners/steam_library.py', 35118), ('runners/steam_verify.py', 35233), ('runners/steam_session.py', 35309), ('runners/steam_quiet.py', 35591), ('runners/steam_exit.py', 35636), ('runners/steam_offline.py', 35718), ('runners/steam_cloud.py', 35794), ('runners/steam_settings.py', 35888), ('library/steam_profile.py', 36116), ('library/store_card.py', 36297), ('library/steam_local.py', 36372), ('library/install_options.py', 36528), ('library/steam_uninstall.py', 36748), ('runners/qsp_mkxp.py', 36840), ('runners/godot_runner.py', 38187), ('runners/love_nw_runner.py', 38329), ('runners/electron_runner.py', 38510), ('support/reports.py', 38676), ('support/fd_watch.py', 39491), ('launch/plan.py', 39579), ('launch/needs.py', 39803), ('launch/session.py', 39861), ('launch/profile.py', 39935), ('launch/fallback.py', 40048), ('engines/renpy_sdk_xunity.py', 40086), ('translation/arabize_game.py', 40538), ('translation/chat_refine.py', 41185), ('translation/faithful_lines.py', 41342), ('translation/game_glossary.py', 41578), ('screen/screen_core.py', 42061), ('screen/screen_translate.py', 45013), ('ui/cli.py', 45160), ('ui/tk_gui.py', 45230), ('ui/design_tokens.py', 45795), ('ui/nav_map.py', 45844), ('ui/qt_config.py', 45874), ('ui/qt_start.py', 46422), ('ui/widgets_basic.py', 46608), ('ui/widgets_pages.py', 48713), ('ui/widgets_shop.py', 50669), ('ui/widgets_dl.py', 51078), ('ui/widgets_platform.py', 51170), ('bigscreen/big_shelf.py', 51328), ('ui/screen_overlay.py', 51646), ('ui/web_portal.py', 52888), ('ui/main_window.py', 52939), ('bigscreen/main_bigscreen.py', 53306), ('ui/main_library.py', 53450), ('ui/main_lib_owned.py', 54266), ('ui/main_game_page.py', 54425), ('ui/main_game_sections.py', 55112), ('ui/main_game_layouts.py', 55378), ('ui/main_game_settings.py', 55593), ('ui/main_game_quality.py', 55704), ('ui/main_operations.py', 55871), ('ui/main_downloads.py', 57292), ('ui/main_dl_library.py', 58022), ('ui/main_dl_app.py', 58205), ('ui/main_game_update.py', 58292), ('ui/main_play.py', 58545), ('ui/main_steam.py', 59524), ('ui/main_platform.py', 59674), ('ui/main_steam_settings.py', 60023), ('ui/main_steam_card.py', 60209), ('ui/main_store_card.py', 60439), ('ui/main_store_game.py', 60576), ('ui/main_store_cloud.py', 60711), ('ui/main_store_settings.py', 60929), ('ui/main_steam_chat.py', 61026), ('ui/main_steam_exit.py', 61111), ('ui/main_steam_game.py', 61148), ('ui/launch_panel.py', 61481), ('ui/main_screen.py', 61570), ('update/main_update.py', 62250), ('ui/main_accounts_media.py', 62378), ('ui/main_stores.py', 63165), ('ui/main_shops.py', 64119), ('ui/main_shop_front.py', 64651), ('ui/main_shop_game.py', 64785), ('ui/install_dialog.py', 64966), ('ui/main_web.py', 65239), ('ui/main_store_login.py', 65482), ('ui/main_pages.py', 65721), ('ui/main_dialogs.py', 66852), ('ui/main_settings_extra.py', 66898), ('ui/main_nav.py', 67517), ('ui/main_jobs.py', 67802), ('ui/main_chat_refine.py', 68624), ('ui/main_glossary.py', 68797), ('ui/main_editor.py', 68955), ('ui/main_shared.py', 69351), ('bigscreen/gamepad.py', 69666), ('ui/qt_run.py', 70895), ('update/runtime_update.py', 71070), ('update/web_login_head.py', 71380), ('update/web_helper.py', 71492), ('update/steam_chat.py', 72051), ('update/sync.py', 72239), ('library/shared_library.py', 72469), ('update/icons.py', 72885), ('update/launch.py', 73347)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 40), ('core/startup_guard.py', 769), ('core/telemetry.py', 1052), ('core/safe_archive.py', 1326), ('core/arabic_text.py', 1473), ('engines/formats_basic.py', 1954), ('engines/renpy_qsp_formats.py', 2585), ('engines/rgss_formats.py', 3325), ('engines/twine_tyrano_godot_formats.py', 4540), ('engines/more_engines.py', 4929), ('engines/web_story.py', 5734), ('engines/gamemaker.py', 5959), ('engines/system4.py', 6539), ('engines/electron_js.py', 6978), ('engines/pgmmv.py', 7464), ('translation/translator.py', 7804), ('engines/presets_detect.py', 9014), ('engines/html_unreal_wolf.py', 9539), ('engines/wolf_archive3.py', 11298), ('engines/godot_kirikiri.py', 11438), ('engines/artemis.py', 12296), ('engines/libgdx_java.py', 12622), ('platform/install_patches.py', 13309), ('engines/unity_infile.py', 14554), ('engines/fonts_live_hooks.py', 16545), ('engines/ue4ss_vtable_427.py', 19173), ('engines/ue4ss_compat.py', 19815), ('engines/ue_live_fonts.py', 20063), ('engines/ue_live_edit.py', 20321), ('engines/renpy_runtime.py', 20580), ('engines/renpy_web.py', 21824), ('translation/original_mode.py', 21928), ('translation/names_live_server.py', 22107), ('translation/controller.py', 22880), ('library/library.py', 24071), ('library/covers_sgdb.py', 25101), ('library/youtube.py', 26256), ('library/versions_discovery.py', 26398), ('library/store_secret.py', 27001), ('library/stores.py', 27082), ('library/steam_agent.py', 28432), ('library/storage.py', 28662), ('library/downloads.py', 28854), ('library/steam_app.py', 29522), ('library/steamcmd.py', 29563), ('library/dl_engine.py', 29883), ('library/gog_files.py', 30318), ('library/gog_cloud.py', 31049), ('library/gog_play.py', 31615), ('library/game_versions.py', 31693), ('library/shops.py', 31871), ('library/shop_front.py', 32452), ('runners/wine_nwjs.py', 32568), ('runners/rpgm_plugin_names.py', 33574), ('runners/wine_packages.py', 33681), ('runners/graphics.py', 34169), ('runners/wine_base.py', 34338), ('runners/steam_windows.py', 34456), ('runners/steam_library.py', 35206), ('runners/steam_verify.py', 35321), ('runners/steam_session.py', 35397), ('runners/steam_quiet.py', 35679), ('runners/steam_exit.py', 35724), ('runners/steam_offline.py', 35806), ('runners/steam_cloud.py', 35882), ('runners/steam_settings.py', 35976), ('library/steam_profile.py', 36204), ('library/store_card.py', 36385), ('library/steam_local.py', 36460), ('library/install_options.py', 36616), ('library/steam_uninstall.py', 36836), ('runners/qsp_mkxp.py', 36928), ('runners/godot_runner.py', 38275), ('runners/love_nw_runner.py', 38417), ('runners/electron_runner.py', 38598), ('support/reports.py', 38764), ('support/fd_watch.py', 39579), ('launch/plan.py', 39667), ('launch/needs.py', 39891), ('launch/session.py', 39949), ('launch/profile.py', 40023), ('launch/fallback.py', 40136), ('engines/renpy_sdk_xunity.py', 40174), ('translation/arabize_game.py', 40626), ('translation/chat_refine.py', 41273), ('translation/faithful_lines.py', 41430), ('translation/game_glossary.py', 41666), ('screen/screen_core.py', 42149), ('screen/screen_translate.py', 45101), ('ui/cli.py', 45248), ('ui/tk_gui.py', 45318), ('ui/design_tokens.py', 45883), ('ui/nav_map.py', 45932), ('ui/qt_config.py', 45962), ('ui/qt_start.py', 46510), ('ui/widgets_basic.py', 46696), ('ui/widgets_pages.py', 48801), ('ui/widgets_shop.py', 50757), ('ui/widgets_dl.py', 51166), ('ui/widgets_platform.py', 51258), ('bigscreen/big_shelf.py', 51416), ('ui/screen_overlay.py', 51734), ('ui/web_portal.py', 52976), ('ui/main_window.py', 53027), ('bigscreen/main_bigscreen.py', 53394), ('ui/main_library.py', 53538), ('ui/main_lib_owned.py', 54354), ('ui/main_game_page.py', 54513), ('ui/main_game_sections.py', 55205), ('ui/main_game_layouts.py', 55471), ('ui/main_game_settings.py', 55686), ('ui/main_game_quality.py', 55797), ('ui/main_operations.py', 55964), ('ui/main_downloads.py', 57385), ('ui/main_dl_library.py', 58115), ('ui/main_dl_app.py', 58298), ('ui/main_game_update.py', 58385), ('ui/main_play.py', 58638), ('ui/main_steam.py', 59617), ('ui/main_platform.py', 59767), ('ui/main_steam_settings.py', 60116), ('ui/main_steam_card.py', 60302), ('ui/main_store_card.py', 60532), ('ui/main_store_game.py', 60669), ('ui/main_store_cloud.py', 60804), ('ui/main_store_play.py', 61022), ('ui/main_store_settings.py', 61051), ('ui/main_steam_chat.py', 61148), ('ui/main_steam_exit.py', 61233), ('ui/main_steam_game.py', 61270), ('ui/launch_panel.py', 61641), ('ui/main_screen.py', 61730), ('update/main_update.py', 62410), ('ui/main_accounts_media.py', 62538), ('ui/main_stores.py', 63325), ('ui/main_shops.py', 64279), ('ui/main_shop_front.py', 64811), ('ui/main_shop_game.py', 64945), ('ui/install_dialog.py', 65126), ('ui/main_web.py', 65399), ('ui/main_store_login.py', 65642), ('ui/main_pages.py', 65881), ('ui/main_dialogs.py', 67012), ('ui/main_settings_extra.py', 67058), ('ui/main_nav.py', 67677), ('ui/main_jobs.py', 67962), ('ui/main_chat_refine.py', 68784), ('ui/main_glossary.py', 68957), ('ui/main_editor.py', 69115), ('ui/main_shared.py', 69511), ('bigscreen/gamepad.py', 69826), ('ui/qt_run.py', 71055), ('update/runtime_update.py', 71230), ('update/web_login_head.py', 71540), ('update/web_helper.py', 71652), ('update/steam_chat.py', 72211), ('update/sync.py', 72399), ('library/shared_library.py', 72629), ('update/icons.py', 73045), ('update/launch.py', 73507)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)

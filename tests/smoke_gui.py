@@ -1730,6 +1730,67 @@ def drive():
             w.dl_forget("gog:78")
         ok("✔ الحفظ السحابي لألعاب GOG: قبل اللعب وبعده، والاختيار بين حفظين، والعطل لا يمنع اللعب")
 
+        state["step"] = "gog playtime"  # وقت اللعب والإنجازات من GOG في صفحة اللعبة. بلا إنترنت
+        _keep = {k: getattr(app_mod, k) for k in ("store_account", "_gog_token", "_sreq", "gog_cloud_info", "gog_cloud_probe",
+                                                  "fetch_media_file", "make_live_translator")}
+        _gd3 = os.path.join(app_mod.store_games_dir("gog"), "Smoke Play")
+        os.makedirs(_gd3, exist_ok=True)
+        with open(os.path.join(_gd3, "index.html"), "w") as _f:
+            _f.write("<html></html>")
+        _asked, _got = [], []
+
+        def _areq(url, **k_):
+            _asked.append(url)
+            if url.endswith("/sessions"):
+                return {"time_sum": 754}
+            return {"items": [{"name": "Goal %d" % n_, "description": "Do %d" % n_, "visible": n_ != 7,
+                               "date_unlocked": "2026-01-0%dT10:00:00+0000" % n_ if n_ < 4 else None,
+                               "image_url_unlocked": "https://images.gog.com/on%d.png" % n_,
+                               "image_url_locked": "https://images.gog.com/off%d.png" % n_} for n_ in range(1, 9)]}
+
+        def _pic(url):
+            _got.append(url)
+            f_ = app_mod.media_file(url)
+            os.makedirs(os.path.dirname(f_), exist_ok=True)
+            im_ = QtGui.QImage(60, 60, QtGui.QImage.Format.Format_RGB32)
+            im_.fill(QtGui.QColor("#3aa0ff"))
+            im_.save(f_)
+            return f_
+        app_mod.store_account = lambda k_: {"name": "moayad", "id": "U1"} if k_ == "gog" else _keep["store_account"](k_)
+        app_mod._gog_token, app_mod._sreq, app_mod.fetch_media_file = (lambda: "T"), _areq, _pic
+        app_mod.gog_cloud_info = lambda gid, os_, full=True: {"client": "C1", "locs": []}
+        app_mod.gog_cloud_probe = lambda *a_: None
+        app_mod.make_live_translator = lambda *a_: type("Tr", (), {"translate": lambda s_, xs: ({x: "معرّب " + x for x in xs}, 0)})()
+        app_mod.dl_save({"gog:79": {"key": "gog:79", "store": "gog", "id": "79", "title": "Smoke Play", "dest": _gd3, "status": "done",
+                                    "files": [], "t": time.time(), "installed_ver": "build:1|", "gog_files": True, "ver_name": "1.1"}})
+        app_mod.lib_add_discovered({"name": "Smoke Play", "path": _gd3, "engine": "custom", "label": "", "source": "GOG"})
+        _facts = lambda: [l_.text() for l_ in w.game_body.findChildren(QtWidgets.QLabel) if l_.isVisible()]  # noqa: E731
+        try:
+            w.go(0)  # الخطوة السابقة تركت صفحة إعدادات لعبة، ومنها لا تنتقل open_game إلى صفحة اللعبة
+            w.open_game(_gd3)
+            assert _facts() and "وقت اللعب في GOG" not in _facts() and "إنجازات GOG" not in _facts()  # قبل الجواب: لا رقم وهمي
+            _all = lambda: {"إنجازات GOG", "وقت اللعب في GOG", "13 ساعة"} <= set(_facts()) and any("3 من 8" in x for x in _facts())  # noqa: E731
+            yield from until(_all)
+            assert _all(), _facts()
+            assert len(_got) == 5 and len(_asked) == 2, (_got, _asked)
+            w.open_game(_gd3)
+            yield 200
+            assert len(_asked) == 2  # لا يُسأل مع كل فتح
+            shot(w, "gog-play-page")
+            next(b_ for b_ in w.game_body.findChildren(QtWidgets.QPushButton) if b_.accessibleName() == "achAllBtn").click()
+            _d = w.steam_dlg
+            yield from until(lambda: len(_got) == 8 and any("معرّب Goal" in x.text() for x in _d.findChildren(QtWidgets.QLabel)))
+            yield 200
+            assert not any("Do 7" in x.text() for x in _d.findChildren(QtWidgets.QLabel))
+            shot(_d, "gog-play-dialog")
+            _d.close()
+        finally:
+            for n_, f_ in _keep.items():
+                setattr(app_mod, n_, f_)
+            app_mod.lib_remove(_gd3)
+            w.dl_forget("gog:79")
+        ok("✔ وقت اللعب والإنجازات من GOG في صفحة اللعبة")
+
         state["step"] = "downloads manager"  # قسم التنزيلات: إيقاف/استئناف/إعادة تثبيت من الملف المحمّل
         import zipfile as _zf
         _src = os.path.join(os.path.expanduser("~"), "dl_src.zip")

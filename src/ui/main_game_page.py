@@ -527,9 +527,14 @@ def open_game_build(self, p):
         facts.append(("الحفظ السحابي", self.store_cloud_text(p)))
     elif exists:
         self.store_cloud_probe(p)
+    gog_pt = fmt_playtime(self.store_play(p).get("secs"))
     B["details"], rows_ = self.game_facts(facts + [
         ("الخدمة", prov), ("الخط", ""),
-        ("وقت اللعب", "%s، آخرها %s" % (pt_, ago_) if pt_ and ago_ else pt_ or ("أقل من دقيقة، %s" % ago_ if ago_ else "لم تُلعب بعد"))])
+        ("وقت اللعب", "%s، آخرها %s" % (pt_, ago_) if pt_ and ago_ else pt_ or ("أقل من دقيقة، %s" % ago_ if ago_ else
+                                                                               "لم تُلعب من البرنامج بعد" if gog_pt else "لم تُلعب بعد"))]
+        + ([("وقت اللعب في GOG", gog_pt)] if gog_pt else []))
+    if gog_pt:
+        rows_["وقت اللعب في GOG"][1].setToolTip("ما سجّله GOG في حسابك. اللعب من هذا البرنامج يُحسب في «وقت اللعب» وحده.")
     font_row = rows_["الخط"]  # يُعرف بعد فحص التعريب (quality_render)
     for x_ in font_row:
         x_.hide()
@@ -538,8 +543,8 @@ def open_game_build(self, p):
     try:
         ach = self.ach_block(e)
         if ach is not None:
-            B["ach"] = ach
-    except Exception as ex:  # noqa — بيانات ستيم المحفوظة لا تمنع فتح الصفحة
+            B["ach"], B["ach_title"] = ach, "إنجازات " + self.ach_of(e)[0]
+    except Exception as ex:  # noqa — بيانات المنصة المحفوظة لا تمنع فتح الصفحة
         print("achievements:", ex)
     more = button("", "pillIcon", None, "خيارات: إزالة التعريب، فتح مجلد اللعبة، إرسال تقرير")  # بجانب «إعدادات اللعبة»
     more.setAccessibleName("gameMoreBtn")
