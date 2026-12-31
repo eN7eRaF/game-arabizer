@@ -13,9 +13,12 @@ if sys.platform == "darwin":
 
 home = H.fresh_home()
 APP = H.load_app()
-assert APP.rapidocr_auto_install(print), "القارئ لم يُثبَّت أو لم يعمل"
+APP.rapidocr_auto_install(print)  # قد يكون مثبّتاً من فحص الواجهة قبله (البرنامج يثبّته في الخلفية): يُقاس فقط
+assert APP.rapidocr_available(), "القارئ لم يُثبَّت أو لم يعمل"
 st = APP._rapid_state()
-print("القياس:", {k: st[k].get("sec") or st[k] for k in ("v6", "v3")}, "←", st["use"])
+print("القياس:", st)
+for k in ("v6", "v3"):  # كلاهما يعمل ويقرأ صورة الفحص؛ أيهما أسرع يخص هذا الجهاز
+    assert st[k].get("sec") and APP.rapid_pick(st[k], {}) == "v6", "%s: %s" % (k, st[k])
 import cv2  # noqa: E402
 import numpy as np  # noqa: E402
 
