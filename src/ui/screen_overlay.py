@@ -469,6 +469,12 @@ class ScreenSession(QtCore.QObject):
         self.sig = None
         self.last = None       # آخر قراءة: مصغّرتها ومقاسها ونصوصها (changed_zone)
         self.t_full = 0.0      # وقت آخر قراءة للشاشة كلها
+        self.typing = ScreenTyping()
+        self.read_sig = None   # مصغّرة آخر لقطة قُرئت
+        self.unit = (1.0, 1.0)  # مقاس الطبقة، فتصير الأماكن نسباً من الشاشة
+        self.holding = []      # أماكن نصوص تُكتب الآن (نسب)
+        self.seen = []         # أماكن ظهر فيها نص قريباً [(المكان، الوقت)]
+        self.calm = 0          # قراءات متتالية تغيّر فيها المشهد وبقي نصه
         self.busy = False
         self.away = False      # نافذة برنامج آخر فوق اللعبة: لا تصوير ولا قراءة
         self.moved = False     # مكان النافذة يُتابَع مباشرة (الماك)، فقراءة بمقاس قديم تُترك
@@ -575,7 +581,7 @@ class ScreenSession(QtCore.QObject):
             same_size = r.size() == self.overlay.size()
             self.overlay.setGeometry(r)
             if not same_size:
-                self.paras = []  # تغيّر الحجم: المواضع القديمة لم تعد صحيحة
+                self._forget()  # تغيّر الحجم: المواضع القديمة لم تعد صحيحة
                 self.sig = None
                 self.reread = 6
                 self.overlay.set_items([])
@@ -750,7 +756,8 @@ class ScreenSession(QtCore.QObject):
             self.misses = 0
             if self.sig is not None or self.paras:
                 screen_log("نافذة اللعبة غابت مؤقتاً — ننتظر عودتها")
-            self.sig, self.paras = None, []
+            self.sig = None
+            self._forget()
             self.overlay.set_items([])
             return
         self.misses += 1
@@ -870,6 +877,17 @@ class ScreenSession(QtCore.QObject):
                 "look": k, "n": n, "box": old["box"] if n >= 3 else k["box"], "fg": old["fg"] if n >= 3 else k["fg"], "t": now}
         self.scene = {a: b for a, b in self.scene.items() if now - b["t"] < 20}
 
+    def _unread(self, sig, changed):
+        """لقطة تغيّرت ولا تحتاج قراءة الآن: "typing" حوار ما زال يُكتب (يُقرأ حين يتوقف، أو كل نصف ثانية إن كان المشهد
+        خلفه يتحرك)، أو "scene" مشهد يتحرك حول نص لم يتغير (تُقرأ كل ثانية لأن نصاً قد يظهر في مكان جديد). وإلا False."""
+        due = time.time() - getattr(self, "t_last_read", 0)
+        if self.holding:
+            return "typing" if due < 0.5 and spot_changed(self.sig, sig, self.holding) else False
+        if changed and self.calm >= 3 and self.seen and due < 1.0 and not spot_changed(
+                self.read_sig, sig, [r for r, _t in self.seen]):
+            return "scene"
+        return False
+
     def _zone(self, img, sig):
         """الجزء المتغير وحده للقارئ الذي يعمل على المعالج (لينكس وستيم دك): صندوق الحوار لا الشاشة كلها.
         والشاشة كلها كل 10 ثوانٍ، فلا يبقى خطأ قراءة قديم."""
@@ -897,11 +915,17 @@ class ScreenSession(QtCore.QObject):
                 sig += b"".join(raw[y * bpl:y * bpl + sw] for y in range(sh))
             # لم يتغير شيء ← لا قراءة، إلا كل 6 ثوانٍ احتياطاً (تغيّر دقيق لا يكشفه المصغّر)، وتتباعد إن لم تجد جديداً
             changed = screen_changed(self.sig, sig)
+            wait = self._unread(sig, changed) if whole and self.sig is not None else False
+            if wait:
+                self.main.bridge.ui.emit(lambda: self.apply(geom, None, sig, quiet=wait))
+                return
+            changed = changed or (whole and bool(self.holding) and spot_changed(self.read_sig, sig, self.holding))
             if not changed and time.time() - getattr(self, "t_last_read", 0) < self.reread:
                 now = self._relook(img, geom) if sig != self.sig else None
                 self.main.bridge.ui.emit(lambda: self.apply(geom, None, sig, look=now))
                 return
             self.t_last_read = time.time()
+            self.read_sig = sig
             d = 1.0 if self.mac else self._dpr()
             sx = (geom["w"] / d) / float(max(1, img.width()))
             sy = (geom["h"] / d) / float(max(1, img.height()))
@@ -952,6 +976,7 @@ class ScreenSession(QtCore.QObject):
                          "look": p["look"]}
                         for p in paras]
             clamp_rooms(out)
+            self.unit = (max(1.0, geom["w"] / d), max(1.0, geom["h"] / d))
             self.t_last_ocr = time.time() - t_ocr
             self.part_read = zone and 100 * zone[2] * zone[3] // (img.width() * img.height())
             self.main.bridge.ui.emit(lambda: self.apply(geom, out, sig, changed))
@@ -962,14 +987,16 @@ class ScreenSession(QtCore.QObject):
                 _RapidReader.shut()  # توقفت الجلسة أثناء القراءة: لا تبقى عملية القارئ بعدها
 
     # ---------- العرض والترجمة ----------
-    def apply(self, geom, paras, sig, changed=True, look=None):
+    def apply(self, geom, paras, sig, changed=True, look=None, quiet=False):
         self.busy = False
         if not self.alive:
             return
         cap = getattr(self, "t_last_cap", None)
-        self.still = 0 if paras is not None and changed else self.still + 1
+        self.still = 0 if (paras is not None and changed) or quiet or self.holding else self.still + 1
         cost = (sum(cap) if cap else 0.0) + (getattr(self, "t_last_ocr", 0) if paras is not None else 0.0)
         gap = screen_gap(self.timer.interval(), cost, self.still)
+        if paras is None and self.typing.unsure():
+            gap = min(gap or 250, 250)
         if gap is not None:  # القراءة التالية بعد هذه بمهلة على قدر ما كلّفت
             self.next_at = time.time() + gap / 1000.0
             QtCore.QTimer.singleShot(gap + 5, self.tick)
@@ -989,25 +1016,54 @@ class ScreenSession(QtCore.QObject):
         if not self.away:
             self.overlay.set_away(False)
         if paras is None:
+            now = time.time()
+            if quiet == "typing":
+                self.typing.touch(now)
+            elif not quiet and self.typing.settle(now):
+                self.paras = self.typing.view(self.paras)
+                self._track(now)
+                self.render()
+                return
             if look and look[0] is self.paras:
                 self.paras = look[1]
                 self.render()
             return
         self.n_ocr += 1
         same = [screen_norm(p["src"]) for p in paras] == [screen_norm(p["src"]) for p in self.paras]
+        self.calm = self.calm + 1 if same and changed else 0
         self.reread = min(30, self.reread * 2) if same and not changed else 6
         part = getattr(self, "part_read", None)
         screen_log("قراءة %.2fث%s%s: %d نص" % (
             getattr(self, "t_last_ocr", 0), " (%d%% من الشاشة)" % part if part else "",
             (" (نوافذ %.2fث، تصوير %.2fث)" % cap) if cap else "", len(paras)))
-        self.prev_keys = {screen_norm(p["src"]) for p in paras}  # قبل الطلب: ما غاب عن الشاشة لا يُرسل
-        for p in paras:
-            k = screen_norm(p["src"])
-            if self.memory.get(p["src"]) is None and k not in self.inflight and not self._skipped(k):
-                self.request(p["src"])  # فوراً من أول قراءة
         self._settle(paras)
-        self.paras = paras
+        now = time.time()
+        self.paras = self.typing.feed(paras, now, lambda src: self.memory.get(src) is not None)
+        self._track(now)
         self.render()
+        if self.typing.unsure() and (gap is None or gap > 250):  # لقطة قريبة تثبته، ولا تُقرأ إن لم يتغير شيء
+            self.next_at = now + 0.25
+            QtCore.QTimer.singleShot(255, self.tick)
+
+    def _forget(self):
+        """لا نص معروض: ما كان على الشاشة لا يُبنى عليه."""
+        self.paras, self.holding, self.seen = [], [], []
+        self.typing.rows = []
+
+    def _track(self, now):
+        """يطلب ما ثبت من النصوص، ويحفظ أماكنها للقطات التالية."""
+        w, h = self.unit
+
+        def part(r):
+            return r[0] / w, r[1] / h, r[2] / w, r[3] / h
+        self.holding = [part(r) for r in self.typing.waiting()]
+        here = [part(text_spot(p)) for p in self.paras]
+        self.seen = ([(r, t) for r, t in self.seen if now - t < 60 and r not in here] + [(r, now) for r in here])[-40:]
+        self.prev_keys = {screen_norm(p["src"]) for p in self.paras}  # قبل الطلب: ما غاب عن الشاشة لا يُرسل
+        for src in self.typing.wanted():
+            k = screen_norm(src)
+            if self.memory.get(src) is None and k not in self.inflight and not self._skipped(k):
+                self.request(src)
 
     def _skipped(self, k):
         t = self.skip.get(k)
@@ -1046,10 +1102,12 @@ class ScreenSession(QtCore.QObject):
         items = []
         pending = 0
         for p in self.paras:
-            tr = self.memory.get(p["src"])
+            tr = None if p.get("held") else self.memory.get(p["src"])
+            if not tr and p.get("say"):  # ما كان معروضاً هنا يبقى حتى تصل ترجمة النص الأطول
+                tr = self.memory.get(p["say"])
             if tr:
                 items.append((p["x"], p["y"], p["w"], p["h"], p["lh"], p["n"], tr, p.get("look")))
-            else:
+            elif not p.get("held"):
                 pending += 1
         self.overlay.set_items(items)
         if pending and self.inflight:

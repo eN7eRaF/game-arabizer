@@ -2252,6 +2252,164 @@ def screen_memory_stats():
     return files, n
 
 
+# ---------------- الحوار الذي يُكتب حرفاً حرفاً، والنص الثابت فوق مشهد يتحرك ----------------
+def text_grew(a, b):
+    """b هو a وقد زادت حروفه (مفتاحا screen_norm). آخر حرفين قد يُقرآن خطأ وهما يُكتبان، إلا في نص قصير."""
+    a, b = screen_fold(a), screen_fold(b)
+    return 2 <= len(a) < len(b) and b.startswith(a if len(a) < 5 else a[:-2])
+
+
+def _same_spot(a, b):
+    """نصان في مكان واحد: السطر الأول نفسه، ومن الحافة نفسها أو حول المحور نفسه."""
+    lh = max(a["lh"], b["lh"])
+    return abs(a["y"] - b["y"]) < 0.7 * lh and (
+        abs(a["x"] - b["x"]) < 1.5 * lh or abs(a["x"] + a["w"] / 2.0 - b["x"] - b["w"] / 2.0) < 1.5 * lh)
+
+
+def spot_changed(old, new, rects, cell=8):
+    """هل تغيّر شيء في هذه الأماكن بين مصغّرتين؟ rects نسب من الشاشة (x0، y0، x1، y1)."""
+    sw, sh = SCREEN_SIG_SIZE
+    if not old or len(old) != sw * sh or len(new) != len(old):
+        return True
+    for x0, y0, x1, y1 in rects:
+        for y in range(max(0, int(y0 * sh)), min(sh, int(y1 * sh) + 1)):
+            for i in range(y * sw + max(0, int(x0 * sw)), y * sw + min(sw, int(x1 * sw) + 1)):
+                if abs(old[i] - new[i]) > cell:
+                    return True
+    return False
+
+
+class ScreenTyping:
+    """يتابع كل نص في مكانه بين القراءات، فتُترجم الجملة حين تكتمل لا مع كل حرف، ولا تختفي ترجمتها بلا سبب:
+    - نص يطول في مكانه: لعبة تكتب حوارها حرفاً حرفاً. يُنتظر حتى يثبت، والمكان يُحفظ فتُنتظر جمله التالية من أول حرف.
+      نص في مكان لم يُكتب فيه هكذا يُطلب فوراً، وتُعرض ترجمته إن بقي كما هو في اللقطة التالية: لا تتأخر القوائم.
+    - جملة تامة كانت معروضة تبقى حتى تصل ترجمة النص الأطول.
+    - قراءة واحدة مختلفة قليلاً، أو ناقصة فوق خلفية تتحرك: خطأ قراءة حتى تتكرر."""
+    END, MID = 0.35, 0.8  # ثوانٍ يثبت فيها النص قبل ترجمته: منتهٍ بعلامة، أو غير منتهٍ (وقفة الكاتب عند الفاصلة)
+    MAX = 8.0  # نص لا يتوقف عن الزيادة يُترجم ما وصل منه
+
+    def __init__(self):
+        self.rows = []
+        self.slow = []  # أماكن الكتابة: [نص للمكان، رصيد]؛ مكان صارت جمله تظهر كاملة يُنسى
+
+    def _slow(self, p):
+        return next((s for s in self.slow if _same_spot(s[0], p)), None)
+
+    def _learn(self, p):
+        s = self._slow(p)
+        if s:
+            s[1] = 4
+        else:
+            self.slow = self.slow[-7:] + [[p, 4]]
+
+    def _fresh(self, p, now, say=None, held=False):
+        return {"p": p, "t": now, "t0": now, "held": held, "say": say, "odd": None, "n": 0, "miss": 0, "new": False}
+
+    def _new(self, p, now, ready):
+        s = self._slow(p)
+        if s:
+            s[1] -= 1
+            if s[1] <= 0:
+                self.slow.remove(s)
+        r = self._fresh(p, now, held=bool(s))
+        r["new"] = not s and not self._ended(r) and not ready(p["src"])
+        return r
+
+    def feed(self, paras, now, ready):
+        """قراءة جديدة. ready(نص): هل ترجمته عندنا؟ يعيد ما يُعرض (view)."""
+        import difflib
+        left, rows = list(self.rows), []
+        for p in paras:
+            o = next((r for r in left if _same_spot(r["p"], p)), None)
+            if o is None:
+                rows.append(self._new(p, now, ready))
+                continue
+            left.remove(o)
+            a, b = screen_norm(o["p"]["src"]), screen_norm(p["src"])
+            shown = o["p"]["src"] if not o["held"] and not o["new"] and ready(o["p"]["src"]) else o["say"]
+            if a == b:
+                rows.append(dict(o, p=p, odd=None, n=0, miss=0, new=False))
+            elif text_grew(a, b):
+                self._learn(p)
+                if shown and not self._ended({"p": {"src": shown}}):
+                    shown = None  # نصف جملة: لا تبقى ترجمته
+                rows.append(dict(self._fresh(p, now, shown, True), t0=o["t0"] if o["held"] else now))
+            elif not o["held"] and len(a) >= 12 and difflib.SequenceMatcher(None, a, b).ratio() >= 0.9:
+                if o["n"] >= 2 or (o["odd"] and screen_norm(o["odd"]["src"]) == b):
+                    rows.append(self._fresh(p, now, shown))
+                else:
+                    rows.append(dict(o, odd=p, n=o["n"] + 1, miss=0))
+            else:
+                rows.append(self._new(p, now, ready))
+        for o in left:
+            q = o["p"]
+            if (q.get("look") or {}).get("moving") and not o["miss"] and not any(
+                    q["x"] < p["x"] + p["w"] and p["x"] < q["x"] + q["w"] and q["y"] < p["y"] + p["h"] and p["y"] < q["y"] + q["h"]
+                    for p in paras):
+                rows.append(dict(o, miss=1))
+        self.rows = rows
+        self._release(now)
+        return self.view()
+
+    def _release(self, now):
+        hit = False
+        for r in self.rows:
+            if r["held"] and (now - r["t"] >= (self.END if self._ended(r) else self.MID) or now - r["t0"] >= self.MAX):
+                r["held"] = False
+                hit = True
+        return hit
+
+    @staticmethod
+    def _ended(r):
+        return r["p"]["src"].rstrip("\"'»”’」』) ").endswith((".", "!", "?", "…", "。", "！", "？"))
+
+    def touch(self, now):
+        """ما زال يُكتب: مكانه يتغير."""
+        for r in self.rows:
+            if r["held"]:
+                r["t"] = now
+
+    def settle(self, now):
+        """الشاشة لم تتغير منذ آخر قراءة. True إن تغيّر ما يُعرض."""
+        hit = self._release(now)
+        for r in self.rows:
+            hit = hit or r["new"]
+            r["new"] = False
+            if r["odd"]:  # القراءة المختلفة هي ما على الشاشة الآن
+                shown = r["p"]["src"]
+                r.update(self._fresh(r["odd"], now, shown))
+                hit = True
+        return hit
+
+    def view(self, paras=None):
+        """النصوص بترتيبها، وفي كل نص held (يُكتب الآن) وsay (نص تبقى ترجمته معروضة حتى تصل ترجمته). paras: ما عُرض
+        آخر مرة، فتبقى ألوانه الأحدث."""
+        out = []
+        for i, r in enumerate(self.rows):
+            p = r["p"]
+            if paras and i < len(paras) and paras[i]["src"] == p["src"]:
+                p = paras[i]
+            out.append(dict(p, held=r["held"] or r["new"], say=r["say"]))
+        return out
+
+    def wanted(self):
+        """ما يُطلب الآن: كل نص ثابت، وجملة انتهت بعلامة تُطلب مبكراً وتُعرض حين تثبت."""
+        return [r["p"]["src"] for r in self.rows if not r["held"] or self._ended(r)]
+
+    def unsure(self):
+        """نص ينتظر اللقطة التالية ليُعرض."""
+        return any(r["held"] or r["new"] or r["odd"] for r in self.rows)
+
+    def waiting(self):
+        """أماكن النصوص التي تُكتب، ومعها ما بعدها حيث تأتي الحروف التالية: (x0، y0، x1، y1)."""
+        return [text_spot(r["p"]) for r in self.rows if r["held"]]
+
+
+def text_spot(p):
+    lh = p["lh"]
+    return p["x"] - lh, p["y"] - lh, p["x"] + p["w"] + 6 * lh, p["y"] + p["h"] + 2 * lh
+
+
 # ---------------- الاختصار العام (يعمل واللعبة في المقدمة) ----------------
 def parse_hotkey(seq):
     """«Ctrl+Alt+A» ← ({"ctrl","alt"}, "A"). أسماء Qt: Ctrl Alt Shift Meta."""

@@ -11301,6 +11301,116 @@ class ReadOnlyWhatChanged(unittest.TestCase):
         self.assertIsNone(APP.changed_zone(s, self.sig((2, 2), (90, 50)), self.W, self.H_, []))  # مشهد كامل أو خلفية تتحرك
 
 
+class TypedDialogue(unittest.TestCase):
+    """حوار يُكتب حرفاً حرفاً: جملة من 98 حرفاً كانت ترسل 6 طلبات وتعرض 6 ترجمات. الآن تُنتظر حتى تكتمل."""
+    LINE = "The elder has been waiting for you since dawn. Take this sword and leave the village before night."
+
+    def setUp(self):
+        self.t = APP.ScreenTyping()
+        self.done = set()
+
+    def para(self, src, **k):
+        return dict({"src": src, "x": 100, "y": 600, "w": 9 * len(src), "h": 24, "lh": 24, "look": None}, **k)
+
+    def feed(self, now, *paras):
+        v = self.t.feed(list(paras), now, lambda s: s in self.done)
+        self.done |= set(self.t.wanted())  # الترجمة تصل بين قراءة وأخرى
+        return v
+
+    def show(self, v):
+        return [p["src"] if not p["held"] and p["src"] in self.done else p["say"] for p in v]
+
+    def test_one_line_once(self):
+        now, seen = 0.0, []
+        for i in list(range(8, len(self.LINE), 7)) + [len(self.LINE)]:
+            now += 0.25
+            seen += self.show(self.feed(now, self.para(self.LINE[:i])))
+        self.assertEqual(set(seen), {None}, "تُعرض ترجمة نصف جملة")
+        self.assertFalse(self.t.settle(now + 0.1))
+        self.assertTrue(self.t.settle(now + 0.4))
+        self.assertEqual(self.show(self.t.view()), [self.LINE])
+        # الجملة التالية في المكان نفسه: لا يُطلب منها حرف قبل أن تكتمل
+        self.done = set()
+        for i in (3, 9, 15):
+            now += 0.25
+            v = self.feed(now, self.para("Wait, who goes there?"[:i]))
+            self.assertEqual((v[0]["held"], self.done), (True, set()))
+        self.feed(now + 0.2, self.para("Wait, who goes there?"))
+        self.assertEqual(self.done, {"Wait, who goes there?"})  # انتهت: تُطلب مبكراً، وتُعرض حين تثبت
+        self.assertTrue(self.t.settle(now + 0.6))
+
+    def test_pause_at_comma_and_endless_text(self):
+        self.t._learn(self.para("x"))
+        self.feed(0.0, self.para("Well,"))
+        self.assertFalse(self.t.settle(0.5))
+        self.assertTrue(self.t.settle(0.9))
+        now = 1.0
+        for i in range(8, 98, 3):  # نص لا يتوقف: لا يُنتظر أبداً
+            now += 0.4
+            self.feed(now, self.para(self.LINE[:i]))
+        self.assertTrue(len(self.done) >= 2 and now > 8)
+
+    def test_shown_text_stays_until_the_longer_one_arrives(self):
+        self.feed(0.0, self.para("Hello there."))
+        v = self.t.feed([self.para("Hello there. How")], 1.0, lambda s: s in self.done)
+        self.assertEqual((v[0]["held"], v[0]["say"]), (True, "Hello there."))
+        self.t.settle(2.0)
+        self.assertEqual(self.t.view()[0]["say"], "Hello there.")
+
+    def test_menus_and_whole_lines_do_not_wait(self):
+        v = self.feed(0.0, self.para("New Game", y=40), self.para("Options", y=90), self.para(self.LINE))
+        self.assertEqual(self.done, {"New Game", "Options", self.LINE})  # كلها طُلبت من أول قراءة
+        self.assertEqual([p["held"] for p in v], [True, True, False])  # وتُعرض إن لم تطل في اللقطة التالية
+        self.assertTrue(self.t.settle(0.06))
+        self.assertFalse(any(p["held"] for p in self.t.view()))
+        v = self.feed(0.5, self.para("New Game", y=40), self.para(self.LINE))
+        self.assertFalse(any(p["held"] for p in v))
+        v = self.feed(1.0, self.para("A new line that appears at once."))  # لم يُكتب هنا شيء حرفاً حرفاً
+        self.assertFalse(v[0]["held"])
+        self.t._learn(self.para("x"))
+        for i in range(4):  # صارت تظهر كاملة (اللاعب ألغى الكتابة): يُنسى المكان
+            self.feed(10.0 + i, self.para("%s whole line number" % "abcd"[i]))
+        self.assertFalse(self.feed(20.0, self.para("Zebra again at once."))[0]["held"])
+
+    def test_one_odd_reading_is_not_news(self):
+        a, b = "Hold the gate until sunrise!", "Hold the gale until sunrise!"
+        self.feed(0.0, self.para(a))
+        self.assertEqual(self.show(self.feed(0.3, self.para(b))), [a])
+        self.assertEqual(self.done, {a}, "قراءة خاطئة واحدة طُلبت")
+        self.assertEqual(self.show(self.feed(0.6, self.para(a))), [a])
+        # تغيّر حقيقي صغير: يثبت في القراءة الثانية، أو حين لا تتغير الشاشة بعده
+        c, d = "Collect 3 potions for her.", "Collect 8 potions for her."
+        self.feed(5.0, self.para(c))
+        self.feed(5.3, self.para(d))
+        self.assertTrue(self.t.settle(5.4))
+        self.assertEqual([p["src"] for p in self.t.view()], [d])
+        self.feed(6.0, self.para(c))
+        self.assertEqual([p["src"] for p in self.feed(6.3, self.para(c))], [c])
+
+    def test_missed_reading_over_moving_scene(self):
+        p = self.para("Hold the gate until sunrise!", look={"moving": True})
+        self.feed(0.0, p)
+        self.assertEqual(len(self.feed(0.3)), 1)
+        self.assertEqual(len(self.feed(0.6)), 0)
+        self.feed(1.0, self.para("Hold the gate until sunrise!"))
+        self.assertEqual(len(self.feed(1.3)), 0)  # خلفية ثابتة: أُغلق الحوار فتختفي فوراً
+
+    def test_growth(self):
+        for a, b, w in (("the eld", "the elder has", 1), ("no", "new game", 0), ("load game", "load game", 0),
+                        ("the elder hos", "the elder has been", 1), ("turn left", "turn right now", 0),
+                        ("村の", "村の番人", 1)):
+            self.assertEqual(APP.text_grew(a, b), bool(w), (a, b))
+
+    def test_spot_changed(self):
+        sw, sh = APP.SCREEN_SIG_SIZE
+        a = bytes(sw * sh)
+        b = bytearray(a)
+        b[10 * sw + 50] = 90
+        self.assertTrue(APP.spot_changed(a, bytes(b), [(0.4, 0.1, 0.6, 0.3)]))
+        self.assertFalse(APP.spot_changed(a, bytes(b), [(0.4, 0.5, 0.6, 0.9)]))
+        self.assertTrue(APP.spot_changed(None, a, [(0, 0, 1, 1)]))
+
+
 class WolfWineSoftMode(unittest.TestCase):
     """تقرير Living With Sister (الماك، Wine): «A previous boot failure detected … SoftModeFlag=1»."""
 
