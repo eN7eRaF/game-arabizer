@@ -25,6 +25,10 @@ class ScreenOverlay(QtWidgets.QWidget):
             self.setAttribute(_aw)  # الماك يخفي نوافذ الأدوات حين تكون اللعبة في المقدمة
         self.setWindowTitle("Game Arabizer Overlay")
         self.items = []
+        self.roll = None  # نص يصعد: (ما صعد من الورقة، وقته، السرعة، فرق المعروض عن المقيس، وقت الفرق)
+        self._mt = QtCore.QTimer(self)
+        self._mt.setInterval(16)
+        self._mt.timeout.connect(super().update)  # الحركة هنا؛ وفي ستيم دك تحركها عملية الطبقة
         self.away = False  # اللاعب في برنامج آخر: لا يُرسم شيء حتى يعود للعبة
         self.alpha = 0.9
         self.adapt = True  # ألوان اللعبة نفسها (خلفية النص ولونه)، وإلا صندوق أسود
@@ -50,7 +54,7 @@ class ScreenOverlay(QtWidgets.QWidget):
         الأولى وننقل لها صورة الطبقة كلما تغيّرت."""
         disp = gamescope_overlay_display()
         screen_log("gamescope: شاشة البرنامج %s، الشاشة الأولى %s، التطبيق الظاهر %s" % (
-            os.environ.get("DISPLAY"), gamescope_root_display(), gamescope_focused_app()))
+            os.environ.get("DISPLAY"), gamescope_root_display(), gamescope_focused_app()) + "، ورقم البرنامج %s" % gamescope_own_app())
         if not disp or self.remote is not None:
             return False
         pr = QtCore.QProcess(self)
@@ -86,11 +90,15 @@ class ScreenOverlay(QtWidgets.QWidget):
         import base64
         img = QtGui.QImage(max(1, self.width()), max(1, self.height()), QtGui.QImage.Format.Format_ARGB32_Premultiplied)
         img.fill(Qt.GlobalColor.transparent)
+        t0 = time.time()
         self.render(img, QtCore.QPoint(), QtGui.QRegion(), QtWidgets.QWidget.RenderFlag.DrawChildren)
         buf = QtCore.QBuffer()
         buf.open(QtCore.QIODevice.OpenModeFlag.WriteOnly)
         img.save(buf, "PNG")
-        pr.write((json.dumps({"img": base64.b64encode(bytes(buf.data())).decode("ascii")}) + "\n").encode("ascii"))
+        msg = {"img": base64.b64encode(bytes(buf.data())).decode("ascii")}
+        if self.roll and not self.away:
+            msg["rise"] = (t0, self.roll[2], self._roll_off(t0), self.EASE)
+        pr.write((json.dumps(msg) + "\n").encode("ascii"))
 
     def remote_stop(self):
         pr, self.remote = self.remote, None
@@ -143,6 +151,33 @@ class ScreenOverlay(QtWidgets.QWidget):
         self._st.start(ms + 50)
         self.update()
 
+    EASE = 0.35  # ثوانٍ يذوب فيها تصحيح المكان بدل أن يقفز
+
+    def roll_at(self, now=None):
+        """كم صعدت الورقة الآن."""
+        at, t, v = self.roll[:3]
+        now = now or time.time()
+        return at + v * max(0.0, now - t) + self._roll_off(now)
+
+    def _roll_off(self, now):
+        off, since = self.roll[3:]
+        return off * max(0.0, 1.0 - (now - since) / self.EASE)
+
+    def set_roll(self, at=None, t=0.0, v=0.0):
+        """نص يصعد: عند t كان قد صعد at نقطة، وسرعته v نقطة في الثانية. بلا at = النص ثابت."""
+        if at is None:
+            if self.roll:
+                self.roll = None
+                self._mt.stop()
+                self.update()
+            return
+        now = time.time()
+        off = self.roll_at(now) - (at + v * max(0.0, now - t)) if self.roll else 0.0
+        self.roll = (at, t, v, off, now)
+        if not self._mt.isActive() and self.remote is None:
+            self._mt.start()
+        self._dirty = True
+
     def set_items(self, items):
         """items: [(x, y, w, h, lh, n, text, look)] بإحداثيات الطبقة. look: من text_look ومعه "room" (فراغ بلون
         الخلفية حول النص: يسار، يمين، أعلى، أسفل)، أو None = صندوق أسود."""
@@ -160,7 +195,8 @@ class ScreenOverlay(QtWidgets.QWidget):
         done = None
         if self.adapt and all(looks):
             busy = sorted(k["busy"] for k in looks)
-            calm = busy[-1 if kind == "talk" else len(busy) // 2] <= SCREEN_BUSY and not any(k.get("moving") for k in looks)
+            calm = busy[-1 if kind == "talk" else len(busy) // 2] <= SCREEN_BUSY and not any(k.get("moving") for k in looks) and (
+                not self.roll or all(self._flat(k) for k in looks))
             if self.blend and calm:
                 done = self._lay(items, g, kind, "erase", cap)
                 if done is None and kind != "talk" and len(g) > 1:  # خيار لا يتسع زره: هو وحده في صندوق، لا القائمة كلها
@@ -171,6 +207,12 @@ class ScreenOverlay(QtWidgets.QWidget):
             done = self._lay(items, g, kind, "box" if self.adapt and all(looks) else "dark", cap)
         for i, it in zip(g, done):
             out[i] = it
+
+    @staticmethod
+    def _flat(look):
+        """خلفية بلون واحد تقريباً: محوها يصعد مع النص ولا يظهر له أثر."""
+        px = [c for ln in look["bg"] for c in ln]
+        return all(max(c[i] for c in px) - min(c[i] for c in px) < 30 for i in range(3))
 
     @staticmethod
     def _pairs(items, groups, out):
@@ -297,6 +339,8 @@ class ScreenOverlay(QtWidgets.QWidget):
                 down = min(down, o[1] - y - h - 0.35 * lh)
             elif o[1] + o[3] <= y + h * 0.5:
                 up = min(up, y - o[1] - o[3] - 0.35 * lh)
+        if self.roll:  # الورقة أطول من الشاشة: لا طرف لها
+            up, down = min(up if up != y - 2.0 else lh, lh), min(down if down != self.height() - y - h - 2.0 else lh, lh)
         return max(0.0, up), max(0.0, down)
 
     def _place(self, items, i, x, size, mode, lh, win):
@@ -348,7 +392,13 @@ class ScreenOverlay(QtWidgets.QWidget):
             fill = look["box"] if mode == "box" else None
             fg = QtGui.QColor(*readable(look["fg"], [fill], 4.5)) if fill else QtGui.QColor(255, 255, 255)
             fill = QtGui.QColor(*fill) if fill else None
-        rect = rect.intersected(QtCore.QRectF(0, 0, win[0], win[1]))
+        if self.roll:
+            more = min(lh, max(0.35 * lh, self.roll[2] * 0.05))  # صورة الشاشة تسبق رسمنا أو تتأخر عنه قليلاً
+            rect = rect.adjusted(0, -more, 0, more)
+            if patch is not None:
+                patch = self._patch(look["bg"], rect, pad)
+        else:
+            rect = rect.intersected(QtCore.QRectF(0, 0, win[0], win[1]))
         return {"text": text, "mode": mode, "rect": rect, "ink": ink, "layout": t, "lines": lines, "size": size,
                 "patch": patch, "fill": fill, "fg": fg, "shade": mode == "erase" and look["faint"], "box": rect if mode != "erase" else None}
 
@@ -402,6 +452,9 @@ class ScreenOverlay(QtWidgets.QWidget):
         p.setRenderHint(QtGui.QPainter.RenderHint.TextAntialiasing)
         dark = QtGui.QColor(25, 27, 32, int(255 * max(0.3, min(1.0, self.alpha))))
         p.setPen(Qt.PenStyle.NoPen)
+        if self.roll:
+            p.save()
+            p.translate(0, -self.roll_at())
         for it in self.items:  # الخلفيات أولاً: محو نص لا يمس ترجمة بجانبه
             if it["patch"] is not None:
                 p.drawImage(it["rect"], it["patch"])
@@ -416,7 +469,9 @@ class ScreenOverlay(QtWidgets.QWidget):
             p.setPen(it["fg"])
             for ln, at in it["lines"]:
                 ln.draw(p, at)
-        if self.status and time.time() < self.status_until:
+        if self.roll:
+            p.restore()
+        if self.status and time.time() < self.status_until and not (self.roll and self.remote):
             f = QtGui.QFont(QtWidgets.QApplication.font())
             f.setPixelSize(13)
             f.setWeight(QtGui.QFont.Weight.DemiBold)
@@ -490,6 +545,9 @@ class ScreenSession(QtCore.QObject):
         self.last = None       # آخر قراءة: مصغّرتها ومقاسها ونصوصها (changed_zone)
         self.t_full = 0.0      # وقت آخر قراءة للشاشة كلها
         self.typing = ScreenTyping()
+        self.scroll = ScreenRoll()
+        self.t_shot = 0.0      # وقت آخر لقطة
+        self.drawn = None      # ما رُتّب من نص يصعد: لا يُرتَّب ثانية مع كل قراءة
         self.read_sig = None   # مصغّرة آخر لقطة قُرئت
         self.unit = (1.0, 1.0)  # مقاس الطبقة، فتصير الأماكن نسباً من الشاشة
         self.holding = []      # أماكن نصوص تُكتب الآن (نسب)
@@ -635,6 +693,7 @@ class ScreenSession(QtCore.QObject):
         screen_log(("اللعبة مصغّرة: توقفت القراءة" if self.hidden else "برنامج آخر فوق اللعبة: توقفت القراءة") if away
                    else "عاد اللاعب للعبة")
         if not away:  # تظهر الترجمة مع أول لقطة (apply)، فلا يظهر نص مشهد مضى
+            self.scroll.reset()
             self.next_at = 0.0
             self.tick()
 
@@ -732,7 +791,9 @@ class ScreenSession(QtCore.QObject):
             threading.Thread(target=self._work_mac, daemon=True).start()
             return
         if self.grab_bg:
-            threading.Thread(target=self._work_bg, args=(geom,), daemon=True).start()
+            own = {int(x.internalWinId()) for x in QtWidgets.QApplication.topLevelWidgets()
+                   if x is not self.overlay and x.isVisible() and x.internalWinId()}
+            threading.Thread(target=self._work_bg, args=(geom, own), daemon=True).start()
             return
         try:
             img = self._grab_qt()
@@ -780,11 +841,10 @@ class ScreenSession(QtCore.QObject):
         except Exception as e:  # noqa
             self.main.bridge.ui.emit(lambda e=e: (setattr(self, "busy", False), self.fail(e)))
 
-    def _work_bg(self, geom):
+    def _work_bg(self, geom, own=()):
         try:
-            if gamescope_session() and gamescope_focused_app() == GAMESCOPE_STEAM_APP:
-                # واجهة Steam فوق اللعبة (المكتبة، القائمة، الإشعارات): لا نقرأها ولا نترجمها
-                self.main.bridge.ui.emit(lambda: setattr(self, "busy", False))
+            if gamescope_session() and gamescope_not_game(own):
+                self.main.bridge.ui.emit(self._not_game)
                 return
             t0 = time.time()
             img = self.grab(self.win)
@@ -798,6 +858,15 @@ class ScreenSession(QtCore.QObject):
             self._work(img, geom)
         except Exception as e:  # noqa
             self.main.bridge.ui.emit(lambda e=e: (setattr(self, "busy", False), self.fail(e)))
+
+    def _not_game(self):
+        """وضع الألعاب، وعلى الشاشة واجهة Steam أو هذا البرنامج: لا قراءة، وتختفي الترجمة حتى تعود اللعبة."""
+        self.busy = False
+        if self.alive and (self.paras or self.overlay.items):
+            screen_log("ليست اللعبة على الشاشة: توقفت القراءة")
+            self.sig = None
+            self._forget()
+            self.overlay.set_items([])
 
     def _later(self, ms):
         self.busy = False
@@ -955,6 +1024,7 @@ class ScreenSession(QtCore.QObject):
     def _work(self, img, geom, saved=False):
         """خيط خلفي: هل تغيّرت الصورة؟ ← قراءة النص ← فقرات بإحداثيات الطبقة.
         مع مناطق محددة: تُقرأ كل منطقة وحدها ويُتجاهل الباقي (أسرع، ولا تُقرأ أرقام القتال والواجهة)."""
+        t_shot = time.time() - (getattr(self, "t_last_cap", None) or (0, 0))[1] / 2.0  # منتصف التصوير
         try:
             rects = region_rects(self.regions, img.width(), img.height())
             whole = len(rects) == 1 and rects[0] == (0, 0, img.width(), img.height())
@@ -970,16 +1040,18 @@ class ScreenSession(QtCore.QObject):
                 sig += b"".join(raw[y * bpl:y * bpl + sw] for y in range(sh))
             # لم يتغير شيء ← لا قراءة، إلا كل 6 ثوانٍ احتياطاً (تغيّر دقيق لا يكشفه المصغّر)، وتتباعد إن لم تجد جديداً
             changed = screen_changed(self.sig, sig)
-            wait = self._unread(sig, changed) if whole and self.sig is not None else False
+            rolls = self.scroll.on or bool(self.scroll.moves)  # نص يصعد: كل لقطة تصحح مكانه
+            wait = self._unread(sig, changed) if whole and self.sig is not None and not rolls else False
             if wait:
                 self.main.bridge.ui.emit(lambda: self.apply(geom, None, sig, quiet=wait))
                 return
             changed = changed or (whole and bool(self.holding) and spot_changed(self.read_sig, sig, self.holding))
-            if not changed and time.time() - getattr(self, "t_last_read", 0) < self.reread:
+            if not changed and not rolls and time.time() - getattr(self, "t_last_read", 0) < self.reread:
                 now = self._relook(img, geom) if sig != self.sig else None
                 self.main.bridge.ui.emit(lambda: self.apply(geom, None, sig, look=now))
                 return
             self.t_last_read = time.time()
+            self.t_shot = t_shot
             self.read_sig = sig
             d = self._dpr(geom)
             sx = (geom["w"] / d) / float(max(1, img.width()))
@@ -1006,6 +1078,8 @@ class ScreenSession(QtCore.QObject):
                 if self.mac and whole:
                     paras = [p for p in paras if not in_title_bar(
                         dict(p, x=p["x"] * sx, y=p["y"] * sy, w=p["w"] * sx, h=p["h"] * sy), geom["w"], geom["h"], shown)]
+                if self.grab_bg and whole and not zone and gamescope_session():
+                    paras = drop_steam_toasts(paras, src.width(), src.height())
                 paras = [self._no_icon(src, p) for p in paras]
                 if zone:
                     paras = zone_merge(self.last["paras"], zone, paras)
@@ -1093,6 +1167,13 @@ class ScreenSession(QtCore.QObject):
             (" (نوافذ %.2fث، تصوير %.2fث)" % cap) if cap else "", len(paras)))
         self._settle(paras)
         now = time.time()
+        was, how = self.scroll.on, self.scroll.feed(paras, self.t_shot)
+        if self.scroll.on != was:
+            screen_log("نص يصعد: %.0f نقطة في الثانية" % self.scroll.speed if self.scroll.on else "توقف النص الصاعد")
+        if how:
+            self._rolling(how, now)
+            return
+        self.overlay.set_roll()
         self.paras = self.typing.feed(paras, now, lambda src: self._tr(src) is not None)
         self._track(now)
         self.render()
@@ -1104,6 +1185,24 @@ class ScreenSession(QtCore.QObject):
         """لا نص معروض: ما كان على الشاشة لا يُبنى عليه."""
         self.paras, self.holding, self.seen = [], [], []
         self.typing.rows = []
+        self.scroll.reset()
+        self.overlay.set_roll()
+
+    def _rolling(self, how, now):
+        """نص يصعد: العربية معه بسرعته. ونص يمرّره اللاعب بيده: تختفي الترجمة حتى يتوقف."""
+        self.next_at = max(self.next_at, now + 0.4)
+        QtCore.QTimer.singleShot(405, self.tick)
+        if how == "moving":
+            self.overlay.set_roll()
+            self.paras = []
+            self.overlay.set_items([])
+            return
+        if not self.overlay.roll:
+            self.drawn = None
+        self.overlay.set_roll(self.scroll.at, self.scroll.t, self.scroll.speed)
+        self.paras = self.scroll.view()
+        self._track(now)
+        self.render()
 
     def _track(self, now):
         """يطلب ما ثبت من النصوص، ويحفظ أماكنها للقطات التالية."""
@@ -1111,10 +1210,11 @@ class ScreenSession(QtCore.QObject):
 
         def part(r):
             return r[0] / w, r[1] / h, r[2] / w, r[3] / h
-        self.holding = [part(r) for r in self.typing.waiting()]
-        here = [part(text_spot(p)) for p in self.paras]
+        rolls = self.scroll.on
+        self.holding = [] if rolls else [part(r) for r in self.typing.waiting()]
+        here = [] if rolls else [part(text_spot(p)) for p in self.paras]
         self.seen = ([(r, t) for r, t in self.seen if now - t < 60 and r not in here] + [(r, now) for r in here])[-40:]
-        wanted = list(self.typing.wanted())
+        wanted = self.scroll.wanted() if rolls else self.typing.wanted()
         self.ctx.look(self.paras, wanted)
         self.prev_keys = {screen_norm(self.ctx.ask(p["src"])) for p in self.paras}  # قبل الطلب: ما غاب عن الشاشة لا يُرسل
         for s in [s for s in self.better if screen_norm(s) not in self.prev_keys]:
@@ -1206,6 +1306,11 @@ class ScreenSession(QtCore.QObject):
                 items.append((p["x"], p["y"], p["w"], p["h"], p["lh"], p["n"], tr, p.get("look")))
             elif not p.get("held"):
                 pending += 1
+        if self.scroll.on:
+            key = [(it[6], it[1], it[3]) for it in items]
+            if key == self.drawn:
+                return
+            self.drawn = key
         self.overlay.set_items(items)
         if pending and self.inflight:
             self.overlay.flash("يترجم %d…" % pending, 1500)

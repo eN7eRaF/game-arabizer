@@ -1400,7 +1400,7 @@ def changed_zone(old, new, w, h, paras):
     hit = [i for i in range(len(new)) if abs(old[i] - new[i]) > 2]
     if not hit:
         return None
-    lhs = sorted(p["lh"] for p in paras)
+    lhs = sorted(_line_of(p) for p in paras)
     pad = max(16.0, 0.02 * h, lhs[len(lhs) // 2] if lhs else 0)
     xs, ys = [i % sw for i in hit], [i // sw for i in hit]
     a, b = min(xs) * w / float(sw) - pad, min(ys) * h / float(sh) - pad
@@ -1410,7 +1410,7 @@ def changed_zone(old, new, w, h, paras):
     while grown:
         grown = False
         for p in list(left):
-            m = max(pad, p["lh"])
+            m = max(pad, _line_of(p))
             if p["x"] - m < c and p["x"] + p["w"] + m > a and p["y"] - m < d and p["y"] + p["h"] + m > b:
                 a, b = min(a, p["x"] - m), min(b, p["y"] - m)
                 c, d = max(c, p["x"] + p["w"] + m), max(d, p["y"] + p["h"] + m)
@@ -2562,8 +2562,13 @@ class ScreenTyping:
         return [text_spot(r["p"]) for r in self.rows if r["held"]]
 
 
+def _line_of(p):
+    """ارتفاع السطر. لافتة مكتوبة من أعلى إلى أسفل (杂货店): عرض الحرف، لا طول اللافتة كلها."""
+    return min(p["lh"], p["w"]) if p.get("n", 1) == 1 and p["h"] > 1.5 * p["w"] else p["lh"]
+
+
 def text_spot(p):
-    lh = p["lh"]
+    lh = _line_of(p)
     return p["x"] - lh, p["y"] - lh, p["x"] + p["w"] + 6 * lh, p["y"] + p["h"] + 2 * lh
 
 
@@ -2929,21 +2934,53 @@ def gamescope_root_display(_cache={}):  # noqa: B006
     return _cache["v"]
 
 
-def gamescope_focused_app():
-    """رقم التطبيق الظاهر في وضع الألعاب (769 = واجهة Steam نفسها)، أو None."""
+def gamescope_focused_app(what="GAMESCOPE_FOCUSED_APP"):
+    """رقم التطبيق الظاهر في وضع الألعاب (769 = واجهة Steam نفسها)، أو None. what: خاصية أخرى، كالنافذة الظاهرة."""
     d = gamescope_root_display()
     if not d:
         return None
     try:
         x = _X11.on(d)
         with x.lock:
-            v = x.prop(x.root, "GAMESCOPE_FOCUSED_APP")
+            v = x.prop(x.root, what)
         return v[0] if v else None
     except Exception:  # noqa
         return None
 
 
 GAMESCOPE_STEAM_APP = 769
+
+
+def gamescope_own_app(env=None):
+    """رقم معرّب الألعاب نفسه في وضع الألعاب (اختصار من خارج Steam)، أو None. اللعبة رقمها غيره."""
+    e = os.environ if env is None else env
+    for k in ("SteamOverlayGameId", "SteamGameId"):
+        v = e.get(k) or ""
+        if v.isdigit() and int(v) >> 32:  # الاختصار: رقمه في النصف الأعلى
+            return int(v) >> 32
+    return None
+
+
+def gamescope_not_game(own=()):
+    """على الشاشة واجهة Steam أو نافذة من نوافذنا (own)، لا لعبة. رقم التطبيق وحده لا يكفي: لعبة شغّلها معرّب الألعاب تحمل
+    رقمه هو (تقرير ستيم دك 2026-12-31)."""
+    v = gamescope_focused_app()
+    return v == GAMESCOPE_STEAM_APP or (
+        v is not None and v & 0xFFFFFFFF == gamescope_own_app() and gamescope_focused_app("GAMESCOPE_FOCUSED_WINDOW") in own)
+
+
+# إشعارات Steam فوق اللعبة في وضع الألعاب: ليست من نصها (تقرير ستيم دك 2026-12-31)
+_STEAM_TOAST = re.compile(r"^\W*(?:screenshot taken|battery (?:is )?low(?: \d+ ?%)?|low battery|achievement unlocked|download complete"
+                          r"|recording (?:saved|started)|clip saved|controller (?:dis)?connected|(?:\w+ )?is (?:now )?(?:online|playing)"
+                          r"|headset (?:dis)?connected)\W*$", re.I)
+
+
+def drop_steam_toasts(paras, w, h):
+    """يحذف إشعار Steam وما كُتب معه (اسم اللعبة تحته): كلها في ركن الشاشة الأيمن الأسفل."""
+    hits = [p for p in paras if _STEAM_TOAST.match(p["text"]) and p["x"] > 0.5 * w and p["y"] > 0.6 * h]
+    return [p for p in paras if not any(
+        p is q or abs(p["x"] - q["x"]) < 3 * q["lh"] and abs(p["y"] - q["y"]) < 2.5 * q["lh"] and not _is_sentence(
+            (0, 0, 0, 0, 0, 0, p["text"])) for q in hits)] if hits else paras
 
 
 def gamescope_overlay_display():
@@ -2975,12 +3012,17 @@ def overlay_helper_main(argv):
             self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
             self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
             self.pm = None
+            self.rise = None  # (وقت الصورة، سرعة صعودها، تصحيح مكانها، مدة التصحيح)
 
         def paintEvent(self, ev):
             if self.pm is None:
                 return
             p = QtGui.QPainter(self)
             p.setRenderHint(QtGui.QPainter.RenderHint.SmoothPixmapTransform)
+            if self.rise:
+                t0, v, off, ease = self.rise
+                dt = max(0.0, min(5.0, time.time() - t0))
+                p.translate(0, off * min(1.0, dt / ease) - v * dt)
             p.drawPixmap(self.rect(), self.pm)
             p.end()
     w = Layer()
@@ -3012,7 +3054,11 @@ def overlay_helper_main(argv):
         if last is not None:
             img = QtGui.QImage.fromData(base64.b64decode(last["img"]), "PNG")
             w.pm = QtGui.QPixmap.fromImage(img) if not img.isNull() else None
+            w.rise = tuple(last["rise"]) if last.get("rise") else None
             w.update()
+        elif w.rise and w.pm is not None:
+            w.update()
+        t.setInterval(16 if w.rise else 30)
     t = QtCore.QTimer(w)
     t.timeout.connect(poll)
     t.start(30)

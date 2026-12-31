@@ -15,7 +15,6 @@ class ScreenTranslator:
         self.patience = patience
         self.q = queue.Queue()
         self.bad = {}  # الخدمة ← حتى متى تُؤخَّر
-        self.edge = (None, 0)  # رمز مايكروسوفت المجانية: يُطلب مرة لا مع كل لقطة
         self.open = True
         threading.Thread(target=self._collect, daemon=True).start()
 
@@ -106,7 +105,6 @@ class ScreenTranslator:
 
         def call(tr, texts):
             err = ""
-            tr._edge = self.edge
             try:
                 res, errs = tr.translate(texts)
                 if errs and not res:
@@ -114,7 +112,6 @@ class ScreenTranslator:
             except Exception as e:  # noqa
                 res, err = {}, str(e) or type(e).__name__
             res = {k: v for k, v in res.items() if v}
-            self.edge = max(self.edge, tr._edge, key=lambda e: e[1])
             if res:
                 self.bad.pop(tr.provider, None)
                 self.live.remember(res)
