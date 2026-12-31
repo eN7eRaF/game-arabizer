@@ -535,6 +535,7 @@ def track_moved_games(self):
         moved, repaired = [], [0]
         try:
             lib_ensure_marks()
+            lib_fill_times()  # وقتا التثبيت واكتمال التعريب لألعاب أُضيفت قبل حفظهما
             repaired[0] = lib_repair_content_roots()  # ألعاب عُرّبت في مجلد أعمق وبقيت «غير معرّبة»
             for old, new in find_moved_games():
                 migrate_game_path(old, new)

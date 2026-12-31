@@ -153,7 +153,7 @@ def _version_adopt_lib(old, new, ver, info):
     for k in GAME_VERSION_KEEP:
         if eo.get(k) is not None and en.get(k) is None:
             en[k] = eo[k]
-    en.update(ver_label=ver, inst_ver=ver, ver_current=True, new_ver=None, ver_chk=time.time(),
+    en.update(ver_label=ver, inst_ver=ver, ver_current=True, new_ver=None, ver_chk=time.time(), installed_at=time.time(),
               name=eo.get("name") or gname, playtime=eo.get("playtime") or 0, last_played=eo.get("last_played"))
     lib_save(items)
     return en["path"]

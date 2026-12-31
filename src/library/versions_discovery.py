@@ -390,11 +390,11 @@ def lib_add_discovered(g):
     if any(same_dir(x.get("path", ""), root) for x in items):
         return False
     ent = {"name": g["name"], "path": root, "engine": g["engine"], "label": g["label"], "total": 0, "done": 0,
-           "added": time.time(), "source": g.get("source")}
+           "added": time.time(), "installed_at": _install_guess(root, time.time()), "source": g.get("source")}
     if g.get("appid"):
         ent["appid"] = str(g["appid"])
     items.insert(0, ent)
-    lib_save(items[:300])
+    lib_save(items)
     return True
 
 def _exe_score(path, root):
