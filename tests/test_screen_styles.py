@@ -6,6 +6,8 @@ import random
 import sys
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+if os.name == "nt":  # offscreen على ويندوز بلا خطوط: كل حرف مربع فارغ
+    os.environ.setdefault("QT_QPA_FONTDIR", os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Fonts"))
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from PySide6 import QtCore, QtGui, QtWidgets  # noqa: E402
@@ -20,6 +22,8 @@ PANELS = [((58, 53, 50), [(255, 255, 255), (190, 155, 125), (240, 210, 120)]), (
           ((232, 215, 178), [(60, 35, 15), (130, 20, 20), (20, 60, 110)]), ((245, 245, 245), [(20, 20, 20), (0, 90, 200)]),
           ((110, 30, 35), [(255, 240, 220), (255, 205, 80)]), ((40, 95, 80), [(255, 255, 255), (250, 230, 150)]),
           ((150, 170, 190), [(15, 20, 30), (255, 255, 255)])]
+FONTS = [("DejaVu Sans", "Verdana", "Segoe UI"), ("DejaVu Serif", "Georgia", "Cambria"), ("Liberation Serif", "Times New Roman"),
+         ("Liberation Sans", "Arial")]  # أول الموجود في كل نظام
 FRAMES = [(235, 200, 90), (255, 255, 255), (20, 20, 20), (140, 90, 40), (120, 180, 230)]
 AR = {"short": ["القوة", "الخيارات", "خروج", "لعبة جديدة"], "long": ["أقنعته بعدم الهروب.", "أبلغت الحراس عنه قبل الفجر.", "رفضت، لكنني ساعدته على الخروج."],
       "name": ["إلينور"]}
@@ -54,7 +58,9 @@ class Scene(object):
         self.panel, fills = r.choice(PANELS)
         self.fill = r.choice(fills)
         self.effect = r.choice(("plain", "shadow", "soft", "outline"))
-        self.font = QtGui.QFont(r.choice(("DejaVu Sans", "DejaVu Serif", "Liberation Serif", "Liberation Sans")))
+        have = QtGui.QFontDatabase.families()
+        names = r.choice(FONTS)
+        self.font = QtGui.QFont(next((f for f in names if f in have), names[0]))
         self.font.setBold(r.random() < 0.5)
         self.size = int(r.uniform(20, 34) * self.u)
         self.font.setPixelSize(self.size)
@@ -337,6 +343,8 @@ def main(argv):
     a, _sep, b = (argv[0] if argv else "0-300").rpartition("-")
     seeds = range(int(a or 0), int(b))
     n = len(seeds)
+    have = QtGui.QFontDatabase.families()
+    print("الخطوط:", [next((f for f in names if f in have), "بديل النظام") for names in FONTS])
     root = argv[1] if len(argv) > 1 else os.path.dirname(HERE)
     bad, total = run(root, seeds, argv[2] if len(argv) > 2 else None)
     print("%d شاشة، %d نصاً" % (n, total))
