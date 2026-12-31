@@ -48,13 +48,15 @@ def dist(a, b):
 class Scene(object):
     """شاشة واحدة: clean بلا نص، وshot بالنص، وtexts ما فيها: {text, box المربع الصحيح، read مربع القارئ، kind، fill، group}."""
 
+    KINDS = ("buttons", "buttons", "labels", "dialogue", "dialogue", "menu")
+
     def __init__(self, seed):
         self.seed = seed
         self.r = r = random.Random(seed)
         self.u = r.choice((0.7, 1.0, 1.4, 2.0))  # مقاس الشاشة
         self.w, self.h = int(1280 * self.u), int(720 * self.u)
         self.clean = QtGui.QImage(self.w, self.h, QtGui.QImage.Format.Format_RGB32)
-        self.kind = r.choice(("buttons", "buttons", "labels", "dialogue", "dialogue", "menu"))
+        self.kind = r.choice(self.KINDS)
         self.panel, fills = r.choice(PANELS)
         self.fill = r.choice(fills)
         self.effect = r.choice(("plain", "shadow", "soft", "outline"))
@@ -248,6 +250,82 @@ class Scene(object):
             y += self.size * self.r.choice((1.7, 1.7, 1.7)) + 0
 
 
+class Shop(Scene):
+    """بطاقة سلعة في متجر: صفوف فيها حقول متجاورة («الكمية: 2 السعر: 13») يقرؤها القارئ سطراً واحداً، والاسم بلون والقيمة
+    بلون، ونص باهت خلف النافذة يلتصق بآخر الصف. rows: [(سطر القارئ، [(الحقل، يساره، يمينه، لون الاسم، لون القيمة)])]."""
+    KINDS = ("shop",)
+    FIELDS = [("Quantity", "2 5 12"), ("Price", "13 50 1200"), ("Discount", "3 10"), ("Level", "4 17"), ("Damage", "25 7-12"),
+              ("Category", "Light edged weapon|Heavy armor|Potion"), ("Type", "One Handed|Ring"), ("Damage type", "Normal|Fire")]
+
+    def draw_shop(self, p):
+        r = self.r
+        self.new_frame()
+        self.frame.update(cut=0, shade=False)
+        self.rows, lh = [], self.size * 1.0
+        fills = next(fs for q, fs in PANELS if q == self.panel)
+        self.fill = max(fills, key=lambda c: dist(c, self.panel))
+        value = r.choice([f for f in fills if dist(f, self.fill) > 70 and dist(f, self.panel) > 0.5 * dist(self.fill, self.panel)
+                          and (sum(f) > sum(self.panel)) == (sum(self.fill) > sum(self.panel))] or [self.fill])
+        x0, y, n = 0.05 * self.w, 0.08 * self.h, r.randint(2, 4)
+        self.box(p, x0 - lh, y - lh, 0.92 * self.w, n * 1.6 * lh + 2 * lh)
+        space, colon = self.fm.horizontalAdvance(" "), r.random() < 0.8
+        for k in range(n):
+            x, parts, text = x0, [], ""
+            for name, vals in r.sample(self.FIELDS[:5] if k == 0 else self.FIELDS, r.randint(2, 3) if k == 0 else r.randint(1, 2)):
+                val = r.choice(vals.split("|") if "|" in vals else vals.split(" "))
+                a = x
+                for i, (s, c) in enumerate(((name + ":", self.fill), (val, value))):
+                    self.texts.append({"text": s, "at": QtCore.QPointF(x, y + self.fm.ascent()), "fill": c, "group": k, "kind": "field"})
+                    end = x + self.fm.horizontalAdvance(s)
+                    x = end + space
+                parts.append(("%s: %s" % (name, val), a, end, self.fill, value))
+                text += (" " if text else "") + (name + (":" if colon or text or not val.isdigit() else "") + " " + val)
+                x += r.choice((0, 0.3, 1.0)) * lh
+            if r.random() < 0.5 and text[-1].isdigit():  # بقية جملة باهتة من خلف النافذة
+                pen = QtGui.QColor(*(int(b + 0.3 * (f - b)) for b, f in zip(self.panel, self.fill)))
+                p.setPen(pen)
+                p.setFont(self.font)
+                p.drawText(QtCore.QPointF(end + 0.08 * lh, y + self.fm.ascent() + 0.1 * lh), "medium")
+                p.setPen(Qt.PenStyle.NoPen)
+                end += 0.08 * lh + self.fm.horizontalAdvance("medium")
+                text += "medium"
+            up = 0.12 * lh
+            self.rows.append(({"text": text, "x": x0 - r.uniform(0, 0.1) * lh, "y": y + self.fm.descent() * 0.5 - up * r.random(), "w": end - x0 + 0.1 * lh,
+                               "h": self.fm.ascent() + self.fm.descent() * 0.6 + up * r.random()}, parts))
+            y += 1.6 * lh
+
+
+def run_shop(root, seeds, keep=None):
+    """{field: بذور لم تُفصل حقولها في أماكنها، ink: لون الاسم أو قيمته}."""
+    app, _o, Session = load(root)
+    me = type("M", (), {"_pixels": staticmethod(Session._pixels), "_room": staticmethod(Session._room)})()
+    bad, total = {}, 0
+    for seed in seeds:
+        s, errs = Shop(seed), set()
+        got = app.merge_lines([dict(ln) for ln, _p in s.rows], lambda ln: Session._cut(me, s.shot, ln))
+        want = [(ln, f) for ln, parts in s.rows for f in parts]
+        total += len(want)
+        if len(got) != len(want):
+            errs.add("field")
+        for ln, (text, a, b, name, val) in want:
+            q = next((q for q in got if q["text"].replace(":", "") == text.replace(":", "") and abs(q["y"] - ln["y"]) < ln["h"]), None)
+            if q is None or q["x"] > a + 0.12 * ln["h"] or not b - 0.12 * ln["h"] <= q["x"] + q["w"] <= b + 1.2 * ln["h"]:
+                errs.add("field")
+                if keep:
+                    print(seed, text, "المتوقع %d-%d" % (a, b), q and "القطعة %d-%d ارتفاع %d" % (q["x"], q["x"] + q["w"], q["h"]))
+                continue
+            k = Session._look(me, s.shot, Session._trim(me, s.shot, q), 1, 1)
+            if not k or ":" in q["text"] and dist(k["fg"], name) > 70 or ":" in q["text"] and dist(k.get("val") or k["fg"], val) > 70:
+                errs.add("ink")
+                if keep:
+                    print(seed, text, "اللون", name, val, k and (k["fg"], k.get("val"), k["base"], k["rim"]), s.effect, s.panel)
+        for e in errs:
+            bad.setdefault(e, []).append(seed)
+        if errs and keep:
+            s.shot.save(os.path.join(keep, "%s-shop-%d.png" % ("-".join(sorted(errs)), seed)))
+    return bad, total
+
+
 def run(root, seeds, keep=None):
     """{نوع الخطأ: [البذور]} وعدد النصوص."""
     app, Overlay, Session = load(root)
@@ -334,7 +412,7 @@ def check(app, s, items, o, k):
     return errs
 
 
-LIMITS = {"merged": 0.5, "split": 0.5, "box": 2.0, "color": 2.0, "stain": 2.0, "frame": 2.0}  # نسبة الشاشات المسموح أن تفشل: تُخفَّض ولا تُرفع
+LIMITS = {"merged": 0.5, "split": 0.5, "box": 2.0, "color": 2.0, "stain": 2.0, "frame": 2.0, "field": 2.0, "ink": 6.0}  # نسبة الشاشات المسموح أن تفشل: تُخفَّض ولا تُرفع
 
 
 def main(argv):
@@ -349,7 +427,10 @@ def main(argv):
     bad, total = run(root, seeds, argv[2] if len(argv) > 2 else None)
     print("%d شاشة، %d نصاً" % (n, total))
     fail = False
-    for e in ("merged", "split", "box", "color", "stain", "frame"):
+    shop, fields = run_shop(root, seeds, argv[2] if len(argv) > 2 else None)
+    bad.update(shop)
+    print("%d شاشة متجر، %d حقلاً" % (n, fields))
+    for e in ("merged", "split", "box", "color", "stain", "frame", "field", "ink"):
         ss = bad.get(e, [])
         rate = 100.0 * len(ss) / n
         over = rate > LIMITS.get(e, 100)

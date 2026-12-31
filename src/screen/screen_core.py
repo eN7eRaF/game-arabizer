@@ -323,6 +323,11 @@ def _under_rim(rows, inner, rim):
     ink, panel = (a, b) if _dist(a, rim) > _dist(b, rim) else (b, a)
     if _dist(ink, rim) < 100 or sum(_dist(c, panel) < 25 for c in inner) < 0.15 * len(inner):
         return None
+    half = len(rows[0]) // 2
+    for c in (ink, panel):  # قيمة بلون غير لون اسمها («النوع: بيد واحدة»): كل لون في نصف، وليس أحدهما لوحة
+        n = [sum(_dist(v, c) < 40 for row in rows for v in part(row)) for part in (lambda q: q[:half], lambda q: q[half:])]
+        if min(n) < 0.3 * max(n):
+            return None
     pairs, mid = {}, rows[len(rows) // 4:len(rows) - len(rows) // 4]
     for row in mid:
         last = None
@@ -424,9 +429,13 @@ def field_ink(px, w, h, text, k):
         return None
     full = float(sum(map(_advance, text)))
     at = int(w * sum(map(_advance, text[:m.end()])) / full)
-    gap = max(1, h // 6)
+    far = [sorted(_dist(px[(y * w + x) * 3:(y * w + x) * 3 + 3], k["base"]) for y in range(h // 5, h * 4 // 5))[-2] for x in range(w)]
+    inked = [x for x in range(w) if far[x] > 50]
+    words = inked and _word_gaps(far[inked[0]:inked[-1] + 1], max(far), text, 1)
+    a, b = words[m.group(0).count(" ")] if words else (at - max(1, h // 6), at + max(1, h // 6))
+    a, b = (a + inked[0], b + inked[0]) if words else (a, b)
     out = []
-    for a, b in ((0, at - gap), (at + gap, w)):
+    for a, b in ((0, a), (b, w)):
         part = [tuple(px[i:i + 3]) for y in range(h // 5, h * 4 // 5) for i in range((y * w + max(0, a)) * 3, (y * w + b) * 3, 3)]
         far = [(_dist(c, k["base"]), c) for c in part]
         top = max([d for d, _c in far] or [0])
@@ -721,6 +730,31 @@ def _advance(c):
     return 0.45 if c in " .,:;'’!|iIlj" else 0.65 if c in "()[]-tfr1" else 1.5 if c in "mwMW" else 1.25 if c.isupper() else 1.0
 
 
+def _gaps_in(far, limit):
+    """الفراغات بين الحروف: [(بدايته، نهايته)] من أوضح ما في كل عمود."""
+    out, run = [], None
+    for x, v in enumerate(far):
+        if v <= limit:
+            run = x if run is None else run
+        elif run is not None:
+            if run:
+                out.append((run, x))
+            run = None
+    return out
+
+
+def _word_gaps(far, peak, text, least):
+    """فراغ كل مسافة في النص، مرتبة، أو None إن لم تتميز عن الفراغ بين الحروف. الحد المنخفض أدق (رقم 1 حوله فراغ واسع)،
+    والمرتفع حين يكون خلف النص نص باهت."""
+    n = text.count(" ")
+    for limit in (0.12, 0.4):
+        gaps = sorted(_gaps_in(far, limit * peak), key=lambda g: g[0] - g[1])
+        if n and len(gaps) >= n and gaps[n - 1][1] - gaps[n - 1][0] >= least and (
+                len(gaps) == n or limit == 0.4 or gaps[n - 1][1] - gaps[n - 1][0] > gaps[n][1] - gaps[n][0]):
+            return sorted(gaps[:n])
+    return None
+
+
 def cut_line(ln, px, w, h):
     """سطر واحد عند القارئ وهو في اللعبة أكثر من نص: «Quantity: 2 Price: 13 Discount: 3» حقول متجاورة، و«3medium» رقم التصق
     به ما يظهر باهتاً من خلف النافذة. يُقطع عند الفراغ الحقيقي في الصورة. px: بكسلات مربعه بمقاس w×h."""
@@ -733,7 +767,7 @@ def cut_line(ln, px, w, h):
     peak = sorted(far)[len(far) * 9 // 10]
     if peak < 90:
         return [ln]
-    strong = [i for i, v in enumerate(far) if v > 0.6 * peak]
+    strong = [i for i, v in enumerate(far) if v > 0.4 * peak]
     x0, x1, end = strong[0], strong[-1] + 1, len(text)
     if w - x1 > 0.8 * h and sum(v > 0.12 * peak for v in far[x1:]) > 0.3 * (w - x1):  # ما بعده باهت كله
         spots = [m.start() for m in re.finditer(r"(?<=[\d.!?)\s])(?=[A-Za-z])", text)]
@@ -747,17 +781,10 @@ def cut_line(ln, px, w, h):
     marks = field_starts(body)
     if end == len(text) and not marks:
         return [ln]
-    gaps, run = [], None  # الفراغات بين الكلمات داخل الجزء الواضح
-    for x in range(x0, x1):
-        if far[x] <= 0.6 * peak:
-            run = x if run is None else run
-        elif run is not None:
-            gaps.append((run, x))
-            run = None
+    gaps = [(a + x0, b + x0) for a, b in _gaps_in(far[x0:x1], 0.4 * peak)]
     full, cuts, prev = float(sum(map(_advance, body))), [], x0
-    words = sorted(sorted(gaps, key=lambda g: g[0] - g[1])[:body.count(" ")])  # أوسعها بعدد المسافات
-    if len(words) != body.count(" ") or any(b - a < 0.08 * h for a, b in words):
-        words = None
+    words = _word_gaps(far[x0:x1], peak, body, 0.08 * h)
+    words = words and [(a + x0, b + x0) for a, b in words]
     for i in marks:
         if words:
             cuts.append(words[body[:i].count(" ") - 1])

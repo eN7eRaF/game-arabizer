@@ -966,7 +966,8 @@ class ScreenSession(QtCore.QObject):
         try:
             m = max(2.0, min(p["lh"] * ky * 0.2, p.get("edge", 1e9) * 0.8))
             up, down = [min(m, max(0.0, v - 1)) for v in p.get("walls", (1e9, 1e9))]  # الإطار خارج ما يُقاس
-            r = QtCore.QRectF(p["x"] * kx - m, p["y"] * ky - up, p["w"] * kx + 2 * m, p["h"] * ky + up + down)
+            mx = 0 if p.get("cut") or (p.get("look") or {}).get("cut") else m  # حقل ملاصق: هامشه آخر حرف من جاره
+            r = QtCore.QRectF(p["x"] * kx - mx, p["y"] * ky - up, p["w"] * kx + 2 * mx, p["h"] * ky + up + down)
             r = r.toAlignedRect().intersected(img.rect())
             w, h = min(96, r.width()), min(40, r.height())
             if w < 16 or h < 8:
@@ -977,8 +978,8 @@ class ScreenSession(QtCore.QObject):
             if inks:
                 k["fg"], k["val"] = inks
             if k:
-                k["room"] = [v + m for v in self._room(img, r, k["bg"])]
-                if k["busy"] < 14 or "walls" in p:
+                k["room"] = [v + (m if i > 1 else mx) for i, v in enumerate(self._room(img, r, k["bg"]))]
+                if mx and (k["busy"] < 14 or "walls" in p):
                     n = min(int(m * 1.5) + 1, r.width() // 2)
                     for i, x in enumerate((r.x(), r.x() + r.width() - n)):  # زاوية الإطار بجانب النص لا تُمحى
                         c = min(12, n)
