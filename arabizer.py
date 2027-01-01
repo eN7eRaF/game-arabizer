@@ -34,7 +34,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.221.9"
+VERSION = "5.222.0"
 
 PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل عند الفتح، ويُغلق البرنامج بعد انتهائها (اختصار Steam)
 # ---------------- ملاحظات التحديث (قسم «ملاحظات التحديث» في الإعدادات) ----------------
@@ -43,6 +43,10 @@ PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل ع
 # النوع من رقم الإصدار: آخر رقم 0 ← «تحديث كبير»، وغيره ← «إصلاح سريع» (يُغيَّر بـ "kind" عند الحاجة).
 
 PATCH_NOTES = [
+    {"v": "5.222.0", "date": "2027-01-01", "rearabize": True, "items": [
+        "ألعاب WOLF RPG القديمة (2.x): أزرار شاشة البداية والقوائم المرسومة داخل صور تُعرَّب أيضاً. يقرأ البرنامج الكتابة من الصورة، ويرسم العربي مكانها بلونها وحجمها",
+        "كتابة فوق رسم، أو شعار متدرج الألوان، تبقى كما هي حتى لا تتلف الصورة. والصور الأصلية محفوظة، و«استرجاع الأصل» يعيدها",
+        "كلمات قصيرة تعرضها ألعاب WOLF وحدها، مثل File في شاشة الحفظ، صارت تُترجم"]},
     {"v": "5.221.9", "date": "2027-01-01", "rearabize": True, "items": [
         "ألعاب WOLF RPG: الحوار الذي تمرّره اللعبة إلى أحداثها صار يُترجم (في Leanna's Slice of Life أكثر من 4000 رسالة كانت تبقى بالإنجليزي)"]},
     {"v": "5.221.8", "date": "2027-01-01", "rearabize": True, "items": [
@@ -11378,6 +11382,7 @@ WOLF_FILE_RE = re.compile(r"\.(png|jpe?g|bmp|gif|webp|ogg|wav|mp3|mid|midi|ttf|o
 WOLF_SKIP_FIELD = re.compile(r"ファイル|画像|ｸﾞﾗﾌｨｯｸ|グラフィック|効果音|音声|ＢＧＭ|BGM|BGS|ﾌｫﾝﾄ|フォント|"
                              r"(?i:file|image|graphic|sound|font|path)")
 WOLF_LEAD = re.compile(r"^(?:@\d+\r?\n)?(?:\\E)?")
+WOLF_PLACE = re.compile(r"(?:\\(?:mx|my|ax|ay|f|m|space)\[-?\d+\])+(?=[^\\]+$)")
 # حروف يابانية لما لا يُترجم (رخصة OFL)
 WOLF_JA_FONT_URL = "https://raw.githubusercontent.com/google/fonts/d50d12f162efc7bde4ce60f64b03949c56c9f317/ofl/mplus1p/MPLUS1p-Regular.ttf"
 WOLF_FONT = "Arabizer Sans"  # اسم عائلة فريد: لا يختلط بخط Tahoma الخاص بـ Wine
@@ -11669,6 +11674,37 @@ class _WolfCalls:
                         out |= self.use(self.called(cid, args, txt), j, depth + 1)
         return out
 
+    def shown(self, e, j):
+        """هل الكلمة التي يضعها الأمر j في متغير الحدث e تُعرض ولا تُستعمل لغير العرض؟ («File» و«Playtime:» في شاشة الحفظ)"""
+        num = self.lists[e][j][1][0]
+        if (e, num, "returned") not in self.memo:  # حدث يعيد قيمة لمن استدعاه: لا نعرف ما يفعله بها
+            self.memo[e, num, "returned"] = any(
+                cid in (210, 300) and len(args) > 1 and args[1] & 0x1000000 and e in self.called(cid, args, [self.text(*q) for q in strs[:1]])
+                for cmds in self.lists for cid, args, strs in cmds)
+        if self.memo[e, num, "returned"]:
+            return False
+        ref, seen, path = b"\\cself[%d]" % (num - 1600000), False, False
+        for cid, args, strs in self.lists[e]:
+            txt = [self.text(q, ln) for q, ln in strs]
+            hit = any(ref in t for t in txt)
+            if cid in (103, 106):
+                continue
+            if cid == 122:
+                if hit or any(a & 0xFFFFFF == num for a in args[1:]):
+                    return False  # يُنسخ إلى متغير آخر
+                if args and args[0] == num and not (len(args) > 1 and args[1] & 0xF00 == 0x100):
+                    path = bool(txt) and b"/" in txt[0]
+            elif cid == 150 and args and (args[0] & 0x70) != 0x20:
+                if hit or (any(a & 0xFFFFFF == num for a in args) and not path):  # اسم صورة: إلا إن وُضع فيه مسارها قبلها مباشرة
+                    return False
+            elif any(a & 0xFFFFFF == num for a in args):
+                return False
+            elif hit:
+                if cid not in (101, 102, 150):
+                    return False
+                seen = True
+        return seen
+
     def called(self, cid, args, txt):
         if cid == 300:
             return [k for k, n in enumerate(self.names) if n == txt[0]]
@@ -11714,8 +11750,8 @@ def wolf_slots(path, b=None):
                 if ln > 1 and not WOLF_SKIP_FIELD.search(fname or "")]
     lists = _wolf_map_lists(b) if path.lower().endswith(".mps") else _wolf_common_lists(b)
     out, calls = [], None
-    for cmds in lists:
-        for cid, args, strs in cmds:
+    for e, cmds in enumerate(lists):
+        for j, (cid, args, strs) in enumerate(cmds):
             if not strs:
                 continue
             if cid in (210, 300) and any(ln > 1 for _, ln in strs[1:]):
@@ -11727,7 +11763,10 @@ def wolf_slots(path, b=None):
             elif cid == 150 and args and (args[0] & 0x70) == 0x20:  # صورة نصية
                 out.append(strs[0] + (False,))
             elif cid == 122 and len(args) > 1 and (args[1] & 0xF00) in (0x000, 0x100):  # تعيين نص لمتغير
-                out.append(strs[0] + (True,))
+                word = b[7:9] == b"FC" and strs[0][1] > 1 and 1600000 <= args[0] < 1600100
+                if word:
+                    calls = calls or _wolf_calls(path, b)
+                out.append(strs[0] + (not (word and calls and calls.shown(e, j)),))
             elif cid == 112:  # نصوص قوائم: الكلمات المفردة قد تكون مفاتيح
                 out += [(q, ln, True) for q, ln in strs if ln > 1]
     return out
@@ -11863,6 +11902,9 @@ class WolfHandler(Handler):
             if s in names or s.lower() in parts or any(r.fullmatch(s) for r in rxs):
                 continue
             lead, core, tail = self._split(s)
+            m = WOLF_PLACE.match(core)
+            if m and " " not in core:  # ‎\\my[-3]File‎: رمز المكان ليس من الكلمة
+                lead, core = lead + m.group(0), core[m.end():]
             if strict == 2:  # نص ممرَّر لحدث: ليس اسماً يبحث عنه أمر، وكلمة واحدة فيه رسالة إن كان فيه سطران أو علامة وقف
                 called = called or wolf_keys(path)
                 if s in called[0]:
@@ -12432,7 +12474,7 @@ def wolf_unpacked_drop(root, log=print):
     """قبل تركيب باتش أو إزالته: أرشيفا النصوص يعودان من النسخة الاحتياطية إلى مكانهما، ويُحذف ما فكّه التعريب منهما. وإلا بقيت نصوص
     نسخة مع صور الأخرى. ما ليس في الأرشيف، ومجلد فيه ملفات باتش مفكوكة، لا يُلمس. يعيد True إن تغيّر شيء (فيلزم إعادة التعريب)."""
     import shutil
-    changed = False
+    changed = wolf_images_drop(root)
     parked = _wolf_parked(root)
     if os.path.isdir(parked) and os.path.isfile(os.path.join(root, BACKUP_DIR, "Data.wolf")):
         shutil.rmtree(parked, ignore_errors=True)
@@ -12683,6 +12725,376 @@ def _dxa8_parse(raw, names_only):
             files[rel] = data
     walk(0, "", b"")
     return files
+# ================= WOLF 2.x: الكتابة المرسومة داخل صور الواجهة (أزرار البداية والقائمة) =================
+# الصورة تُقرأ بقارئ الشاشة، وكل كتابة على خلفية سادة تُمسح ويُرسم مكانها العربي بلونها وحجمها. الأصل في النسخة الاحتياطية.
+WOLF_IMG_MARK = "Arabizer"  # علامة داخل كل صورة نكتبها: بها يُعرف الأرشيف المعرّب من الأصلي
+WOLF_IMG_SKIP = {"basicdata", "mapdata", "bgm", "bgs", "se", "voice", "mapchip", "charachip", "battleeffect", "enemygraphic"}
+WOLF_IMG_ARC_MAX = 32 << 20  # أرشيف أكبر: صور مشاهد كاملة، وفكه يطول
+WOLF_IMG_MAX = (640, 480)  # صورة أكبر منهما معاً خلفية أو مشهد، لا زر
+WOLF_IMG_COUNT = 600
+_WOLF_IMG_MEMO = {}
+
+
+def _wolf_img_open(data):
+    from io import BytesIO
+    from PIL import Image
+    return Image.open(BytesIO(data))
+
+
+def _wolf_img_small(data):
+    """صورة PNG بمقاس عنصر واجهة؟ من رأسها وحده."""
+    import struct
+    if data[:8] != b"\x89PNG\r\n\x1a\n" or len(data) < 24:
+        return False
+    w, h = struct.unpack(">II", data[16:24])
+    return w >= 24 and h >= 12 and not (w >= WOLF_IMG_MAX[0] and h >= WOLF_IMG_MAX[1]) and w * h <= 4000000
+
+
+def _wolf_img_marked(data):
+    return data[:8] == b"\x89PNG\r\n\x1a\n" and b"tEXt" + WOLF_IMG_MARK.encode() in data[:4096]
+
+
+def wolf_archive_arabized(path):
+    """هل في الأرشيف صورة كتبناها؟"""
+    try:
+        st = os.stat(path)
+        sig = ("ar", path, st.st_size, st.st_mtime_ns)
+        if sig not in _WOLF_IMG_MEMO:
+            _WOLF_IMG_MEMO[sig] = st.st_size <= WOLF_IMG_ARC_MAX * 2 and _dxa_head(path, 3) != b"" and \
+                any(map(_wolf_img_marked, (dxa_read(path) or {}).values()))
+        return _WOLF_IMG_MEMO[sig]
+    except Exception:  # noqa — أرشيف لا يُقرأ ليس من كتابتنا
+        return False
+
+
+def _wolf_img_archive_ok(path):
+    """أرشيف نستطيع كتابته من جديد (الإصدار 6)، وفيه صور قد تكون واجهة."""
+    if os.path.splitext(os.path.basename(path))[0].lower() in WOLF_IMG_SKIP or not 48 <= os.path.getsize(path) <= WOLF_IMG_ARC_MAX:
+        return False
+    raw = _dxa_head(path)
+    if not any(_dxa_xor(raw[:4], k, 0) == b"DX\x06\0" for k in _dxa_keys(raw, os.path.getsize(path))):
+        return False
+    return any(n.lower().endswith(".png") for n in dxa_read(path, names_only=True) or {})
+
+
+def _wolf_img_cache(path):
+    """ما قُرئ من صور هذه اللعبة (بصمة الصورة ← أسطرها): القراءة تطول، وتُعاد مع كل «تحديث التعريب»."""
+    root = os.path.abspath(path)
+    sep = os.sep + BACKUP_DIR + os.sep
+    if sep in root:
+        root = root.split(sep)[0]
+    else:
+        root = re.split(r"[\\/]Data[\\/]", root)[0] if re.search(r"[\\/]Data[\\/]", root) else os.path.dirname(root)
+    fp = os.path.join(root, "_arabizer_work", "wolf", "images.json")
+    if _WOLF_IMG_MEMO.get("fp") != fp:
+        try:
+            with open(fp, encoding="utf-8") as fh:
+                got = json.load(fh)
+        except (OSError, ValueError):
+            got = {}
+        _WOLF_IMG_MEMO.update(fp=fp, got=got if isinstance(got, dict) else {})
+    return fp, _WOLF_IMG_MEMO["got"]
+
+
+def wolf_image_ocr(png):
+    """أسطر الكتابة في صورة: [{"text","x","y","w","h"}]، أو None إن لم يكن على الجهاز قارئ."""
+    be = screen_backend()[0]
+    return None if be is None else ocr_lines(png, be)
+
+
+def wolf_image_lines(path, images):
+    """{الاسم: [[النص، x، y، w، h]]} لصور فيها كتابة تُترجم. الصورة الصغيرة تُكبَّر ضعفين على خلفية محايدة ليقرأها القارئ."""
+    import hashlib
+    import tempfile
+    from PIL import Image
+    fp, got = _wolf_img_cache(path)
+    out, new = {}, 0
+    for name, data in images:
+        key = hashlib.sha1(data).hexdigest()
+        if key not in got:
+            try:
+                im = _wolf_img_open(data).convert("RGBA")
+            except Exception:  # noqa — صورة تالفة
+                got[key] = []
+                continue
+            bg = Image.new("RGBA", im.size, (70, 70, 80, 255))
+            bg.alpha_composite(im)
+            k = 2 if max(im.size) <= 1000 else 1
+            fd, tmp = tempfile.mkstemp(suffix=".png")
+            os.close(fd)
+            try:
+                bg.convert("RGB").resize((im.width * k, im.height * k)).save(tmp)
+                lines = wolf_image_ocr(tmp)
+            except Exception:  # noqa — قارئ تعطّل في هذه الصورة: تُعاد في المرة القادمة
+                continue
+            finally:
+                os.remove(tmp)
+            if lines is None:
+                return {}
+            got[key] = [[t, r["x"] / k, r["y"] / k, r["w"] / k, r["h"] / k] for t, r in _wolf_img_join(lines)]
+            new += 1
+        if got[key]:
+            out[name] = got[key]
+    if new:
+        os.makedirs(os.path.dirname(fp), exist_ok=True)
+        _write_text(fp, json.dumps(got, ensure_ascii=False))
+    return out
+
+
+def _wolf_img_join(lines):
+    """كلمات على السطر نفسه بينها مسافة قصيرة نص واحد («New» و«Game»). الأرقام والحروف المفردة تبقى في الصورة."""
+    rows = []
+    for ln in sorted(lines, key=lambda r: (r["y"] + r["h"] / 2, r["x"])):
+        r = next((r for r in rows if abs(r["y"] + r["h"] / 2 - ln["y"] - ln["h"] / 2) < 0.4 * r["h"]
+                  and -0.3 * r["h"] <= max(ln["x"] - r["x"] - r["w"], r["x"] - ln["x"] - ln["w"]) < 0.8 * r["h"]), None)
+        if r is None:
+            rows.append(dict(ln))
+            continue
+        a, b = sorted((r, ln), key=lambda q: q["x"])
+        x, y = a["x"], min(a["y"], b["y"])
+        r.update(text=a["text"].strip() + " " + b["text"].strip(), w=b["x"] + b["w"] - x, h=max(a["y"] + a["h"], b["y"] + b["h"]) - y, x=x, y=y)
+    out = []
+    for r in sorted(rows, key=lambda q: (q["y"], q["x"])):
+        t = re.sub(r"(?<=[^\W\d_])/(?=[^\W\d_])", " / ", clean_ocr(r["text"]))  # «Save/Load» كلمتان لا مسار ملف
+        if ocr_worth(t) and looks_translatable(t):
+            out.append((t, r))
+    return out
+
+
+def _px_far(a, b):
+    """فرق لونين مع الشفافية: لون بكسل شفاف لا يُرى."""
+    return max(abs(a[i] * a[3] - b[i] * b[3]) // 255 for i in range(3)) + abs(a[3] - b[3]) // 2
+
+
+def _wolf_img_ink(px, size, box):
+    """الكتابة على خلفية سادة أفقياً: {"box": حدودها، "fill"، "stroke"، "free": (يسار، يمين، فوق، تحت) الفراغ حولها،
+    "bg": لون الخلفية في كل صف}، أو None إن كان خلفها رسم لا يُمسح بلا أثر."""
+    import collections
+    W, H = size
+    x, y, w, h = box
+    mx, my = max(3, h * 0.25), max(2, h * 0.18)
+    x0, y0, x1, y1 = (int(max(0, x - mx)), int(max(0, y - my)), int(min(W, x + w + mx)), int(min(H, y + h + my)))
+    if x1 - x0 < 6 or y1 - y0 < 6:
+        return None
+    left, right = {}, {}
+    for r in range(y0, y1):
+        left[r], right[r] = px[x0, r], px[x1 - 1, r]
+    if sum(_px_far(left[r], right[r]) > 40 for r in left) > 0.1 * len(left):
+        return None
+    ink = {(c, r) for r in range(y0, y1) for c in range(x0, x1) if min(_px_far(px[c, r], left[r]), _px_far(px[c, r], right[r])) > 28}
+    if len(ink) < 12 or len(ink) > 0.75 * (x1 - x0) * (y1 - y0):
+        return None
+    cols, rows = [c for c, _ in ink], [r for _, r in ink]
+    bx = (min(cols), min(rows), max(cols) + 1, max(rows) + 1)
+    edge = sum(1 for c, r in ink if r in (y0, y1 - 1))
+    if edge > 0.5 * (x1 - x0):  # إطار أو خط يقطع المكان: يُرسم فوقه فيتلف
+        return None
+    near = ((1, 0), (-1, 0), (0, 1), (0, -1))
+    total, outer = collections.Counter(), collections.Counter()
+    for c, r in ink:
+        if px[c, r][3] > 200:
+            k = tuple(v >> 5 for v in px[c, r][:3])
+            total[k] += 1
+            outer[k] += any((c + a, r + b) not in ink for a, b in near)
+    big = [k for k, n in total.items() if n >= 0.12 * sum(total.values())]
+    if not big or sum(total[k] for k in big) < 0.3 * len(ink):  # حروف متدرجة الألوان: شعار مرسوم
+        return None
+    mean = lambda k: tuple(sum(v[i] for v in vs) // len(vs) for i in range(3)) if (  # noqa: E731
+        vs := [px[p] for p in ink if tuple(v >> 5 for v in px[p][:3]) == k and px[p][3] > 200]) else None
+    fk = min(big, key=lambda k: (outer[k] / total[k], -total[k]))
+    fill = mean(fk)
+    sk = max(total, key=lambda k: outer[k])
+    stroke = mean(sk) if max(abs(a - b) for a, b in zip(mean(sk), fill)) > 110 else None
+    same = lambda c, a, b: all(_px_far(px[c, r], left[r]) <= 28 for r in range(a, b, max(1, (b - a) // 12)))  # noqa: E731
+    lo, hi = bx[0], bx[2]
+    while lo > 0 and same(lo - 1, bx[1], bx[3]):
+        lo -= 1
+    while hi < W and same(hi, bx[1], bx[3]):
+        hi += 1
+    top, bot, ref = bx[1], bx[3], left[bx[1]]
+    flat = lambda r, q: all(_px_far(px[c, r], q) <= 28 for c in range(bx[0], bx[2], max(1, (bx[2] - bx[0]) // 16)))  # noqa: E731
+    while top > 0 and bx[1] - top < h and flat(top - 1, ref):
+        top -= 1
+    ref = left[bx[3] - 1]
+    while bot < H and bot - bx[3] < h and flat(bot, ref):
+        bot += 1
+    return {"box": bx, "fill": fill, "stroke": stroke, "free": (bx[0] - lo, hi - bx[2], bx[1] - top, bot - bx[3]), "area": (x0, y0, x1, y1), "ink": ink,
+            "left": left, "right": right}
+
+
+def _wolf_img_erase(px, ink):
+    """كل بكسل كتابة (وما يلاصقها من حواف مخففة) يأخذ لون خلفية صفه."""
+    x0, y0, x1, y1 = ink["area"]
+    spots = {(c + a, r + b) for c, r in ink["ink"] for a in (-2, -1, 0, 1, 2) for b in (-2, -1, 0, 1, 2)}
+    for c, r in spots:
+        if x0 <= c < x1 and y0 <= r < y1:
+            k = (c - x0) / max(1, x1 - 1 - x0)
+            px[c, r] = tuple(int(round(a * (1 - k) + b * k)) for a, b in zip(ink["left"][r], ink["right"][r]))
+
+
+def _wolf_img_font(ttf, size):
+    from PIL import ImageFont
+    return ImageFont.truetype(ttf, size, layout_engine=ImageFont.Layout.BASIC)  # النص مشكَّل ومرتّب للرسم من اليسار
+
+
+def _wolf_img_fit(ink, src, text, ttf):
+    """(أكبر حجم خط يسع المكان، المرساة): حرف الألف بارتفاع الحرف الكبير في الأصل، والعرض داخل الخلفية السادة."""
+    x0, y0, x1, y1 = ink["box"]
+    fl, fr, ft, fb = ink["free"]
+    cap = (y1 - y0) * (0.78 if re.search(r"[gjpqy,]", src) else 1.0)
+    centered = abs(fl - fr) <= 0.2 * (fl + fr + x1 - x0)
+    room = (x1 - x0) + (2 * min(fl, fr) * 0.8 if centered else min(fr * 0.5, 0.25 * (x1 - x0)))
+    tall = (y1 - y0) + 2 * min(ft, fb) * 0.9
+    size = max(8, int(cap * 1.5))
+    while size > 7:
+        f = _wolf_img_font(ttf, size)
+        alef = f.getbbox("\ufe8d", anchor="ls")
+        bb = f.getbbox(text, anchor="ls")
+        if -alef[1] <= cap * 1.08 and bb[2] - bb[0] <= room and bb[3] - bb[1] <= max(tall, cap):
+            break
+        size -= 1
+    return size, centered, cap
+
+
+def _wolf_img_draw(im, ink, text, ttf, size, centered, cap):
+    from PIL import Image, ImageDraw
+    x0, y0, x1, _y1 = ink["box"]
+    f = _wolf_img_font(ttf, size)
+    bb, alef = f.getbbox(text, anchor="ls"), -f.getbbox("\ufe8d", anchor="ls")[1]
+    x = (x0 + x1) / 2 - (bb[0] + bb[2]) / 2 if centered else x0 - bb[0]
+    y = y0 + cap / 2 + alef / 2
+    y = min(max(y, -bb[1]), im.height - bb[3])
+    for color, sw in ((ink["stroke"], max(1, round(size / 16))), (ink["fill"], 0)):
+        if color:
+            m = Image.new("L", im.size, 0)
+            ImageDraw.Draw(m).text((x, y), text, font=f, fill=255, anchor="ls", stroke_width=sw)
+            layer = Image.new("RGBA", im.size, color + (255,))
+            layer.putalpha(m)
+            im.alpha_composite(layer)
+
+
+def wolf_images_draw(images, lines, tr, ttf):
+    """يرسم الترجمات في الصور: {الاسم: بايتات PNG}. tr: ‎{"اسم|رقم السطر": نص مشكَّل}‎. صور بمقاس واحد واسم واحد عدا رقمه (أزرار قائمة)
+    حروفها بحجم واحد."""
+    from io import BytesIO
+    from PIL import PngImagePlugin
+    jobs, sizes, out = [], {}, {}
+    for name, rows in lines.items():
+        if not any(tr.get("%s|%d" % (name, i)) for i in range(len(rows))):
+            continue
+        im = _wolf_img_open(images[name]).convert("RGBA")
+        px = im.load()
+        for i, (src, x, y, w, h) in enumerate(rows):
+            t = tr.get("%s|%d" % (name, i))
+            ink = _wolf_img_ink(px, im.size, (x, y, w, h)) if t else None
+            if ink:
+                t = " ".join(t.split())
+                size, centered, cap = _wolf_img_fit(ink, src, t, ttf)
+                group = (re.sub(r"\d+", "", name), im.size, round(cap / 6))
+                sizes[group] = min(size, sizes.get(group, size))
+                jobs.append((name, im, ink, t, group, centered, cap))
+    for name, im, ink, *_rest in jobs:
+        _wolf_img_erase(im.load(), ink)
+    for name, im, ink, t, group, centered, cap in jobs:
+        _wolf_img_draw(im, ink, t, ttf, sizes[group], centered, cap)
+        out[name] = im
+    meta = PngImagePlugin.PngInfo()
+    meta.add_text(WOLF_IMG_MARK, VERSION)
+    for name, im in out.items():
+        buf = BytesIO()
+        im.save(buf, "PNG", pnginfo=meta)
+        out[name] = buf.getvalue()
+    return out
+
+
+class _AnyId:
+    def __contains__(self, _eid):
+        return True
+
+
+class WolfImageHandler(Handler):
+    """أرشيف صور ‎.wolf‎، أو صورة PNG وحدها في لعبة مفكوكة."""
+    name = "WOLF RPG Editor (صور)"
+    one_line = _AnyId()
+
+    @staticmethod
+    def _images(path):
+        if path.lower().endswith(".png"):
+            with open(path, "rb") as fh:
+                got = {os.path.basename(path): fh.read()}
+        else:
+            got = {n: d for n, d in (dxa_read(path) or {}).items() if n.lower().endswith(".png")}
+        return {n: d for n, d in got.items() if _wolf_img_small(d)}
+
+    def extract(self, path):
+        im = self._images(path)
+        return [("%s|%d" % (n, i), r[0]) for n, rows in wolf_image_lines(path, sorted(im.items())[:WOLF_IMG_COUNT]).items()
+                for i, r in enumerate(rows)]
+
+    def write(self, path, out_path, tr):
+        images = self._images(path)
+        ttf = _rgss_font()[0]
+        new = wolf_images_draw(images, wolf_image_lines(path, sorted(images.items())[:WOLF_IMG_COUNT]), tr, ttf) if tr and ttf else {}
+        if path.lower().endswith(".png"):
+            data = new.get(os.path.basename(path))
+            if data is None:
+                with open(path, "rb") as fh:
+                    data = fh.read()
+            with open(out_path + ".tmp", "wb") as o:
+                o.write(data)
+            os.replace(out_path + ".tmp", out_path)
+        else:
+            dxa_repack(path, out_path, new.get)
+
+
+def wolf_image_files(root, log=print):
+    """ملفات الصور التي فيها كتابة تُترجم: أرشيفات ‎Data/*.wolf‎، وصور المجلدات المفكوكة. النسخة الاحتياطية تُجدَّد إن حدّثت
+    اللعبة أرشيفها بعدها."""
+    if not _ensure_module("PIL", "pillow", log) or screen_backend()[0] is None:
+        log("WOLF: كتابة الصور تبقى كما هي (لا قارئ للصور على هذا الجهاز)")
+        return []
+    data, out, h = os.path.join(root, "Data"), [], WolfImageHandler()
+    cands = [a for d in (data, root) for a in sorted(glob.glob(os.path.join(glob.escape(d), "*.wolf")))
+             if os.path.basename(a).lower() != "data.wolf"]
+    for d in sorted(os.listdir(data)) if os.path.isdir(data) else ():
+        if d.lower() not in WOLF_IMG_SKIP and os.path.isdir(os.path.join(data, d)):
+            cands += _walk_files(os.path.join(data, d), (".png",))[:WOLF_IMG_COUNT]
+    for p in cands:
+        try:
+            if p.lower().endswith(".wolf") and not _wolf_img_archive_ok(p):
+                continue
+            b = os.path.join(root, BACKUP_DIR, os.path.relpath(p, root))
+            ours = _has_arabic_file(p)
+            if os.path.isfile(b) and not ours and not _wolf_same_file(p, b):
+                os.remove(b)  # تحديث اللعبة بدّل الملف: أصله الجديد هو الذي في مكانه
+            src = b if os.path.isfile(b) else p if not ours else _clean_original(root, os.path.relpath(p, root), p)
+            if src and not _has_arabic_file(src) and h.extract(src):
+                out.append(p)
+        except Exception as ex:  # noqa — أرشيف واحد لا يوقف التعريب
+            log("WOLF: تُركت صور %s كما هي (%s)" % (os.path.basename(p), friendly_error(ex)))
+    log("WOLF: %d ملف صور فيه كتابة تُترجم" % len(out))
+    return out
+
+
+def _wolf_same_file(a, b):
+    import filecmp
+    return filecmp.cmp(a, b, shallow=False)
+
+
+def wolf_images_drop(root):
+    """قبل تركيب باتش أو إزالته: أرشيفات الصور المعرّبة تعود كما كانت، فيُقارن الباتش بملفات اللعبة نفسها. True إن تغيّر شيء."""
+    changed = False
+    for d in ("Data", ""):
+        for b in glob.glob(os.path.join(glob.escape(os.path.join(root, BACKUP_DIR, d)), "*.wolf")):
+            p = os.path.join(root, d, os.path.basename(b))
+            if os.path.splitext(os.path.basename(b))[0] in WOLF2_ARCS + ("Data",) or not os.path.isfile(p):
+                continue
+            if wolf_archive_arabized(p):
+                os.replace(b, p)
+                changed = True
+            else:
+                os.remove(b)
+    return changed
 # ---------- Godot: أرشيف ‎.pck‎ (منفصل أو مدمج في الملف التنفيذي) ----------
 GODOT_TEXT_EXT = (".json", ".csv", ".tscn", ".tres", ".dtl", ".dialogue")
 
@@ -13058,6 +13470,11 @@ def engine_pre_prepare(info, log=print):
             wolf2_unpack(root, log)
         except Exception as ex:  # noqa
             log("WOLF 2: %s" % friendly_error(ex))
+        try:
+            have = set(info["files"])
+            info["files"] = list(info["files"]) + [p for p in wolf_image_files(root, log) if p not in have]
+        except Exception as ex:  # noqa — الصور زيادة: تعذرها لا يوقف تعريب النصوص
+            log("WOLF: تعذر تعريب كتابة الصور (%s)" % friendly_error(ex))
     if info.get("artemis_src"):  # Artemis: نصوص القصة من أرشيفات root.pfs إلى مجلد عمل
         artemis_prepare(info, log)
     if info.get("kag_src"):  # Kirikiri: نستخرج النصوص بترميز UTF-8 إلى مجلد عمل
@@ -13245,7 +13662,7 @@ def prepare_in_place(info, log=print):
         b = os.path.join(bdir, rel)
         if not os.path.exists(b) or rel in skipped:
             continue
-        h = handler_for(b)
+        h = WolfImageHandler() if info.get("engine") == "wolf" and b.lower().endswith((".wolf", ".png")) else handler_for(b)
         if not h:
             continue
         try:
@@ -13362,6 +13779,11 @@ def _has_arabic_file_scan(path):
             return False
         if b[:6] == WOLF_MAGIC or b[10:16] == b"WOLFM\0" or low.endswith(".mps"):
             return s4_has_arabic(b) or bool(_AR_FILE_RE.search(b))
+    if low.endswith(".wolf"):
+        return wolf_archive_arabized(path)
+    if low.endswith(".png"):
+        with open(path, "rb") as fh:
+            return _wolf_img_marked(fh.read(4096))
     if low.endswith((".rgssad", ".rgss2a", ".rgss3a", ".png", ".jpg", ".ogg", ".m4a", ".mp3", ".wav", ".webm",
                      ".mp4", ".ttf", ".otf", ".dll", ".exe", ".pck", ".pak", ".ain", ".fnl", ".afa")):
         return False
@@ -50711,8 +51133,8 @@ def platform_mac_ver():
     return platform.mac_ver()[0] or "0"
 
 
-def ocr_image(png, backend, src_lang="auto", cut=None):
-    """يقرأ صورة ويعيد الفقرات [{"text","x","y","w","h","lh","n"}] بإحداثيات الصورة."""
+def ocr_lines(png, backend, src_lang="auto"):
+    """يقرأ صورة ويعيد أسطرها كما هي [{"text","x","y","w","h","conf"}]."""
     if backend == "vision":
         lines = ocr_vision(png, src_lang)
     elif backend == "winocr":
@@ -50743,6 +51165,12 @@ def ocr_image(png, backend, src_lang="auto", cut=None):
         lines = ocr_tesseract(png, tess_lang(src_lang))
     else:
         raise RuntimeError("لا يوجد محرك قراءة للشاشة")
+    return lines
+
+
+def ocr_image(png, backend, src_lang="auto", cut=None):
+    """يقرأ صورة ويعيد الفقرات [{"text","x","y","w","h","lh","n"}] بإحداثيات الصورة."""
+    lines = ocr_lines(png, backend, src_lang)
     return [p for p in merge_lines(lines, cut) if ocr_worth(p["text"])]
 
 
@@ -84299,7 +84727,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 40), ('core/startup_guard.py', 1044), ('core/telemetry.py', 1327), ('core/outbox.py', 1626), ('core/safe_archive.py', 1758), ('core/arabic_text.py', 1905), ('engines/formats_basic.py', 2391), ('engines/renpy_qsp_formats.py', 3022), ('engines/rgss_formats.py', 3762), ('engines/twine_tyrano_godot_formats.py', 4977), ('engines/more_engines.py', 5366), ('engines/web_story.py', 6171), ('engines/gamemaker.py', 6396), ('engines/system4.py', 6976), ('engines/electron_js.py', 7458), ('engines/pgmmv.py', 7944), ('translation/translator.py', 8284), ('translation/speech_sounds.py', 9542), ('engines/presets_detect.py', 9979), ('engines/html_unreal_wolf.py', 10504), ('engines/wolf_archive3.py', 12543), ('engines/godot_kirikiri.py', 12686), ('engines/artemis.py', 13544), ('engines/libgdx_java.py', 13870), ('platform/install_patches.py', 14557), ('platform/media_relay.py', 16071), ('engines/unity_infile.py', 16194), ('engines/fonts_live_hooks.py', 18185), ('engines/ue4ss_vtable_427.py', 20813), ('engines/ue4ss_compat.py', 21455), ('engines/ue_live_fonts.py', 21703), ('engines/ue_live_edit.py', 21961), ('engines/renpy_runtime.py', 22220), ('engines/renpy_web.py', 23810), ('translation/original_mode.py', 23914), ('translation/names_live_server.py', 24093), ('translation/controller.py', 24935), ('library/library.py', 26137), ('library/library_views.py', 27325), ('library/covers_sgdb.py', 27421), ('library/youtube.py', 28585), ('library/versions_discovery.py', 28727), ('library/store_secret.py', 29333), ('library/stores.py', 29414), ('library/settings_map.py', 30885), ('library/steam_agent.py', 30923), ('library/game_saves.py', 31153), ('library/game_envs.py', 31245), ('library/storage.py', 31581), ('library/storage_items.py', 32115), ('library/storage_tools.py', 32217), ('library/storage_copies.py', 32363), ('library/storage_prevent.py', 32597), ('library/downloads.py', 32638), ('library/steam_app.py', 33335), ('library/steamcmd.py', 33376), ('library/dl_engine.py', 33716), ('library/gog_files.py', 34158), ('library/epic_files.py', 34959), ('library/amazon_api.py', 35555), ('library/amazon_files.py', 35696), ('library/cloud_sync.py', 36029), ('library/gog_cloud.py', 36451), ('library/epic_cloud.py', 36637), ('library/gog_play.py', 36851), ('library/game_versions.py', 36929), ('library/shops.py', 37110), ('library/shop_front.py', 37691), ('runners/wine_nwjs.py', 37807), ('runners/rpgm_plugin_names.py', 38854), ('runners/wine_packages.py', 38961), ('runners/graphics.py', 39451), ('runners/wine_base.py', 39627), ('runners/steam_windows.py', 39772), ('runners/steam_library.py', 40627), ('runners/steam_verify.py', 40742), ('runners/steam_session.py', 40818), ('runners/steam_quiet.py', 41104), ('runners/steam_exit.py', 41149), ('runners/steam_offline.py', 41231), ('runners/steam_cloud.py', 41307), ('runners/steam_settings.py', 41401), ('library/steam_profile.py', 41629), ('library/store_card.py', 41810), ('library/itch_oauth.py', 41892), ('library/steam_local.py', 41971), ('library/install_options.py', 42127), ('library/game_facts.py', 42347), ('library/patch_fit.py', 42616), ('library/patch_index.py', 42708), ('library/steam_uninstall.py', 42795), ('runners/qsp_mkxp.py', 42887), ('runners/godot_runner.py', 44235), ('runners/love_nw_runner.py', 44377), ('runners/electron_runner.py', 44558), ('support/report_clean.py', 44724), ('support/report_digest.py', 45047), ('support/reports.py', 45194), ('support/fd_watch.py', 46067), ('launch/plan.py', 46155), ('launch/needs.py', 46384), ('launch/session.py', 46442), ('launch/profile.py', 46516), ('launch/fallback.py', 46629), ('engines/renpy_sdk_xunity.py', 46667), ('translation/arabize_game.py', 47118), ('translation/chat_refine.py', 47768), ('translation/faithful_lines.py', 47926), ('translation/game_card.py', 48162), ('translation/game_world.py', 48240), ('translation/game_glossary.py', 48322), ('screen/screen_core.py', 48817), ('screen/screen_lang.py', 52410), ('screen/anti_cheat.py', 52618), ('screen/screen_translate.py', 52678), ('screen/screen_context.py', 52857), ('screen/screen_scroll.py', 53130), ('ui/cli.py', 53284), ('ui/tk_gui.py', 53354), ('ui/design_tokens.py', 53919), ('ui/nav_map.py', 53968), ('ui/qt_config.py', 53998), ('ui/qt_start.py', 54568), ('ui/widgets_basic.py', 54757), ('ui/widgets_pages.py', 56890), ('ui/widgets_shop.py', 58531), ('ui/lib_cards.py', 58940), ('ui/lib_grid.py', 59370), ('ui/lib_list.py', 59987), ('ui/lib_recent.py', 60136), ('ui/lib_view_panel.py', 60397), ('ui/widgets_platform.py', 60464), ('bigscreen/big_shelf.py', 60623), ('ui/screen_overlay.py', 60939), ('ui/web_portal.py', 62475), ('ui/main_window.py', 62527), ('bigscreen/main_bigscreen.py', 62906), ('ui/main_library.py', 63102), ('ui/main_lib_owned.py', 63804), ('ui/main_lib_views.py', 63944), ('ui/main_game_page.py', 64073), ('ui/main_game_sections.py', 64764), ('ui/main_game_layouts.py', 65037), ('ui/main_game_settings.py', 65252), ('ui/main_game_quality.py', 65363), ('ui/main_operations.py', 65530), ('ui/main_downloads.py', 67007), ('ui/main_dl_library.py', 67753), ('ui/main_dl_app.py', 67921), ('ui/main_game_update.py', 68008), ('ui/main_play.py', 68282), ('ui/main_steam.py', 69277), ('ui/main_platform.py', 69427), ('ui/main_steam_settings.py', 69771), ('ui/main_steam_card.py', 69952), ('ui/main_store_card.py', 70182), ('ui/main_store_game.py', 70323), ('ui/main_store_cloud.py', 70493), ('ui/main_epic.py', 70753), ('ui/main_amazon.py', 70803), ('ui/main_store_play.py', 70832), ('ui/main_platform_settings.py', 70861), ('ui/main_store_settings.py', 70964), ('ui/main_steam_chat.py', 71027), ('ui/main_steam_exit.py', 71108), ('ui/main_steam_game.py', 71145), ('ui/main_game_addons.py', 71425), ('ui/main_game_patches.py', 71731), ('ui/launch_panel.py', 71882), ('ui/main_screen.py', 71973), ('update/main_update.py', 72678), ('ui/main_accounts_media.py', 72806), ('ui/main_stores.py', 73507), ('ui/main_shops.py', 74402), ('ui/main_shop_front.py', 74934), ('ui/main_shop_game.py', 75068), ('ui/install_dialog.py', 75247), ('ui/main_web.py', 75522), ('ui/main_store_login.py', 75813), ('ui/main_pages.py', 76089), ('ui/main_settings.py', 76605), ('ui/main_dialogs.py', 77267), ('ui/main_settings_extra.py', 77313), ('ui/main_reports.py', 77697), ('ui/main_storage.py', 77872), ('ui/main_nav.py', 78282), ('ui/main_jobs.py', 78569), ('ui/main_chat_refine.py', 79397), ('ui/main_glossary.py', 79570), ('ui/main_editor.py', 79860), ('ui/main_shared.py', 80256), ('bigscreen/gamepad.py', 80571), ('ui/qt_run.py', 81808), ('update/runtime_update.py', 81984), ('update/web_login_head.py', 82315), ('update/web_helper.py', 82427), ('update/steam_chat.py', 83007), ('update/sync.py', 83195), ('library/shared_library.py', 83425), ('update/icons.py', 83841), ('update/launch.py', 84303)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 40), ('core/startup_guard.py', 1048), ('core/telemetry.py', 1331), ('core/outbox.py', 1630), ('core/safe_archive.py', 1762), ('core/arabic_text.py', 1909), ('engines/formats_basic.py', 2395), ('engines/renpy_qsp_formats.py', 3026), ('engines/rgss_formats.py', 3766), ('engines/twine_tyrano_godot_formats.py', 4981), ('engines/more_engines.py', 5370), ('engines/web_story.py', 6175), ('engines/gamemaker.py', 6400), ('engines/system4.py', 6980), ('engines/electron_js.py', 7462), ('engines/pgmmv.py', 7948), ('translation/translator.py', 8288), ('translation/speech_sounds.py', 9546), ('engines/presets_detect.py', 9983), ('engines/html_unreal_wolf.py', 10508), ('engines/wolf_archive3.py', 12585), ('engines/wolf_images.py', 12728), ('engines/godot_kirikiri.py', 13098), ('engines/artemis.py', 13966), ('engines/libgdx_java.py', 14292), ('platform/install_patches.py', 14979), ('platform/media_relay.py', 16493), ('engines/unity_infile.py', 16616), ('engines/fonts_live_hooks.py', 18607), ('engines/ue4ss_vtable_427.py', 21235), ('engines/ue4ss_compat.py', 21877), ('engines/ue_live_fonts.py', 22125), ('engines/ue_live_edit.py', 22383), ('engines/renpy_runtime.py', 22642), ('engines/renpy_web.py', 24232), ('translation/original_mode.py', 24336), ('translation/names_live_server.py', 24515), ('translation/controller.py', 25357), ('library/library.py', 26559), ('library/library_views.py', 27747), ('library/covers_sgdb.py', 27843), ('library/youtube.py', 29007), ('library/versions_discovery.py', 29149), ('library/store_secret.py', 29755), ('library/stores.py', 29836), ('library/settings_map.py', 31307), ('library/steam_agent.py', 31345), ('library/game_saves.py', 31575), ('library/game_envs.py', 31667), ('library/storage.py', 32003), ('library/storage_items.py', 32537), ('library/storage_tools.py', 32639), ('library/storage_copies.py', 32785), ('library/storage_prevent.py', 33019), ('library/downloads.py', 33060), ('library/steam_app.py', 33757), ('library/steamcmd.py', 33798), ('library/dl_engine.py', 34138), ('library/gog_files.py', 34580), ('library/epic_files.py', 35381), ('library/amazon_api.py', 35977), ('library/amazon_files.py', 36118), ('library/cloud_sync.py', 36451), ('library/gog_cloud.py', 36873), ('library/epic_cloud.py', 37059), ('library/gog_play.py', 37273), ('library/game_versions.py', 37351), ('library/shops.py', 37532), ('library/shop_front.py', 38113), ('runners/wine_nwjs.py', 38229), ('runners/rpgm_plugin_names.py', 39276), ('runners/wine_packages.py', 39383), ('runners/graphics.py', 39873), ('runners/wine_base.py', 40049), ('runners/steam_windows.py', 40194), ('runners/steam_library.py', 41049), ('runners/steam_verify.py', 41164), ('runners/steam_session.py', 41240), ('runners/steam_quiet.py', 41526), ('runners/steam_exit.py', 41571), ('runners/steam_offline.py', 41653), ('runners/steam_cloud.py', 41729), ('runners/steam_settings.py', 41823), ('library/steam_profile.py', 42051), ('library/store_card.py', 42232), ('library/itch_oauth.py', 42314), ('library/steam_local.py', 42393), ('library/install_options.py', 42549), ('library/game_facts.py', 42769), ('library/patch_fit.py', 43038), ('library/patch_index.py', 43130), ('library/steam_uninstall.py', 43217), ('runners/qsp_mkxp.py', 43309), ('runners/godot_runner.py', 44657), ('runners/love_nw_runner.py', 44799), ('runners/electron_runner.py', 44980), ('support/report_clean.py', 45146), ('support/report_digest.py', 45469), ('support/reports.py', 45616), ('support/fd_watch.py', 46489), ('launch/plan.py', 46577), ('launch/needs.py', 46806), ('launch/session.py', 46864), ('launch/profile.py', 46938), ('launch/fallback.py', 47051), ('engines/renpy_sdk_xunity.py', 47089), ('translation/arabize_game.py', 47540), ('translation/chat_refine.py', 48190), ('translation/faithful_lines.py', 48348), ('translation/game_card.py', 48584), ('translation/game_world.py', 48662), ('translation/game_glossary.py', 48744), ('screen/screen_core.py', 49239), ('screen/screen_lang.py', 52838), ('screen/anti_cheat.py', 53046), ('screen/screen_translate.py', 53106), ('screen/screen_context.py', 53285), ('screen/screen_scroll.py', 53558), ('ui/cli.py', 53712), ('ui/tk_gui.py', 53782), ('ui/design_tokens.py', 54347), ('ui/nav_map.py', 54396), ('ui/qt_config.py', 54426), ('ui/qt_start.py', 54996), ('ui/widgets_basic.py', 55185), ('ui/widgets_pages.py', 57318), ('ui/widgets_shop.py', 58959), ('ui/lib_cards.py', 59368), ('ui/lib_grid.py', 59798), ('ui/lib_list.py', 60415), ('ui/lib_recent.py', 60564), ('ui/lib_view_panel.py', 60825), ('ui/widgets_platform.py', 60892), ('bigscreen/big_shelf.py', 61051), ('ui/screen_overlay.py', 61367), ('ui/web_portal.py', 62903), ('ui/main_window.py', 62955), ('bigscreen/main_bigscreen.py', 63334), ('ui/main_library.py', 63530), ('ui/main_lib_owned.py', 64232), ('ui/main_lib_views.py', 64372), ('ui/main_game_page.py', 64501), ('ui/main_game_sections.py', 65192), ('ui/main_game_layouts.py', 65465), ('ui/main_game_settings.py', 65680), ('ui/main_game_quality.py', 65791), ('ui/main_operations.py', 65958), ('ui/main_downloads.py', 67435), ('ui/main_dl_library.py', 68181), ('ui/main_dl_app.py', 68349), ('ui/main_game_update.py', 68436), ('ui/main_play.py', 68710), ('ui/main_steam.py', 69705), ('ui/main_platform.py', 69855), ('ui/main_steam_settings.py', 70199), ('ui/main_steam_card.py', 70380), ('ui/main_store_card.py', 70610), ('ui/main_store_game.py', 70751), ('ui/main_store_cloud.py', 70921), ('ui/main_epic.py', 71181), ('ui/main_amazon.py', 71231), ('ui/main_store_play.py', 71260), ('ui/main_platform_settings.py', 71289), ('ui/main_store_settings.py', 71392), ('ui/main_steam_chat.py', 71455), ('ui/main_steam_exit.py', 71536), ('ui/main_steam_game.py', 71573), ('ui/main_game_addons.py', 71853), ('ui/main_game_patches.py', 72159), ('ui/launch_panel.py', 72310), ('ui/main_screen.py', 72401), ('update/main_update.py', 73106), ('ui/main_accounts_media.py', 73234), ('ui/main_stores.py', 73935), ('ui/main_shops.py', 74830), ('ui/main_shop_front.py', 75362), ('ui/main_shop_game.py', 75496), ('ui/install_dialog.py', 75675), ('ui/main_web.py', 75950), ('ui/main_store_login.py', 76241), ('ui/main_pages.py', 76517), ('ui/main_settings.py', 77033), ('ui/main_dialogs.py', 77695), ('ui/main_settings_extra.py', 77741), ('ui/main_reports.py', 78125), ('ui/main_storage.py', 78300), ('ui/main_nav.py', 78710), ('ui/main_jobs.py', 78997), ('ui/main_chat_refine.py', 79825), ('ui/main_glossary.py', 79998), ('ui/main_editor.py', 80288), ('ui/main_shared.py', 80684), ('bigscreen/gamepad.py', 80999), ('ui/qt_run.py', 82236), ('update/runtime_update.py', 82412), ('update/web_login_head.py', 82743), ('update/web_helper.py', 82855), ('update/steam_chat.py', 83435), ('update/sync.py', 83623), ('library/shared_library.py', 83853), ('update/icons.py', 84269), ('update/launch.py', 84731)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)
