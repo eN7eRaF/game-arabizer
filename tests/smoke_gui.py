@@ -4965,6 +4965,57 @@ def drive():
             "صفحة التخزين أعرض من النافذة: %d > %d" % (sc_.widget().width(), sc_.viewport().width())
         w.storage_clean_ui("downloads")
         yield 600
+        # الحجم بجانب كل تنظيف هو ما سيتحرر، والمتصفح المفتوح لا يُنظَّف مؤقته، وما يحتاج القرار يُسأل عنه ببنوده
+        wc_ = os.path.join(home, ".game_arabizer", "web", "cache", "x.bin")
+        os.makedirs(os.path.dirname(wc_), exist_ok=True)
+        with open(wc_, "wb") as f_:
+            f_.write(b"w" * (2 << 20))
+        arc_ = app_mod.dl_archive_dir("itch", "Smoke Stored")
+        os.makedirs(arc_, exist_ok=True)
+        with open(os.path.join(arc_, "g.zip"), "wb") as f_:
+            f_.write(b"z" * (1 << 20))
+        jobs_, open_, q_, asked_ = app_mod.dl_jobs, w.web_open, QtWidgets.QMessageBox.question, []
+        app_mod.dl_jobs = lambda: [{"store": "itch", "title": "Smoke Stored", "status": "done"}]
+        w.stor_ui["t"] = 0
+        try:
+            w.storage_refresh(force=True)
+            t_end = time.time() + 30
+            while "2 MB" not in w.stor_ui["descs"]["web"].text():
+                assert time.time() < t_end, w.stor_ui["descs"]["web"].text()
+                yield 100
+            assert "المساحة الحرة على القرص" in w.stor_ui["note"].text(), w.stor_ui["note"].text()
+            _g = 1 << 30  # صورة بأحجام واقعية: أسماء الأنواع كلها وسطر ما لم يصنعه البرنامج داخل عرض النافذة
+            w.storage_render(dict(w.stor_ui["data"], free=44 * _g, unknown=[("save-test-old", 60 << 20), ("backup-20261210", 33 << 20)],
+                                  kinds={k_: _g * (n_ + 1) // 3 for n_, (k_, _a, _b) in enumerate(app_mod.STORAGE_KINDS)},
+                                  total=31 * _g, clean={k_: _g // (n_ + 1) for n_, k_ in enumerate(app_mod.STORAGE_CLEAN)}))
+            yield 800
+            assert sc_.widget().width() <= sc_.viewport().width() + 2, "دليل الألوان يمدّ الصفحة خارج النافذة"
+            assert all(QtWidgets.QLabel.text(l_).startswith("\u200f") for l_ in w.stor_ui["legend"].findChildren(QtWidgets.QLabel)), \
+                "اسم يبدأ بالإنجليزية ينقلب في دليل الألوان"
+            shot(w, "storage-sizes")
+            w.web_open = lambda: True
+            w.storage_clean_ui("web")
+            yield 800
+            assert os.path.isfile(wc_), "نُظّف مؤقت متصفح مفتوح"
+            w.web_open = open_
+            w.storage_clean_ui("web")
+            t_end = time.time() + 20
+            while os.path.isfile(wc_):
+                assert time.time() < t_end, "مؤقت المتصفح لم يُنظَّف"
+                yield 100
+            Y_, N_ = QtWidgets.QMessageBox.StandardButton.Yes, QtWidgets.QMessageBox.StandardButton.No
+            for ans_, left_ in ((N_, True), (Y_, False)):
+                QtWidgets.QMessageBox.question = staticmethod(lambda *a_, **k_: (asked_.append(a_[2]), ans_)[1])
+                w.storage_clean_ui("archives")
+                t_end = time.time() + 20
+                while len(asked_) < (1 if left_ else 2) or os.path.isdir(arc_) != left_:
+                    assert time.time() < t_end, "السؤال قبل حذف ملفات الألعاب: %s" % asked_
+                    yield 100
+                yield 300
+            assert "Smoke Stored" in asked_[0] and "1 MB" in asked_[0], asked_
+        finally:
+            app_mod.dl_jobs, w.web_open, QtWidgets.QMessageBox.question = jobs_, open_, q_
+        ok("✔ التخزين: الحجم ما سيتحرر، والمفتوح لا يُمس، والسؤال قبل حذف ملفات الألعاب")
         # «الإبلاغ عن مشكلة»: نموذج بوصف ونوع، والوصف يدخل ملف التقرير نفسه
         app_mod.reveal_file = lambda path: None
         w.report_ui(rpgm)  # من قائمة اللعبة: يفتح النموذج على هذه اللعبة

@@ -8708,7 +8708,7 @@ class Storage(unittest.TestCase):
         self._put(os.path.join(g, "_arabizer_work", "unreal", "a.bin"), "w" * 2000)
         APP.lib_add_discovered({"name": "StorGame", "path": g, "engine": "custom", "label": ""})
         r = APP.storage_game(APP.lib_get(g))
-        self.assertEqual((r["backup"], r["work"]), (3000, 2000))
+        self.assertTrue(3000 <= r["backup"] < 70000 and 2000 <= r["work"] < 70000, r)  # المحجوز على القرص لا الظاهر
         media = os.path.join(APP.COVER_DIR, "media", "x.jpg")
         mem = os.path.join(APP.CACHE_DIR, "memories", "keep.json")
         old_log = os.path.join(APP.CACHE_DIR, "logs", "old.log")
@@ -8734,7 +8734,9 @@ class Storage(unittest.TestCase):
         self._put(os.path.join(pc, "steam-1794780", "patch.zip"), "o" * 1200)
         u2 = APP.storage_usage()
         self.assertGreaterEqual(u2["kinds"]["patches"], 2100)
-        self.assertGreaterEqual(APP.storage_clean("orphans"), 1200)
+        with mock.patch.object(APP, "move_to_trash", side_effect=shutil.rmtree) as trash:  # لا تعود وحدها: إلى السلة
+            self.assertGreaterEqual(APP.storage_clean("orphans"), 1200)
+        self.assertEqual([c.args[0] for c in trash.call_args_list], [os.path.join(pc, "steam-1794780")])
         self.assertFalse(os.path.exists(os.path.join(pc, "steam-1794780")))
         self.assertTrue(os.path.isfile(os.path.join(pc, keep_key, "patch.zip")))
 
@@ -8751,6 +8753,356 @@ class Storage(unittest.TestCase):
         names = zipfile.ZipFile(APP.make_report(None)).namelist()
         self.assertIn("logs/last_crash.log", names)
         self.assertEqual(APP.fmt_size(1536), "1.5 KB")
+
+
+class StorageSafety(unittest.TestCase):
+    """تنظيف التخزين، المرحلة الأولى: أربع ثغرات كانت تفقد حفظاً أو تنزيلاً أو أصول باتش، وسجل واحد لكل مجلد، وحجم صادق."""
+
+    def setUp(self):
+        self._lib = APP.lib_load()
+        self._cfg = APP.load_cfg()
+        self._made = []
+
+    def tearDown(self):
+        APP.lib_save(self._lib)
+        APP.save_cfg(self._cfg)
+        for p in self._made:
+            shutil.rmtree(p, ignore_errors=True)
+
+    def _put(self, path, n=100):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as f:
+            f.write(os.urandom(n))
+        return path
+
+    def _cache(self, *p):
+        return os.path.join(APP.CACHE_DIR, *p)
+
+    def _game(self, name, **kw):
+        g = os.path.join(HOME, "Games", "stor", name)
+        self._made.append(g)
+        self._put(os.path.join(g, "game.txt"))
+        APP.lib_add_discovered(dict({"name": name, "path": g, "engine": "custom", "label": ""}, **kw))
+        return g
+
+    def _clean_all(self):
+        """كل تنظيف تعرضه الصفحة، مضغوطاً بالترتيب."""
+        with mock.patch.object(APP, "move_to_trash", side_effect=shutil.rmtree):
+            for k in list(APP.STORAGE_CLEAN) + ["wine", "memory", "envs", "other", "tools"]:
+                APP.storage_clean(k)
+
+    def test_nothing_of_the_player_is_ever_cleaned(self):
+        g = self._game("Precious")
+        h = APP._hash12(g)
+        env = APP.builtin_game_prefix(g)
+        proton = APP.proton_game_prefix(g)
+        user = ("drive_c", "users", "me")
+        keep = [self._put(p) for p in (
+            self._cache("wineprefix", *user, "AppData", "LocalLow", "Dev", "save.dat"),
+            self._cache("wineprefix", "user.reg"),
+            os.path.join(env, *user, "Saved Games", "slot1.sav"), os.path.join(env, "user.reg"),
+            os.path.join(proton, "pfx", *user, "AppData", "Roaming", "x.sav"),
+            self._cache("nwjs_profiles", h, "Default", "Local Storage", "leveldb", "000003.log"),
+            self._cache("nwjs_profiles", h, "Default", "IndexedDB", "x", "1.ldb"),
+            self._cache("qnav_saves", h, "1.sav"), self._cache("save-backups", "1234", "a", "s.sav"),
+            self._cache("steam_cloud", "9.json"), self._cache("memories", h + ".json"), self._cache("names", h + ".json"),
+            self._cache("manual", h + ".json"), self._cache("drafts", h + ".json"), self._cache("flags", h + ".json"),
+            self._cache("refused", h + ".json"), self._cache("shared", "s.json"), self._cache("live_memory.json"),
+            self._cache("screen", "memory.json"), self._cache("covers", "user", "mine.png"),
+            self._cache("covers", "custom_a.png"), self._cache("covers", "sgdb_a.png"),
+            self._cache("store_gog.token"), self._cache("steam_agent.token"), self._cache("steam_agent.json"),
+            self._cache("web", "storage", "Cookies"), self._cache("web", "steam-chat", "storage", "x"),
+            self._cache("patches", h, "p1", "files", "orig.bin"), self._cache("wine-games", "_steam-cx", "user.reg"),
+            self._cache("steam-library", "steamapps", "common", "G", "g.exe"),
+            os.path.join(g, APP.BACKUP_DIR, "data.bin"), os.path.join(g, "_arabizer_backup_restored_1", "data.bin"))]
+        live = self._cache("live_memory.json")
+        _write(live, "{}")
+        old = time.time() - 400 * 86400
+        for p in keep:
+            os.utime(p, (old, old))
+        self._clean_all()
+        self.assertEqual([p for p in keep if not os.path.isfile(p)], [])
+        shutil.rmtree(self._cache("steam-library"))
+        shutil.rmtree(self._cache("wine-games", "_steam-cx"))
+        shutil.rmtree(self._cache("wineprefix"))
+        for n in ("store_gog.token", "steam_agent.token", "steam_agent.json", "live_memory.json"):
+            os.remove(self._cache(n))
+
+    def test_links_inside_cleaned_folders_are_not_followed(self):
+        mine = self._put(os.path.join(HOME, "Documents", "my.txt"))
+        d = self._cache("store_art", "sub")
+        os.makedirs(d, exist_ok=True)
+        try:
+            os.symlink(os.path.dirname(mine), os.path.join(d, "Documents"))
+        except OSError:
+            self.skipTest("لا اختصارات هنا")
+        APP.storage_clean("media")
+        self.assertTrue(os.path.isfile(mine))
+
+    def test_running_and_partial_downloads_stay(self):
+        now = time.time()
+        part, meta = self._put(self._cache("downloads", "wine.tar.xz.part")), self._put(self._cache("downloads", "wine.tar.xz.part.json"))
+        fresh, used = self._put(self._cache("downloads", "just.zip")), self._put(self._cache("downloads", "used.zip"))
+        dead = self._put(self._cache("downloads", "dead.zip.part"))
+        for p, days in ((part, 2), (meta, 2), (used, 2), (dead, 30)):
+            os.utime(p, (now - days * 86400,) * 2)
+        vid = self._put(self._cache("covers", "media", "v.mp4.part"))
+        APP.storage_clean("downloads")
+        APP.storage_clean("media")
+        self.assertEqual([os.path.exists(p) for p in (part, meta, fresh, used, dead, vid)], [True, True, True, False, False, True])
+        for p in (part, meta, fresh, vid):
+            os.remove(p)
+
+    def test_archive_of_unfinished_download_stays(self):
+        d = APP.dl_archive_dir("itch", "Stor Twin")
+        self._made.append(d)
+        f = self._put(os.path.join(d, "a.zip"))
+        jobs = [{"store": "itch", "title": "Stor Twin", "status": "done"}, {"store": "itch", "title": "Stor Twin", "status": "paused"}]
+        with mock.patch.object(APP, "dl_jobs", lambda: jobs):
+            self.assertEqual(APP.storage_clean("archives"), 0)
+            self.assertTrue(os.path.isfile(f))
+            del jobs[1]
+            self.assertGreater(APP.storage_clean("archives"), 0)
+        self.assertFalse(os.path.isdir(d))
+
+    def test_moved_game_keeps_env_saves_and_patch_originals(self):
+        old = self._game("Mover")
+        nw = self._put(os.path.join(old, "sub", "app.nw"))
+        qsp = self._put(os.path.join(old, "qsp", "story.qsp"))
+        app_ = os.path.join(old, "qsp")
+        md5 = lambda p: APP._hash12(p)  # noqa: E731
+        new = os.path.join(HOME, "Games", "stor2", "Mover v2")
+        self._made.append(os.path.dirname(new))
+
+        def places(root):
+            q = os.path.join(root, "qsp")
+            return [os.path.join(APP.builtin_game_prefix(root), "s.sav"), os.path.join(APP.proton_game_prefix(root), "pfx", "s.sav"),
+                    os.path.join(APP.patch_store(root), "p1", "manifest.json"), self._cache("refused", md5(root) + ".json"),
+                    os.path.join(APP._renpy_web_dir(root), "x"), os.path.join(APP._cache_copy(os.path.join(root, "sub", "app.nw"), "nw_apps"), "s.sav"),
+                    self._cache("qnav_saves", md5(os.path.join(q, "story.qsp")), "1.sav"),
+                    self._cache("nwjs_profiles", "qnav_" + md5(q), "Default", "x")]
+        self.assertTrue(os.path.isdir(app_) and os.path.isfile(nw) and os.path.isfile(qsp))
+        was = [(p, _read_bytes(self._put(p))) for p in places(old)]
+        os.makedirs(os.path.dirname(new))
+        os.rename(old, new)
+        APP.migrate_game_path(old, new)
+        now = places(new)
+        shutil.rmtree(os.path.join(APP.CACHE_DIR, "proton", "none"), ignore_errors=True)
+        self.assertEqual([p for p in now if not os.path.isfile(p)], [])
+        self.assertEqual([_read_bytes(p) for p in now], [b for _p, b in was])
+        self.assertEqual([p for p, _b in was if os.path.exists(p)], [])
+
+    def test_game_moved_before_the_fix_finds_its_env(self):
+        new = self._game("Healed")
+        old = os.path.join(HOME, "Games", "stor", "HealedOld")
+        sav = self._put(os.path.join(APP.builtin_game_prefix(old), "s.sav"))
+        items = APP.lib_load()
+        next(e for e in items if e["path"] == new)["moved_from"] = old
+        APP.lib_save(items)
+        APP.lib_heal_moved()
+        self.assertFalse(os.path.exists(sav))
+        self.assertTrue(os.path.isfile(os.path.join(APP.builtin_game_prefix(new), "s.sav")))
+        self.assertEqual(APP.lib_heal_moved(), 0)
+        # بيئة جديدة صارت للعبة بعد نقلها: لا تُستبدل، والقديمة تبقى
+        sav = self._put(os.path.join(APP.builtin_game_prefix(old), "s.sav"))
+        items = APP.lib_load()
+        next(e for e in items if e["path"] == new).pop("moved_done")
+        APP.lib_save(items)
+        self.assertEqual(APP.lib_heal_moved(), 0)
+        self.assertTrue(os.path.isfile(sav))
+
+    def test_patch_copies_only_of_games_really_gone(self):
+        pc = self._cache("patch_copies")
+        shutil.rmtree(pc, ignore_errors=True)
+        here = self._game("Still Here")
+        named = self._game("folder_x", appid="")
+        items = APP.lib_load()
+        next(e for e in items if e["path"] == named)["name"] = "Nice Given Name"  # اسمها في المكتبة غير اسم مجلدها
+        APP.lib_save(items)
+        keys = {n: APP.tr_game_key(p) for n, p in (("here", here), ("named", named))}
+        lost = os.path.join(HOME, "Volumes-off", "card", "Away")
+        APP.lib_save(APP.lib_load() + [{"name": "Away", "path": lost, "engine": "custom"}])
+        keys["away"] = APP.tr_game_key(lost)
+        keys["gone"] = "steam-999001"
+        for k in keys.values():
+            self._put(os.path.join(pc, k, "p.zip"), 500)
+        # أُزيلت في إصدار سابق بلا مفتاح محفوظ: تُعرف من ملفات الباتش الموجودة فيها
+        sampled = self._game("other_y")
+        self._put(os.path.join(sampled, "data", "patched.bin"), 321)
+        keys["sampled"] = "someoldname"
+        os.makedirs(os.path.join(pc, "someoldname"))
+        _write(os.path.join(pc, "someoldname", "p.json"), json.dumps({"sample": [["data/patched.bin", 321, False]]}))
+        for p in (here, named, sampled):
+            APP.lib_remove(p)
+        got = [os.path.basename(p) for p in APP.storage_orphan_patch_copies()]
+        self.assertEqual(got, [keys["gone"]])
+        for bad in ("[]", "{تالف", ""):  # مكتبة فارغة أو تالفة: لا نعرف ألعابه، فلا نقترح شيئاً
+            _write(APP.LIB_PATH, bad)
+            APP._LIB_CACHE[0] = None
+            self.assertEqual(APP.storage_orphan_patch_copies(), [])
+        shutil.rmtree(pc)
+
+    def test_trash_failure_deletes_nothing(self):
+        d = self._cache("patch_copies", "steam-999002")
+        self._put(os.path.join(d, "p.zip"))
+        self._game("Any Game")
+        with mock.patch.object(APP, "move_to_trash", return_value="لا سلة"):
+            self.assertEqual(APP.storage_clean("orphans"), 0)
+        self.assertTrue(os.path.isfile(os.path.join(d, "p.zip")))
+        shutil.rmtree(d)
+
+    def test_safe_temp_is_cleaned_and_its_size_known_before(self):
+        for p in (("web", "cache", "a"), ("web", "steam-chat", "cache", "b"), ("tmp_fonts", "f.bundle"), ("store_art", "c.jpg"),
+                  ("covers", "media", "d.jpg")):
+            self._put(self._cache(*p), 50000)
+        before = APP.storage_usage()["clean"]
+        for k in ("web", "fonts", "media"):
+            self.assertGreaterEqual(before[k], 50000, k)
+            self.assertEqual(APP.storage_clean(k), before[k], k)
+            self.assertEqual(APP.storage_usage()["clean"][k], 0, k)
+        self.assertFalse(os.path.isdir(self._cache("tmp_fonts")))  # ما دام المجلد باقياً وناقصاً لا تُنزَّل الخطوط ثانية
+
+    def test_open_browser_cache_is_left_and_clean_is_measured(self):
+        a, b = self._put(self._cache("web", "cache", "a"), 3 << 20), self._put(self._cache("web", "steam-chat", "cache", "b"), 50000)
+        r = APP.storage_clean_measured(["web"], busy=[os.path.dirname(b)], wait=0.5)
+        self.assertEqual([os.path.exists(a), os.path.exists(b)], [False, True])  # الدردشة مفتوحة: مؤقتها لا يُمس
+        self.assertGreaterEqual(r["deleted"], 3 << 20)
+        self.assertEqual(set(r), {"deleted", "gained", "free"})
+        os.remove(b)
+
+    def test_result_says_what_the_disk_gained(self):
+        r = {"deleted": 3 << 30, "gained": 3 << 30, "free": 50 << 30}
+        t = APP.storage_result_text(r, ["media"])
+        self.assertTrue("زادت المساحة الحرة" in t and "3 GB" in t and "50 GB" in t, t)
+        t = APP.storage_result_text(dict(r, gained=0), ["media"])
+        self.assertTrue(t.startswith("حُذف") and "زادت" not in t, t)  # لا يقول إن المساحة زادت وهي لم تزد
+        self.assertIn("سلة المحذوفات", APP.storage_result_text(dict(r, gained=0), ["orphans"]))
+        self.assertIn("قيد الاستعمال", APP.storage_result_text(dict(r, deleted=0), ["web"], ["x"]))
+        n = APP.storage_note({"free": 1 << 30, "estimated": True, "unknown": [("backup-old", 90 << 20), ("tiny", 5)]})
+        self.assertTrue("تقديرية" in n and "backup-old" in n and "tiny" not in n, n)
+
+    def test_size_is_what_will_really_be_freed(self):
+        d = os.path.join(HOME, "honest")
+        self._made.append(d)
+        a = self._put(os.path.join(d, "a", "x.bin"), 1 << 20)
+        try:
+            os.makedirs(os.path.join(d, "b"))
+            os.link(a, os.path.join(d, "b", "x.bin"))
+        except OSError:
+            self.skipTest("لا روابط صلبة هنا")
+        rows = lambda *n: [r for x in n for r in APP.disk_rows(os.path.join(d, x))]  # noqa: E731
+        self.assertEqual(APP.disk_freed(rows("a")), 0)  # حذف إحداهما وحدها لا يحرر شيئاً
+        self.assertTrue(1 << 20 <= APP.disk_freed(rows("a", "b")) < (1 << 20) + 65536)  # والاثنتان مرة واحدة
+        # نسخ APFS المشتركة (macOS): (المحجوز، الخاص، العائلة، عدد أفرادها)
+        fam = [(1000, 0, "c1", 3), (1000, 100, "c1", 3), (1000, 0, "c1", 3)]
+        self.assertEqual(APP.disk_freed(fam[:2]), 100)
+        self.assertEqual(APP.disk_freed(fam), 1100)
+        self.assertEqual(APP.disk_freed([(700, 700, None, 1)]), 700)
+
+    @unittest.skipUnless(sys.platform == "darwin", "عدّاد APFS على macOS وحده")
+    def test_apfs_clone_is_measured(self):
+        d = os.path.join(HOME, "apfs")
+        self._made.append(d)
+        a = self._put(os.path.join(d, "a", "x.bin"), 4 << 20)
+        os.makedirs(os.path.join(d, "b"))
+        subprocess.run(["/bin/cp", "-c", a, os.path.join(d, "b", "x.bin")], check=True)
+        os.sync()
+        one, both = APP.disk_rows(os.path.join(d, "a")), APP.disk_rows(d)
+        self.assertLess(APP.disk_freed(one), 1 << 20)
+        self.assertGreaterEqual(APP.disk_freed(both), 4 << 20)
+        self.assertLess(APP.disk_freed(both), 5 << 20)
+
+    def test_unknown_folder_is_named_not_hidden(self):
+        self._put(self._cache("save-test-xyz", "a.bin"), 12 << 20)
+        u = APP.storage_usage()
+        self.assertIn("save-test-xyz", [n for n, _s in u["unknown"]])
+        self.assertNotIn("save-test-xyz", [n for n in APP.STORAGE_DIRS])
+        self._clean_all()
+        self.assertTrue(os.path.isfile(self._cache("save-test-xyz", "a.bin")))  # ليس من صنع البرنامج: لا يُلمس
+        shutil.rmtree(self._cache("save-test-xyz"))
+
+    def test_every_folder_in_the_code_is_registered(self):
+        """أي ميزة تحفظ ملفات تحت CACHE_DIR تسجّل مجلدها في STORAGE_DIRS: لماذا وُجد، ومن يستخدمه، وهل يعود."""
+        bad, seen = [], set()
+        for f in sorted(Path(H.REPO, "src").rglob("*.py")):
+            names, odd = _cache_dir_names(ast.parse(_read(str(f)).replace("# @arabizer-part", "#")))
+            bad += ["%s:%d مسار لا يُقرأ من الكود" % (f.name, ln) for ln in odd
+                    if f.name not in ("storage.py", "library.py", "love_nw_runner.py")]  # أسماؤها من السجلين ومن _cache_copy
+            for n, ln in names:
+                seen.add(n)
+                if APP.storage_entry(n) is None:
+                    bad.append("%s:%d «%s» غير مسجّل في STORAGE_DIRS (src/library/storage.py)" % (f.name, ln, n))
+        self.assertEqual(bad + [n for n in APP.GAME_KEYED_DIRS if n not in APP.STORAGE_DIRS], [])
+        self.assertGreater(len(seen), 70)  # القارئ نفسه يعمل
+        for k, e in APP.STORAGE_DIRS.items():
+            self.assertEqual(len(e), 5, k)
+            self.assertIn(e[0], [x[0] for x in APP.STORAGE_KINDS], k)
+            self.assertTrue(e[1] and e[2], "%s: لماذا وُجد ومن يستخدمه" % k)
+            self.assertIn(e[3], APP.STORAGE_BACK, k)
+            self.assertIn(e[4], APP.STORAGE_RULES, k)
+        # والمسجّل الذي لا يُمس لا يدخل تحت أي زر تنظيف
+        for kind in APP.STORAGE_CLEAN:
+            for t in APP._clean_targets(kind):
+                top = os.path.relpath(t, APP.CACHE_DIR).split(os.sep)[0]
+                if top != "..":
+                    self.assertNotEqual(APP.storage_entry(top)[4], "never", t)
+
+    def test_unregistered_folder_is_rejected(self):
+        names, odd = _cache_dir_names(ast.parse(
+            'a = os.path.join(CACHE_DIR, "brand_new", x)\nb = os.path.join(CACHE_DIR, kind)\nc = os.path.join(CACHE_DIR, k + "_files")\n'
+            'd = CACHE_DIR + "/zzz"'))
+        self.assertEqual([n for n, _ in names], ["brand_new", "x_files"])
+        self.assertEqual(odd, [2, 4])
+        self.assertIsNone(APP.storage_entry("brand_new"))
+        self.assertIsNotNone(APP.storage_entry("gog_files"))
+
+
+def _read_bytes(path):
+    with open(path, "rb") as f:
+        return f.read()
+
+
+def _cache_dir_names(tree):
+    """أول جزء من كل مسار تحت CACHE_DIR في الكود: ([(الاسم، السطر)]، [سطور مسار لا يُعرف من الكود]). «%s» تصير x."""
+    names, odd = [], []
+    roots = ("CACHE_DIR", "_GUARD_HOME")
+
+    def is_root(a):
+        if isinstance(a, ast.Call) and getattr(a.func, "attr", "") == "escape" and a.args:
+            a = a.args[0]
+        return isinstance(a, ast.Name) and a.id in roots
+
+    def texts(a):
+        if isinstance(a, ast.Constant) and isinstance(a.value, str):
+            return [a.value]
+        if isinstance(a, ast.IfExp):
+            x, y = texts(a.body), texts(a.orelse)
+            return x + y if x and y else None
+        if isinstance(a, ast.BinOp) and isinstance(a.op, ast.Mod):
+            x = texts(a.left)
+            return [re.sub(r"%[sd]", "x", s) for s in x] if x else None
+        if isinstance(a, ast.BinOp) and isinstance(a.op, ast.Add):
+            x, y = texts(a.left) or ["x"], texts(a.right) or ["x"]
+            return [i + j for i in x for j in y] if texts(a.left) or texts(a.right) else None
+        if isinstance(a, ast.Name) and isinstance(getattr(APP, a.id, None), str) and a.id.isupper():
+            return [getattr(APP, a.id)]
+        return None
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Call) and getattr(n.func, "attr", "") == "join" and n.args:
+            i = 0 if is_root(n.args[0]) else next((i for i, a in enumerate(n.args) if isinstance(a, ast.Constant)
+                                                   and a.value == ".game_arabizer"), None)
+            if i is None or i + 1 >= len(n.args):
+                continue
+            got = texts(n.args[i + 1])
+            if got:
+                names += [(re.split(r"[/\\\\]", s)[0], n.lineno) for s in got]
+            else:
+                odd.append(n.lineno)
+        elif isinstance(n, ast.Call) and getattr(n.func, "id", "") == "_cache_copy" and len(n.args) > 1:
+            names += [(s, n.lineno) for s in texts(n.args[1]) or []]
+        elif isinstance(n, ast.BinOp) and isinstance(n.op, ast.Add) and (is_root(n.left) or is_root(n.right)):
+            odd.append(n.lineno)
+    return names, sorted(odd)
 
 
 class Uninstall(unittest.TestCase):

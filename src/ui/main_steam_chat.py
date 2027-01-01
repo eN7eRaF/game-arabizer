@@ -1,11 +1,7 @@
 # @arabizer-part indent=8
 # ================= دردشة أصدقاء ستيم: فتحها وإشعاراتها وحالة الظهور =================
 def steam_chat_running(self):
-    pr = getattr(self, "steam_chat_proc", None)
-    try:
-        return pr is not None and pr.state() != QtCore.QProcess.ProcessState.NotRunning
-    except RuntimeError:
-        return False
+    return self.web_alive(getattr(self, "steam_chat_proc", None))
 
 
 def steam_chat_open(self, sid=""):
