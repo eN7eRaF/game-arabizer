@@ -932,13 +932,13 @@ class ReadyCard(QtWidgets.QFrame):
         self.nm.setText(self.nm.fontMetrics().elidedText(self.g["title"], Qt.TextElideMode.ElideRight, max(40, self.nm.width())))
 
 
-def tile_state(main, it):
-    """حالة اللعبة تحت غلافها: (النص، لونه، نسبة الخط، رمادي؟)."""
+def tile_state(main, it, here=None):
+    """حالة اللعبة تحت غلافها: (النص، لونه، نسبة الخط، رمادي؟). here كما في game_status."""
     p = os.path.abspath(it.get("path") or "")
     if getattr(main, "busy", False) and getattr(main, "job_root", None) and os.path.abspath(main.job_root) == p:
         d, n = getattr(main, "job_prog", (0, 0))
         return ("يُعرّب الآن" + (" %d٪" % (d * 100 // n) if n else ""), "accent", d / n if n else 0.0, False)
-    st, tone = game_status(it)
+    st, tone = game_status(it, here)
     total, done = it.get("total") or 0, it.get("done") or 0
     ratio = done / total if total else 0.0
     if p in [os.path.abspath(x) for x in getattr(main, "jq", [])]:

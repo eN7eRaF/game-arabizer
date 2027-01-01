@@ -4748,9 +4748,34 @@ class UiFreezeWatch(unittest.TestCase):
             self.assertIn("busy_worker_for_test", txt)
             self.assertIn("الواجهة لا تستجيب", txt)
             self.assertIn("freeze_here_for_test", txt)
+            self.assertIn("-- بعد", txt)  # أكثر من عيّنة في تجمّد قصير: هل بقي في المكان نفسه؟
             self.assertIn("انتهى التجمّد", txt)
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
+
+
+class DlStatusInMemory(unittest.TestCase):
+    """المكتبة تجمّدت ثانيتين على ماك المستخدم: كل بطاقة غير مثبتة تقرأ سجل التنزيلات من القرص مع كل رسمة (5.212.1)."""
+
+    def test_follows_every_write_without_reading(self):
+        tmp = tempfile.mkdtemp(prefix="dls-")
+        self.addCleanup(shutil.rmtree, tmp, True)
+        with mock.patch.object(APP, "DL_STATE", os.path.join(tmp, "a.json")):
+            self.assertIsNone(APP.dl_status("gog:1"))
+            APP.dl_save({"gog:1": {"key": "gog:1", "status": "queued"}})
+            with mock.patch.object(APP, "open", side_effect=AssertionError("قرأ القرص"), create=True):
+                self.assertEqual(APP.dl_status("gog:1"), "queued")
+                self.assertIsNone(APP.dl_status("gog:2"))
+            APP.dl_update("gog:1", status="app")
+            self.assertEqual(APP.dl_status("gog:1"), "app")
+            APP.dl_save({})
+            self.assertIsNone(APP.dl_status("gog:1"))
+            got = []
+            with APP.DL_LOCK:  # خيط تنزيل يكتب الآن: الرسم لا ينتظره
+                t = threading.Thread(target=lambda: got.append(APP.dl_status("gog:1")))
+                t.start()
+                t.join(5)
+                self.assertEqual(got, [None])
 
 
 class LibLoadCache(unittest.TestCase):

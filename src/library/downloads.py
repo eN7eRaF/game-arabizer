@@ -67,14 +67,32 @@ def dl_art_key(j):
             "image": j.get("image"), "tall": j.get("tall")}
 
 
+_DL_SEEN = [None, {}]  # [الملف، {المفتاح: حاله}]: آخر ما قُرئ أو حُفظ
+
+
+def _dl_seen(d):
+    _DL_SEEN[:] = DL_STATE, {k: j.get("status") for k, j in d.items() if isinstance(j, dict)}
+
+
 def dl_load():
     with DL_LOCK:
         try:
             with open(DL_STATE, encoding="utf-8") as f:
                 d = json.load(f)
-            return d if isinstance(d, dict) else {}
+            d = d if isinstance(d, dict) else {}
         except (OSError, ValueError):
-            return {}
+            d = {}
+        _dl_seen(d)
+        return d
+
+
+def dl_status(key):
+    """حال تنزيل من الذاكرة، أو None. للرسم: يُسأل لكل بطاقة في كل رسمة، فلا يقرأ القرص ولا ينتظر من يكتب فيه."""
+    path, seen = _DL_SEEN
+    if path != DL_STATE:
+        dl_load()
+        seen = _DL_SEEN[1]
+    return seen.get(key)
 
 
 def dl_save(d):
@@ -84,6 +102,7 @@ def dl_save(d):
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(d, f, ensure_ascii=False, indent=1)
         os.replace(tmp, DL_STATE)
+        _dl_seen(d)
 
 
 def dl_update(key, **kw):

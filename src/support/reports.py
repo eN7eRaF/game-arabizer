@@ -790,18 +790,18 @@ def ui_freeze_watch(hb, main_ident, limit=2.0, logp=None):
         return out
 
     def loop():
-        state = None  # (بداية التجمّد، آخر عيّنة)
+        state = None  # (بداية التجمّد، آخر عيّنة، عددها)
         while True:
             time.sleep(0.5)
             now = time.monotonic()
             lag = now - hb[0]
             if lag > limit:
                 if state is None:
-                    state = [hb[0], now]
+                    state = [hb[0], now, 1]
                     write("\n== %s  Game Arabizer %s — الواجهة لا تستجيب منذ %.1f ث:\n%s"
                           % (time.strftime("%Y-%m-%d %H:%M:%S"), VERSION, lag, stack()))
-                elif now - state[1] > 6:  # تجمّد طويل: عيّنة ثانية (هل تغيّر المكان؟)
-                    state[1] = now
+                elif now - state[1] > (0.4 if state[2] < 4 else 6):  # هل تغيّر المكان؟ أربع متقاربة: تجمّد 3 ثوانٍ كانت له عيّنة واحدة لا تقول السبب
+                    state[1:] = now, state[2] + 1
                     write("-- بعد %.1f ث:\n%s" % (lag, stack()))
             elif state is not None:
                 write("-- انتهى التجمّد بعد %.1f ث\n" % (hb[0] - state[0]))

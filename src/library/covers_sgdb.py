@@ -1124,9 +1124,9 @@ def ago_days(days):
     return "أمس" if days == 1 else ("منذ يومين" if days == 2 else "منذ %d أيام" % days if days <= 10 else "منذ %d يوماً" % days)
 
 
-def game_status(e):
-    """حالة التعريب لعرضها على الغلاف: (النص، النوع ok|warn|info|bad)."""
-    if not os.path.exists(e.get("path", "")):
+def game_status(e, here=None):
+    """حالة التعريب لعرضها على الغلاف: (النص، النوع ok|warn|info|bad). here: هل مجلدها موجود، إن عُرف من قبل (الرسم لا يسأل القرص)."""
+    if not (os.path.exists(e.get("path", "")) if here is None else here):
         return "غير موجودة", "bad"
     total, done = e.get("total") or 0, e.get("done") or 0
     if e.get("original") and (total or e.get("updated")):

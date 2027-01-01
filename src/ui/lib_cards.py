@@ -95,9 +95,14 @@ class GameCard(LibCard):
         nm = it.get("_display") or it.get("name", "?")
         super().__init__(main, it.get("path", ""), nm + ("  ·  %d أجزاء" % it["_parts"] if it.get("_parts", 1) > 1 else ""))
         self.it, self.path = it, it.get("path", "")
+        self.here = os.path.exists(self.path)  # مرة مع كل تحديث للمكتبة، لا مع كل رسمة
 
     def state(self):
-        return tile_state(self.main, self.it)
+        return tile_state(self.main, self.it, self.here)
+
+    def tone(self):
+        """حال تعريبها: plain وwarn وok… (game_status)."""
+        return game_status(self.it, self.here)[1]
 
     def side(self):
         return game_source_name(self.it)
@@ -115,7 +120,7 @@ class GameCard(LibCard):
         return self.path in self.main.running
 
     def button(self, active):
-        if self.it.get("dl_fresh") and game_status(self.it)[1] == "plain":  # اكتمل تنزيلها الآن: التعريب بضغطة
+        if self.it.get("dl_fresh") and self.tone() == "plain":  # اكتمل تنزيلها الآن: التعريب بضغطة
             return "عرّب الآن", "accent"
         return None
 
@@ -132,11 +137,11 @@ class GameCard(LibCard):
 
     def arabic(self):
         """تعمل بالعربية الآن."""
-        return game_status(self.it)[1] in ("ok", "warn", "info") and not self.it.get("original")
+        return self.tone() in ("ok", "warn", "info") and not self.it.get("original")
 
     def next_step(self):
         """الزر الثاني في صف «آخر ما لعبت»: (نصه، شكله، ما يفعله). يعرّبها أو يكمل تعريبها، وإن اكتمل فصفحتها."""
-        t = {"warn": "أكمل التعريب", "plain": "عرّبها"}.get(game_status(self.it)[1])
+        t = {"warn": "أكمل التعريب", "plain": "عرّبها"}.get(self.tone())
         return (t, "light", lambda: self.main.start_job(self.path)) if t else ("صفحة اللعبة", "light", self.open)
 
     def played(self):
@@ -152,7 +157,7 @@ class GameCard(LibCard):
         return lib_engine_name(self.it)
 
     def can_play(self):
-        return not self.running() and os.path.exists(self.path)
+        return not self.running() and self.here
 
     def play(self):
         self.main.play(self.path)

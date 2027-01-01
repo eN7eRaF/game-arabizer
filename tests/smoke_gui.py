@@ -156,6 +156,34 @@ def until(cond, tries=60):
             return
 
 
+class DiskWatch:
+    """كل سؤال للقرص من خيط الواجهة داخل with: اسم الدالة ومن استدعاها. الرسم لا يسأله: على جهاز مشغول يتجمّد البرنامج."""
+    NAMES = [(os, n) for n in ("stat", "lstat", "listdir", "scandir")] + [
+        (os.path, n) for n in ("exists", "isfile", "isdir", "getsize", "getmtime")] + [(__import__("builtins"), "open")]
+
+    def __enter__(self):
+        import threading
+        self.hits, me, self.old = [], threading.get_ident(), [(o, n, getattr(o, n)) for o, n in self.NAMES]
+
+        def spy(name, real):
+            def call(*a, **kw):
+                if threading.get_ident() == me:
+                    f, at = sys._getframe(1), []  # لا traceback: هو نفسه يسأل القرص
+                    while f and len(at) < 6:
+                        at.append(f.f_code.co_name)
+                        f = f.f_back
+                    self.hits.append("%s ← %s" % (name, " ← ".join(at)))
+                return real(*a, **kw)
+            return call
+        for o, n, real in self.old:
+            setattr(o, n, spy(n, real))
+        return self
+
+    def __exit__(self, *_):
+        for o, n, real in self.old:
+            setattr(o, n, real)
+
+
 def shot(w, name):
     """صورة للنافذة في مجلد SMOKE_SHOTS (يرفعها فحص الماك لتراجعها قبل الدمج)."""
     d = os.environ.get("SMOKE_SHOTS")
@@ -975,6 +1003,22 @@ def drive():
         w.refresh_library()
         yield from until(w.lib_recent.isVisible)
         assert w.lib_recent.isVisible(), "صف «آخر ما لعبت» لم يظهر"
+        # الرسم من الذاكرة: لا يسأل القرص في أي شكل، لأي نوع من البطاقات
+        _base = type(w.lib_cards[renpy]).__mro__[1]
+        _kinds = {c_.__name__: c_ for c_ in _base.__subclasses__() + [y_ for x_ in _base.__subclasses__() for y_ in x_.__subclasses__()]}
+        _own = [_kinds["OwnedCard"](w, {"key": "gog:%d" % i_, "id": i_, "store": "gog", "title": "Owned %d" % i_}) for i_ in range(6)]
+        _dls = [_kinds["DlCard"](w, {"key": "itch:%d" % i_, "id": i_, "store": "itch", "title": "Dl %d" % i_, "status": st_, "got": 3, "size": 9})
+                for i_, st_ in enumerate(("paused", "queued", "error"))]
+        w.lib_sections_fill([("", _dls + [w.lib_cards[renpy], w.lib_cards[rpgm]] + _own)])
+        yield 100
+        for k_ in list(app_mod.LIB_VIEWS) + ["cover"]:
+            w.lib_view_set(k_)
+            yield from until(lambda: not w.covers.pending)
+            w.grids[0].setCurrentRow(3)
+            with DiskWatch() as _dw:
+                w.lib_scroll.widget().grab()
+            assert not _dw.hits, "الرسم يسأل القرص في %s (%d مرة):\n%s" % (k_, len(_dw.hits), "\n".join(sorted(set(_dw.hits))))
+        ok("✔ المكتبة: رسم البطاقات لا يسأل القرص في أي شكل")
         _LV, _many = app_mod.LIB_VIEWS, [type(w.lib_cards[renpy])(w, {"path": "/x/%03d" % i_, "name": "Game %03d" % i_})
                                          for i_ in range(150)]
         w.lib_sections_fill([("", _many)])
