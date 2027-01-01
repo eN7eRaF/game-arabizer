@@ -9729,6 +9729,14 @@ class LibraryViews(unittest.TestCase):
         APP.lib_view_put(c, size=99)
         self.assertEqual(APP.lib_view_get(c), ("cover", 3))
 
+    def test_list_columns_fit(self):
+        for w in (420, 600, 759, 760, 1000, 1600):
+            for h in APP.LIB_VIEWS["list"]["sizes"]:
+                cols = APP.list_cols(w, h)
+                self.assertEqual("last" in cols, w >= 760)
+                x = list(cols.values())
+                self.assertTrue(all(a[0] >= b[0] + b[1] for a, b in zip(x, x[1:])) and x[-1][0] >= 0, (w, h, cols))
+
     def test_big_screen_keeps_saved(self):
         c = {"lib_view": "mini", "lib_size": {"mini": 0}}
         self.assertEqual(APP.lib_view_get(c, big=True), ("cover", 1))

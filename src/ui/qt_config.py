@@ -395,6 +395,9 @@ def qss(theme, accent=None):
     QPushButton#viewOpt:hover { background: %(panel2)s; }
     QPushButton#viewOpt:focus { border-color: %(border2)s; }
     QPushButton#viewOpt:checked { background: %(panel3)s; font-weight: 600; }
+    QPushButton#colHead { background: transparent; border: none; padding: 0; text-align: left; font-size: 12px; color: %(muted)s; }
+    QPushButton#colHead:hover, QPushButton#colHead:focus, QPushButton#colHead[on="true"] { color: %(text)s; }
+    QPushButton#colHead[on="true"] { font-weight: 600; }
     QSlider#sizeSlider { min-height: 28px; background: transparent; }
     QSlider#sizeSlider::groove:horizontal { height: 6px; border-radius: 3px; background: %(border2)s; }
     QSlider#sizeSlider::add-page:horizontal { height: 6px; border-radius: 3px; background: %(accent)s; }

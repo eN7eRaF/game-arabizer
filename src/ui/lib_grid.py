@@ -61,6 +61,14 @@ class LibDelegate(StoreDelegate):
             return (QtCore.QRect(a.center().x() - w // 2, a.bottom() - h - 11, w, h),) + b
         return (self.btn_rect(cell),) + b
 
+    def hit(self, card, cell, pos, quick):
+        """ما تفعله ضغطة في هذا المكان. quick: ظهرت علامة التشغيل بوضوح (لا ضغطة عابرة تمر على منتصف الغلاف)."""
+        b, (c, d) = self.btn_geo(card, cell, True), self.play_geo(card, cell)
+        if b and b[0].contains(pos):
+            return card.press
+        near = (pos.x() - c.x()) ** 2 + (pos.y() - c.y()) ** 2 <= (d / 2 + 6) ** 2
+        return card.play if near and quick and self.grid.quick(card) else card.open
+
     def play_geo(self, card, cell):
         """(مركز علامة التشغيل، قطرها). تعلو فوق زر الصورة إن زاحمها."""
         a, b = self.art_rect(cell), self.btn_geo(card, cell, True)
@@ -317,8 +325,7 @@ class LibGrid(StoreGrid):
     def __init__(self, main):
         super().__init__(main)
         self.cards, self.rows = [], {}
-        self.dele = LibDelegate(self)
-        self.setItemDelegate(self.dele)
+        self.deles = LibDelegate(self), LibListDelegate(self)
         self.keys = False       # التحديد من لوحة المفاتيح: يُرسم. ومن ضغطة الفأرة لا
         self.hover_t = 0.0
         self.down = None        # اللعبة التي بدأت عليها الضغطة
@@ -342,12 +349,28 @@ class LibGrid(StoreGrid):
         v = LIB_VIEWS[view]
         self.view, self.MINW = view, v["sizes"][size]
         self.GAP, self.RATIO, self.wide, self.text = v["gap"], v["ratio"], v["wide"], v["text"]
+        self.dele = self.deles[view == "list"]
+        self.setItemDelegate(self.dele)
         self.zoom.clear()
+
+    def cols(self, w, h):
+        """أعمدة القائمة، بمكان يتسع لأزرار ما فيها («تنزيل وتثبيت» أعرض من «العب»)."""
+        return list_cols(w, h, bool(self.cards) and isinstance(self.cards[0], OwnedCard))
+
+    def relayout(self, avail):
+        if self.view != "list":
+            return super().relayout(avail)
+        size = QtCore.QSize(avail - 1, self.MINW)
+        if self.gridSize() != size:
+            self.setGridSize(size)
+        return self.count() * self.MINW + 4
 
     def minw(self):
         return self.MINW * 5 // 4 if BIGMODE["on"] else self.MINW  # الشاشة الكبيرة: أغلفة تُرى من بعيد
 
     def cell_h(self, w):
+        if self.view == "list":
+            return self.MINW
         return int(w * self.RATIO) + self.dele.text_h() + 2
 
     def art(self, card, a):
@@ -499,16 +522,7 @@ class LibGrid(StoreGrid):
         if card is None or down is None or down.key != card.key or ev.button() != Qt.MouseButton.LeftButton:
             return
         cell = self.visualRect(idx)
-        b, (c, d) = self.dele.btn_geo(card, cell, True), self.dele.play_geo(card, cell)
-        d = d / 2 + 6
-        if b and b[0].contains(pos):
-            go = card.press
-        # التشغيل السريع فقط بعد ظهور علامته بوضوح (لا ضغطة عابرة تمر على منتصف الغلاف فتشغّل اللعبة)
-        elif self.hover == idx.row() and time.time() - self.hover_t >= 0.45 and self.quick(card) and \
-                (pos.x() - c.x()) ** 2 + (pos.y() - c.y()) ** 2 <= d * d:
-            go = card.play
-        else:
-            go = card.open
+        go = self.dele.hit(card, cell, pos, self.hover == idx.row() and time.time() - self.hover_t >= 0.45)
         QtCore.QTimer.singleShot(0, go)  # بعد انتهاء الحدث: فتح الصفحة قد يعيد بناء المكتبة
 
     def _ask_menu(self, pos):
@@ -531,6 +545,9 @@ class LibGrid(StoreGrid):
             tip = card.tip() if card else ""
             if card and (not self.text or self.MINW < 150):  # ما لا يتسع له الشكل
                 tip += "\n" + "، ".join(x for x in (card.state()[0], card.side()) if x)
+                if self.view == "list" and card.last():
+                    tip += "\n" + "، ".join(x for x in ("لعبتها " + fmt_playtime(card.played()) if card.played() >= 60 else "",
+                                                        "آخر مرة " + fmt_ago(card.last())) if x)
             QtWidgets.QToolTip.showText(ev.globalPos(), tip, self)
             return True
         return super().viewportEvent(ev)
