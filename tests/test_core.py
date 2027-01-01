@@ -14538,6 +14538,37 @@ class WolfWineSoftMode(unittest.TestCase):
         self.assertTrue(os.path.isfile(os.path.join(g, APP.BACKUP_DIR, "Game.ini")))
         self.assertFalse(APP.wolf_wine_softmode(os.path.join(HOME, "NoSuchGame")))
 
+    def _game(self, *files):
+        g = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, g, True)
+        for rel in files:
+            os.makedirs(os.path.dirname(os.path.join(g, rel)), exist_ok=True)
+            open(os.path.join(g, rel), "wb").close()
+        return g
+
+    def test_first_run_has_no_ini(self):
+        """Leanna's Slice of Life بعد إعادة تثبيتها: لا Game.ini حتى تكتبه اللعبة عند خروجها، وفيه SoftModeFlag=0."""
+        for rel in ("Data/BasicData.wolf", "Data/BasicData/Game.dat", "Data.wolf"):
+            g = self._game("Game.exe", rel)
+            self.assertTrue(APP.wolf_wine_softmode(g), rel)
+            self.assertEqual(_read(os.path.join(g, "Game.ini")), "SoftModeFlag=1\n")
+            before = APP.patch_snapshot(g)  # وملف كتبه البرنامج قبل اللقطة ليس من الباتش
+            self.assertEqual(APP.patch_exe_finalize(g, before, "exe", None, log=lambda m: None)["files"], [])
+        g = self._game("Game.exe", "Data/Scripts.rxdata")  # محرك آخر
+        self.assertFalse(APP.wolf_wine_softmode(g))
+        self.assertFalse(os.path.exists(os.path.join(g, "Game.ini")))
+
+    def test_launch_from_steam_sets_it(self):
+        """لعبة WOLF تُشغَّل من Steam لا من Wine مباشرة: ثقيلة على الماك لأن الإعداد لم يُضبط (أكد المستخدم أنه السبب)."""
+        g = self._game("Game.exe", "Data/BasicData.wolf")
+        _write(os.path.join(g, "Game.ini"), "Start=0\nSoftModeFlag=0\n")
+        seen = []
+        with mock.patch.object(APP, "_steamwin_launch", lambda *a: seen.append(_read(os.path.join(g, "Game.ini"))) or "P"), \
+                mock.patch.object(APP, "steam_offline_reason", lambda e: ""), \
+                mock.patch.object(APP, "steamwin_switch", lambda *a: True):
+            self.assertEqual(APP.steamwin_launch(g, "1013870"), "P")
+        self.assertEqual(seen, ["Start=0\nSoftModeFlag=1\n"])
+
 
 class JsonIdKeys(unittest.TestCase):
     """تقرير My Shrine Maiden Sister (Godot): ترجمة قيم «f» (تعبير الوجه) و«c» (الشخصية) و«bgm» أفقدت الشخصية صورتها."""

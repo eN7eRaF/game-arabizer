@@ -162,6 +162,10 @@ def steamwin_launch(root, appid, log=None, step=None, patience=300, stuck=75, ca
         tell("لا إنترنت: تعمل بلا اتصال")
     if not steamwin_switch(why, tell) and not why:
         steamwin_reconnect()
+    try:
+        wolf_wine_softmode(root)  # كما يضبطه التشغيل عبر Wine مباشرة
+    except OSError:
+        pass
     with steam_mode(why):
         return _steamwin_launch(root, appid, log, step, patience, stuck, cancelled, why)
 
