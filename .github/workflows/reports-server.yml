@@ -1,0 +1,27 @@
+name: فحص وسيط التقارير
+
+on:
+  push:
+    branches: [main]
+    paths: ["server/reports/**", ".github/workflows/reports-server.yml"]
+  pull_request:
+    paths: ["server/reports/**", ".github/workflows/reports-server.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: وسيط التقارير (محلي، بلا حساب)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: server/reports
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm test
