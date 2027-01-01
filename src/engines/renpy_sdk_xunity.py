@@ -242,12 +242,16 @@ def _xunity_files(root):
 
 
 _LIVE_LOCK = threading.RLock()
+SOUNDS_DONE = "\x00sounds"  # في ملف الذاكرة المشتركة وحده: أصواتها مصححة (speech_sounds.py)، فلا تُفحص مع كل قراءة
 
 
 def _live_memory():
     try:
         with _LIVE_LOCK, open(os.path.join(CACHE_DIR, "live_memory.json"), encoding="utf-8") as f:
-            return json.load(f)
+            d = json.load(f)
+        if d.pop(SOUNDS_DONE, None) is None:  # حُفظت قبل جدول الأصوات: تُصحَّح مرة، وتُكتب مع أول إضافة
+            sounds_repair(d, manual_all())
+        return d
     except Exception:  # noqa
         return {}
 
@@ -265,7 +269,8 @@ def live_memory_add(new):
         d.update(new)
         os.makedirs(CACHE_DIR, exist_ok=True)
         with open(p + ".tmp", "w", encoding="utf-8") as f:
-            json.dump(d, f, ensure_ascii=False)
+            json.dump(dict(d, **{SOUNDS_DONE: "1"}), f, ensure_ascii=False)
+        d.pop(SOUNDS_DONE, None)
         replace_busy(p + ".tmp", p)
         st = os.stat(p)
         return d, (st.st_mtime_ns, st.st_size)
@@ -326,6 +331,7 @@ def unity_load(info):
         mem.update({k: v for k, v in d.get("memory", d).items() if v and k in seen})
     except Exception:  # noqa
         pass
+    sounds_repair(mem, manual_load(info["root"]))
     if len(mem) < len(keys):
         try:
             back = {k: v for k, v in unity_prefill_recover(info["root"], mem).items() if k in seen}

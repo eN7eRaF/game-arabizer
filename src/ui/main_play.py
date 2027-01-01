@@ -64,6 +64,7 @@ def play(self, p, skip_upd=False, part_ok=False):
                            "اللعبة توقفت معها. ستعمل الآن كما كانت، وتترجمها «ترجمة الشاشة» (%s)."
                            % screen_hotkey_text(), "warn")
             ue_live_profile_existing(_ur)
+            ue_sounds(_ur)
         except Exception:  # noqa
             pass
     if IS_LINUX:  # ستيم دك: Proton يحمّل ملفات الإضافات (UE4SS / BepInEx) — يُعاد كل تشغيل (أول تشغيل يُنشئ مجلده)
