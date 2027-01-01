@@ -548,6 +548,7 @@ def patch_drop_old(root, pid):
         shutil.rmtree(os.path.join(patch_store(root), pid), ignore_errors=True)
     elif man:
         patch_uninstall(root, pid)
+    return bool(man)
 
 
 def patch_copy_installed(root, meta):
@@ -620,6 +621,7 @@ def patch_install(root, plan, name, log=print, src_info=None):
     if off:  # «العب بدون تعريب»: ملفات التعريب جانباً، وترجع فوق الباتش لو رُكّب الآن
         orig_mode_set(root, False)
     try:
+        wolf_unpacked_drop(root, log)
         return _patch_put(root, plan, name, log, src_info)
     finally:
         if off:
@@ -805,6 +807,7 @@ def patch_uninstall(root, pid, log=print):
     if off:  # «العب بدون تعريب»: ملفات الباتش المعرّبة محفوظة جانباً، فترجع لتُزال ثم يعود الوضع كما كان
         orig_mode_set(root, False)
     try:
+        wolf_unpacked_drop(root, log)
         _patch_undo(root, man, bak)
     finally:
         if off:
