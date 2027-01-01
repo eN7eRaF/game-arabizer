@@ -46,7 +46,7 @@ def storage_clean_items(items, busy=(), wait=4.0):
                 "تعذر النقل إلى سلة المحذوفات، فبقي في مكانه" if not x["safe"] and os.path.exists(x["paths"][0]) else
                 "قيد الاستعمال الآن، فلم يُحذف. أغلق المتصفح المدمج ثم أعد التنظيف" if x["kind"] == "web" and busy else
                 "قيد الاستعمال الآن، فلم يُحذف. أعد التنظيف بعد انتهاء التعريب" if x["kind"] == "fonts" and busy else
-                "قيد الاستعمال الآن، فلم يُحذف. أعد التنظيف بعد إغلاق اللعبة" if x["kind"] == "tools" and busy else
+                "قيد الاستعمال الآن، فلم يُحذف. أعد التنظيف بعد إغلاق اللعبة" if x["kind"] in ("tools", "profiles") and busy else
                 "لم يبق منه ما يُحذف الآن")
         res.append(dict(x, done=n, left=left, kept=info.get("kept")))
     direct, trash = (sum(x["done"] for x in res if storage_final(x) == s) for s in (True, False))

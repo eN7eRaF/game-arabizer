@@ -9339,6 +9339,48 @@ class StorageSafety(unittest.TestCase):
         kinds = {k for _n, by, _v in APP.STORAGE_TOOLS.values() for k in by or ()} - {"wine-alt"}
         self.assertEqual(kinds - set(APP.LAUNCH_KINDS), set())
 
+    def test_game_browser_temp_goes_and_its_save_stays(self):
+        p = self._cache("nwjs_profiles", "aabbccddeeff")
+        self._made.append(p)
+        ext = ("Default", "Storage", "ext", "abc", "def")
+        temp = [self._put(os.path.join(p, *q, "f"), 30000) for q in (
+            ("ShaderCache",), ("Default", "Cache", "Cache_Data"), ("Default", "Code Cache", "js"), ext + ("GPUCache",))]
+        keep = [self._put(os.path.join(p, *q)) for q in (
+            ("Default", "Local Storage", "leveldb", "1.ldb"), ("Default", "IndexedDB", "x.indexeddb.leveldb", "1.log"),
+            ("Default", "IndexedDB", "x.indexeddb.blob", "1", "00", "1"), ("Default", "File System", "000", "p", "s"),
+            ("Default", "Local Storage", "Cache", "odd"), ("save", "Cache", "slot1"), ("Default", "Preferences"), ("Default", "Cookies"))]
+        x = next(x for x in APP.storage_items() if x["id"] == "profiles")
+        r = APP.storage_clean_items([x], busy=[APP.profiles_dir()], wait=0)  # لعبة تعمل الآن
+        self.assertTrue("قيد الاستعمال" in r["items"][0]["left"] and os.path.isfile(temp[0]))
+        APP.storage_clean_items([x], wait=0)
+        self.assertEqual([os.path.exists(f) for f in temp + keep], [False] * 4 + [True] * 8)
+
+    def test_browser_save_returns_when_the_game_comes_back_elsewhere(self):
+        old = self._game("Back Again v1.0")
+        prof = lambda g: self._cache("nwjs_profiles", APP._hash12(os.path.join(g, "www")))  # noqa: E731
+        os.makedirs(os.path.join(old, "www"))
+        sav = self._put(os.path.join(prof(old), "Default", "Local Storage", "leveldb", "1.ldb"))
+        want = _read_bytes(sav)
+        APP.storage_of_game(APP.lib_get(old))  # إلغاء التثبيت يسأل عن أماكنها أولاً
+        new = self._game("Back Again v1.1")
+        self._made += [prof(new), prof(old)]
+        os.makedirs(os.path.join(new, "www"))
+        self.assertIsNone(APP.profile_open(prof(new), os.path.join(new, "www")))  # القديمة ما زالت موجودة: لها حفظها
+        shutil.rmtree(prof(new))
+        shutil.rmtree(old)
+        APP.lib_remove(old)
+        self.assertEqual(APP.profile_open(prof(new), os.path.join(new, "www")), prof(old))
+        got = os.path.join(prof(new), "Default", "Local Storage", "leveldb", "1.ldb")
+        self.assertEqual(_read_bytes(got), want)
+        self.assertEqual(APP.save_owner(prof(new))["path"], new)
+        _write(got, "أحدث")  # لعب بعدها: لا يُكتب فوق حفظه
+        self.assertIsNone(APP.profile_open(prof(new), os.path.join(new, "www")))
+        self.assertEqual(_read(got), "أحدث")
+        other = self._game("Other Game")
+        self._made.append(prof(other))
+        self.assertIsNone(APP.profile_open(prof(other), other))  # لعبة أخرى لا تأخذ حفظها
+        self.assertEqual(os.listdir(prof(other)), [APP.SAVE_OWNER])
+
     def test_leftovers_of_a_removed_game(self):
         g = self._game("Goner")
         other = self._game("Stays")

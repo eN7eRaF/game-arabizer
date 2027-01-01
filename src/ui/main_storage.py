@@ -326,7 +326,7 @@ def storage_busy(self):
     if self.busy:
         out.append(os.path.join(CACHE_DIR, "tmp_fonts"))
     if self.sessions:  # لعبة تعمل: أداتها مفتوحة الآن
-        out += [tool_root(t) for t in STORAGE_TOOLS] + [os.path.join(CACHE_DIR, "wine-games"), os.path.join(CACHE_DIR, "proton")]
+        out += [tool_root(t) for t in STORAGE_TOOLS] + [os.path.join(CACHE_DIR, "wine-games"), os.path.join(CACHE_DIR, "proton"), profiles_dir()]
     if self.sessions or self.busy:
         out.append(os.path.join(CACHE_DIR, "patch_copies"))
     return out

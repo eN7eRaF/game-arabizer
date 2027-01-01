@@ -8,6 +8,7 @@ def storage_of_game(entry):
     """أين قد تبقى ملفات هذه اللعبة خارج مجلدها. تُسأل قبل إزالتها (بعدها لا تُعرف أداتها)، ثم يقرر storage_leftovers."""
     p = os.path.abspath(entry.get("path") or "")
     out = {patch_copy_dir(p)}
+    profiles_mark(p)
     for j in dl_jobs():
         if os.path.abspath(j.get("dest") or os.sep) in (p, os.path.dirname(p)):
             out.add(dl_archive_dir(j["store"], j["title"]))

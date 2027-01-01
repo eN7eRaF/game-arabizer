@@ -118,6 +118,7 @@ STORAGE_CLEAN = {
     "media": ("الصور والمقاطع المؤقتة", "تُنزَّل من جديد عند فتح صفحة اللعبة. الأغلفة التي اخترتها تبقى"),
     "art": ("صور المتاجر", "تُنزَّل من جديد عند فتح المتجر"),
     "web": ("مؤقت المتصفح المدمج", "يعود وحده عند فتح المتاجر. دخولك إلى المواقع يبقى"),
+    "profiles": ("مؤقت الألعاب المشغّلة بالمتصفح", "تبنيه اللعبة وحدها حين تشغّلها. حفظها يبقى"),
     "fonts": ("خطوط Unity الجاهزة", "تُنزَّل من جديد حين تحتاجها لعبة تعرّبها"),
     "downloads": ("ملفات التنزيل", "مثبّتات أدوات استُخدمت. ما يُنزَّل الآن أو لم يكتمل يبقى"),
     "tools": ("أدوات تشغيل لا تحتاجها لعبة", "تعود بالتنزيل إن احتاجتها لعبة"),
@@ -378,6 +379,8 @@ def _clean_targets(kind, stop=None):
         return [os.path.join(CACHE_DIR, "sgdb_thumbs"), os.path.join(CACHE_DIR, "store_art")]
     if kind == "web":  # بجانبها storage: دخول المواقع، لا يُمس
         return [os.path.join(CACHE_DIR, "web", "cache"), os.path.join(CACHE_DIR, "web", "steam-chat", "cache")]
+    if kind == "profiles":
+        return profile_temp_dirs()
     if kind == "fonts":
         import glob
         return glob.glob(os.path.join(glob.escape(CACHE_DIR), "tmp_fonts*"))
