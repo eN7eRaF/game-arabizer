@@ -997,7 +997,7 @@ def run_nwjs(root, nw):
             rpgm_fix_helper_collisions(jd, notes.append)
             break
     prof = os.path.join(CACHE_DIR, "nwjs_profiles", hashlib.md5(os.path.abspath(root).encode("utf-8")).hexdigest()[:12])
-    os.makedirs(prof, exist_ok=True)
+    profile_open(prof, root)
     nm = os.path.basename(root.rstrip("/"))
     if nm == "app.nw":  # داخل تطبيق ماك: نسمّي السجل باسم اللعبة
         nm = os.path.basename(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(root.rstrip("/")))))) or nm

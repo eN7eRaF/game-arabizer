@@ -1164,7 +1164,7 @@ def run_qnav(skin_html, qsp_path, nw):
     import hashlib
     app = prepare_qnav(skin_html, qsp_path)
     prof = os.path.join(CACHE_DIR, "nwjs_profiles", "qnav_" + hashlib.md5(app.encode("utf-8")).hexdigest()[:12])
-    os.makedirs(prof, exist_ok=True)
+    profile_open(prof, qsp_path)
     logp = os.path.join(CACHE_DIR, "logs", "qnav.log")
     os.makedirs(os.path.dirname(logp), exist_ok=True)
     qnav_harvest_livetr(logp)
