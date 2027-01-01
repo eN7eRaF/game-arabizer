@@ -15581,6 +15581,38 @@ class WolfV2Archive(unittest.TestCase):
                 self.assertTrue(APP.install_wolf_font({"root": g}, log=lambda m: None))
             self.assertEqual(0x6708 in TTFont(os.path.join(g, "Data", "ArabizerSans.ttf")).getBestCmap(), want)
 
+    def test_text_language_setting_draws_two_byte_letters(self):
+        """Leanna's Slice of Life: «طيبة» ظهرت «xvルィ». إعداد لغة النص في Game.dat (5، لنسخة إنجليزية) يرسم البايت الثاني من كل
+        رمز وحده. جُرّب على محرك WOLF نفسه: 5 و6 و8 و9 و10 مكسورة، و0 و1 سليمتان."""
+        import struct
+        src = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
+        if not os.path.isfile(src):
+            self.skipTest("لا خط للفحص")
+        cfg = bytes.fromhex("280808013c010103010100060900000404050100 0101")
+        strs = [b"My Game\0", b"0000-0000\0", b"key\0", "ＭＳ ゴシック".encode("cp932") + b"\0", b"Arial\0", b"\0", b"\0"]
+
+        def dat(cfg):
+            return b"\x00W\x00\x00OL\x00FM\x00" + struct.pack("<I", len(cfg)) + cfg + struct.pack("<I", len(strs)) + \
+                b"".join(struct.pack("<I", len(x)) + x for x in strs) + b"\0" * 8
+
+        def run(data):
+            g = tempfile.mkdtemp()
+            self.addCleanup(shutil.rmtree, g, True)
+            gd = os.path.join(g, "Data", "BasicData", "Game.dat")
+            os.makedirs(os.path.dirname(gd))
+            with open(gd, "wb") as f:
+                f.write(data)
+            with mock.patch.object(APP, "_rgss_font", lambda log=print: (src, "DejaVu Sans")):
+                self.assertTrue(APP.install_wolf_font({"root": g}, log=lambda m: None))
+            return open(gd, "rb").read()[0x0e:0x0e + struct.unpack_from("<I", data, 0x0a)[0]]
+        for had, want in ((5, 1), (6, 1), (9, 1), (0, 0), (1, 1)):  # وبقية الإعدادات كما هي
+            old = cfg[:17] + bytes([had]) + cfg[18:]
+            self.assertEqual(run(dat(old)), cfg[:17] + bytes([want]) + cfg[18:])
+        self.assertEqual(run(dat(cfg[:10])), cfg[:10])  # محرك أقدم بلا هذا الإعداد
+        new = dat(cfg)[:6] + b"U" + dat(cfg)[7:]  # WOLF 3 (UTF-8): لا يُمس
+        self.assertFalse(APP.wolf_sjis(new))
+        self.assertEqual(run(new), cfg)
+
     def test_font_keeps_gamedat_size_field(self):
         """Imouto! Life (تقرير 5.128.1): «Basic info data Game.dat is corrupted» بعد التعريب. بعد نصوص Game.dat خانة
         بحجم الملف ناقص واحد؛ تغيير اسم الخط كبّر الملف 3 بايت فرفضته اللعبة. الخانة تُحدَّث مع الحجم الجديد."""

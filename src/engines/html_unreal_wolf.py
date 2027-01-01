@@ -1861,6 +1861,9 @@ def wolf_unpacked_drop(root, log=print):
     return changed
 
 
+WOLF_LANG = 17  # مكان إعداد لغة النص في إعدادات Game.dat
+
+
 def install_wolf_font(info, log=print):
     """يضع خطاً عربياً (باسم عائلة فريد) في مجلد اللعبة ومجلد Data، ويجعله كل خطوط Game.dat."""
     import struct
@@ -1889,6 +1892,10 @@ def install_wolf_font(info, log=print):
             log("WOLF: تعذر إضافة الحروف اليابانية إلى الخط (%s) — ما لم يُترجم منها يظهر مربعات" % friendly_error(ex))
         with open(dsts[0], "wb") as o:
             o.write(nf)
+        # لغة النص (الإعداد 17، والعدّ من صفر): 5 في Leanna الإنجليزية، فيرسم المحرك كل بايت وحده ويظهر نصف كل حرف: «xvルィ» مكان
+        # «طيبة». جُرّبت القيم على محرك WOLF 2: بـ 0 و1 (Shift-JIS) يُرسم الرمز كاملاً، وبغيرهما ينكسر أو لا يظهر
+        if _wu32(b, 0x0a) > WOLF_LANG and b[0x0e + WOLF_LANG] > 1:
+            b = b[:0x0e + WOLF_LANG] + b"\x01" + b[0x0f + WOLF_LANG:]
     import shutil
     shutil.copyfile(dsts[0], dsts[1])
     _record_installed(root, [os.path.relpath(p, root) for p in dsts])
