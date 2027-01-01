@@ -876,6 +876,8 @@ WOLF_FILE_RE = re.compile(r"\.(png|jpe?g|bmp|gif|webp|ogg|wav|mp3|mid|midi|ttf|o
 WOLF_SKIP_FIELD = re.compile(r"ファイル|画像|ｸﾞﾗﾌｨｯｸ|グラフィック|効果音|音声|ＢＧＭ|BGM|BGS|ﾌｫﾝﾄ|フォント|"
                              r"(?i:file|image|graphic|sound|font|path)")
 WOLF_LEAD = re.compile(r"^(?:@\d+\r?\n)?(?:\\E)?")
+# حروف يابانية لما لا يُترجم (رخصة OFL)
+WOLF_JA_FONT_URL = "https://raw.githubusercontent.com/google/fonts/d50d12f162efc7bde4ce60f64b03949c56c9f317/ofl/mplus1p/MPLUS1p-Regular.ttf"
 WOLF_FONT = "Arabizer Sans"  # اسم عائلة فريد: لا يختلط بخط Tahoma الخاص بـ Wine
 WOLF_FONT_FILE = "ArabizerSans.ttf"
 AUTO_WRAP_WOLF = 55
@@ -1874,6 +1876,10 @@ def install_wolf_font(info, log=print):
             return False
         with open(dsts[0], "rb") as fh:
             nf = font_alias_cps(fh.read(), s4_unicode_map())
+        try:  # ما بقي يابانياً في اللعبة، والرموز (★ ■ ：): بلا أشكالها في الخط تظهر مربعات
+            nf = font_add_missing(nf, _cached(WOLF_JA_FONT_URL, "MPLUS1p-Regular.ttf", log))
+        except Exception as ex:  # noqa
+            log("WOLF: تعذر إضافة الحروف اليابانية إلى الخط (%s) — ما لم يُترجم منها يظهر مربعات" % friendly_error(ex))
         with open(dsts[0], "wb") as o:
             o.write(nf)
     import shutil
