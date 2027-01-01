@@ -353,16 +353,13 @@ def wine_base_bg(self):
 def new_versions_bg(self, force=False):
     if getattr(self, "_nver_busy", False):
         return
-    now = time.time()
-    ents = [e for e in lib_load() if e.get("page_url") and os.path.isdir(e.get("path") or "")
-            and ("f95zone.to" in e["page_url"] or ".itch.io/" in e["page_url"])
-            and (force or now - (e.get("ver_chk") or 0) > 20 * 3600)]
-    if not ents:
-        return
     self._nver_busy = True
 
     def job():
-        res = []
+        now, res = time.time(), []
+        ents = [e for e in lib_load() if e.get("page_url") and os.path.isdir(e.get("path") or "")
+                and ("f95zone.to" in e["page_url"] or ".itch.io/" in e["page_url"])
+                and (force or now - (e.get("ver_chk") or 0) > 20 * 3600)]
         for e in ents[:40]:
             try:
                 res.append((e["path"], game_newer_version(e)))

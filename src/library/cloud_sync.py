@@ -53,7 +53,7 @@ def _cloud_state_set(gid, **kw):
         os.makedirs(os.path.dirname(p), exist_ok=True)
         with open(p + ".tmp", "w", encoding="utf-8") as f:
             json.dump(d, f, ensure_ascii=False)
-        os.replace(p + ".tmp", p)
+        replace_busy(p + ".tmp", p)
     return d
 
 

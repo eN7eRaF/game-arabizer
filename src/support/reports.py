@@ -779,9 +779,44 @@ def renpy_set_script(root, enable):
 UI_FREEZE_LOG = os.path.join(CACHE_DIR, "logs", "ui_freeze.log")
 
 
-def ui_freeze_watch(hb, main_ident, limit=2.0, logp=None):
+def screen_asleep():
+    """ماك: الشاشة مطفأة، أو الجهاز استيقظ لحظات ليُحدّث بياناته (DarkWake). غيره: لا نعرف، فلا."""
+    if sys.platform != "darwin":
+        return False
+    try:
+        import ctypes
+        cg = ctypes.CDLL("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")
+        return bool(cg.CGDisplayIsAsleep(cg.CGMainDisplayID()))
+    except (OSError, AttributeError):
+        return False
+
+
+def sleep_gap():
+    """الفرق بين ساعة اليوم ووقت عمل الجهاز: يكبر بقدر ما نام."""
+    if os.name == "nt":  # monotonic على ويندوز يعدّ النوم أيضاً
+        import ctypes
+        t = ctypes.c_ulonglong()
+        ctypes.windll.kernel32.QueryUnbiasedInterruptTime(ctypes.byref(t))
+        return time.time() - t.value / 1e7
+    return time.time() - time.monotonic()
+
+
+def ui_freeze_watch(hb, main_ident, limit=2.0, logp=None, asleep=screen_asleep, gap=sleep_gap):
     import traceback
     logp = logp or UI_FREEZE_LOG
+
+    def app_mtime():
+        try:
+            return os.stat(__file__).st_mtime_ns
+        except (OSError, NameError):
+            return None
+    app_t = app_mtime()
+
+    def lines(fr):
+        if app_mtime() == app_t:
+            return traceback.format_stack(fr)
+        # تحديث بدّل ملف البرنامج وهو يعمل: أسطره من الملف الجديد خاطئة، فالمكان وحده
+        return ['  File "%s", line %d, in %s\n' % (f.f_code.co_filename, n, f.f_code.co_name) for f, n in traceback.walk_stack(fr)][::-1]
 
     def write(txt):
         try:
@@ -799,27 +834,35 @@ def ui_freeze_watch(hb, main_ident, limit=2.0, logp=None):
     def stack():
         frames = sys._current_frames()
         fr = frames.get(main_ident)
-        out = "".join(traceback.format_stack(fr)[-14:]) if fr is not None else "(لا يوجد)\n"
+        out = "".join(lines(fr)[-14:]) if fr is not None else "(لا يوجد)\n"
         # والخيوط الأخرى: الواجهة قد تنتظر خيطاً يمسك بايثون (تعريب يحفظ ملفاً ضخماً، فك أرشيف...)
         names = {t.ident: t.name for t in threading.enumerate()}
         for tid, f2 in frames.items():
             if tid == main_ident or names.get(tid) == "ui-freeze-watch":
                 continue
-            st = traceback.format_stack(f2)[-4:]
-            if any(("/threading.py" in x and "wait" in x) or "selectors.py" in x or "queue.py" in x for x in st[-2:]):
+            st = lines(f2)[-4:]
+            if any(("/threading.py" in x and "wait" in x) or "selectors.py" in x or "queue.py" in x
+                   or "in _worker" in x for x in st[-2:]):
                 continue  # خيط ينتظر فقط
             out += "  [خيط %s]\n" % names.get(tid, tid) + "".join(st)
         return out
 
     def loop():
         state = None  # (بداية التجمّد، آخر عيّنة، عددها)
+        awake, was = 0.0, gap()  # آخر لحظة كان الجهاز فيها نائماً: التأخر يُحسب بعدها
         while True:
             time.sleep(0.5)
-            now = time.monotonic()
-            lag = now - hb[0]
+            now, g = time.monotonic(), gap()
+            slept, was = abs(g - was) > 1, g
+            if slept or (now - max(hb[0], awake) > limit and asleep()):  # لا أحد أمام البرنامج (ثلاثة إنذارات كاذبة، 5.214.0)
+                if state is not None:
+                    write("-- نام الجهاز أو انطفأت شاشته\n")
+                state, awake = None, now
+                continue
+            lag = now - max(hb[0], awake)
             if lag > limit:
                 if state is None:
-                    state = [hb[0], now, 1]
+                    state = [now - lag, now, 1]
                     write("\n== %s  Game Arabizer %s — الواجهة لا تستجيب منذ %.1f ث:\n%s"
                           % (time.strftime("%Y-%m-%d %H:%M:%S"), VERSION, lag, stack()))
                 elif now - state[1] > (0.4 if state[2] < 4 else 6):  # هل تغيّر المكان؟ أربع متقاربة: تجمّد 3 ثوانٍ كانت له عيّنة واحدة لا تقول السبب

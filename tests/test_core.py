@@ -4730,7 +4730,7 @@ class UiFreezeWatch(unittest.TestCase):
                     sum(range(2000))
             bw = threading.Thread(target=busy_worker_for_test, name="job")
             bw.start()
-            APP.ui_freeze_watch(hb, t.ident, limit=0.6, logp=logp)
+            APP.ui_freeze_watch(hb, t.ident, limit=0.6, logp=logp, asleep=lambda: False)
             t_end = time.monotonic() + 15  # لا نبضة: «الواجهة» متوقفة، حتى عيّنة ثانية (جهاز الماك في CI بطيء مع خيط مشغول)
             while time.monotonic() < t_end and not (os.path.isfile(logp) and "-- بعد" in _read(logp)):
                 time.sleep(0.1)
@@ -4756,6 +4756,58 @@ class UiFreezeWatch(unittest.TestCase):
             shutil.rmtree(tmp, ignore_errors=True)
 
 
+class UiFreezeWatchAsleep(unittest.TestCase):
+    """ثلاثة «تجمّدات» في سجل ماك المستخدم (5.214.0) كلها والجهاز نائم والشاشة مطفأة."""
+
+    def _watch(self, **k):
+        tmp = tempfile.mkdtemp(prefix="frz-")
+        self.addCleanup(shutil.rmtree, tmp, True)
+        p = os.path.join(tmp, "f.log")
+        hb = [time.monotonic()]
+        APP.ui_freeze_watch(hb, threading.main_thread().ident, limit=0.6, logp=p, **k)
+        self.addCleanup(lambda: hb.__setitem__(0, time.monotonic() + 1e6))  # المراقب يبقى حتى نهاية الفحوص: لا يكتب بعدها
+        return p
+
+    def _until(self, p, text):
+        end = time.monotonic() + 20
+        while time.monotonic() < end and not (os.path.isfile(p) and text in _read(p)):
+            time.sleep(0.1)
+        return _read(p) if os.path.isfile(p) else ""
+
+    def test_screen_off_is_not_a_freeze(self):
+        off = [True]
+        p = self._watch(asleep=lambda: off[0])
+        time.sleep(3)
+        self.assertFalse(os.path.exists(p), "سُجّل تجمّد والشاشة مطفأة")
+        off[0] = False  # عاد اللاعب والواجهة ما زالت متوقفة: تجمّد حقيقي
+        self.assertIn("الواجهة لا تستجيب", self._until(p, "الواجهة لا تستجيب"))
+        off[0] = True
+        self.assertIn("نام الجهاز", self._until(p, "نام الجهاز"))
+
+    def test_sleep_is_not_a_freeze(self):
+        slept = [0.0]
+
+        def gap():
+            slept[0] += 30  # ينام بين كل نظرتين
+            return slept[0]
+        p = self._watch(asleep=lambda: False, gap=gap)
+        time.sleep(3)
+        self.assertFalse(os.path.exists(p), "سُجّل تجمّد حول النوم")
+
+    def test_real_clocks(self):
+        self.assertAlmostEqual(APP.sleep_gap(), APP.sleep_gap(), delta=0.5)
+        self.assertIn(APP.screen_asleep(), (True, False))
+
+
+class OneAppEventFilter(unittest.TestCase):
+    """مرشّح بايثون على كل أحداث البرنامج يوقف الواجهة ثواني حين يعمل خيط خلفي (5.221.1): واحد فقط، ولكل نوع من يريده."""
+
+    def test_only_app_events_and_open_panels(self):
+        src = _read(os.path.join(H.REPO, "arabizer.py"))
+        n = len(re.findall(r"(?:QApplication\.instance\(\)|\bapp)\.installEventFilter\(", src))
+        self.assertEqual(n, 4, "مرشّح جديد على كل البرنامج: استعمل app_events.add(self, أنواعه)")  # هو، وثلاث لوحات ما دامت مفتوحة
+
+
 class SettingsSaveWhileRead(unittest.TestCase):
     """ويندوز يرفض استبدال ملف يقرؤه خيط آخر لحظتها، فكان الاختيار (شكل المكتبة مثلاً) لا يُحفظ بصمت (فحص 5.213.2 على ويندوز)."""
 
@@ -4772,6 +4824,10 @@ class SettingsSaveWhileRead(unittest.TestCase):
         with mock.patch.object(os, "replace", busy):
             APP.save_cfg({"lib_view": "wide"}, fp)
         self.assertEqual(json.loads(_read(fp)), {"lib_view": "wide"})
+        left[0], acc = 3, os.path.join(tmp, "stores.json")  # والدخول إلى حساب: كان ينتهي بـ«انقطع الاتصال» (5.221.5، فحص ويندوز)
+        with mock.patch.object(os, "replace", busy), mock.patch.object(APP, "STORES_FILE", acc):
+            APP.stores_save({"amazon": {"name": "a"}})
+        self.assertEqual(json.loads(_read(acc)), {"amazon": {"name": "a"}})
 
 
 class DlStatusInMemory(unittest.TestCase):

@@ -74,7 +74,7 @@ def stores_save(d):
         os.chmod(tmp, 0o600)
     except OSError:
         pass
-    os.replace(tmp, STORES_FILE)
+    replace_busy(tmp, STORES_FILE)
 
 
 def store_account(kind):
@@ -639,7 +639,7 @@ def _epic_catalog_save(d):
     try:
         with open(EPIC_CATALOG + ".tmp", "w", encoding="utf-8") as f:
             json.dump(d, f, ensure_ascii=False)
-        os.replace(EPIC_CATALOG + ".tmp", EPIC_CATALOG)
+        replace_busy(EPIC_CATALOG + ".tmp", EPIC_CATALOG)
     except OSError:
         pass
 

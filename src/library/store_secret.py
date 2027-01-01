@@ -52,7 +52,7 @@ def secret_save(kind, token):
     fd = os.open(f + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as h:
         h.write(token)
-    os.replace(f + ".tmp", f)
+    replace_busy(f + ".tmp", f)
 
 
 def secret_load(kind):
