@@ -1135,6 +1135,102 @@ def wolf_slots(path, b=None):
     return out
 
 
+# قيم قاعدة البيانات التي تستعملها اللعبة ولا تعرضها (Leanna's Slice of Life: «data name does not exist in type23»، وصور
+# عدادات ناقصة): ما يبحث عنه أمر بنصه، أو يقارن به، أو يدخل في اسم ملف. ترجمتها تقطع ما بينها وبين الأحداث أو الملفات.
+_WOLF_VAR = re.compile(r"\\[A-Za-z]+\d*\[(?:[^\[\]]|\[[^\[\]]*\])*\]")
+_WOLF_KEYS_MEMO = {}
+
+
+def _wolf_template(t):
+    """نص فيه متغيرات ← تعبير يلتقط قيمها، أو None إن لم يبق فيه حرف ثابت."""
+    parts = _WOLF_VAR.split(t)
+    if len(parts) < 2 or not re.search(r"\w", "".join(parts)):
+        return None
+    return re.compile("(.+?)".join(re.escape(x) for x in parts), re.I | re.S)
+
+
+def _wolf_dir_files(data, top):
+    """أسماء الملفات تحت ‎Data/<top>‎ (بلا ‎<top>/‎): من المجلد ومن أرشيفه."""
+    root, out = os.path.dirname(data), set()
+    for r, _d, names in os.walk(os.path.join(data, top)):
+        out |= {os.path.relpath(os.path.join(r, n), os.path.join(data, top)).replace(os.sep, "/") for n in names}
+    for a, pre in ((os.path.join(data, top + ".wolf"), ""), (os.path.join(root, top + ".wolf"), ""),
+                   (os.path.join(root, "Data.wolf"), top.lower() + "/")):
+        try:
+            if os.path.isfile(a) and wolf_archive_ok(a):
+                out |= {n[len(pre):] for n in dxa_read(a, names_only=True) or {} if n.lower().startswith(pre)}
+        except Exception:  # noqa
+            continue  # أرشيف لا يُقرأ: لا نعرف أسماء ملفاته
+    return out
+
+
+def _wolf_event_files(path):
+    """(مجلد Data في اللعبة، ملفات الأحداث والخرائط): من مجلد قاعدة البيانات نفسه، وما ينقص النسخة الاحتياطية من اللعبة."""
+    import glob
+    here = live = os.path.dirname(os.path.dirname(os.path.abspath(path)))
+    sep = os.sep + BACKUP_DIR + os.sep
+    if sep in here:
+        live = here.replace(sep, os.sep, 1)
+    files = {}
+    for base in (live, here):
+        for p in [os.path.join(base, "BasicData", "CommonEvent.dat")] + \
+                glob.glob(os.path.join(glob.escape(base), "MapData", "*.mps")):
+            if os.path.isfile(p):
+                files[os.path.relpath(p, base)] = p
+    return live, sorted(files.values())
+
+
+def wolf_keys(path):
+    """(نصوص، [تعابير]، أجزاء أسماء ملفات بحروف صغيرة): قيم قاعدة البيانات ‎path‎ التي لا تُترجم."""
+    data, files = _wolf_event_files(path)
+    sig = (data,) + tuple((p, os.path.getsize(p), os.stat(p).st_mtime_ns) for p in files)
+    if sig in _WOLF_KEYS_MEMO:
+        return _WOLF_KEYS_MEMO[sig]
+    names, paths = set(), set()
+    for p in files:
+        with open(p, "rb") as fh:
+            b = fh.read()
+        enc = "cp932" if wolf_sjis(b) else "utf-8"
+        try:
+            lists = _wolf_map_lists(b) if p.lower().endswith(".mps") else _wolf_common_lists(b)
+        except Exception:  # noqa
+            continue  # ملف أحداث لا يُقرأ لا يُترجم أيضاً
+        for cid, _args, strs in (c for cmds in lists for c in cmds):
+            if cid in (103, 106):  # تعليق، نص تصحيح
+                continue
+            txt = [b[q + 4:q + 3 + ln].decode(enc, "replace") if ln else "" for q, ln in strs]
+            if cid == 250:  # قاعدة البيانات: القيمة، النوع، اسم البيانات، الحقل
+                names.update(txt[2:3])
+            elif cid == 112:  # مقارنة نص: الجمل تُترجم في الطرفين، والكلمة المفردة تبقى في الأمر فتبقى هنا
+                names.update(t for t in txt if not _wolf_sentence(t))
+            paths.update(t for t in txt if "/" in t and "\n" not in t)
+    names.discard("")
+    parts, seen = set(), {}
+    for t in paths:
+        t = re.sub(r"^(?:\./)?Data/", "", t, flags=re.I)
+        top, _, rest = t.partition("/")
+        if not top or "\\" in top or top in (".", ".."):
+            continue
+        if rest == "" or rest.endswith("/"):  # «voice/» تُكمَّل باسم الملف بعدها
+            rest += "\\s[0]"
+        # اسم بلا امتداد، أو المجلد وحده: القيمة هي الاسم كله أو بلا امتداده
+        rx = _wolf_template(rest) or (re.compile("(.+)", re.S) if _WOLF_VAR.fullmatch(rest) else None)
+        if rx is None:
+            continue
+        if top.lower() not in seen:
+            seen[top.lower()] = _wolf_dir_files(data, top)
+        for f in seen[top.lower()]:
+            for name in (f, os.path.splitext(f)[0]):
+                m = rx.fullmatch(name)
+                if m:
+                    parts.update(x.lower() for x in m.groups())
+    out = ({n for n in names if not _WOLF_VAR.search(n)},
+           [r for r in map(_wolf_template, (n for n in names if _WOLF_VAR.search(n))) if r], parts)
+    _WOLF_KEYS_MEMO.clear()
+    _WOLF_KEYS_MEMO[sig] = out
+    return out
+
+
 class WolfHandler(Handler):
     name = "WOLF RPG Editor"
 
@@ -1155,8 +1251,11 @@ class WolfHandler(Handler):
         """[(الموضع، الطول، رموز البداية، النص للترجمة)] — نفس النتيجة عند الاستخراج والكتابة."""
         out = []
         enc = "cp932" if wolf_sjis(b) else "utf-8"
+        names, rxs, parts = wolf_keys(path) if os.path.basename(path) in WOLF_DB_FILES else ((), (), ())
         for q, ln, strict in wolf_slots(path, b):
             s = b[q + 4:q + 3 + ln].decode(enc, "replace")
+            if s in names or s.lower() in parts or any(r.fullmatch(s) for r in rxs):
+                continue
             lead, core, tail = self._split(s)
             if WOLF_FILE_RE.search(core) and " " not in core.strip():
                 continue
@@ -1305,11 +1404,24 @@ def _dxa_unpress(src):
 def dxa_read(path, names_only=False):
     """يفك أرشيف ‎.wolf‎ من WOLF RPG Editor 2.x (DXLib الإصدار 5 أو 6) أو 3.x (الإصدار 8). يعيد {المسار: بايتات} أو None.
     البنية كما في أداة WolfDec مفتوحة المصدر (مكتبة DXLib)."""
-    import struct
     if wolf3_archive(path):
         return dxa8_read(path, names_only)
+    with _dxa_open(path, names_only) as raw:
+        return _dxa_parse(raw, names_only)
+
+
+def _dxa_open(path, names_only):
+    """بايتات الأرشيف. للأسماء وحدها يُفتح دون قراءته: جدوله في آخره، وأرشيف الأصوات مئات الميغابايت."""
+    import contextlib
+    import mmap
     with open(path, "rb") as fh:
-        raw = fh.read()
+        if names_only and os.path.getsize(path):
+            return contextlib.closing(mmap.mmap(fh.fileno(), 0, access=mmap.ACCESS_READ))
+        return contextlib.nullcontext(fh.read())
+
+
+def _dxa_parse(raw, names_only):
+    import struct
     for key in _dxa_keys(raw):
         h = _dxa_xor(raw[:4], key, 0)
         if h[:2] != b"DX" or h[3] != 0:

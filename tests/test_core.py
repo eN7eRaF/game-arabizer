@@ -15321,6 +15321,98 @@ class WolfV2Archive(unittest.TestCase):
         APP.wolf_unpacked_drop(g)
         self.assertEqual(_read(os.path.join(g, "Data", "BasicData", "CommonEvent.dat")), "loose")
 
+    @staticmethod
+    def _txt(t):
+        import struct
+        return struct.pack("<I", len(t) + 1) + t + b"\0" if t else struct.pack("<I", 1) + b"\0"
+
+    def _event_file(self, cmds, enc="cp932"):
+        """CommonEvent.dat بحدث مشترك واحد أوامره [(رقم، [نصوص])]."""
+        import struct
+        body = struct.pack("<I", len(cmds) + 1)
+        for cid, strs in cmds + [(0, [])]:
+            body += bytes([1]) + struct.pack("<I", cid) + bytes([0, len(strs)]) + \
+                b"".join(self._txt(x.encode(enc)) for x in strs) + b"\0"
+        u8 = b"\x55" if enc == "utf-8" else b"\0"
+        return b"\x00W\x00\x00OL" + u8 + b"FC\0\0" + struct.pack("<I", 1) + \
+            b"\x8e" + struct.pack("<I", 0) + b"\0" * 11 + self._txt(b"ev") + body + b"\x8f"
+
+    def _db_file(self, rows, enc="cp932"):
+        """DataBase.dat بنوع واحد فيه حقل نصي واحد."""
+        import struct
+        u8 = b"\x55" if enc == "utf-8" else b"\0"
+        return b"\x00W\x00\x00OL" + u8 + b"FM\0\0" + struct.pack("<I", 1) + struct.pack("<5I", 0xFFFFFFFE, 0, 1, 2000, len(rows)) + \
+            b"".join(self._txt(r.encode(enc)) for r in rows) + b"\0"
+
+    def test_database_keys_stay_untranslated(self):
+        """تقرير Leanna's Slice of Life (5.221.1): «data name does not exist in type23» وصور العدادات ناقصة.
+        قيم قاعدة البيانات التي يبحث عنها أمر بنصها، أو يقارن بها، أو تدخل في اسم ملف، ليست للعرض."""
+        for enc in ("cp932", "utf-8"):
+            with self.subTest(enc):
+                g = tempfile.mkdtemp()
+                self.addCleanup(shutil.rmtree, g, True)
+                bd = os.path.join(g, "Data", "BasicData")
+                os.makedirs(bd)
+                with open(os.path.join(g, "Data", "SystemFile.wolf"), "wb") as f:
+                    f.write(self._dxa({"gauge_base_hakkaku.png": b"PNG", "other.png": b"PNG"}))
+                os.makedirs(os.path.join(g, "Data", "Portrait"))
+                open(os.path.join(g, "Data", "Portrait", "Smile.png"), "wb").close()
+                with open(os.path.join(bd, "CommonEvent.dat"), "wb") as f:
+                    f.write(self._event_file([
+                        (250, ["", "Evguaid", "[バイト]曜日", "3項目用値"]), (250, ["", "Evguaid", "Job pay", ""]),
+                        (250, ["", "Evguaid", "Shop\\cself[3]", ""]), (250, ["Nia", "Evguaid", "", ""]),
+                        (112, ["Filio", "", "", ""]), (122, ["SystemFile/gauge_base_\\cself[6].png"]),
+                        (122, ["Data/Portrait/"]), (103, ["SystemFile/\\cself[1].png"])], enc))
+                keys = ["[バイト]曜日", "Job pay", "Shop12", "Filio", "hakkaku", "Smile"]
+                shown = ["Stamina", "You worked hard today.", "Nia", "Tool shop", "other"]
+                db = os.path.join(bd, "DataBase.dat")
+                with open(db, "wb") as f:
+                    f.write(self._db_file(keys + shown, enc))
+                h = APP.handler_for(db)
+                ents = h.extract(db)
+                self.assertEqual([t for _, t in ents], shown)
+                h.write(db, db, {k: APP.arabize("نص", "reshape_reverse", 0) for k, _ in ents})
+                b = open(db, "rb").read()
+                for k in keys:
+                    self.assertIn(k.encode(enc) + b"\0", b)
+                self.assertNotIn(b"Stamina", b)
+
+    def test_keys_read_from_backup_event_file(self):
+        """الاستخراج من النسخة الاحتياطية: المفاتيح من أحداثها، والصور من مجلد اللعبة."""
+        g = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, g, True)
+        bk = os.path.join(g, APP.BACKUP_DIR, "Data", "BasicData")
+        os.makedirs(bk)
+        os.makedirs(os.path.join(g, "Data", "MapData"))
+        with open(os.path.join(g, "Data", "SystemFile.wolf"), "wb") as f:
+            f.write(self._dxa({"gauge_hakkaku.png": b"PNG"}))
+        with open(os.path.join(bk, "CommonEvent.dat"), "wb") as f:
+            f.write(self._event_file([(250, ["", "T", "Job pay", ""]), (150, ["SystemFile/gauge_\\cself[6].png"])]))
+        with open(os.path.join(bk, "DataBase.dat"), "wb") as f:
+            f.write(self._db_file(["Job pay", "hakkaku", "Stamina"]))
+        db = os.path.join(bk, "DataBase.dat")
+        self.assertEqual([t for _, t in APP.handler_for(db).extract(db)], ["Stamina"])
+
+    def test_poisoned_memory_is_dropped(self):
+        """ذاكرة Leanna فيها نصوص عربية مرموزة قُرئت كانجي وتُرجمت هذياناً: تُحذف وحدها، ويبقى الياباني والصيني."""
+        poison = APP.s4_encode(APP.arabize("مقدمة طويلة", "reshape_reverse", 0)).decode("cp932")
+        mem = {poison: "جوشاي وديشاي", "Hello": "مرحباً", "罪悪感": "الذنب", "燃燒的猴子": "القرد المحترق"}
+        good = {k: v for k, v in mem.items() if k != poison}
+        g = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, g, True)
+        p = os.path.join(g, APP.BACKUP_DIR, "memory.json")
+        os.makedirs(os.path.dirname(p))
+        with open(p, "w", encoding="utf-8") as f:
+            json.dump({"memory": mem}, f)
+        proj = APP.Project()
+        proj.load_memory(p)
+        self.assertEqual(proj.memory, good)
+        self.assertEqual(APP.tr_load(p), good)
+        os.remove(p)
+        with mock.patch.object(APP, "tr_memory_path", lambda root: p):  # ما يصل من جهاز آخر أو من GitHub
+            self.assertEqual(APP.tr_merge_into(g, mem), 3)
+        self.assertEqual(APP.tr_load(p), good)
+
     def test_repack_single_data_wolf(self):
         """Imouto! Life على الماك: المجلد المفكوك وحده يُسقط اللعبة حتى بملفاتها الأصلية، وأرشيفها يعمل. الملفات المعرّبة
         تُكتب في Data.wolf جديد بنفس المفتاح والبنية، من الأصل المحفوظ، والمجلد يبقى للعمل."""

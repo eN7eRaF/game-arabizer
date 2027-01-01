@@ -132,7 +132,7 @@ class Project:
     def load_memory(self, path):
         txt, _ = _read_text(path)
         d = json.loads(txt)
-        self.memory.update(d.get("memory", d))
+        self.memory.update(s4_clean_memory(d.get("memory", d)))
 
     def export_csv(self, path):
         buf = io.StringIO()
