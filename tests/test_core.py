@@ -9108,7 +9108,7 @@ class StorageSafety(unittest.TestCase):
     def test_item_that_became_used_after_the_list_stays(self):
         ds, jobs = self._two_archives()
         with jobs:
-            x = next(x for x in APP.storage_items() if x["path"] == ds[0])
+            x = next(x for x in APP.storage_items() if x["paths"] == [ds[0]])
         with mock.patch.object(APP, "dl_jobs", lambda: [{"store": "itch", "title": "Stor One", "status": "paused"}]), \
                 mock.patch.object(APP, "move_to_trash", side_effect=shutil.rmtree):
             r = APP.storage_clean_items([x], wait=0)
@@ -9150,6 +9150,105 @@ class StorageSafety(unittest.TestCase):
         self.assertTrue(t[-1][0] == "2 GB" and "سلة المحذوفات" in t[-1][1] and "حُذف" not in str(t), t)
         n = APP.storage_note({"free": g, "estimated": True, "unknown": [("backup-old", 90 << 20), ("tiny", 5)]})
         self.assertTrue("تقديرية" in n and "backup-old" in n and "tiny" not in n, n)
+
+    def _tools(self, *names):
+        """أدوات تشغيل مصنوعة، نزلت قبل أسبوع."""
+        out = []
+        for n in names:
+            d = self._cache(*n.split("/"))
+            self._put(os.path.join(d, "bin", "x"), 40000)
+            self._made.append(d)
+            os.utime(d, (time.time() - 7 * 86400,) * 2)
+            out.append(d)
+        return out
+
+    def _launch(self, how):
+        return mock.patch.object(APP, "find_launch", lambda e: how.get(os.path.basename(e["path"])) or {"kind": "app", "target": "x"})
+
+    def test_tool_version_a_game_needs_stays(self):
+        a = self._tools("renpy_sdk/8.6.1", "renpy_sdk/8.5.0", "renpy_sdk/8.3.4", "godot/4.5.1", "electron/41.0.3", "love/11.5", "mkxpz",
+                        "wine-alt", "java")
+        self._game("RenGame")
+        self._game("GodotGame")
+        APP.lib_set(self._game("WineGame"), wine_alt=True)
+        APP.lib_save([e for e in APP.lib_load() if "stor" in e["path"]])  # ألعاب هذا الفحص وحدها
+        with self._launch({"RenGame": {"kind": "renpy_sdk", "ver": "8.6.1"}, "GodotGame": {"kind": "godot", "ver": "4.5.1"}}):
+            items = [x for x in APP.storage_items() if x["kind"] == "tools"]
+            self.assertEqual({os.path.relpath(p, APP.CACHE_DIR).replace(os.sep, "/") for x in items for p in x["paths"]},
+                             {"renpy_sdk/8.5.0", "renpy_sdk/8.3.4", "electron/41.0.3", "love/11.5", "mkxpz", "java"})
+            ren = next(x for x in items if x["id"] == "tools:renpy_sdk")
+            self.assertTrue(ren["safe"] and "8.5.0" in ren["name"] and "8.3.4" in ren["name"] and "8.6.1" not in ren["name"], ren)
+            r = APP.storage_clean_items([ren], busy=[self._cache("renpy_sdk")], wait=0)  # لعبة تعمل الآن
+            self.assertTrue(r["items"][0]["left"] and os.path.isdir(a[1]))
+            r = APP.storage_clean_items([ren], wait=0)
+        self.assertEqual([os.path.isdir(p) for p in a], [True, False, False] + [True] * 6)
+        self.assertEqual(r["direct"], ren["size"])
+        self.assertEqual(os.listdir(APP.tools_remove_dir()), [])
+
+    def test_tool_needed_after_the_list_stays(self):
+        d, = self._tools("renpy_sdk/8.5.0")
+        self._game("LateGame")
+        APP.lib_save([e for e in APP.lib_load() if "stor" in e["path"]])  # ألعاب هذا الفحص وحدها
+        with self._launch({}):
+            x = next(x for x in APP.storage_items() if x["id"] == "tools:renpy_sdk")
+        with self._launch({"LateGame": {"kind": "renpy_sdk", "ver": "8.5.0"}}):  # أُضيفت لعبة تحتاجه بعد عرض القائمة
+            self.assertEqual(APP.storage_clean_items([x], wait=0)["direct"], 0)
+        self.assertTrue(os.path.isdir(d))
+
+    def test_tools_stay_when_the_games_are_not_known(self):
+        self._tools("renpy_sdk/8.5.0", "godot/4.4", "mkxpz")
+        gone = lambda: {t for t, _v, _p in APP.tools_unused()} & {"renpy_sdk", "godot", "mkxpz"}  # noqa: E731
+        base = [{"name": "Here", "path": self._game("Here"), "engine": "custom"}]
+        with self._launch({}):
+            APP.lib_save(base)
+            self.assertEqual(gone(), {"renpy_sdk", "godot", "mkxpz"})
+            APP.lib_save(base + [{"name": "D", "path": os.path.join(HOME, "Games", "stor", "Deleted"), "engine": "renpy"}])
+            self.assertEqual(gone(), {"renpy_sdk", "godot", "mkxpz"})  # لعبة حُذف مجلدها لا تحجز أداة
+            APP.lib_save(base + [{"name": "R", "path": os.path.join(HOME, "Volumes-off", "card", "R"), "engine": "renpy"}])
+            self.assertEqual(gone(), {"godot", "mkxpz"})  # على قرص غير موصول: لا نعرف إصدارها
+            APP.lib_save(base + [{"name": "G", "path": os.path.join(HOME, "Volumes-off", "card", "G"), "engine": "godot"}])
+            self.assertEqual(gone(), {"renpy_sdk"})
+            APP.lib_save([])
+            self.assertEqual(gone(), set())
+        APP.lib_save(base)
+        with mock.patch.object(APP, "find_launch", side_effect=OSError("x")):
+            self.assertEqual(gone(), set())
+
+    def test_fresh_tool_and_blocked_electron_mark_stay(self):
+        a, b = self._tools("godot/4.4", "electron/31.7.7")
+        os.utime(a, None)  # نزل الآن، ولعبته لم تُشغَّل بعد
+        _write(os.path.join(b, "version"), "31.7.7")
+        os.utime(b, (time.time() - 7 * 86400,) * 2)
+        self._game("Any")
+        APP.lib_save([e for e in APP.lib_load() if "stor" in e["path"]])  # ألعاب هذا الفحص وحدها
+        with self._launch({}), mock.patch.object(sys, "platform", "darwin"):
+            self.assertEqual({t for t, _v, _p in APP.tools_unused()} & {"godot", "electron"}, set())
+            os.remove(os.path.join(b, "version"))
+            for d in (a, b):
+                os.utime(d, (time.time() - 7 * 86400,) * 2)
+            self.assertEqual({t for t, _v, _p in APP.tools_unused()} & {"godot", "electron"}, {"godot", "electron"})
+
+    def test_old_version_goes_when_the_new_one_lands(self):
+        old, new = self._tools("qnav/engine-0.0.1", "qnav/engine-" + APP.QNAV_ENGINE_VER)
+        with mock.patch.object(APP, "STORAGE_HOLD", [lambda: True]):
+            APP.tool_updated("qnav")
+            self.assertTrue(os.path.isdir(old))  # لعبة تعمل: لا يُحذف شيء تحتها
+        APP.tool_updated("qnav")
+        self.assertEqual([os.path.isdir(old), os.path.isdir(new)], [False, True])
+        nw = self._tools("nwjs/0.99.0-x", "nwjs/0.120.0-x")
+        for d in nw:
+            exe = os.path.join(d, "nwjs.app", "Contents", "MacOS", "nwjs") if sys.platform == "darwin" else os.path.join(d, "nw")
+            os.chmod(self._put(exe), 0o755)
+        if os.name != "nt":
+            self.assertIn("0.120.0", APP.find_nwjs())
+            APP.tool_updated("nwjs")
+            self.assertEqual([os.path.isdir(d) for d in nw], [False, True])
+
+    def test_every_tool_is_registered(self):
+        for t in APP.STORAGE_TOOLS:
+            self.assertEqual(APP.STORAGE_DIRS[t][3:], ("download", "tool"), t)
+        kinds = {k for _n, by, _v in APP.STORAGE_TOOLS.values() for k in by or ()} - {"wine-alt"}
+        self.assertEqual(kinds - set(APP.LAUNCH_KINDS), set())
 
     def test_bar_merges_small_kinds(self):
         b = APP.storage_bar({"media": 100 << 20, "envs": 900 << 20, "logs": 1 << 20, "web": 2 << 20})
@@ -9203,7 +9302,7 @@ class StorageSafety(unittest.TestCase):
         for f in sorted(Path(H.REPO, "src").rglob("*.py")):
             names, odd = _cache_dir_names(ast.parse(_read(str(f)).replace("# @arabizer-part", "#")))
             bad += ["%s:%d مسار لا يُقرأ من الكود" % (f.name, ln) for ln in odd
-                    if f.name not in ("storage.py", "library.py", "love_nw_runner.py")]  # أسماؤها من السجلين ومن _cache_copy
+                    if f.name not in ("storage.py", "storage_tools.py", "library.py", "love_nw_runner.py")]  # أسماؤها من السجلين ومن _cache_copy
             for n, ln in names:
                 seen.add(n)
                 if APP.storage_entry(n) is None:

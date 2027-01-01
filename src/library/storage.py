@@ -86,6 +86,7 @@ STORAGE_DIRS = {
     "epic": ("tools", "أداة Epic Games ودخولها", "ألعاب Epic Games", "no", "never"),
     "amazon": ("tools", "مكونات ألعاب Amazon Games", "ألعاب Amazon Games", "download", "tool"),
     # مؤقت
+    "removing": ("tools", "مجلدات تُحذف الآن، أو بقيت من حذف لم يكتمل", "تنظيف التخزين", "self", "temp"),
     "downloads": ("downloads", "مثبّتات الأدوات وأجزاء تنزيلها", "تثبيت الأدوات", "download", "temp"),
     "tmp_fonts*": ("tools", "خطوط جاهزة لألعاب Unity", "تعريب ألعاب Unity", "download", "temp"),
     "store_art": ("media", "صور المتاجر", "المتاجر", "download", "temp"),
@@ -118,6 +119,7 @@ STORAGE_CLEAN = {
     "web": ("مؤقت المتصفح المدمج", "يعود وحده عند فتح المتاجر. دخولك إلى المواقع يبقى"),
     "fonts": ("خطوط Unity الجاهزة", "تُنزَّل من جديد حين تحتاجها لعبة تعرّبها"),
     "downloads": ("ملفات التنزيل", "مثبّتات أدوات استُخدمت. ما يُنزَّل الآن أو لم يكتمل يبقى"),
+    "tools": ("أدوات تشغيل لا تحتاجها لعبة", "تعود بالتنزيل إن احتاجتها لعبة"),
     "logs": ("السجلات والتقارير القديمة", "ما مضى عليه أكثر من 7 أيام"),
     "archives": ("ملفات الألعاب المنزّلة", "لا تحتاجه اللعبة لتعمل، ويفيد إعادة التثبيت بلا إنترنت. بعد حذفه تحتاج إعادة التثبيت تنزيلاً جديداً"),
     "orphans": ("باتشات ألعاب محذوفة", "نسخة محفوظة من الباتش، واللعبة لم تعد على جهازك. إن ثبّتّها من جديد يلزمك تنزيله بيدك"),
@@ -365,7 +367,7 @@ def storage_usage(stop=None):
 
 
 # ---------------- التنظيف ----------------
-def _clean_targets(kind):
+def _clean_targets(kind, stop=None):
     if kind == "media":
         return [os.path.join(COVER_DIR, "media")]
     if kind == "art":
@@ -376,9 +378,11 @@ def _clean_targets(kind):
         import glob
         return glob.glob(os.path.join(glob.escape(CACHE_DIR), "tmp_fonts*"))
     if kind == "downloads":
-        return [os.path.join(CACHE_DIR, "downloads")]
+        return [os.path.join(CACHE_DIR, "downloads"), tools_remove_dir()]
     if kind == "logs":
         return [os.path.join(CACHE_DIR, "logs"), os.path.join(CACHE_DIR, "reports")]
+    if kind == "tools":
+        return [p for _t, _v, p in tools_unused(stop)]
     if kind == "archives":  # ملفات الألعاب المثبتة فقط؛ الموقوفة والتي تُثبَّت الآن تبقى
         jobs = [(dl_archive_dir(j["store"], j["title"]), j.get("status")) for j in dl_jobs()]
         open_ = {d for d, st in jobs if st != "done"}
@@ -399,14 +403,14 @@ def _clean_keep(kind, path, now):
     return age < {"logs": 7 * 86400, "downloads": 3600}.get(kind, float("-inf"))
 
 
-def storage_clean_list(kind, now=None, busy=()):
+def storage_clean_list(kind, now=None, busy=(), stop=None):
     """ما سيحذفه تنظيف هذا النوع الآن: [{path، name، files، size}]، وsize ما سيتحرر فعلاً. لا يحذف شيئاً.
     busy: مجلدات قيد الاستعمال الآن (متصفح مفتوح، تعريب جارٍ)."""
     if kind not in STORAGE_CLEAN:
         return []
     now, out = now or time.time(), []
-    for d in _clean_targets(kind):
-        if d in busy or not os.path.isdir(d) or os.path.islink(d):
+    for d in _clean_targets(kind, stop):
+        if d in busy or os.path.dirname(d) in busy or not os.path.isdir(d) or os.path.islink(d):
             continue
         files = [(f, disk_row(f)) for f in _disk_files(d) if not _clean_keep(kind, f, now)]
         files = [(f, r) for f, r in files if r]
@@ -484,17 +488,20 @@ def storage_orphan_patch_copies():
 
 def storage_clean(kind, now=None, busy=(), only=None):
     """ينظّف نوعاً من STORAGE_CLEAN ويعيد ما تحرر من القرص بالبايت (ولما في STORAGE_ASK: حجم ما نُقل إلى سلة المحذوفات، ولا
-    يتحرر حتى تُفرغ). only: هذا المجلد وحده من بنود النوع.
+    يتحرر حتى تُفرغ). only: هذه المجلدات وحدها من بنود النوع.
     القائمة تُحسب من جديد لحظة الحذف: ما صار قيد الاستعمال بعد عرضها لا يُحذف."""
     import shutil
     done = 0
     for x in storage_clean_list(kind, now, busy):
         d = x["path"]
-        if only is not None and d != only:
+        if only is not None and d not in only:
             continue
         if kind in STORAGE_ASK:  # لا تعود وحدها: إلى السلة، وإن تعذرت السلة لا يُحذف شيء
             if not move_to_trash(d) and not os.path.exists(d):
                 done += x["size"]
+            continue
+        if kind == "tools":
+            done += x["size"] if storage_drop_dir(d) else 0
             continue
         if kind == "fonts":  # المجلد كله أو لا شيء: بقاؤه ناقصاً يمنع تنزيل الخطوط ثانية
             gone = d if d.endswith(".del") else d + ".del"
