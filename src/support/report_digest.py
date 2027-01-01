@@ -16,6 +16,11 @@ _DIGEST_NOISE = re.compile(r"\] Opening '|^\s+(?:Metadata:|Program \d|Duration:|
                            r"doorstop))|INFO:CONSOLE.*(?:CanvasTextAlign|_arabizer_qnav)|Ignoring flags|unsupported swap effect")
 
 
+def _digest_private(text):
+    """سجل ترجمة الشاشة: الوقت والسبب وحدهما، لا ما قُرئ من شاشة اللاعب."""
+    return re.sub(r"((?:ترجمة [\d.]+ث|كما هو|لم تُترجم \(.*\)):).*", r"\1 …", text)
+
+
 def digest_log(text, size):
     """أهم ما في سجل: سطره الأول، والأسطر التي فيها خطأ مع ما حولها، وآخره. المتكرر يُكتب مرة ومعه عدده."""
     rows, seen = [], {}
@@ -23,8 +28,7 @@ def digest_log(text, size):
         ln = ln.rstrip()[:300]
         if not ln.strip() or _DIGEST_NOISE.search(ln):
             continue
-        # سجل ترجمة الشاشة: الوقت والسبب وحدهما، لا ما قُرئ من شاشة اللاعب
-        ln = re.sub(r"((?:ترجمة [\d.]+ث|كما هو|لم تُترجم \(.*\)):).*", r"\1 …", ln)
+        ln = _digest_private(ln)
         key = re.sub(r"0x[0-9a-fA-F]+|\d+", "#", ln)
         if key in seen:
             seen[key][1] += 1
@@ -74,6 +78,11 @@ def _digest_mine(text, game):
     """من سجل تشترك فيه الألعاب: مقاطع هذه اللعبة وحدها (المقطع سطر بلا إزاحة وما تحته)."""
     parts = re.split(r"(?m)^(?=\S)", text)
     return "".join(p for p in parts if any(g and g.lower() in p.split("\n", 1)[0].lower() for g in game))
+
+
+def _digest_mine_only(name, text, game):
+    """السجل كما هو، ومن السجلات التي تشترك فيها الألعاب ما يخص هذه اللعبة وحده (سجل Steam كان يملأ الملخص بجلسات قديمة)."""
+    return _digest_mine(text, game) if name in ("logs/restore.log", "logs/unreal_fonts.log", "logs/steamwin.log") else text
 
 
 def _digest_logs(names, game, kind, engine):
@@ -137,9 +146,7 @@ def report_digest(read, names, kind=""):
         left = DIGEST_MAX - 1500 - size()
         if left < 600:
             break
-        body = text(n)
-        if n in ("logs/restore.log", "logs/unreal_fonts.log"):
-            body = _digest_mine(body, (e.get("name"), folder))
+        body = _digest_mine_only(n, text(n), (e.get("name"), folder, str(e.get("appid") or "")))
         # الأهم أولاً بنصيب أكبر، ويبقى شيء لما بعده. الربع احتياط لما يزيده JSON (\\ و\")
         out["logs"][n] = digest_log(body, min(14000, max(500, left * 3 // 4 // min(3, len(logs) - i))))
     out["logs"] = {n: t for n, t in out["logs"].items() if t}

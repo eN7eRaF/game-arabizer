@@ -481,8 +481,7 @@ def start_job(self, folder, batch_label="", from_queue=False):
                     _eng = _i.get("engine")
                     tel_game_problem("unknown_engine" if _eng == "custom" else "no_texts" if "نصوص" in
                                      (res.get("title") or "") else "arabize_failed",
-                                     game_name(folder), _eng, res.get("title") or "",
-                                     dict(tel_folder_shape(_i.get("root") or folder), label=_i.get("label")))
+                                     game_name(folder), _eng, res.get("title") or "", path=folder)
             except Exception:  # noqa
                 pass
             if not self.stop.is_set():
@@ -496,8 +495,7 @@ def start_job(self, folder, batch_label="", from_queue=False):
                 _inf = detect_game(folder)
             except Exception:  # noqa
                 _inf = {}
-            tel_capture_exc(*sys.exc_info(), tags={"kind": "arabize", "engine": _inf.get("engine"),
-                                                   "game": os.path.basename(os.path.abspath(folder))})
+            tel_game_problem("arabize_failed", game_name(folder), _inf.get("engine"), path=folder, exc=sys.exc_info())
             self.bridge.failed.emit(str(e))
     threading.Thread(target=job, daemon=True).start()
 

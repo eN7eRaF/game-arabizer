@@ -100,6 +100,7 @@ runners/electron_runner.py
 support/report_clean.py
 support/report_digest.py
 support/reports.py
+support/report_send.py
 support/fd_watch.py
 launch/plan.py
 launch/needs.py

@@ -5260,11 +5260,35 @@ def drive():
         w.rep_ui["desc"].setPlainText("الكلمات معكوسة في الحوار فقط")
         yield 100
         assert w.rep_ui["send"].isEnabled(), "زر الإرسال لم يتفعّل"
-        w.report_form_send()
-        yield 1500
+        # بلا مفتاح GitHub: يصل إلى خادم التقارير، وما عُرض هو ما أُرسل، والنموذج يُفرغ
+        import gzip as _gz
+        _req, _rhttp, _view_, _info = [], app_mod.report_http, [], QtWidgets.QMessageBox.information
+        app_mod.report_http = lambda m_, path_, data=None, timeout=15: _req.append((m_, path_, data)) or (
+            (201, {"id": "feed" * 4, "want": "log"}) if path_ == "report" else (200, {"deleted": 1}))
+        _rv = w.report_view
+        w.report_view = lambda title_, intro_, items_, empty_: _view_.append(items_)
+        _said = []
+        QtWidgets.QMessageBox.information = lambda _w, _t, text_, *a_: _said.append(text_)
+        try:
+            w.report_form_preview()
+            yield from until_("«اعرض ما سيُرسل» لم يُعرض", lambda: bool(_view_))
+            w.report_form_send()
+            yield from until_("لم يُرسل التقرير", lambda: bool(_said))
+            _rep = json.loads(_gz.decompress(_req[0][2]))
+            assert [r_[1] for r_ in _req] == ["report", "report/%s/log" % ("feed" * 4)], [r_[:2] for r_ in _req]
+            assert json.loads(_view_[0][0][1]) == _rep and "معكوسة" in _rep["note"] and _rep["level"] == "user", _rep
+            assert "feed" * 4 in _said[0] and not w.rep_ui["desc"].toPlainText(), _said
+            app_mod.report_key()  # ينشئه report_http الحقيقي عند أول إرسال
+            w.report_forget_ui()
+            yield from until_("«حذف تقاريري» لم يحذف", lambda: _req[-1][:2] == ("DELETE", "reports") and not [
+                1 for _p, _t, ev_ in app_mod.outbox_read("sent") if "report" in ev_])
+        finally:
+            app_mod.report_http, QtWidgets.QMessageBox.information = _rhttp, _info
+            del w.report_view
+        ok("✔ «إرسال التقرير» يصل إلى الخادم كما عُرض، و«حذف تقاريري»")
         import zipfile as _zf
         rdir = os.path.join(home, ".game_arabizer", "reports")
-        last = max((os.path.join(rdir, f) for f in os.listdir(rdir)), key=os.path.getmtime)
+        last = max((os.path.join(rdir, f) for f in os.listdir(rdir) if f.endswith(".zip")), key=os.path.getmtime)
         note_ = _zf.ZipFile(last).read("user_note.txt").decode("utf-8")
         assert "معكوسة" in note_ and "الكلمات بترتيب" in note_, note_
         assert w.rep_ui["hist"].count() >= 1, "سجل التقارير فارغ"

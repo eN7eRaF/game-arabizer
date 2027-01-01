@@ -83,7 +83,8 @@ def build_support_section(self):
     fl.addLayout(irow)
     srow_ = QtWidgets.QHBoxLayout()
     hint = label("يُرفق تلقائياً: سجلات البرنامج ومعلومات النظام واللعبة. يُحذف منها اسمك واسم جهازك وحساباتك ومفاتيحك، "
-                 "ولا تُرفق صورة إلا بضغطتك.", "setDesc", True)
+                 "ولا تُرفق صورة إلا بضغطتك. الضغط على «إرسال التقرير» موافقة عليه وحده: يُحفظ عند Cloudflare في الاتحاد الأوروبي "
+                 "90 يوماً ثم يُحذف.", "setDesc", True)
     srow_.addWidget(hint, 1)
     show = button("اعرض ما سيُرسل", "link", lambda: self.report_form_preview())
     srow_.addWidget(show)
@@ -211,7 +212,6 @@ def report_form_send(self):
                 ui["desc"].clear()
                 ui["kind"].setCurrentIndex(0)
                 self.report_form_clear_images()
-                self.toast("✔ أُرسل التقرير", "قل في المحادثة «رفعت تقرير» وأطّلع عليه، ووصفك داخله.")
             else:
                 ui["send"].setEnabled(True)
             self.report_history()
