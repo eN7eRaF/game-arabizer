@@ -5047,9 +5047,9 @@ def drive():
         ok("✔ الإعدادات: كل مفتاح قديم يصل، وكل خيار يكتب قيمته، والبحث بالعربية والإنجليزية")
         t_end = time.time() + 30
         while w.stor_ui.get("data") is None:
-            assert time.time() < t_end, "حساب المساحة لم ينتهِ: %s" % w.stor_ui["status"].text()
+            assert time.time() < t_end, "حساب المساحة لم ينتهِ: %s" % w.stor_ui["intro"].text()
             yield 200
-        assert w.stor_ui["total"].text() not in ("…", ""), "إجمالي المساحة لم يظهر"
+        assert "المساحة الحرة" in w.stor_ui["intro"].text(), "إجمالي المساحة لم يظهر"
         # اسم لعبة طويل كان يمدّ صفحة التخزين خارج النافذة فتختفي أزرار «تنظيف» (جولة الماك)
         w.show_settings("storage")
         long_ = dict(path=rpgm, name="Avelis Burger - Femboy Story Game With A Very Long Title " * 3,
@@ -5064,59 +5064,89 @@ def drive():
         assert sc_ is not None
         assert sc_.widget().width() <= sc_.viewport().width() + 2, \
             "صفحة التخزين أعرض من النافذة: %d > %d" % (sc_.widget().width(), sc_.viewport().width())
-        w.storage_clean_ui("downloads")
-        yield 600
-        # الحجم بجانب كل تنظيف هو ما سيتحرر، والمتصفح المفتوح لا يُنظَّف مؤقته، وما يحتاج القرار يُسأل عنه ببنوده
-        wc_ = os.path.join(home, ".game_arabizer", "web", "cache", "x.bin")
-        os.makedirs(os.path.dirname(wc_), exist_ok=True)
-        with open(wc_, "wb") as f_:
-            f_.write(b"w" * (2 << 20))
-        arc_ = app_mod.dl_archive_dir("itch", "Smoke Stored")
-        os.makedirs(arc_, exist_ok=True)
-        with open(os.path.join(arc_, "g.zip"), "wb") as f_:
-            f_.write(b"z" * (1 << 20))
-        jobs_, open_, q_, asked_ = app_mod.dl_jobs, w.web_open, QtWidgets.QMessageBox.question, []
-        app_mod.dl_jobs = lambda: [{"store": "itch", "title": "Smoke Stored", "status": "done"}]
-        w.stor_ui["t"] = 0
-        try:
-            w.storage_refresh(force=True)
-            t_end = time.time() + 30
-            while "2 MB" not in w.stor_ui["descs"]["web"].text():
-                assert time.time() < t_end, w.stor_ui["descs"]["web"].text()
+        # المراجعة: كل بند بسببه وحجمه، وما يُلغى لا يُحذف، والمفتوح لا يُمس، ثم النتيجة. ويتوقف الفحص ما دامت لعبة تعمل
+        su_ = w.stor_ui
+        put_ = lambda p_, n_: (os.makedirs(os.path.dirname(p_), exist_ok=True), open(p_, "wb").write(b"w" * n_), p_)[2]  # noqa: E731
+        ga_ = os.path.join(home, ".game_arabizer")
+        wc_, art_ = put_(os.path.join(ga_, "web", "cache", "x.bin"), 2 << 20), put_(os.path.join(ga_, "store_art", "s.jpg"), 3 << 20)
+        arcs_ = [os.path.dirname(put_(os.path.join(app_mod.dl_archive_dir("itch", "Smoke %s" % t_), "g.zip"), 1 << 20)) for t_ in ("One", "Two")]
+        jobs_, open_, trash_ = app_mod.dl_jobs, w.web_open, app_mod.move_to_trash
+        app_mod.dl_jobs = lambda: [{"store": "itch", "title": "Smoke %s" % t_, "status": "done"} for t_ in ("One", "Two")]
+        app_mod.move_to_trash = lambda p_: shutil.rmtree(p_)
+
+        def until_(what, cond):
+            t_ = time.time() + 30
+            while not cond():
+                assert time.time() < t_, what
                 yield 100
-            assert "المساحة الحرة على القرص" in w.stor_ui["note"].text(), w.stor_ui["note"].text()
+
+        def switches_():
+            return {s_.accessibleName(): s_ for s_ in su_["review"].findChildren(QtWidgets.QCheckBox) if s_.isVisible()}
+        try:
+            w.sessions["smoke-playing"] = {}
+            w.storage_refresh(force=True)
+            yield from until_("الفحص لم يتوقف للعبة", lambda: "لعبة تعمل" in su_["intro"].text())
+            yield 1500
+            assert su_["scan"], "الفحص أكمل ولعبة تعمل"
+            shot(w, "storage-paused")
+            w.sessions.pop("smoke-playing")
+            yield from until_("الفحص لم يكمل بعد اللعبة", lambda: not su_["scan"])
+            ids_ = {x_["id"] for x_ in su_["data"]["items"]}
+            assert {"web", "art", *("archives:" + d_ for d_ in arcs_)} <= ids_, ids_
             _g = 1 << 30  # صورة بأحجام واقعية: أسماء الأنواع كلها وسطر ما لم يصنعه البرنامج داخل عرض النافذة
-            w.storage_render(dict(w.stor_ui["data"], free=44 * _g, unknown=[("save-test-old", 60 << 20), ("backup-20261210", 33 << 20)],
-                                  kinds={k_: _g * (n_ + 1) // 3 for n_, (k_, _a, _b) in enumerate(app_mod.STORAGE_KINDS)},
-                                  total=31 * _g, clean={k_: _g // (n_ + 1) for n_, k_ in enumerate(app_mod.STORAGE_CLEAN)}))
+            real_ = su_["data"]
+            w.storage_render(dict(real_, free=44 * _g, unknown=[("save-test-old", 60 << 20), ("backup-20261210", 33 << 20)],
+                                  kinds={k_: _g * (n_ + 1) // 3 for n_, (k_, _a, _b) in enumerate(app_mod.STORAGE_KINDS)}, total=31 * _g,
+                                  items=[dict(x_, size=_g // (n_ + 1)) for n_, x_ in enumerate(real_["items"])]))
             yield 800
             assert sc_.widget().width() <= sc_.viewport().width() + 2, "دليل الألوان يمدّ الصفحة خارج النافذة"
-            assert all(QtWidgets.QLabel.text(l_).startswith("\u200f") for l_ in w.stor_ui["legend"].findChildren(QtWidgets.QLabel)), \
+            assert all(QtWidgets.QLabel.text(l_).startswith("\u200f") for l_ in su_["legend"].findChildren(QtWidgets.QLabel)), \
                 "اسم يبدأ بالإنجليزية ينقلب في دليل الألوان"
-            shot(w, "storage-sizes")
+            shot(w, "storage-home")
+            w.storage_render(real_)
+            su_["go"].click()
+            yield 500
+            assert su_["review"].isVisible() and not su_["home"].isVisible()
+            sws_ = {k_: next(s_ for n_, s_ in switches_().items() if k_ in n_)
+                    for k_ in ("المتصفح المدمج", "صور المتاجر", "Smoke One", "Smoke Two")}
+            assert [s_.isChecked() for s_ in sws_.values()] == [True, True, False, False], "الآمن محدد وما يحتاج القرار غير محدد"
+            sws_["صور المتاجر"].setChecked(False)
+            sws_["Smoke One"].setChecked(True)
+            yield 200
+            assert "يتحرر الآن" in su_["pick"].text() and "السلة" in su_["pick"].text(), su_["pick"].text()
+            assert sc_.widget().width() <= sc_.viewport().width() + 2, "المراجعة أعرض من النافذة"
+            shot(w, "storage-review")
             w.web_open = lambda: True
-            w.storage_clean_ui("web")
-            yield 800
+            su_["clean"].click()
+            yield from until_("التنظيف لم ينتهِ", lambda: su_["result"].isVisible())
+            yield 400
             assert os.path.isfile(wc_), "نُظّف مؤقت متصفح مفتوح"
+            assert os.path.isfile(art_) and os.path.isdir(arcs_[1]), "حُذف ما أُلغي اختياره"
+            assert not os.path.isdir(arcs_[0]), "المختار بقي"
+            assert su_["trash"].isVisible()
+            shot(w, "storage-result")
             w.web_open = open_
-            w.storage_clean_ui("web")
-            t_end = time.time() + 20
-            while os.path.isfile(wc_):
-                assert time.time() < t_end, "مؤقت المتصفح لم يُنظَّف"
-                yield 100
-            Y_, N_ = QtWidgets.QMessageBox.StandardButton.Yes, QtWidgets.QMessageBox.StandardButton.No
-            for ans_, left_ in ((N_, True), (Y_, False)):
-                QtWidgets.QMessageBox.question = staticmethod(lambda *a_, **k_: (asked_.append(a_[2]), ans_)[1])
-                w.storage_clean_ui("archives")
-                t_end = time.time() + 20
-                while len(asked_) < (1 if left_ else 2) or os.path.isdir(arc_) != left_:
-                    assert time.time() < t_end, "السؤال قبل حذف ملفات الألعاب: %s" % asked_
-                    yield 100
-                yield 300
-            assert "Smoke Stored" in asked_[0] and "1 MB" in asked_[0], asked_
+            su_["ok"].click()
+            yield from until_("الصفحة بعد التنظيف", lambda: su_["home"].isVisible() and not su_["scan"])
+            w.settings_find("حساب المساحة")  # البحث لا يُظهر شاشتي المراجعة والنتيجة
+            yield 200
+            assert su_["home"].isVisible() and su_["review"].isHidden() and su_["result"].isHidden()
+            w.settings_find("")
+            su_["go"].click()
+            yield 300
+            for s_ in switches_().values():
+                s_.setChecked(False)
+            assert not su_["clean"].isEnabled() and "لم تحدد" in su_["pick"].text(), su_["pick"].text()
+            next(s_ for n_, s_ in switches_().items() if "المتصفح المدمج" in n_).setChecked(True)
+            su_["clean"].click()
+            yield from until_("مؤقت المتصفح لم يُنظَّف", lambda: not os.path.isfile(wc_) and su_["result"].isVisible())
+            assert os.path.isfile(art_) and os.path.isdir(arcs_[1])
+            su_["ok"].click()
+            yield from until_("الفحص الأخير", lambda: not su_["scan"])
         finally:
-            app_mod.dl_jobs, w.web_open, QtWidgets.QMessageBox.question = jobs_, open_, q_
-        ok("✔ التخزين: الحجم ما سيتحرر، والمفتوح لا يُمس، والسؤال قبل حذف ملفات الألعاب")
+            w.sessions.pop("smoke-playing", None)
+            app_mod.dl_jobs, w.web_open, app_mod.move_to_trash = jobs_, open_, trash_
+        ok("✔ التخزين: القائمة بأسبابها، وما أُلغي لا يُحذف، والمفتوح لا يُمس، والفحص يتوقف ما دامت لعبة تعمل")
         # «الإبلاغ عن مشكلة»: نموذج بوصف ونوع، والوصف يدخل ملف التقرير نفسه
         app_mod.reveal_file = lambda path: None
         w.report_ui(rpgm)  # من قائمة اللعبة: يفتح النموذج على هذه اللعبة
@@ -5164,7 +5194,7 @@ def drive():
         w.report_form_clear_images()
         w.go(0)
         yield 300
-        ok("✔ الإعدادات: الأقسام المجمّعة، «التخزين» (%s) و«حول»" % w.stor_ui["total"].text())
+        ok("✔ الإعدادات: الأقسام المجمّعة، «التخزين» (%s) و«حول»" % app_mod.fmt_size(w.stor_ui["data"]["total"]))
 
         state["step"] = "stores"
         app_mod.stores_save({})
@@ -6244,8 +6274,34 @@ def drive():
         yield 300
         assert w.lib_filter == "all" and w.owned_rb.isHidden() and w.shelf.isVisible(), "الرجوع من «غير مثبتة»"
         app_mod.store_logout("steam")
-        w.show_settings("storage")  # التخزين في الشاشة الكبيرة: يد التحكم تتنقل بين الأقسام وأزرار التنظيف
+        w.show_settings("storage")  # التخزين في الشاشة الكبيرة: المراجعة بيد التحكم، وB يرجع منها لا من الإعدادات
         yield 600
+        su_ = w.stor_ui
+        t_end = time.time() + 30
+        while su_["scan"] or su_["data"] is None:
+            assert time.time() < t_end, su_["intro"].text()
+            yield 100
+        w.storage_render(dict(su_["data"], items=[
+            {"id": "x%d" % n_, "kind": "web", "name": "بند %d" % n_, "why": "سبب قصير", "size": (n_ + 1) << 20, "safe": n_ < 2, "path": None}
+            for n_ in range(4)]))
+        yield 300
+        shot(w, "storage-big")
+        pad._set(su_["go"])
+        pad.activate()
+        yield 400
+        assert su_["review"].isVisible() and isinstance(pad.cur, QtWidgets.QCheckBox), pad.cur
+        was_ = pad.cur.isChecked()
+        pad.activate()
+        yield 200
+        assert pad.cur.isChecked() != was_, "A لا يغيّر التحديد"
+        for _ in range(4):
+            pad.direction(0, 1)
+            yield 60
+        shot(w, "storage-big-review")
+        assert pad.cur in (su_["clean"],) or pad.cur.text() == "رجوع", "يد التحكم لا تصل لزر التنظيف: %s" % pad.cur
+        pad.back()
+        yield 400
+        assert su_["home"].isVisible() and w.pages.currentIndex() == 3, "B خرج من الإعدادات بدل المراجعة"
         # ستيم دك: «أواجه صعوبة في التنقل» — يسار من القسم كان يقفز للشريط العلوي ولا يصل لأي خيار
         w.set_secs["translate"]()
         yield 350

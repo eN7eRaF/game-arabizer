@@ -1073,6 +1073,9 @@ class PadNav(QtCore.QObject):
             fw.clearFocus()
             return
         i = self.main.pages.currentIndex()
+        if i == 3 and self.main.storage_back():
+            snd("back")
+            return
         if i == 3 and self._alive(self.cur) and self._in(self.cur, self.main.set_stack) and self.main.set_pill.target():
             snd("back")  # من خيار إلى قائمة الأقسام، ثم B ثانية تخرج من الإعدادات
             self._set(self.main.set_pill.target())

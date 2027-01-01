@@ -34,7 +34,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.214.1"
+VERSION = "5.215.0"
 
 PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل عند الفتح، ويُغلق البرنامج بعد انتهائها (اختصار Steam)
 # ---------------- ملاحظات التحديث (قسم «ملاحظات التحديث» في الإعدادات) ----------------
@@ -43,6 +43,13 @@ PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل ع
 # النوع من رقم الإصدار: آخر رقم 0 ← «تحديث كبير»، وغيره ← «إصلاح سريع» (يُغيَّر بـ "kind" عند الحاجة).
 
 PATCH_NOTES = [
+    {"v": "5.215.0", "date": "2027-01-01", "items": [
+        "صفحة «التخزين» من جديد: كم يمكن تحريره أولاً، ثم كل بند باسمه وسببه وحجمه، مقسومة إلى «آمن» و«يحتاج قرارك»",
+        "مراجعة قبل أي تنظيف: الآمن محدد مسبقاً، وما يحتاج قرارك غير محدد، وما تلغيه لا يُحذف",
+        "ملف اللعبة المضغوط ونسخة الباتش يُختاران لكل لعبة وحدها، ويذهبان إلى سلة المحذوفات لا إلى حذف نهائي",
+        "بعد التنظيف: كم تحرر فعلاً، والمساحة الحرة قبله وبعده، وما الذي بقي ولماذا، وزر يفتح السلة",
+        "حساب المساحة يتوقف ما دامت لعبة تعمل، ويكمل وحده حين تغلقها",
+        "الصفحة والمراجعة بيد التحكم في الشاشة الكبيرة وSteam Deck، وزر B يرجع من المراجعة إلى الصفحة"]},
     {"v": "5.214.1", "date": "2027-01-01", "items": [
         "تجمّد البرنامج دقائق حين علق تحميل مقطع فيديو في صفحة لعبة: للمقطع الآن مهلة، ويُقطع فوراً حين تنتقل لصورة أو صفحة أخرى"]},
     {"v": "5.214.0", "date": "2027-01-01", "items": [
@@ -30246,18 +30253,18 @@ STORAGE_DIRS = {
     "mac_bundle.txt": ("app", "مكان التطبيق", "التحديث", "self", "never"),
     "restart.flag": ("app", "علامة إعادة التشغيل", "التحديث", "self", "never"),
 }
-# ما يُنظَّف من الصفحة (الاسم، الشرح). المؤقت وحده يُنظَّف مباشرة؛ وما في STORAGE_ASK يُعرض ويُسأل عنه أولاً
+# ما تعرضه الصفحة للتنظيف (الاسم، السبب). المؤقت محدد مسبقاً ويُحذف مباشرة؛ وما في STORAGE_ASK غير محدد
 STORAGE_CLEAN = {
     "media": ("الصور والمقاطع المؤقتة", "تُنزَّل من جديد عند فتح صفحة اللعبة. الأغلفة التي اخترتها تبقى"),
+    "art": ("صور المتاجر", "تُنزَّل من جديد عند فتح المتجر"),
     "web": ("مؤقت المتصفح المدمج", "يعود وحده عند فتح المتاجر. دخولك إلى المواقع يبقى"),
     "fonts": ("خطوط Unity الجاهزة", "تُنزَّل من جديد حين تحتاجها لعبة تعرّبها"),
     "downloads": ("ملفات التنزيل", "مثبّتات أدوات استُخدمت. ما يُنزَّل الآن أو لم يكتمل يبقى"),
     "logs": ("السجلات والتقارير القديمة", "ما مضى عليه أكثر من 7 أيام"),
-    "archives": ("ملفات الألعاب المنزّلة", "تُستعمل لإعادة التثبيت بلا إنترنت. بعد حذفها تحتاج إعادة التثبيت تنزيلاً جديداً"),
-    "orphans": ("باتشات ألعاب محذوفة", "نسخ محفوظة لباتشات ألعاب لم تعد على جهازك. تُنقل إلى سلة المحذوفات"),
+    "archives": ("ملفات الألعاب المنزّلة", "لا تحتاجه اللعبة لتعمل، ويفيد إعادة التثبيت بلا إنترنت. بعد حذفه تحتاج إعادة التثبيت تنزيلاً جديداً"),
+    "orphans": ("باتشات ألعاب محذوفة", "نسخة محفوظة من الباتش، واللعبة لم تعد على جهازك. إن ثبّتّها من جديد يلزمك تنزيله بيدك"),
 }
-STORAGE_TEMP = ("media", "web", "fonts", "downloads", "logs")  # «تنظيف المؤقت كله»
-STORAGE_ASK = ("archives", "orphans")
+STORAGE_ASK = ("archives", "orphans")  # لا يُحذف إلا ما اختاره اللاعب بنداً بنداً، ويذهب إلى سلة المحذوفات
 _PARTIAL = (".part", ".part.json", ".part.json.tmp", ".ytdl", ".tmp", ".crdownload")
 
 
@@ -30272,17 +30279,19 @@ def storage_entry(name):
 # ---------------- الحجم الصادق: ما سيتحرر فعلاً لا الحجم الظاهر ----------------
 # بيئات الألعاب على macOS نسخ تتشارك المساحة مع أصلها (cp -c)، والروابط الصلبة كذلك: حذف نسخة وحدها لا يحرر المشترك.
 _APFS = {}
+_APFS_LOCK = threading.Lock()
 
 
 def _apfs_info(path):
     """(الحجم الخاص بالملف وحده، رقم عائلة النسخ، عدد أفرادها) من نظام ملفات macOS، أو None."""
     import ctypes
     import struct
-    if not _APFS:
-        class AttrList(ctypes.Structure):
-            _fields_ = [("n", ctypes.c_ushort), ("r", ctypes.c_ushort)] + [(x, ctypes.c_uint32) for x in "cvdfk"]
-        _APFS["lib"] = ctypes.CDLL(None, use_errno=True)
-        _APFS["want"] = AttrList(5, 0, 0, 0, 0, 0, 0x8 | 0x100 | 0x1000)  # PRIVATESIZE | CLONEID | CLONE_REFCNT
+    with _APFS_LOCK:  # فحص الصفحة والتنظيف خيطان
+        if not _APFS:
+            class AttrList(ctypes.Structure):
+                _fields_ = [("n", ctypes.c_ushort), ("r", ctypes.c_ushort)] + [(x, ctypes.c_uint32) for x in "cvdfk"]
+            _APFS.update(lib=ctypes.CDLL(None, use_errno=True),
+                         want=AttrList(5, 0, 0, 0, 0, 0, 0x8 | 0x100 | 0x1000))  # PRIVATESIZE | CLONEID | CLONE_REFCNT
     buf = ctypes.create_string_buffer(64)
     try:
         if _APFS["lib"].getattrlist(os.fsencode(path), ctypes.byref(_APFS["want"]), buf, 64, 0x21) != 0:  # NOFOLLOW | EXTENDED
@@ -30340,15 +30349,25 @@ def _disk_files(path, stop=None):
             yield os.path.join(dp, f)
 
 
+STORAGE_HOLD = [None]  # دالة تضعها الواجهة: هل تعمل لعبة الآن؟ الفحص يقف حتى تُغلق
+
+
+def storage_breathe(stop):
+    """بين دفعات الفحص: يترك المعالج لحظة، ويقف كله ما دامت لعبة تعمل. للفحص وحده (له stop)، لا للتنظيف الذي طلبه اللاعب."""
+    time.sleep(0.002)
+    while stop is not None and STORAGE_HOLD[0] is not None and STORAGE_HOLD[0]() and not stop():
+        time.sleep(0.3)
+
+
 def disk_rows(path, stop=None):
-    """disk_row لكل ملفات المجلد. يترك المعالج بين الدفعات: الفحص في الخلفية لا يثقل الواجهة ولا لعبة تعمل."""
+    """disk_row لكل ملفات المجلد."""
     out = []
     for i, f in enumerate(_disk_files(path, stop), 1):
         r = disk_row(f)
         if r:
             out.append(r)
         if i % 400 == 0:
-            time.sleep(0.002)
+            storage_breathe(stop)
     return out
 
 
@@ -30454,10 +30473,11 @@ def storage_game(entry, stop=None):
 
 def storage_usage(stop=None):
     """حساب المساحة كلها بما سيتحرر فعلاً: {"kinds": {نوع: بايت}، "total"، "games": [{path,name,backup,work,memory,total}]،
-    "clean": {نوع التنظيف: بايت}، "unknown": [(اسم، بايت)] لما لم يصنعه البرنامج، "estimated": الأحجام تقديرية، "free": المساحة الحرة}."""
+    "items": ما يمكن تنظيفه (storage_items)، "clean": {نوع التنظيف: بايت}، "unknown": [(اسم، بايت)] لما لم يصنعه البرنامج، "estimated": الأحجام تقديرية، "free": المساحة الحرة}."""
     kinds = {k: 0 for k, _n, _c in STORAGE_KINDS}
     games, rows, unknown = [], {k: [] for k in kinds}, []
     for e in lib_load():
+        storage_breathe(stop)
         if stop is not None and stop():
             break
         if not e.get("path") or not os.path.isdir(e["path"]):
@@ -30480,20 +30500,18 @@ def storage_usage(stop=None):
                 unknown.append((n, disk_freed(got)))
     for k, v in rows.items():
         kinds[k] += disk_freed(v)
-    clean = {}
-    for k in STORAGE_CLEAN:
-        if stop is not None and stop():
-            break
-        clean[k] = sum(x["size"] for x in storage_clean_list(k))
-    return {"kinds": kinds, "total": sum(kinds.values()), "games": games, "clean": clean,
+    items = storage_items(stop)
+    clean = {k: sum(x["size"] for x in items if x["kind"] == k) for k in STORAGE_CLEAN}
+    return {"kinds": kinds, "total": sum(kinds.values()), "games": games, "items": items, "clean": clean,
             "unknown": sorted(unknown, key=lambda x: -x[1]), "estimated": disk_shares(CACHE_DIR), "free": disk_free(CACHE_DIR)}
 
 
 # ---------------- التنظيف ----------------
 def _clean_targets(kind):
     if kind == "media":
-        return [os.path.join(COVER_DIR, "media"), os.path.join(CACHE_DIR, "sgdb_thumbs"),
-                os.path.join(CACHE_DIR, "store_art")]
+        return [os.path.join(COVER_DIR, "media")]
+    if kind == "art":
+        return [os.path.join(CACHE_DIR, "sgdb_thumbs"), os.path.join(CACHE_DIR, "store_art")]
     if kind == "web":  # بجانبها storage: دخول المواقع، لا يُمس
         return [os.path.join(CACHE_DIR, "web", "cache"), os.path.join(CACHE_DIR, "web", "steam-chat", "cache")]
     if kind == "fonts":
@@ -30540,6 +30558,10 @@ def storage_clean_list(kind, now=None, busy=()):
     if kind == "orphans":
         for x in out:
             x["name"] = patch_copies_game(x["path"]) or x["name"]
+    if kind == "archives":
+        titles = {dl_archive_dir(j["store"], j["title"]): j["title"] for j in dl_jobs()}
+        for x in out:
+            x["name"] = titles.get(x["path"]) or x["name"]
     return out
 
 
@@ -30602,14 +30624,17 @@ def storage_orphan_patch_copies():
     return out
 
 
-def storage_clean(kind, now=None, busy=()):
-    """ينظّف نوعاً من STORAGE_CLEAN ويعيد ما تحرر من القرص بالبايت (وما نُقل إلى سلة المحذوفات للباتشات، ولا يتحرر حتى تُفرغ).
+def storage_clean(kind, now=None, busy=(), only=None):
+    """ينظّف نوعاً من STORAGE_CLEAN ويعيد ما تحرر من القرص بالبايت (ولما في STORAGE_ASK: حجم ما نُقل إلى سلة المحذوفات، ولا
+    يتحرر حتى تُفرغ). only: هذا المجلد وحده من بنود النوع.
     القائمة تُحسب من جديد لحظة الحذف: ما صار قيد الاستعمال بعد عرضها لا يُحذف."""
     import shutil
     done = 0
     for x in storage_clean_list(kind, now, busy):
         d = x["path"]
-        if kind == "orphans":  # لا تعود وحدها: إلى السلة، وإن تعذرت السلة لا يُحذف شيء
+        if only is not None and d != only:
+            continue
+        if kind in STORAGE_ASK:  # لا تعود وحدها: إلى السلة، وإن تعذرت السلة لا يُحذف شيء
             if not move_to_trash(d) and not os.path.exists(d):
                 done += x["size"]
             continue
@@ -30634,51 +30659,102 @@ def storage_clean(kind, now=None, busy=()):
                 pass
         done += x["size"] if len(rows) == len(x["files"]) else disk_freed([r for r in rows if r])
         for dp, _ds, _fs in os.walk(d, topdown=False):
-            if dp != d or kind == "archives":
+            if dp != d:
                 try:
                     os.rmdir(dp)  # يُحذف المجلد إن صار فارغاً فقط
                 except OSError:
                     pass
     return done
+# ================= التخزين: بنود الصفحة. ماذا يمكن حذفه ولماذا، وحذف ما اختاره اللاعب، ونتيجته =================
+def storage_items(stop=None):
+    """ما يمكن تنظيفه الآن: [{"id"، "kind"، "name"، "why"، "size": ما سيتحرر، "safe": يعود وحده فيُحدد مسبقاً، "path"}].
+    المؤقت بند لكل نوع، وما يحتاج قرار اللاعب بند لكل مجلد. الأكبر أولاً."""
+    out = []
+    for k, (title, why) in STORAGE_CLEAN.items():
+        storage_breathe(stop)
+        if stop is not None and stop():
+            break
+        got = storage_clean_list(k)
+        if k not in STORAGE_ASK:
+            n = sum(x["size"] for x in got)
+            if n:
+                out.append({"id": k, "kind": k, "name": title, "why": why, "size": n, "safe": True, "path": None})
+            continue
+        for x in got:
+            name = "\u2068%s\u2069: %s" % (x["name"], "ملف اللعبة المضغوط" if k == "archives" else "نسخة الباتش")
+            out.append({"id": "%s:%s" % (k, x["path"]), "kind": k, "name": name, "why": why, "size": x["size"], "safe": False,
+                        "path": x["path"]})
+    return sorted(out, key=lambda x: (not x["safe"], -x["size"]))
 
 
-def storage_clean_measured(kinds, busy=(), wait=4.0):
-    """ينظّف الأنواع ويقيس المساحة الحرة قبل التنظيف وبعده: {"deleted"، "gained"، "free"}. macOS يحررها متأخراً قليلاً."""
+def storage_clean_items(items, busy=(), wait=4.0):
+    """يحذف هذه البنود وحدها ويقيس المساحة الحرة قبله وبعده. كل بند يُحسب من جديد لحظة حذفه: ما صار قيد الاستعمال يبقى.
+    يعيد {"items": [البند + "done": ما حُذف، "left": لماذا بقي أو None]، "direct"، "trash"، "before"، "free"، "gained"}."""
     before = disk_free(CACHE_DIR) or 0
-    n = sum(storage_clean(k, busy=busy) for k in kinds)
+    res = []
+    for x in items:
+        try:
+            n, err = storage_clean(x["kind"], busy=busy, only=x["path"]), None
+        except Exception as ex:  # noqa
+            n, err = 0, friendly_error(ex)
+        left = None
+        if not n:
+            left = err or (
+                "تعذر النقل إلى سلة المحذوفات، فبقي في مكانه" if not x["safe"] and os.path.exists(x["path"]) else
+                "قيد الاستعمال الآن، فلم يُحذف. أغلق المتصفح المدمج ثم أعد التنظيف" if x["kind"] == "web" and busy else
+                "قيد الاستعمال الآن، فلم يُحذف. أعد التنظيف بعد انتهاء التعريب" if x["kind"] == "fonts" and busy else
+                "لم يبق منه ما يُحذف الآن")
+        res.append(dict(x, done=n, left=left))
+    direct, trash = (sum(x["done"] for x in res if x["safe"] == s) for s in (True, False))
     end, free = time.time() + wait, disk_free(CACHE_DIR) or 0
-    while n > 1 << 20 and free - before < n * 0.95 and time.time() < end:
+    while direct > 1 << 20 and free - before < direct * 0.95 and time.time() < end:  # macOS يحررها متأخراً قليلاً
         time.sleep(0.25)
         free = disk_free(CACHE_DIR) or 0
-    return {"deleted": n, "gained": max(0, free - before), "free": free}
+    return {"items": res, "direct": direct, "trash": trash, "before": before, "free": free, "gained": max(0, free - before)}
 
 
-def storage_result_text(r, kinds, busy=()):
-    """نتيجة التنظيف بجملة: ما زادته المساحة الحرة فعلاً، لا مجموع أحجام الملفات."""
-    iso = lambda n: "\u2068%s\u2069" % fmt_size(n)  # noqa: E731
-    if not r["deleted"]:
-        return "قيد الاستعمال الآن. أغلق المتصفح المدمج والدردشة أو انتظر انتهاء التعريب" if \
-            busy and set(kinds) & {"web", "fonts"} else "لا شيء يحتاج تنظيفاً"
-    if "orphans" in kinds:
-        return "نُقلت إلى سلة المحذوفات، وحجمها %s. تتحرر المساحة حين تفرغ السلة" % iso(r["deleted"])
-    if r["gained"] < r["deleted"] / 2:  # قياس صغير، أو شيء آخر يكتب على القرص الآن
-        return "حُذف %s. المساحة الحرة الآن %s" % (iso(r["deleted"]), iso(r["free"]))
-    return "زادت المساحة الحرة %s، وهي الآن %s" % (iso(r["gained"]), iso(r["free"]))
+def storage_result_lines(r):
+    """نتيجة التنظيف: [(الرقم، وصفه)]. الرقم الأول زيادة المساحة الحرة فعلاً، لا مجموع أحجام الملفات."""
+    out = []
+    if r["direct"] and r["gained"] >= r["direct"] / 2:
+        out.append((fmt_size(r["gained"]), "تحرر فعلاً"))
+    elif r["direct"]:  # شيء آخر يكتب على القرص الآن، أو قياس صغير: لا نقول إن المساحة زادت
+        out.append((fmt_size(r["direct"]), "حُذف، ولم يظهر كله بعد في المساحة الحرة"))
+    out.append((fmt_size(r["free"]), "المساحة الحرة الآن، وكانت \u2068%s\u2069" % fmt_size(r["before"])))
+    if r["trash"]:
+        out.append((fmt_size(r["trash"]), "في سلة المحذوفات، ويتحرر حين تفرغها"))
+    return out
+
+
+def storage_bar(kinds, least=0.02):
+    """أجزاء الشريط ودليله: [(الاسم، اللون، بايت)]. الأنواع الصغيرة تُجمع في «غيرها» حتى يُقرأ الدليل بنظرة."""
+    total = sum(kinds.values()) or 1
+    big = [(n, c, kinds.get(k, 0)) for k, n, c in STORAGE_KINDS if k != "other" and kinds.get(k, 0) >= total * least]
+    rest = sum(kinds.values()) - sum(x[2] for x in big)
+    return sorted(big, key=lambda x: -x[2]) + ([("غيرها", "#8A90A0", rest)] if rest else [])
 
 
 def storage_note(data):
-    """سطر تحت دليل الألوان: المساحة الحرة، وهل الأحجام تقديرية، وما في المجلد ولم يصنعه البرنامج (بالاسم، ولا يُنظَّف)."""
+    """سطر تحت الدليل: هل الأحجام تقديرية، وما في المجلد ولم يصنعه البرنامج (بالاسم، ولا يُنظَّف)."""
     iso = lambda s: "\u2068%s\u2069" % s  # noqa: E731
-    out = []
-    if data.get("free"):
-        out.append("المساحة الحرة على القرص %s." % iso(fmt_size(data["free"])))
-    out.append("الأحجام تقديرية: نظام الملفات هنا يتشارك المساحة بين الملفات." if data.get("estimated") else
-               "كل حجم هنا هو ما سيتحرر فعلاً من القرص.")
+    out = ["الأحجام تقديرية: نظام الملفات هنا يتشارك المساحة بين الملفات." if data.get("estimated") else
+           "كل حجم هنا هو ما سيتحرر فعلاً من القرص."]
     big = [(n, s) for n, s in data.get("unknown") or [] if s >= 5 << 20]
     if big:
         out.append("في المجلد ملفات لم يصنعها البرنامج، ولا يلمسها: %s." % "، ".join(
             iso(("%s (%s)" % (n, fmt_size(s))).replace(" ", "\u00a0")) for n, s in big[:5]))
     return " ".join(out)
+
+
+def open_trash():
+    """يفتح سلة المحذوفات في مدير الملفات."""
+    import subprocess
+    cmd = ["/usr/bin/open", os.path.expanduser("~/.Trash")] if sys.platform == "darwin" else \
+        ["explorer", "shell:RecycleBinFolder"] if os.name == "nt" else ["gio", "open", "trash:///"]
+    try:
+        subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError as ex:
+        _diag("trash: %r" % ex)
 # ================= مدير التنزيلات: إيقاف مؤقت، استئناف، تحديث، وإعادة تثبيت من الملف المحمّل =================
 DL_STATE = os.path.join(CACHE_DIR, "store_downloads.json")
 DL_LOCK = threading.RLock()
@@ -75121,208 +75197,7 @@ def qt_gui():
             v.addSpacing(DS_SPACE[1])
             v.addLayout(row)
             return ok
-        # ================= الإعدادات: «التخزين» وملاحظات التحديث والتقارير =================
-        def settings_storage(self):
-            """المساحة بشريط ملوّن ودليل ألوان، ثم تنظيف المؤقت، ثم بطاقة لكل لعبة معرّبة، ثم مجلد البيانات."""
-            group, srow = self.set_group, self.set_srow
-            sumc = QtWidgets.QFrame()
-            sl = QtWidgets.QVBoxLayout(sumc)
-            sl.setContentsMargins(0, DS_SPACE[2], 0, 0)
-            sl.setSpacing(14)
-            top = QtWidgets.QHBoxLayout()
-            top.addWidget(label("إجمالي ما يأخذه البرنامج", "setDesc"))
-            top.addStretch(1)
-            total = label("…", "storTotal")
-            top.addWidget(total)
-            sl.addLayout(top)
-            bar = StorageBar()
-            sl.addWidget(bar)
-            legend = QtWidgets.QWidget()
-            lf = FlowLayout(legend, 16)
-            sl.addWidget(legend)
-            note = ar_label("", "setDesc", True)
-            note.hide()
-            sl.addWidget(note)
-            descs = {k: ar_label(desc + ".", "setDesc", True) for k, (_t, desc) in STORAGE_CLEAN.items()}
-
-            gamesw = QtWidgets.QWidget()
-            gv = QtWidgets.QVBoxLayout(gamesw)
-            gv.setContentsMargins(0, DS_SPACE[2], 0, 0)
-            status = label("جارٍ حساب المساحة…", "muted")
-            status.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            gv.addWidget(status)
-            grid_w = QtWidgets.QWidget()
-            grid = QtWidgets.QGridLayout(grid_w)
-            grid.setContentsMargins(0, 0, 0, 0)
-            grid.setSpacing(14)
-            grid.setColumnStretch(0, 1)
-            grid.setColumnStretch(1, 1)
-            gv.addWidget(grid_w)
-            self.stor_ui = dict(total=total, bar=bar, legend=legend, lf=lf, status=status, grid=grid, gen=0, data=None, note=note, descs=descs)
-            return [
-                group("المساحة", [sumc]),
-                group("التنظيف", [srow(title, descs[k], button("حذف" if k in STORAGE_ASK else "تنظيف", "pillBtn",
-                                                                    lambda k=k: self.storage_clean_ui(k)))
-                                  for k, (title, _d) in STORAGE_CLEAN.items()],
-                      button("تنظيف المؤقت كله", "pillBtn", self.cache_clear_ui)),
-                group("الألعاب المعرّبة", [gamesw], button("إعادة الحساب", "pillBtn", lambda: self.storage_refresh(force=True))),
-                group("الملفات على جهازك", [srow("مجلد بيانات البرنامج", "ذاكرة الترجمة والأغلفة والسجلات محفوظة هنا على جهازك.", button(
-                    "فتح", "pillBtn", lambda: self.open_folder(CACHE_DIR)))])]
-
-
-        def storage_refresh(self, force=False):
-            ui = getattr(self, "stor_ui", None)
-            if not ui:
-                return
-            if ui.get("data") is not None and not force and time.time() - ui.get("t", 0) < 120:
-                return
-            ui["gen"] += 1
-            gen = ui["gen"]
-            try:
-                if ui.get("data") is None:  # أول حساب فقط؛ إعادة الحساب تبقي النتائج السابقة ظاهرة
-                    ui["status"].setText("جارٍ حساب المساحة…")
-                    ui["status"].show()
-            except RuntimeError:
-                return
-
-            def job():
-                try:
-                    data = storage_usage(stop=lambda: ui.get("gen") != gen)
-                except Exception as ex:  # noqa
-                    data = {"error": str(ex)}
-                self.bridge.ui.emit(lambda: ui.get("gen") == gen and self.storage_render(data))
-            threading.Thread(target=job, daemon=True).start()
-
-
-        def storage_render(self, data):
-            ui = self.stor_ui
-            try:
-                if data.get("error"):
-                    ui["status"].setText("تعذر حساب المساحة: " + data["error"])
-                    return
-                ui["data"], ui["t"] = data, time.time()
-                ui["total"].setText(fmt_size(data["total"]))
-                segs = [(data["kinds"].get(k, 0), col) for k, _n, col in STORAGE_KINDS]
-                ui["bar"].set_segments(segs)
-                lf = ui["lf"]
-                while lf.count():
-                    it = lf.takeAt(0)
-                    if it is not None and it.widget() is not None:
-                        it.widget().deleteLater()
-                for k, name, col in STORAGE_KINDS:
-                    n = data["kinds"].get(k, 0)
-                    if not n:
-                        continue
-                    lb = QtWidgets.QLabel('\u200f<span style="color:%s">●</span>&nbsp; %s&nbsp; <b>%s</b>' % (col, name, "\u2068%s\u2069" % fmt_size(n)))
-                    lb.setObjectName("setDesc")
-                    lf.addWidget(lb)
-                for k, lb in ui["descs"].items():
-                    n = (data.get("clean") or {}).get(k, 0)
-                    lb.setText("%s %s. %s." % ("يتحرر" if k != "orphans" else "حجمها", "\u2068%s\u2069" % fmt_size(n), STORAGE_CLEAN[k][1])
-                               if n else "لا شيء منها الآن. %s." % STORAGE_CLEAN[k][1])
-                ui["note"].setText(storage_note(data))
-                ui["note"].show()
-                grid = ui["grid"]
-                while grid.count():
-                    it = grid.takeAt(0)
-                    if it is not None and it.widget() is not None:
-                        it.widget().deleteLater()
-                games = data.get("games") or []
-                ui["status"].setVisible(not games)  # «جارٍ الحساب» يختفي مع النتائج
-                ui["status"].setText("لا توجد ألعاب معرّبة تأخذ مساحة بعد.")
-                cols = 2
-                for n, g in enumerate(games[:40]):
-                    grid.addWidget(self.storage_game_card(g), n // cols, n % cols)
-            except RuntimeError:
-                pass
-
-
-        def storage_game_card(self, g):
-            c = QtWidgets.QFrame()
-            c.setObjectName("storCard")
-            c.setMinimumWidth(0)
-            c.setSizePolicy(QtWidgets.QSizePolicy.Policy.Ignored, QtWidgets.QSizePolicy.Policy.Preferred)
-            hl = QtWidgets.QHBoxLayout(c)
-            hl.setContentsMargins(14, 12, 14, 12)
-            hl.setSpacing(14)
-            art = WideArt(10)
-            art.setFixedSize(112, 63)
-            e = lib_get(g["path"]) or {"path": g["path"], "name": g["name"]}
-            try:
-                art.set_image(find_wide(e, allow_net=False) or find_hero(e, allow_net=False), g["name"])
-            except Exception:  # noqa
-                art.set_image(None, g["name"])
-            hl.addWidget(art)
-            col = QtWidgets.QVBoxLayout()
-            col.setSpacing(4)
-            nm = ElideLabel(g["name"], "setTitle")  # اسم طويل لا يمدّ الصفحة خارج النافذة
-            col.addWidget(nm)
-            for key, txt in (("backup", "نسخ أصلية"), ("work", "ملفات عمل"), ("memory", "ذاكرة الترجمة")):
-                if g.get(key):
-                    r = QtWidgets.QHBoxLayout()
-                    r.addWidget(label(txt, "setDesc"))
-                    r.addStretch(1)
-                    r.addWidget(label(fmt_size(g[key]), "setDesc"))
-                    col.addLayout(r)
-            hl.addLayout(col, 1)
-            fb = QtWidgets.QToolButton()
-            fb.setObjectName("progBtn")
-            fb.setIcon(make_icon("file", colors["muted"], 18))
-            fb.setFixedSize(34, 34)
-            fb.setToolTip("فتح مجلد اللعبة")
-            fb.setCursor(Qt.CursorShape.PointingHandCursor)
-            fb.clicked.connect(lambda *_, p=g["path"]: self.open_folder(p))
-            hl.addWidget(fb, 0, Qt.AlignmentFlag.AlignTop)
-            return c
-
-
-        def storage_busy(self):
-            """ما لا يُنظَّف الآن لأنه قيد الاستعمال: مؤقت متصفح مفتوح، وخطوط Unity أثناء التعريب."""
-            web, out = os.path.join(CACHE_DIR, "web"), []
-            if self.web_open():
-                out.append(os.path.join(web, "cache"))
-            if self.steam_chat_running():
-                out.append(os.path.join(web, "steam-chat", "cache"))
-            if self.busy:
-                out.append(os.path.join(CACHE_DIR, "tmp_fonts"))
-            return out
-
-
-        def storage_clean_ui(self, kind):
-            """تنظيف نوع واحد. المؤقت مباشرة، وما يحتاج قرار اللاعب (STORAGE_ASK) بعد أن يرى بنوده وأحجامها."""
-            title = STORAGE_CLEAN.get(kind, ("", ""))[0]
-            if kind not in STORAGE_ASK:
-                return self.storage_clean_run([kind], title)
-
-            def ask(items):
-                if not items:
-                    return self.toast(title, "لا شيء منها الآن")
-                lines = ["• \u2068%s\u2069: \u2068%s\u2069" % (x["name"], fmt_size(x["size"])) for x in items[:12]]
-                if len(items) > 12:
-                    lines.append("وبقيتها: %d" % (len(items) - 12))
-                r = QtWidgets.QMessageBox.question(
-                    self, "حذف " + title, "%s\n\n%s.\n\nحذفها؟" % ("\n".join(lines), STORAGE_CLEAN[kind][1]),
-                    QtWidgets.QMessageBox.StandardButton.Yes | QtWidgets.QMessageBox.StandardButton.No,
-                    QtWidgets.QMessageBox.StandardButton.No)
-                if r == QtWidgets.QMessageBox.StandardButton.Yes:
-                    self.storage_clean_run([kind], title)
-
-            def job():
-                items = storage_clean_list(kind)
-                self.bridge.ui.emit(lambda: ask(items))
-            threading.Thread(target=job, daemon=True).start()
-
-
-        def storage_clean_run(self, kinds, title):
-            """ينظّف في الخلفية، ثم يقول كم زادت المساحة الحرة فعلاً بقياسها قبل التنظيف وبعده."""
-            busy = self.storage_busy()
-
-            def job():
-                r = storage_clean_measured(kinds, busy)
-                self.bridge.ui.emit(lambda: (self.toast(title, storage_result_text(r, kinds, busy)), self.storage_refresh(force=True)))
-            threading.Thread(target=job, daemon=True).start()
-
-
+        # ================= الإعدادات: ملاحظات التحديث والتقارير =================
         def build_patch_notes_section(self):
             """«ملاحظات التحديث»: صف لكل إصدار — رقمه وتاريخه، نوعه (تحديث كبير / إصلاح سريع)، وما تغيّر."""
             rows = []
@@ -75705,17 +75580,377 @@ def qt_gui():
                 d.accept()
             self.ds_dialog_buttons(d, v, "حفظ", save)
             d.exec()
+        # ================= الإعدادات: «التخزين». الصفحة (ما يمكن تنظيفه وسببه)، ثم المراجعة، ثم النتيجة =================
+        def settings_storage(self):
+            """ثلاث شاشات في القسم نفسه تظهر واحدة منها: home وreview وresult. البنود من storage_items."""
+            group, srow = self.set_group, self.set_srow
+            ui = self.stor_ui = {"gen": 0, "data": None, "t": 0, "on": {}, "scan": False, "view": "home"}
+            STORAGE_HOLD[0] = lambda: bool(self.sessions)  # الفحص يقف ما دامت لعبة تعمل
+
+            def screen(name):
+                w = QtWidgets.QWidget()
+                v = QtWidgets.QVBoxLayout(w)
+                v.setContentsMargins(0, 0, 0, 0)
+                v.setSpacing(DS_SPACE[5])
+                if name != "home":  # set_off لا setVisible: بحث الإعدادات يخفي ويظهر أيضاً
+                    set_off(w, "view", True)
+                ui[name] = w
+                return v
+
+            def items(key, title):
+                """مجموعة بنود تُملأ بعد الفحص، ومجموع حجمها في طرف عنوانها."""
+                ui[key + "_sum"] = label("", "setDesc")
+                ui[key] = group(title, [], ui[key + "_sum"])
+                set_off(ui[key], "empty", True)
+                return ui[key]
+
+            v = screen("home")
+            ui["intro"] = ar_label("جارٍ حساب المساحة…", "setDesc", True)
+            v.addWidget(ui["intro"])
+            hero = QtWidgets.QFrame()
+            hero.setObjectName("storCard")
+            hl = QtWidgets.QHBoxLayout(hero)
+            hl.setContentsMargins(20, 16, 20, 16)
+            hl.setSpacing(DS_SPACE[3])
+            tv = QtWidgets.QVBoxLayout()
+            ui["sum"] = ar_label("…", "storTotal")
+            ui["hint"] = ar_label("", "setDesc", True)
+            tv.addWidget(ui["sum"])
+            tv.addWidget(ui["hint"])
+            hl.addLayout(tv, 1)
+            ui["go"] = button("مراجعة وتنظيف", "accentPill", self.storage_review)
+            ui["go"].setEnabled(False)
+            hl.addWidget(ui["go"])
+            v.addWidget(hero)
+            space = QtWidgets.QWidget()
+            sl = QtWidgets.QVBoxLayout(space)
+            sl.setContentsMargins(0, 0, 0, 0)
+            sl.setSpacing(14)
+            ui["bar"] = StorageBar()
+            sl.addWidget(ui["bar"])
+            ui["legend"] = QtWidgets.QWidget()
+            ui["lf"] = FlowLayout(ui["legend"], 16)
+            sl.addWidget(ui["legend"])
+            ui["note"] = ar_label("", "setDesc", True)
+            ui["note"].hide()
+            sl.addWidget(ui["note"])
+            v.addWidget(space)
+            v.addWidget(items("safe", "آمن"))
+            v.addWidget(items("ask", "يحتاج قرارك"))
+            grid_w = QtWidgets.QWidget()
+            grid = ui["grid"] = QtWidgets.QGridLayout(grid_w)
+            grid.setContentsMargins(0, DS_SPACE[2], 0, 0)
+            grid.setSpacing(14)
+            grid.setColumnStretch(0, 1)
+            grid.setColumnStretch(1, 1)
+            ui["games"] = group("الألعاب المعرّبة", [grid_w])
+            set_off(ui["games"], "empty", True)
+            v.addWidget(ui["games"])
+            v.addWidget(group("الملفات على جهازك", [
+                srow("إعادة حساب المساحة", "بعد أن تحذف أو تنقل ملفات بنفسك.", button("حساب", "pillBtn", lambda: self.storage_refresh(force=True))),
+                srow("مجلد بيانات البرنامج", "ذاكرة الترجمة والأغلفة والسجلات محفوظة هنا على جهازك.",
+                     button("فتح", "pillBtn", lambda: self.open_folder(CACHE_DIR)))]))
+
+            v = screen("review")
+            head = QtWidgets.QVBoxLayout()
+            head.setSpacing(4)
+            head.addWidget(ar_label("مراجعة قبل التنظيف", "h2"))
+            head.addWidget(ar_label("لن يُحذف إلا ما تحدده هنا. الترجمات والحفظ والأغلفة التي اخترتها وأصول الألعاب لا تظهر، لأنها لا تُحذف.",
+                                    "setDesc", True))
+            v.addLayout(head)
+            v.addWidget(items("r_safe", "آمن، ويعود وحده"))
+            v.addWidget(items("r_ask", "يحتاج قرارك، ويذهب إلى سلة المحذوفات"))
+            ui["pick"] = ar_label("", "setDesc", True)
+            ui["clean"] = button("تنظيف المحدد", "accentPill", self.storage_clean_run)
+            v.addLayout(self.storage_foot(ui["pick"], button("رجوع", "pillBtn", lambda: self.storage_show("home")), ui["clean"]))
+
+            v = screen("result")
+            v.addWidget(ar_label("انتهى التنظيف", "h2"))
+            nums = QtWidgets.QWidget()
+            ui["nums"] = FlowLayout(nums, 14)
+            v.addWidget(nums)
+            v.addWidget(items("done", "ما جرى"))
+            ui["trash"] = button("فتح السلة", "pillBtn", open_trash)
+            ui["ok"] = button("تم", "accentPill", lambda: self.storage_show("home"))
+            v.addLayout(self.storage_foot(ar_label("لم يُمس حفظ ولا ترجمة.", "setDesc", True), ui["trash"], ui["ok"]))
+            return [ui["home"], ui["review"], ui["result"]]
 
 
-        def cache_clear_ui(self):
-            """«تنظيف المؤقت كله»: كل ما في STORAGE_TEMP، بعد سؤال واحد."""
-            r = QtWidgets.QMessageBox.question(
-                self, "تنظيف المؤقت كله",
-                "يُنظَّف المؤقت فقط: %s.\n\n"
-                "لا تُمس ترجماتك ولا ألعابك ولا حفظها ولا الأغلفة التي اخترتها بنفسك. متابعة؟"
-                % "، و".join(STORAGE_CLEAN[k][0] for k in STORAGE_TEMP))
-            if r == QtWidgets.QMessageBox.StandardButton.Yes:
-                self.storage_clean_run(STORAGE_TEMP, "تنظيف المؤقت كله")
+        def storage_foot(self, text, *buttons):
+            h = QtWidgets.QHBoxLayout()
+            h.setSpacing(DS_SPACE[1])
+            h.addWidget(text, 1)
+            for b in buttons:
+                h.addWidget(b)
+            return h
+
+
+        def storage_show(self, view):
+            """ينتقل بين شاشات القسم، والتحديد (ويد التحكم) على زرها الأول."""
+            ui = self.stor_ui
+            ui["view"] = view
+            for k in ("home", "review", "result"):
+                set_off(ui[k], "view", k != view)
+            sc = ui["home"].parentWidget()
+            while sc is not None and not isinstance(sc, QtWidgets.QScrollArea):
+                sc = sc.parentWidget()
+            if sc is not None:
+                sc.verticalScrollBar().setValue(0)
+            if not ui[view].isVisible():
+                return
+            b = {"home": ui["go"], "review": ui["clean"], "result": ui["ok"]}[view]
+            if view == "review":  # أول بند: اللاعب يراجع من الأعلى، والزر في آخر القائمة
+                b = next(iter(ui["review"].findChildren(Switch)), b)
+
+            def focus():
+                try:
+                    if getattr(self, "pad", None) and (BIGMODE["on"] or self.pad.ring.isVisible()):
+                        self.pad._set(b)
+                    else:
+                        b.setFocus(Qt.FocusReason.OtherFocusReason)
+                except RuntimeError:
+                    pass
+            QtCore.QTimer.singleShot(0, focus)
+
+
+        def storage_back(self):
+            """B في يد التحكم: من المراجعة أو النتيجة إلى صفحة التخزين. False: لا شاشة يُرجع منها."""
+            ui = getattr(self, "stor_ui", None)
+            if not ui or ui["view"] == "home" or not ui[ui["view"]].isVisible():
+                return False
+            self.storage_show("home")
+            return True
+
+
+        def storage_fill(self, key, rows, total):
+            """يملأ مجموعة بنود من جديد. rows: [(البند، الشرح، عنصر الطرف)]."""
+            ui = self.stor_ui
+            lay = ui[key].card.layout()
+            while lay.count():
+                w = lay.takeAt(0).widget()
+                if w is not None:
+                    w.setParent(None)  # وإلا وجد التحديد مفتاح الصف القديم قبل حذفه
+                    w.deleteLater()
+            for name, why, ctl in rows:
+                lay.addWidget(self.set_row(name, why, ctl))
+            ui[key + "_sum"].setText(fmt_size(total) if total else "")
+            set_off(ui[key], "empty", not rows)
+
+
+        def storage_refresh(self, force=False):
+            ui = getattr(self, "stor_ui", None)
+            if not ui:
+                return
+            try:
+                if not force and ui["view"] != "home":
+                    self.storage_show("home")
+                if ui["scan"] or (ui["data"] is not None and not force and time.time() - ui["t"] < 120):
+                    if not (ui["scan"] and force):
+                        return
+                ui["gen"] += 1
+                gen, ui["scan"] = ui["gen"], True
+                self.storage_intro()
+            except RuntimeError:
+                return
+
+            def job():
+                try:
+                    data = storage_usage(stop=lambda: ui["gen"] != gen)
+                except Exception as ex:  # noqa
+                    data = {"error": str(ex)}
+                self.bridge.ui.emit(lambda: ui["gen"] == gen and self.storage_render(data))
+            threading.Thread(target=job, daemon=True).start()
+
+
+        def storage_intro(self):
+            """السطر الأول: كم يأخذ البرنامج، أو أين وصل الفحص. يتابع نفسه ما دام الفحص يعمل."""
+            ui = self.stor_ui
+            d = ui["data"]
+            try:
+                if ui["scan"] and self.sessions:
+                    ui["intro"].setText("الفحص متوقف ما دامت لعبة تعمل، ويكمل وحده حين تغلقها.")
+                elif ui["scan"] and d is None:
+                    ui["intro"].setText("جارٍ حساب المساحة…")
+                elif d is not None:
+                    iso = "\u2068%s\u2069"
+                    ui["intro"].setText("البرنامج يأخذ %s، والمساحة الحرة %s." % (iso % fmt_size(d["total"]), iso % fmt_size(d.get("free"))))
+            except RuntimeError:
+                return
+            if ui["scan"]:
+                QtCore.QTimer.singleShot(1000, lambda gen=ui["gen"]: ui["scan"] and ui["gen"] == gen and self.storage_intro())
+
+
+        def storage_render(self, data):
+            ui = self.stor_ui
+            ui["scan"] = False
+            try:
+                if data.get("error"):
+                    ui["intro"].setText("تعذر حساب المساحة: " + data["error"])
+                    return
+                ui["data"], ui["t"] = data, time.time()
+                self.storage_intro()
+                parts = storage_bar(data["kinds"])
+                ui["bar"].set_segments([(n, c) for _name, c, n in parts])
+                lf = ui["lf"]
+                while lf.count():
+                    it = lf.takeAt(0)
+                    if it is not None and it.widget() is not None:
+                        it.widget().deleteLater()
+                for name, col, n in parts:
+                    lb = QtWidgets.QLabel('\u200f<span style="color:%s">●</span>&nbsp; %s&nbsp; <b>%s</b>' % (col, name, "\u2068%s\u2069" % fmt_size(n)))
+                    lb.setObjectName("setDesc")
+                    lf.addWidget(lb)
+                ui["note"].setText(storage_note(data))
+                ui["note"].show()
+                items = data.get("items") or []
+                for key, safe in (("safe", True), ("ask", False)):
+                    got = [x for x in items if x["safe"] == safe]
+                    self.storage_fill(key, [(x["name"], x["why"] + ".", label(fmt_size(x["size"]), "setTitle")) for x in got],
+                                      sum(x["size"] for x in got))
+                n = sum(x["size"] for x in items if x["safe"])
+                ui["sum"].setText(fmt_size(n))
+                ui["sum"].setVisible(bool(n))
+                ui["hint"].setText("يمكن تنظيفها بأمان، وكلها تعود وحدها إن احتجتها." if n else
+                                   "لا شيء مؤقت ينتظر التنظيف. بقي ما يحتاج قرارك." if items else "لا شيء يحتاج تنظيفاً الآن.")
+                ui["go"].setEnabled(bool(items))
+                ui["go"].setVisible(bool(items))
+                grid = ui["grid"]
+                while grid.count():
+                    it = grid.takeAt(0)
+                    if it is not None and it.widget() is not None:
+                        it.widget().deleteLater()
+                games = data.get("games") or []
+                set_off(ui["games"], "empty", not games)
+                for i, g in enumerate(games[:40]):
+                    grid.addWidget(self.storage_game_card(g), i // 2, i % 2)
+            except RuntimeError:
+                pass
+
+
+        def storage_game_card(self, g):
+            c = QtWidgets.QFrame()
+            c.setObjectName("storCard")
+            c.setMinimumWidth(0)
+            c.setSizePolicy(QtWidgets.QSizePolicy.Policy.Ignored, QtWidgets.QSizePolicy.Policy.Preferred)
+            hl = QtWidgets.QHBoxLayout(c)
+            hl.setContentsMargins(14, 12, 14, 12)
+            hl.setSpacing(14)
+            art = WideArt(10)
+            art.setFixedSize(112, 63)
+            e = lib_get(g["path"]) or {"path": g["path"], "name": g["name"]}
+            try:
+                art.set_image(find_wide(e, allow_net=False) or find_hero(e, allow_net=False), g["name"])
+            except Exception:  # noqa
+                art.set_image(None, g["name"])
+            hl.addWidget(art)
+            col = QtWidgets.QVBoxLayout()
+            col.setSpacing(4)
+            nm = ElideLabel(g["name"], "setTitle")  # اسم طويل لا يمدّ الصفحة خارج النافذة
+            col.addWidget(nm)
+            for key, txt in (("backup", "نسخ أصلية"), ("work", "ملفات عمل"), ("memory", "ذاكرة الترجمة")):
+                if g.get(key):
+                    r = QtWidgets.QHBoxLayout()
+                    r.addWidget(label(txt, "setDesc"))
+                    r.addStretch(1)
+                    r.addWidget(label(fmt_size(g[key]), "setDesc"))
+                    col.addLayout(r)
+            hl.addLayout(col, 1)
+            fb = QtWidgets.QToolButton()
+            fb.setObjectName("progBtn")
+            fb.setIcon(make_icon("file", colors["muted"], 18))
+            fb.setFixedSize(34, 34)
+            fb.setToolTip("فتح مجلد اللعبة")
+            fb.setCursor(Qt.CursorShape.PointingHandCursor)
+            fb.clicked.connect(lambda *_, p=g["path"]: self.open_folder(p))
+            hl.addWidget(fb, 0, Qt.AlignmentFlag.AlignTop)
+            return c
+
+
+        # ---------- المراجعة والحذف والنتيجة ----------
+        def storage_review(self):
+            """كل بند وسببه وحجمه ومفتاحه. المؤقت محدد، وما يحتاج قرار اللاعب غير محدد."""
+            ui = self.stor_ui
+            ui["chosen"] = list((ui["data"] or {}).get("items") or [])
+            ui["on"] = {x["id"]: x["safe"] for x in ui["chosen"]}
+            for key, safe in (("r_safe", True), ("r_ask", False)):
+                rows = []
+                for x in (x for x in ui["chosen"] if x["safe"] == safe):
+                    sw = Switch()
+                    sw.setAccessibleName(x["name"])
+                    switch_only(sw)
+                    sw.setChecked(safe)
+                    sw.toggled.connect(lambda on, i=x["id"]: (ui["on"].__setitem__(i, on), self.storage_picked()))
+                    rows.append((x["name"], x["why"] + ".", self.set_ctl(label(fmt_size(x["size"]), "setTitle"), sw)))
+                self.storage_fill(key, rows, sum(x["size"] for x in ui["chosen"] if x["safe"] == safe))
+            self.storage_picked()
+            self.storage_show("review")
+
+
+        def storage_picked(self):
+            """سطر أسفل المراجعة: كم سيتحرر الآن، وكم يبقى في السلة حتى تُفرغ."""
+            ui = self.stor_ui
+            now, later = (sum(x["size"] for x in ui["chosen"] if ui["on"][x["id"]] and x["safe"] == s) for s in (True, False))
+            iso = "\u2068%s\u2069"
+            ui["pick"].setText("لم تحدد شيئاً." if not now and not later else "، ".join(
+                t for n, t in ((now, "يتحرر الآن %s" % iso % fmt_size(now)),
+                             (later, ("و" if now else "") + "يبقى %s في السلة حتى تفرغها" % iso % fmt_size(later))) if n) + ".")
+            ui["clean"].setEnabled(bool(now or later))
+
+
+        def storage_busy(self):
+            """ما لا يُنظَّف الآن لأنه قيد الاستعمال: مؤقت متصفح مفتوح، وخطوط Unity أثناء التعريب."""
+            web, out = os.path.join(CACHE_DIR, "web"), []
+            if self.web_open():
+                out.append(os.path.join(web, "cache"))
+            if self.steam_chat_running():
+                out.append(os.path.join(web, "steam-chat", "cache"))
+            if self.busy:
+                out.append(os.path.join(CACHE_DIR, "tmp_fonts"))
+            return out
+
+
+        def storage_clean_run(self):
+            """يحذف ما حدده اللاعب وحده في الخلفية، ثم شاشة النتيجة بالمساحة الحرة قبله وبعده."""
+            ui = self.stor_ui
+            if ui.get("cleaning"):  # رجع وفتح المراجعة ثانية قبل أن ينتهي
+                return
+            ui["cleaning"] = True
+            items, busy = [x for x in ui["chosen"] if ui["on"][x["id"]]], self.storage_busy()
+            ui["clean"].setEnabled(False)
+            ui["pick"].setText("جارٍ التنظيف…")
+
+            def job():
+                r = storage_clean_items(items, busy)
+                self.bridge.ui.emit(lambda: self.storage_done(r))
+            threading.Thread(target=job, daemon=True).start()
+
+
+        def storage_done(self, r):
+            ui = self.stor_ui
+            ui["cleaning"] = False
+            nums = storage_result_lines(r)
+            try:
+                while ui["nums"].count():
+                    ui["nums"].takeAt(0).widget().deleteLater()
+                for n, text in nums:
+                    c = QtWidgets.QFrame()
+                    c.setObjectName("storCard")
+                    v = QtWidgets.QVBoxLayout(c)
+                    v.setContentsMargins(16, 12, 16, 12)
+                    v.addWidget(ar_label("\u2068%s\u2069" % n, "storTotal"))
+                    v.addWidget(ar_label(text, "setDesc"))
+                    ui["nums"].addWidget(c)
+                self.storage_fill("done", [
+                    (x["name"], (x["left"] or ("حُذف، ويعود وحده عند الحاجة" if x["safe"] else "في سلة المحذوفات، ويمكنك استرجاعه منها")) + ".",
+                     label(fmt_size(x["done"]) if x["done"] else "بقي", "setTitle")) for x in r["items"]], 0)
+                ui["trash"].setVisible(bool(r["trash"]))
+                if ui["view"] == "review":
+                    self.storage_show("result")
+                if not ui["result"].isVisible():  # خرج من الصفحة قبل أن ينتهي
+                    self.toast("انتهى التنظيف", "%s %s" % ("\u2068%s\u2069" % nums[0][0], nums[0][1]))
+            except RuntimeError:
+                return
+            self.storage_refresh(force=True)
         # ================= التنقل والسمات =================
         def go(self, i):
             if self.pages.currentIndex() == 1 and i != 1 and self.dirty:
@@ -79082,6 +79317,9 @@ def qt_gui():
                 fw.clearFocus()
                 return
             i = self.main.pages.currentIndex()
+            if i == 3 and self.main.storage_back():
+                snd("back")
+                return
             if i == 3 and self._alive(self.cur) and self._in(self.cur, self.main.set_stack) and self.main.set_pill.target():
                 snd("back")  # من خيار إلى قائمة الأقسام، ثم B ثانية تخرج من الإعدادات
                 self._set(self.main.set_pill.target())
@@ -81735,7 +81973,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 40), ('core/startup_guard.py', 985), ('core/telemetry.py', 1268), ('core/safe_archive.py', 1553), ('core/arabic_text.py', 1700), ('engines/formats_basic.py', 2186), ('engines/renpy_qsp_formats.py', 2817), ('engines/rgss_formats.py', 3557), ('engines/twine_tyrano_godot_formats.py', 4772), ('engines/more_engines.py', 5161), ('engines/web_story.py', 5966), ('engines/gamemaker.py', 6191), ('engines/system4.py', 6771), ('engines/electron_js.py', 7210), ('engines/pgmmv.py', 7696), ('translation/translator.py', 8036), ('engines/presets_detect.py', 9272), ('engines/html_unreal_wolf.py', 9797), ('engines/wolf_archive3.py', 11559), ('engines/godot_kirikiri.py', 11699), ('engines/artemis.py', 12557), ('engines/libgdx_java.py', 12883), ('platform/install_patches.py', 13570), ('platform/media_relay.py', 15071), ('engines/unity_infile.py', 15194), ('engines/fonts_live_hooks.py', 17185), ('engines/ue4ss_vtable_427.py', 19813), ('engines/ue4ss_compat.py', 20455), ('engines/ue_live_fonts.py', 20703), ('engines/ue_live_edit.py', 20961), ('engines/renpy_runtime.py', 21220), ('engines/renpy_web.py', 22810), ('translation/original_mode.py', 22914), ('translation/names_live_server.py', 23093), ('translation/controller.py', 23921), ('library/library.py', 25121), ('library/library_views.py', 26309), ('library/covers_sgdb.py', 26405), ('library/youtube.py', 27569), ('library/versions_discovery.py', 27711), ('library/store_secret.py', 28317), ('library/stores.py', 28398), ('library/settings_map.py', 29869), ('library/steam_agent.py', 29907), ('library/storage.py', 30137), ('library/downloads.py', 30682), ('library/steam_app.py', 31379), ('library/steamcmd.py', 31420), ('library/dl_engine.py', 31760), ('library/gog_files.py', 32202), ('library/epic_files.py', 33003), ('library/amazon_api.py', 33599), ('library/amazon_files.py', 33740), ('library/cloud_sync.py', 34073), ('library/gog_cloud.py', 34493), ('library/epic_cloud.py', 34679), ('library/gog_play.py', 34893), ('library/game_versions.py', 34971), ('library/shops.py', 35152), ('library/shop_front.py', 35733), ('runners/wine_nwjs.py', 35849), ('runners/rpgm_plugin_names.py', 36864), ('runners/wine_packages.py', 36971), ('runners/graphics.py', 37459), ('runners/wine_base.py', 37634), ('runners/steam_windows.py', 37761), ('runners/steam_library.py', 38616), ('runners/steam_verify.py', 38731), ('runners/steam_session.py', 38807), ('runners/steam_quiet.py', 39089), ('runners/steam_exit.py', 39134), ('runners/steam_offline.py', 39216), ('runners/steam_cloud.py', 39292), ('runners/steam_settings.py', 39386), ('library/steam_profile.py', 39614), ('library/store_card.py', 39795), ('library/itch_oauth.py', 39877), ('library/steam_local.py', 39956), ('library/install_options.py', 40112), ('library/game_facts.py', 40332), ('library/patch_fit.py', 40601), ('library/patch_index.py', 40693), ('library/steam_uninstall.py', 40780), ('runners/qsp_mkxp.py', 40872), ('runners/godot_runner.py', 42219), ('runners/love_nw_runner.py', 42361), ('runners/electron_runner.py', 42542), ('support/report_clean.py', 42708), ('support/report_digest.py', 43031), ('support/reports.py', 43178), ('support/fd_watch.py', 43986), ('launch/plan.py', 44074), ('launch/needs.py', 44303), ('launch/session.py', 44361), ('launch/profile.py', 44435), ('launch/fallback.py', 44548), ('engines/renpy_sdk_xunity.py', 44586), ('translation/arabize_game.py', 45031), ('translation/chat_refine.py', 45681), ('translation/faithful_lines.py', 45839), ('translation/game_card.py', 46075), ('translation/game_world.py', 46153), ('translation/game_glossary.py', 46235), ('screen/screen_core.py', 46730), ('screen/screen_lang.py', 50322), ('screen/anti_cheat.py', 50530), ('screen/screen_translate.py', 50590), ('screen/screen_context.py', 50769), ('screen/screen_scroll.py', 51042), ('ui/cli.py', 51196), ('ui/tk_gui.py', 51266), ('ui/design_tokens.py', 51831), ('ui/nav_map.py', 51880), ('ui/qt_config.py', 51910), ('ui/qt_start.py', 52480), ('ui/widgets_basic.py', 52666), ('ui/widgets_pages.py', 54770), ('ui/widgets_shop.py', 56411), ('ui/lib_cards.py', 56820), ('ui/lib_grid.py', 57250), ('ui/lib_list.py', 57867), ('ui/lib_recent.py', 58016), ('ui/lib_view_panel.py', 58277), ('ui/widgets_platform.py', 58344), ('bigscreen/big_shelf.py', 58503), ('ui/screen_overlay.py', 58819), ('ui/web_portal.py', 60355), ('ui/main_window.py', 60407), ('bigscreen/main_bigscreen.py', 60780), ('ui/main_library.py', 60976), ('ui/main_lib_owned.py', 61678), ('ui/main_lib_views.py', 61818), ('ui/main_game_page.py', 61947), ('ui/main_game_sections.py', 62638), ('ui/main_game_layouts.py', 62911), ('ui/main_game_settings.py', 63126), ('ui/main_game_quality.py', 63237), ('ui/main_operations.py', 63404), ('ui/main_downloads.py', 64855), ('ui/main_dl_library.py', 65601), ('ui/main_dl_app.py', 65769), ('ui/main_game_update.py', 65856), ('ui/main_play.py', 66130), ('ui/main_steam.py', 67122), ('ui/main_platform.py', 67272), ('ui/main_steam_settings.py', 67616), ('ui/main_steam_card.py', 67797), ('ui/main_store_card.py', 68027), ('ui/main_store_game.py', 68168), ('ui/main_store_cloud.py', 68337), ('ui/main_epic.py', 68565), ('ui/main_amazon.py', 68615), ('ui/main_store_play.py', 68644), ('ui/main_platform_settings.py', 68673), ('ui/main_store_settings.py', 68776), ('ui/main_steam_chat.py', 68839), ('ui/main_steam_exit.py', 68920), ('ui/main_steam_game.py', 68957), ('ui/main_game_addons.py', 69237), ('ui/main_game_patches.py', 69543), ('ui/launch_panel.py', 69690), ('ui/main_screen.py', 69781), ('update/main_update.py', 70486), ('ui/main_accounts_media.py', 70614), ('ui/main_stores.py', 71315), ('ui/main_shops.py', 72210), ('ui/main_shop_front.py', 72742), ('ui/main_shop_game.py', 72876), ('ui/install_dialog.py', 73055), ('ui/main_web.py', 73330), ('ui/main_store_login.py', 73621), ('ui/main_pages.py', 73897), ('ui/main_settings.py', 74413), ('ui/main_dialogs.py', 75078), ('ui/main_settings_extra.py', 75124), ('ui/main_nav.py', 75719), ('ui/main_jobs.py', 76006), ('ui/main_chat_refine.py', 76837), ('ui/main_glossary.py', 77010), ('ui/main_editor.py', 77300), ('ui/main_shared.py', 77696), ('bigscreen/gamepad.py', 78011), ('ui/qt_run.py', 79245), ('update/runtime_update.py', 79420), ('update/web_login_head.py', 79751), ('update/web_helper.py', 79863), ('update/steam_chat.py', 80443), ('update/sync.py', 80631), ('library/shared_library.py', 80861), ('update/icons.py', 81277), ('update/launch.py', 81739)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 40), ('core/startup_guard.py', 992), ('core/telemetry.py', 1275), ('core/safe_archive.py', 1560), ('core/arabic_text.py', 1707), ('engines/formats_basic.py', 2193), ('engines/renpy_qsp_formats.py', 2824), ('engines/rgss_formats.py', 3564), ('engines/twine_tyrano_godot_formats.py', 4779), ('engines/more_engines.py', 5168), ('engines/web_story.py', 5973), ('engines/gamemaker.py', 6198), ('engines/system4.py', 6778), ('engines/electron_js.py', 7217), ('engines/pgmmv.py', 7703), ('translation/translator.py', 8043), ('engines/presets_detect.py', 9279), ('engines/html_unreal_wolf.py', 9804), ('engines/wolf_archive3.py', 11566), ('engines/godot_kirikiri.py', 11706), ('engines/artemis.py', 12564), ('engines/libgdx_java.py', 12890), ('platform/install_patches.py', 13577), ('platform/media_relay.py', 15078), ('engines/unity_infile.py', 15201), ('engines/fonts_live_hooks.py', 17192), ('engines/ue4ss_vtable_427.py', 19820), ('engines/ue4ss_compat.py', 20462), ('engines/ue_live_fonts.py', 20710), ('engines/ue_live_edit.py', 20968), ('engines/renpy_runtime.py', 21227), ('engines/renpy_web.py', 22817), ('translation/original_mode.py', 22921), ('translation/names_live_server.py', 23100), ('translation/controller.py', 23928), ('library/library.py', 25128), ('library/library_views.py', 26316), ('library/covers_sgdb.py', 26412), ('library/youtube.py', 27576), ('library/versions_discovery.py', 27718), ('library/store_secret.py', 28324), ('library/stores.py', 28405), ('library/settings_map.py', 29876), ('library/steam_agent.py', 29914), ('library/storage.py', 30144), ('library/storage_items.py', 30668), ('library/downloads.py', 30758), ('library/steam_app.py', 31455), ('library/steamcmd.py', 31496), ('library/dl_engine.py', 31836), ('library/gog_files.py', 32278), ('library/epic_files.py', 33079), ('library/amazon_api.py', 33675), ('library/amazon_files.py', 33816), ('library/cloud_sync.py', 34149), ('library/gog_cloud.py', 34569), ('library/epic_cloud.py', 34755), ('library/gog_play.py', 34969), ('library/game_versions.py', 35047), ('library/shops.py', 35228), ('library/shop_front.py', 35809), ('runners/wine_nwjs.py', 35925), ('runners/rpgm_plugin_names.py', 36940), ('runners/wine_packages.py', 37047), ('runners/graphics.py', 37535), ('runners/wine_base.py', 37710), ('runners/steam_windows.py', 37837), ('runners/steam_library.py', 38692), ('runners/steam_verify.py', 38807), ('runners/steam_session.py', 38883), ('runners/steam_quiet.py', 39165), ('runners/steam_exit.py', 39210), ('runners/steam_offline.py', 39292), ('runners/steam_cloud.py', 39368), ('runners/steam_settings.py', 39462), ('library/steam_profile.py', 39690), ('library/store_card.py', 39871), ('library/itch_oauth.py', 39953), ('library/steam_local.py', 40032), ('library/install_options.py', 40188), ('library/game_facts.py', 40408), ('library/patch_fit.py', 40677), ('library/patch_index.py', 40769), ('library/steam_uninstall.py', 40856), ('runners/qsp_mkxp.py', 40948), ('runners/godot_runner.py', 42295), ('runners/love_nw_runner.py', 42437), ('runners/electron_runner.py', 42618), ('support/report_clean.py', 42784), ('support/report_digest.py', 43107), ('support/reports.py', 43254), ('support/fd_watch.py', 44062), ('launch/plan.py', 44150), ('launch/needs.py', 44379), ('launch/session.py', 44437), ('launch/profile.py', 44511), ('launch/fallback.py', 44624), ('engines/renpy_sdk_xunity.py', 44662), ('translation/arabize_game.py', 45107), ('translation/chat_refine.py', 45757), ('translation/faithful_lines.py', 45915), ('translation/game_card.py', 46151), ('translation/game_world.py', 46229), ('translation/game_glossary.py', 46311), ('screen/screen_core.py', 46806), ('screen/screen_lang.py', 50398), ('screen/anti_cheat.py', 50606), ('screen/screen_translate.py', 50666), ('screen/screen_context.py', 50845), ('screen/screen_scroll.py', 51118), ('ui/cli.py', 51272), ('ui/tk_gui.py', 51342), ('ui/design_tokens.py', 51907), ('ui/nav_map.py', 51956), ('ui/qt_config.py', 51986), ('ui/qt_start.py', 52556), ('ui/widgets_basic.py', 52742), ('ui/widgets_pages.py', 54846), ('ui/widgets_shop.py', 56487), ('ui/lib_cards.py', 56896), ('ui/lib_grid.py', 57326), ('ui/lib_list.py', 57943), ('ui/lib_recent.py', 58092), ('ui/lib_view_panel.py', 58353), ('ui/widgets_platform.py', 58420), ('bigscreen/big_shelf.py', 58579), ('ui/screen_overlay.py', 58895), ('ui/web_portal.py', 60431), ('ui/main_window.py', 60483), ('bigscreen/main_bigscreen.py', 60856), ('ui/main_library.py', 61052), ('ui/main_lib_owned.py', 61754), ('ui/main_lib_views.py', 61894), ('ui/main_game_page.py', 62023), ('ui/main_game_sections.py', 62714), ('ui/main_game_layouts.py', 62987), ('ui/main_game_settings.py', 63202), ('ui/main_game_quality.py', 63313), ('ui/main_operations.py', 63480), ('ui/main_downloads.py', 64931), ('ui/main_dl_library.py', 65677), ('ui/main_dl_app.py', 65845), ('ui/main_game_update.py', 65932), ('ui/main_play.py', 66206), ('ui/main_steam.py', 67198), ('ui/main_platform.py', 67348), ('ui/main_steam_settings.py', 67692), ('ui/main_steam_card.py', 67873), ('ui/main_store_card.py', 68103), ('ui/main_store_game.py', 68244), ('ui/main_store_cloud.py', 68413), ('ui/main_epic.py', 68641), ('ui/main_amazon.py', 68691), ('ui/main_store_play.py', 68720), ('ui/main_platform_settings.py', 68749), ('ui/main_store_settings.py', 68852), ('ui/main_steam_chat.py', 68915), ('ui/main_steam_exit.py', 68996), ('ui/main_steam_game.py', 69033), ('ui/main_game_addons.py', 69313), ('ui/main_game_patches.py', 69619), ('ui/launch_panel.py', 69766), ('ui/main_screen.py', 69857), ('update/main_update.py', 70562), ('ui/main_accounts_media.py', 70690), ('ui/main_stores.py', 71391), ('ui/main_shops.py', 72286), ('ui/main_shop_front.py', 72818), ('ui/main_shop_game.py', 72952), ('ui/install_dialog.py', 73131), ('ui/main_web.py', 73406), ('ui/main_store_login.py', 73697), ('ui/main_pages.py', 73973), ('ui/main_settings.py', 74489), ('ui/main_dialogs.py', 75154), ('ui/main_settings_extra.py', 75200), ('ui/main_storage.py', 75583), ('ui/main_nav.py', 75954), ('ui/main_jobs.py', 76241), ('ui/main_chat_refine.py', 77072), ('ui/main_glossary.py', 77245), ('ui/main_editor.py', 77535), ('ui/main_shared.py', 77931), ('bigscreen/gamepad.py', 78246), ('ui/qt_run.py', 79483), ('update/runtime_update.py', 79658), ('update/web_login_head.py', 79989), ('update/web_helper.py', 80101), ('update/steam_chat.py', 80681), ('update/sync.py', 80869), ('library/shared_library.py', 81099), ('update/icons.py', 81515), ('update/launch.py', 81977)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)

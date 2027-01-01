@@ -111,18 +111,18 @@ STORAGE_DIRS = {
     "mac_bundle.txt": ("app", "مكان التطبيق", "التحديث", "self", "never"),
     "restart.flag": ("app", "علامة إعادة التشغيل", "التحديث", "self", "never"),
 }
-# ما يُنظَّف من الصفحة (الاسم، الشرح). المؤقت وحده يُنظَّف مباشرة؛ وما في STORAGE_ASK يُعرض ويُسأل عنه أولاً
+# ما تعرضه الصفحة للتنظيف (الاسم، السبب). المؤقت محدد مسبقاً ويُحذف مباشرة؛ وما في STORAGE_ASK غير محدد
 STORAGE_CLEAN = {
     "media": ("الصور والمقاطع المؤقتة", "تُنزَّل من جديد عند فتح صفحة اللعبة. الأغلفة التي اخترتها تبقى"),
+    "art": ("صور المتاجر", "تُنزَّل من جديد عند فتح المتجر"),
     "web": ("مؤقت المتصفح المدمج", "يعود وحده عند فتح المتاجر. دخولك إلى المواقع يبقى"),
     "fonts": ("خطوط Unity الجاهزة", "تُنزَّل من جديد حين تحتاجها لعبة تعرّبها"),
     "downloads": ("ملفات التنزيل", "مثبّتات أدوات استُخدمت. ما يُنزَّل الآن أو لم يكتمل يبقى"),
     "logs": ("السجلات والتقارير القديمة", "ما مضى عليه أكثر من 7 أيام"),
-    "archives": ("ملفات الألعاب المنزّلة", "تُستعمل لإعادة التثبيت بلا إنترنت. بعد حذفها تحتاج إعادة التثبيت تنزيلاً جديداً"),
-    "orphans": ("باتشات ألعاب محذوفة", "نسخ محفوظة لباتشات ألعاب لم تعد على جهازك. تُنقل إلى سلة المحذوفات"),
+    "archives": ("ملفات الألعاب المنزّلة", "لا تحتاجه اللعبة لتعمل، ويفيد إعادة التثبيت بلا إنترنت. بعد حذفه تحتاج إعادة التثبيت تنزيلاً جديداً"),
+    "orphans": ("باتشات ألعاب محذوفة", "نسخة محفوظة من الباتش، واللعبة لم تعد على جهازك. إن ثبّتّها من جديد يلزمك تنزيله بيدك"),
 }
-STORAGE_TEMP = ("media", "web", "fonts", "downloads", "logs")  # «تنظيف المؤقت كله»
-STORAGE_ASK = ("archives", "orphans")
+STORAGE_ASK = ("archives", "orphans")  # لا يُحذف إلا ما اختاره اللاعب بنداً بنداً، ويذهب إلى سلة المحذوفات
 _PARTIAL = (".part", ".part.json", ".part.json.tmp", ".ytdl", ".tmp", ".crdownload")
 
 
@@ -137,17 +137,19 @@ def storage_entry(name):
 # ---------------- الحجم الصادق: ما سيتحرر فعلاً لا الحجم الظاهر ----------------
 # بيئات الألعاب على macOS نسخ تتشارك المساحة مع أصلها (cp -c)، والروابط الصلبة كذلك: حذف نسخة وحدها لا يحرر المشترك.
 _APFS = {}
+_APFS_LOCK = threading.Lock()
 
 
 def _apfs_info(path):
     """(الحجم الخاص بالملف وحده، رقم عائلة النسخ، عدد أفرادها) من نظام ملفات macOS، أو None."""
     import ctypes
     import struct
-    if not _APFS:
-        class AttrList(ctypes.Structure):
-            _fields_ = [("n", ctypes.c_ushort), ("r", ctypes.c_ushort)] + [(x, ctypes.c_uint32) for x in "cvdfk"]
-        _APFS["lib"] = ctypes.CDLL(None, use_errno=True)
-        _APFS["want"] = AttrList(5, 0, 0, 0, 0, 0, 0x8 | 0x100 | 0x1000)  # PRIVATESIZE | CLONEID | CLONE_REFCNT
+    with _APFS_LOCK:  # فحص الصفحة والتنظيف خيطان
+        if not _APFS:
+            class AttrList(ctypes.Structure):
+                _fields_ = [("n", ctypes.c_ushort), ("r", ctypes.c_ushort)] + [(x, ctypes.c_uint32) for x in "cvdfk"]
+            _APFS.update(lib=ctypes.CDLL(None, use_errno=True),
+                         want=AttrList(5, 0, 0, 0, 0, 0, 0x8 | 0x100 | 0x1000))  # PRIVATESIZE | CLONEID | CLONE_REFCNT
     buf = ctypes.create_string_buffer(64)
     try:
         if _APFS["lib"].getattrlist(os.fsencode(path), ctypes.byref(_APFS["want"]), buf, 64, 0x21) != 0:  # NOFOLLOW | EXTENDED
@@ -205,15 +207,25 @@ def _disk_files(path, stop=None):
             yield os.path.join(dp, f)
 
 
+STORAGE_HOLD = [None]  # دالة تضعها الواجهة: هل تعمل لعبة الآن؟ الفحص يقف حتى تُغلق
+
+
+def storage_breathe(stop):
+    """بين دفعات الفحص: يترك المعالج لحظة، ويقف كله ما دامت لعبة تعمل. للفحص وحده (له stop)، لا للتنظيف الذي طلبه اللاعب."""
+    time.sleep(0.002)
+    while stop is not None and STORAGE_HOLD[0] is not None and STORAGE_HOLD[0]() and not stop():
+        time.sleep(0.3)
+
+
 def disk_rows(path, stop=None):
-    """disk_row لكل ملفات المجلد. يترك المعالج بين الدفعات: الفحص في الخلفية لا يثقل الواجهة ولا لعبة تعمل."""
+    """disk_row لكل ملفات المجلد."""
     out = []
     for i, f in enumerate(_disk_files(path, stop), 1):
         r = disk_row(f)
         if r:
             out.append(r)
         if i % 400 == 0:
-            time.sleep(0.002)
+            storage_breathe(stop)
     return out
 
 
@@ -319,10 +331,11 @@ def storage_game(entry, stop=None):
 
 def storage_usage(stop=None):
     """حساب المساحة كلها بما سيتحرر فعلاً: {"kinds": {نوع: بايت}، "total"، "games": [{path,name,backup,work,memory,total}]،
-    "clean": {نوع التنظيف: بايت}، "unknown": [(اسم، بايت)] لما لم يصنعه البرنامج، "estimated": الأحجام تقديرية، "free": المساحة الحرة}."""
+    "items": ما يمكن تنظيفه (storage_items)، "clean": {نوع التنظيف: بايت}، "unknown": [(اسم، بايت)] لما لم يصنعه البرنامج، "estimated": الأحجام تقديرية، "free": المساحة الحرة}."""
     kinds = {k: 0 for k, _n, _c in STORAGE_KINDS}
     games, rows, unknown = [], {k: [] for k in kinds}, []
     for e in lib_load():
+        storage_breathe(stop)
         if stop is not None and stop():
             break
         if not e.get("path") or not os.path.isdir(e["path"]):
@@ -345,20 +358,18 @@ def storage_usage(stop=None):
                 unknown.append((n, disk_freed(got)))
     for k, v in rows.items():
         kinds[k] += disk_freed(v)
-    clean = {}
-    for k in STORAGE_CLEAN:
-        if stop is not None and stop():
-            break
-        clean[k] = sum(x["size"] for x in storage_clean_list(k))
-    return {"kinds": kinds, "total": sum(kinds.values()), "games": games, "clean": clean,
+    items = storage_items(stop)
+    clean = {k: sum(x["size"] for x in items if x["kind"] == k) for k in STORAGE_CLEAN}
+    return {"kinds": kinds, "total": sum(kinds.values()), "games": games, "items": items, "clean": clean,
             "unknown": sorted(unknown, key=lambda x: -x[1]), "estimated": disk_shares(CACHE_DIR), "free": disk_free(CACHE_DIR)}
 
 
 # ---------------- التنظيف ----------------
 def _clean_targets(kind):
     if kind == "media":
-        return [os.path.join(COVER_DIR, "media"), os.path.join(CACHE_DIR, "sgdb_thumbs"),
-                os.path.join(CACHE_DIR, "store_art")]
+        return [os.path.join(COVER_DIR, "media")]
+    if kind == "art":
+        return [os.path.join(CACHE_DIR, "sgdb_thumbs"), os.path.join(CACHE_DIR, "store_art")]
     if kind == "web":  # بجانبها storage: دخول المواقع، لا يُمس
         return [os.path.join(CACHE_DIR, "web", "cache"), os.path.join(CACHE_DIR, "web", "steam-chat", "cache")]
     if kind == "fonts":
@@ -405,6 +416,10 @@ def storage_clean_list(kind, now=None, busy=()):
     if kind == "orphans":
         for x in out:
             x["name"] = patch_copies_game(x["path"]) or x["name"]
+    if kind == "archives":
+        titles = {dl_archive_dir(j["store"], j["title"]): j["title"] for j in dl_jobs()}
+        for x in out:
+            x["name"] = titles.get(x["path"]) or x["name"]
     return out
 
 
@@ -467,14 +482,17 @@ def storage_orphan_patch_copies():
     return out
 
 
-def storage_clean(kind, now=None, busy=()):
-    """ينظّف نوعاً من STORAGE_CLEAN ويعيد ما تحرر من القرص بالبايت (وما نُقل إلى سلة المحذوفات للباتشات، ولا يتحرر حتى تُفرغ).
+def storage_clean(kind, now=None, busy=(), only=None):
+    """ينظّف نوعاً من STORAGE_CLEAN ويعيد ما تحرر من القرص بالبايت (ولما في STORAGE_ASK: حجم ما نُقل إلى سلة المحذوفات، ولا
+    يتحرر حتى تُفرغ). only: هذا المجلد وحده من بنود النوع.
     القائمة تُحسب من جديد لحظة الحذف: ما صار قيد الاستعمال بعد عرضها لا يُحذف."""
     import shutil
     done = 0
     for x in storage_clean_list(kind, now, busy):
         d = x["path"]
-        if kind == "orphans":  # لا تعود وحدها: إلى السلة، وإن تعذرت السلة لا يُحذف شيء
+        if only is not None and d != only:
+            continue
+        if kind in STORAGE_ASK:  # لا تعود وحدها: إلى السلة، وإن تعذرت السلة لا يُحذف شيء
             if not move_to_trash(d) and not os.path.exists(d):
                 done += x["size"]
             continue
@@ -499,48 +517,9 @@ def storage_clean(kind, now=None, busy=()):
                 pass
         done += x["size"] if len(rows) == len(x["files"]) else disk_freed([r for r in rows if r])
         for dp, _ds, _fs in os.walk(d, topdown=False):
-            if dp != d or kind == "archives":
+            if dp != d:
                 try:
                     os.rmdir(dp)  # يُحذف المجلد إن صار فارغاً فقط
                 except OSError:
                     pass
     return done
-
-
-def storage_clean_measured(kinds, busy=(), wait=4.0):
-    """ينظّف الأنواع ويقيس المساحة الحرة قبل التنظيف وبعده: {"deleted"، "gained"، "free"}. macOS يحررها متأخراً قليلاً."""
-    before = disk_free(CACHE_DIR) or 0
-    n = sum(storage_clean(k, busy=busy) for k in kinds)
-    end, free = time.time() + wait, disk_free(CACHE_DIR) or 0
-    while n > 1 << 20 and free - before < n * 0.95 and time.time() < end:
-        time.sleep(0.25)
-        free = disk_free(CACHE_DIR) or 0
-    return {"deleted": n, "gained": max(0, free - before), "free": free}
-
-
-def storage_result_text(r, kinds, busy=()):
-    """نتيجة التنظيف بجملة: ما زادته المساحة الحرة فعلاً، لا مجموع أحجام الملفات."""
-    iso = lambda n: "\u2068%s\u2069" % fmt_size(n)  # noqa: E731
-    if not r["deleted"]:
-        return "قيد الاستعمال الآن. أغلق المتصفح المدمج والدردشة أو انتظر انتهاء التعريب" if \
-            busy and set(kinds) & {"web", "fonts"} else "لا شيء يحتاج تنظيفاً"
-    if "orphans" in kinds:
-        return "نُقلت إلى سلة المحذوفات، وحجمها %s. تتحرر المساحة حين تفرغ السلة" % iso(r["deleted"])
-    if r["gained"] < r["deleted"] / 2:  # قياس صغير، أو شيء آخر يكتب على القرص الآن
-        return "حُذف %s. المساحة الحرة الآن %s" % (iso(r["deleted"]), iso(r["free"]))
-    return "زادت المساحة الحرة %s، وهي الآن %s" % (iso(r["gained"]), iso(r["free"]))
-
-
-def storage_note(data):
-    """سطر تحت دليل الألوان: المساحة الحرة، وهل الأحجام تقديرية، وما في المجلد ولم يصنعه البرنامج (بالاسم، ولا يُنظَّف)."""
-    iso = lambda s: "\u2068%s\u2069" % s  # noqa: E731
-    out = []
-    if data.get("free"):
-        out.append("المساحة الحرة على القرص %s." % iso(fmt_size(data["free"])))
-    out.append("الأحجام تقديرية: نظام الملفات هنا يتشارك المساحة بين الملفات." if data.get("estimated") else
-               "كل حجم هنا هو ما سيتحرر فعلاً من القرص.")
-    big = [(n, s) for n, s in data.get("unknown") or [] if s >= 5 << 20]
-    if big:
-        out.append("في المجلد ملفات لم يصنعها البرنامج، ولا يلمسها: %s." % "، ".join(
-            iso(("%s (%s)" % (n, fmt_size(s))).replace(" ", "\u00a0")) for n, s in big[:5]))
-    return " ".join(out)
