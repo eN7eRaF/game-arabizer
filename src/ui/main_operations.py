@@ -1273,6 +1273,8 @@ def _patch_exe_run(self, p, exe, name, kind, source, saved=None, size=None):
                                       "لا يُشغَّل الباتش بلا نسخة، لأن إزالته لا تكون إلا منها." % (fmt_size(size), fmt_size(free)))
         return
     self.statusBar().showMessage("⏳ نسخة احتياطية ثم تشغيل الباتش «%s»…" % name)
+    self.patching[p] = (name, "نسخة احتياطية للعبة أولاً، ثم تُفتح نافذة الباتش.")
+    self.patch_dl_tick()
     finished = threading.Event()
 
     def job():
@@ -1284,9 +1286,11 @@ def _patch_exe_run(self, p, exe, name, kind, source, saved=None, size=None):
                 patch_drop_old(p, saved["pid"])
             before = patch_snapshot(p)
             full = patch_full_backup(p)
+            self.patching[p] = (name, "الباتش مفتوح الآن في نافذته. أكمل خطواته فيها.")
+            self.bridge.ui.emit(self.patch_dl_tick)
             staged = os.path.join(p, os.path.basename(exe))  # بجانب ملفات اللعبة: أغلب الباتشات تبحث عنها حولها
             if os.path.exists(staged):
-                staged = os.path.join(p, "_arabizer_patch_" + os.path.basename(exe))
+                staged = os.path.join(p, PATCH_STAGED + os.path.basename(exe))
             shutil.copy2(exe, staged)
             proc = subprocess.Popen([staged], cwd=p) if os.name == "nt" else run_windows_exe(staged, rk, tool, p)
             if proc is not None:
@@ -1317,6 +1321,8 @@ def _patch_exe_run(self, p, exe, name, kind, source, saved=None, size=None):
 
         def done():
             self.statusBar().clearMessage()
+            self.patching.pop(p, None)
+            self.patch_dl_tick()
             man, ex = res
             if ex is not None:
                 QtWidgets.QMessageBox.warning(self, "تركيب باتش", "تعذر تشغيل الباتش:\n" + friendly_error(ex))

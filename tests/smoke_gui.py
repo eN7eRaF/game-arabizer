@@ -5943,7 +5943,25 @@ def drive():
             _bx = next(b_[1] for b_ in boxes[n_box:] if b_[0] == "box" and "برنامج باتش" in b_[1])
             assert "غير رسمي" in _bx, _bx
             assert app_mod.patch_list(rpgm) == [], "رُكّب باتش مع أن المستخدم لم يوافق"
-            ok("✔ باتش exe: يُعرف أنه برنامج، ويُسأل عن النسخة الاحتياطية قبل تشغيله عبر Proton")
+            w.open_game(rpgm)  # باتش يعمل الآن: تقوله البطاقة، ولا يبدأ ثانٍ على اللعبة نفسها (Leanna's Slice of Life)
+            _lb = lambda: " ".join(l_.text() for l_ in w.patch_dl.findChildren(QtWidgets.QLabel)) if w.patch_dl else ""
+            _gpf, app_mod.game_patch_facts = app_mod.game_patch_facts, lambda p_, e_: {"items": [], "official": [], "page": None, "guard": None, "site": ""}
+            try:
+                w.patching[rpgm] = ("EN Patch", "نسخة احتياطية للعبة أولاً")
+                w.open_game(rpgm)
+                yield from until(lambda: w.patches_host.ready and "يُركَّب الآن" in _lb())
+                assert "EN Patch" in _lb(), _lb()
+                shot(w.patches_host, "patches_card_installing")
+                n_box = len(boxes)
+                w.install_patch_ui(rpgm, prog)
+                assert any("يُركَّب الآن" in str(b_) for b_ in boxes[n_box:]), boxes[n_box:]
+                w.patching.clear()
+                w.patch_dl_tick()
+                yield from until(lambda: "يُركَّب الآن" not in _lb())
+            finally:
+                app_mod.game_patch_facts = _gpf
+                w.patching.clear()
+            ok("✔ باتش exe: يُعرف أنه برنامج، ويُسأل عن النسخة الاحتياطية قبل تشغيله عبر Proton، ولا يعمل اثنان معاً")
 
         if sys.platform == "darwin":
             state["step"] = "builtin runner"  # الماك: المشغّل المدمج (Wine + DXVK) متاح قبل تجهيزه، ويُحفظ اختياره

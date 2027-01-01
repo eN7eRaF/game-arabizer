@@ -30,6 +30,7 @@ class Main(QtWidgets.QMainWindow):
         self.refine_root = None
         self.refine_queue = []
         self.jq = []              # قائمة انتظار التعريب
+        self.patching = {}        # {لعبة: (اسم باتش برنامج يُركَّب عليها الآن، ما يجري)}
         self.jq_paused = set()    # عناصر موقوفة في القائمة (لا تبدأ تلقائياً)
         self.job_from_queue = False
         self.refine_hold = bool(cfg.get("refine_hold"))  # إيقاف التحسين في الخلفية كلياً

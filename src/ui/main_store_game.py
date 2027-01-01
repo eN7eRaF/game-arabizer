@@ -19,6 +19,8 @@ def store_game_busy(self, dest):
 
 def store_files_busy(self, p):
     """سبب يمنع لمس ملفات اللعبة: التحديث يكتب فيها الآن. أو None."""
+    if p in self.patching:
+        return "الباتش «%s» يُركَّب الآن على هذه اللعبة. انتظر حتى ينتهي." % self.patching[p][0]
     j = epic_job_for(p)  # GOG وAmazon ينزّلان جانباً وينقلان في الآخر، وEpic يكتب في مكانها
     return "ملفات اللعبة تُحدَّث أو تُفحص الآن. انتظر حتى يكتمل ذلك في «التنزيلات»." if j and \
         j["key"] == getattr(self, "dl_active", None) else None
@@ -28,7 +30,7 @@ def store_files_hold(self, p, then):
     """قبل التشغيل: لعبة تُحدَّث الآن لا تُفتح. وما لم يكتمل تحديثها يُسأل عنها. True إن مُنع التشغيل."""
     why = self.store_files_busy(p)
     if why:
-        self.toast("لا تُفتح اللعبة الآن", why, "warn", (("عرض التنزيلات", lambda: self.open_downloads()),), 9000)
+        self.toast("لا تُفتح اللعبة الآن", why, "warn", () if p in self.patching else (("عرض التنزيلات", lambda: self.open_downloads()),), 9000)
         return True
     j = epic_job_for(p)
     skip = self.__dict__.setdefault("_part_ok", set())

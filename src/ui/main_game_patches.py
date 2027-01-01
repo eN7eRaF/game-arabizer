@@ -73,7 +73,8 @@ def patch_dl_tick(self):
             return
         self.dl_boot()
         jobs = [j for j in dl_jobs() if j.get("patch_for") == box._root and j.get("status") not in ("done", "cancelled")]
-        sig = [(j["key"], j.get("status")) for j in jobs]
+        now = self.patching.get(box._root)
+        sig = [(j["key"], j.get("status")) for j in jobs] + [now]
         if sig != box._sig:
             box._sig = sig
             while box.layout().count():
@@ -84,7 +85,10 @@ def patch_dl_tick(self):
             if jobs:
                 box.layout().addWidget(ar_label("يتنزّل الآن", "setDesc"))
                 box.layout().addWidget(self.set_card(box._rows))
-            box.setVisible(bool(jobs))
+            if now:
+                box.layout().addWidget(ar_label("يُركَّب الآن", "setDesc"))
+                box.layout().addWidget(self.set_card([self.card_row("\u2068%s\u2069" % now[0], now[1], self.set_ctl())]))
+            box.setVisible(bool(jobs or now))
         for r in box._rows:
             self.dl_row_tick(r)
     except RuntimeError:  # أُعيد بناء الصفحة

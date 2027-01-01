@@ -399,6 +399,7 @@ _PATCH_TEXT_EXT = (".json", ".txt", ".rpy", ".rpyc", ".qsp", ".gam", ".js", ".cs
                    ".ini", ".cfg", ".yml", ".yaml", ".lua", ".rxdata", ".rvdata", ".rvdata2", ".tjs", ".html", ".css")
 
 
+PATCH_STAGED = "_arabizer_patch_"  # نسخة ملف الباتش المؤقتة في مجلد اللعبة حين يكون اسمه مأخوذاً فيه
 _PATCH_LOCK = threading.RLock()  # سجلات الباتشات تتغير في الخلفية بينما تقرؤها البطاقة
 
 
@@ -517,11 +518,15 @@ def patches_state(root):
             ours = json.load(f).get("files") or {}
     except (OSError, ValueError):
         ours = {}
-    out, over = [], set()
+    out, over, names = [], set(), set()
     for man in reversed(mans):  # الأحدث أولاً: ملف استبدله باتش بعده لا يُحسب مفقوداً
         copy = copies.pop(man["id"], (None, None))[0]
-        its = [it for it in man.get("files") or [] if it["rel"] not in over]
-        over.update(it["rel"] for it in man.get("files") or [])
+        mine = [it for it in man.get("files") or [] if not it["rel"].startswith(PATCH_STAGED)]
+        its = [it for it in mine if it["rel"] not in over]
+        over.update(it["rel"] for it in mine)
+        if mine and not its and man.get("name") in names:  # رُكّب الباتش نفسه مرتين: سطر واحد، وبإزالته يظهر الأول
+            continue
+        names.add(man.get("name"))
         its = sorted(its, key=lambda it: it["rel"].lower().endswith(_PATCH_TEXT_EXT))[:40]
         n = sum(_patch_alive(it, man, root, ours) for it in its)
         out.append({"id": man["id"], "name": man.get("name") or man["id"], "time": man.get("time") or 0, "files": len(man.get("files") or []),
@@ -662,6 +667,8 @@ def patch_snapshot(root):
         rd = os.path.relpath(dp, root)
         ds[:] = [d for d in ds if not _patch_skip_rel(os.path.normpath(os.path.join(rd, d)))]
         for f in fs:
+            if rd == "." and f.startswith(PATCH_STAGED):
+                continue
             p = os.path.join(dp, f)
             try:
                 st = os.lstat(p)
