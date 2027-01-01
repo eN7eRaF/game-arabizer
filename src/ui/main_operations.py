@@ -1284,6 +1284,8 @@ def _patch_exe_run(self, p, exe, name, kind, source, saved=None, size=None):
         try:
             if saved:
                 patch_drop_old(p, saved["pid"])
+            if os.name != "nt":
+                wolf_wine_softmode(p)  # يضبطه التشغيل عبر Wine: قبل اللقطة، وإلا حُسب من ملفات الباتش
             before = patch_snapshot(p)
             full = patch_full_backup(p)
             self.patching[p] = (name, "الباتش مفتوح الآن في نافذته. أكمل خطواته فيها.")
@@ -1304,9 +1306,11 @@ def _patch_exe_run(self, p, exe, name, kind, source, saved=None, size=None):
             man = patch_exe_finalize(p, before, name, full, src_info=source)
             full = None
             res = (man, None)
-            if saved:
+            if not man["files"]:
+                pass
+            elif saved:
                 patch_copy_set(p, saved["pid"], man["id"], off=None)
-            elif man["files"]:
+            else:
                 patch_save_exe_copy(p, man, exe, source)
         except Exception as ex:  # noqa
             res = (None, ex)
@@ -1328,6 +1332,12 @@ def _patch_exe_run(self, p, exe, name, kind, source, saved=None, size=None):
                 QtWidgets.QMessageBox.warning(self, "تركيب باتش", "تعذر تشغيل الباتش:\n" + friendly_error(ex))
                 return
             n = len(man["files"])
+            if not n:
+                if self.game_path == p:
+                    self.open_game(p)
+                QtWidgets.QMessageBox.information(self, "تركيب باتش", "انتهى «%s» ولم يغيّر شيئاً في اللعبة، فلم يُركَّب. شغّله مرة أخرى، وأكمل خطوات نافذته "
+                                                  "إلى آخرها، وإن سألك عن مكان اللعبة فاختر:\n%s" % (name, p))
+                return
             self.statusBar().showMessage("✔ انتهى الباتش «%s»: %d ملف تغيّر" % (name, n), 10000)
             if self.game_path == p:
                 self.open_game(p)

@@ -17540,6 +17540,19 @@ class PatchRemoveAfterUpdate(PatchGame, unittest.TestCase):
         self.assertEqual([self.get("game/%s.txt" % n) for n in ("a", "b", "gone", "gone2")],
                          ["a v2", "b v1", "gone v2", "gone2 v1"])
 
+    def test_program_that_changed_nothing_is_not_a_patch(self):
+        """Leanna's Slice of Life: أُغلق المثبّت بلا تركيب، وعدّل البرنامج نفسه Game.ini قبل تشغيله، فقالت البطاقة «مركّب»."""
+        full = APP.patch_full_backup(self.g, log=lambda m: None)
+        man = APP.patch_exe_finalize(self.g, APP.patch_snapshot(self.g), "exe", full, log=lambda m: None)
+        self.assertEqual((man["files"], APP.patch_list(self.g), os.path.exists(full)), ([], [], False))
+        before = APP.patch_snapshot(self.g)  # سجل حُفظ قبل الإصلاح: Game.ini وحده، ومعه نسخة المثبّت
+        self.put("Game.ini", "SoftModeFlag=1")
+        man = APP.patch_exe_finalize(self.g, before, "exe", None, log=lambda m: None)
+        exe = os.path.join(self.g, "p.exe")
+        _write(exe, "MZ")
+        APP.patch_save_exe_copy(self.g, man, exe)
+        self.assertEqual(APP.patches_state(self.g), [])
+
     def test_same_program_patch_run_twice(self):
         """Leanna's Slice of Life: شُغّل الباتش مرتين معاً، فسُجّلت نسخة ملفه المؤقتة ملفاً من ملفات اللعبة، ثم نُبّه اللاعب أن التحديث مسحه."""
         before = APP.patch_snapshot(self.g)
