@@ -958,7 +958,8 @@ def _wolf_cmds(b, p, n):
     return q, cmds
 
 
-def _wolf_common_lists(b):
+def _wolf_common_lists(b, names=None):
+    """أوامر كل حدث مشترك، وأسماؤها (بايتات) في names إن أُعطيت."""
     import struct
     n = len(b)
     if b[:6] != WOLF_MAGIC or b[7:9] != b"FC" or b[6] not in (0x00, 0x55):
@@ -968,6 +969,8 @@ def _wolf_common_lists(b):
         if b[p] != 0x8E or _wu32(b, p + 1) != i:
             raise _WolfBad("بنية الحدث المشترك %d غير متوقعة" % i)
         q = p + 16
+        if names is not None:
+            names.append(b[q + 4:q + 3 + _wu32(b, q)])
         q += 4 + _wu32(b, q)  # الاسم
         q2, cmds = _wolf_cmds(b, q, n)
         out.append(cmds)
@@ -1113,20 +1116,111 @@ def _wolf_sentence(s):
     return len(re.findall(r"[A-Za-z]{2,}", core)) >= 2 and " " in core.strip() and not WOLF_FILE_RE.search(s)
 
 
+_WOLF_CALLS_MEMO = {}
+
+
+class _WolfCalls:
+    """نص يُمرَّر لحدث مشترك (الأمر 300 باسمه، و210 برقمه) يصله في ‎\\cself[5]‎ وما بعدها. في Leanna's Slice of Life هكذا
+    يُعرض أغلب الحوار. يُترجم ما ثبت أن الحدث يعرضه، لا ما يستعمله اسماً (قاعدة بيانات، ملف، كلمة يقارن بها) ولا ما لا نعرف
+    أين يذهب (في Living With Sister قد يكون اسم المتحدث الذي تُختار به صورته)."""
+
+    def __init__(self, b):
+        self.names, self.memo = [], {}
+        self.lists = _wolf_common_lists(b, self.names)
+        self.text = lambda q, ln: b[q + 4:q + 3 + ln] if ln else b""
+        self.arabic = s4_has_arabic if wolf_sjis(b) else re.compile("[\u0600-\u06ff\ufb50-\ufeff]+").search
+        self.enc = "cp932" if wolf_sjis(b) else "utf-8"
+
+    def _word(self, t):
+        """كلمة يُقارن بها (لا جملة: الجمل تُترجم في المقارنة وفي ما يُمرَّر إليها، وقد تكون تُرجمت)."""
+        s = t.decode(self.enc, "replace")
+        return bool(t) and not _wolf_sentence(s) and not self.arabic(t if self.enc == "cp932" else s)
+
+    def use(self, events, i, depth=0):
+        """استعمال النص رقم i (من 0) في الأحداث: {"show"، "same": جملة يقارن بها، "key"} أو بعضها."""
+        out = set()
+        for e in events:
+            if (e, i) not in self.memo:
+                self.memo[e, i] = set()  # حدث يستدعي نفسه
+                self.memo[e, i] = self._use(e, i, depth)
+            out |= self.memo[e, i]
+        return out
+
+    def _use(self, e, i, depth):
+        ref, out = b"\\cself[%d]" % (5 + i), set()
+        for cid, args, strs in self.lists[e]:
+            txt = [self.text(q, ln) for q, ln in strs]
+            if cid == 112 and any(txt) and any(a & 0xFFFFFF == 1600005 + i for a in args[1:]):
+                out.add("key" if any(map(self._word, txt)) else "same")
+            if not any(ref in t for t in txt) or cid in (103, 106):
+                continue
+            picture = cid == 150 and not (args and (args[0] & 0x70) == 0x20)
+            if cid == 140 or picture or any(ref in t and b"/" in t for t in txt) or (cid == 250 and any(ref in t for t in txt[1:])):
+                out.add("key")
+            elif cid in (101, 102, 150):
+                out.add("show")
+            elif cid in (210, 300):
+                if ref in txt[0]:
+                    out.add("key")
+                for j, t in enumerate(txt[1:]):
+                    if ref in t and depth < 5:
+                        out |= self.use(self.called(cid, args, txt), j, depth + 1)
+        return out
+
+    def called(self, cid, args, txt):
+        if cid == 300:
+            return [k for k, n in enumerate(self.names) if n == txt[0]]
+        k = args[0] - 500000 if args else -1
+        return [k] if 0 <= k < len(self.lists) else []
+
+    def slots(self, args, strs, cid, text):
+        """[(الموضع، الطول، صارم)] لما يُترجم من نصوص استدعاء: 2 = جملة، أو كلمة في رسالة."""
+        txt, out = [text(q, ln) for q, ln in strs], []
+        events = self.called(cid, args, txt)
+        for i, (q, ln) in enumerate(strs[1:]):
+            use = self.use(events, i) if ln > 1 else ()
+            if use and "key" not in use:
+                out.append((q, ln, 2))
+        return out
+
+
+def _wolf_calls(path, b):
+    """أحداث اللعبة المشتركة (ملف الأحداث نفسه، أو الذي بجانب الخريطة)، أو None."""
+    if b[7:9] == b"FC":
+        return _WolfCalls(b)
+    p = next((p for p in _wolf_event_files(path)[1] if os.path.basename(p) == "CommonEvent.dat"), None)
+    if p is None:
+        return None
+    sig = (p, os.path.getsize(p), os.stat(p).st_mtime_ns)
+    if sig not in _WOLF_CALLS_MEMO:
+        with open(p, "rb") as fh:
+            raw = fh.read()
+        _WOLF_CALLS_MEMO.clear()
+        try:
+            _WOLF_CALLS_MEMO[sig] = _WolfCalls(raw)
+        except Exception:  # noqa
+            _WOLF_CALLS_MEMO[sig] = None  # ملف أحداث لا يُقرأ: لا نعرف ما يفعله الحدث بالنص
+    return _WOLF_CALLS_MEMO[sig]
+
+
 def wolf_slots(path, b=None):
-    """مواضع النصوص القابلة للترجمة في ملف WOLF: [(الموضع، الطول، صارم؟)] — «صارم» = الجمل فقط."""
+    """مواضع النصوص القابلة للترجمة في ملف WOLF: [(الموضع، الطول، صارم؟)] — «صارم» = الجمل فقط (2: _WolfCalls.slots)."""
     b = b if b is not None else open(path, "rb").read()
     if os.path.basename(path) in WOLF_DB_FILES:
         fields = _wolf_project(path)
         return [(q, ln, False) for q, ln, fname in _wolf_db_strings(b, fields)
                 if ln > 1 and not WOLF_SKIP_FIELD.search(fname or "")]
     lists = _wolf_map_lists(b) if path.lower().endswith(".mps") else _wolf_common_lists(b)
-    out = []
+    out, calls = [], None
     for cmds in lists:
         for cid, args, strs in cmds:
             if not strs:
                 continue
-            if cid in (101, 102):  # رسالة، خيارات
+            if cid in (210, 300) and any(ln > 1 for _, ln in strs[1:]):
+                calls = calls or _wolf_calls(path, b)
+                if calls:
+                    out += calls.slots(args, strs, cid, lambda q, ln: b[q + 4:q + 3 + ln] if ln else b"")
+            elif cid in (101, 102):  # رسالة، خيارات
                 out += [(q, ln, False) for q, ln in strs if ln > 1]
             elif cid == 150 and args and (args[0] & 0x70) == 0x20:  # صورة نصية
                 out.append(strs[0] + (False,))
@@ -1233,6 +1327,14 @@ def wolf_keys(path):
     return out
 
 
+def _wolf_count(path, b):
+    """عدد النصوص في كل أمر (أو عدد قيم قاعدة البيانات): بنية الملف، لا تتغير بالترجمة."""
+    if os.path.basename(path) in WOLF_DB_FILES:
+        return len(_wolf_db_strings(b))
+    lists = _wolf_map_lists(b) if path.lower().endswith(".mps") else _wolf_common_lists(b)
+    return [(cid, len(strs)) for cmds in lists for cid, _args, strs in cmds]
+
+
 class WolfHandler(Handler):
     name = "WOLF RPG Editor"
 
@@ -1251,7 +1353,7 @@ class WolfHandler(Handler):
 
     def _texts(self, path, b):
         """[(الموضع، الطول، رموز البداية، النص للترجمة)] — نفس النتيجة عند الاستخراج والكتابة."""
-        out = []
+        out, called = [], None
         enc = "cp932" if wolf_sjis(b) else "utf-8"
         names, rxs, parts = wolf_keys(path) if os.path.basename(path) in WOLF_DB_FILES else ((), (), ())
         for q, ln, strict in wolf_slots(path, b):
@@ -1259,6 +1361,11 @@ class WolfHandler(Handler):
             if s in names or s.lower() in parts or any(r.fullmatch(s) for r in rxs):
                 continue
             lead, core, tail = self._split(s)
+            if strict == 2:  # نص ممرَّر لحدث: ليس اسماً يبحث عنه أمر، وكلمة واحدة فيه رسالة إن كان فيه سطران أو علامة وقف
+                called = called or wolf_keys(path)
+                if s in called[0]:
+                    continue
+                strict = not re.search(r"[\n.!?…]", core)
             if WOLF_FILE_RE.search(core) and " " not in core.strip():
                 continue
             if not looks_translatable(core) or not _has_words(core) or (strict and not _wolf_sentence(core)):
@@ -1286,10 +1393,8 @@ class WolfHandler(Handler):
             last = q + 4 + ln
         parts.append(b[last:])
         nb = b"".join(parts)
-        if reps:  # تحقق: الملف الجديد يُقرأ كاملاً بنفس البنية وفي كل موضع النص الجديد
-            new = wolf_slots(path, nb)
-            old = wolf_slots(path, b)
-            if len(new) != len(old):
+        if reps:  # تحقق: الملف الجديد يُقرأ كاملاً بنفس البنية
+            if _wolf_count(path, nb) != _wolf_count(path, b):
                 raise RuntimeError("تحقق WOLF فشل: تغيّرت بنية %s" % os.path.basename(path))
         os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
         with open(out_path, "wb") as o:
