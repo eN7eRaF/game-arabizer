@@ -5629,8 +5629,11 @@ def drive():
             l_.text() for l_ in r_.findChildren(QtWidgets.QLabel)), list(_pb(r_))
         _pb(r_)["أعد تركيبه"].click()
         t_end = time.time() + 20
-        while app_mod.patches_state(rg)[0]["state"] != "on" or not app_mod.patches_state(rg)[0]["copy"]:
-            assert time.time() < t_end, app_mod.patches_state(rg)
+        while True:  # بين إزالة سجله القديم وكتابة الجديد في الخلفية لا سجل له لحظةً، فالقائمة فارغة
+            st_ = app_mod.patches_state(rg)
+            if st_ and st_[0]["state"] == "on" and st_[0]["copy"]:
+                break
+            assert time.time() < t_end, st_
             yield 200
         assert len(app_mod.patch_list(rg)) == 1 and set(_pb(_pt())) == {"إزالة"}, app_mod.patches_state(rg)
         ok("✔ باتش مسحه تحديث اللعبة: يقول ذلك، ويُعاد تركيبه من نسخته")
@@ -6267,6 +6270,8 @@ def drive():
 
 
 if __name__ == "__main__":
+    import faulthandler
+    faulthandler.enable(all_threads=True)  # انهيار (Segmentation fault) يكتب مكانه في السجل بدل أن يضيع
     mode = sys.argv[1] if len(sys.argv) > 1 else "all"
     if mode in ("startup", "all"):
         startup()
