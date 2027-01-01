@@ -34,7 +34,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.221.2"
+VERSION = "5.221.3"
 
 PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل عند الفتح، ويُغلق البرنامج بعد انتهائها (اختصار Steam)
 # ---------------- ملاحظات التحديث (قسم «ملاحظات التحديث» في الإعدادات) ----------------
@@ -43,6 +43,10 @@ PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل ع
 # النوع من رقم الإصدار: آخر رقم 0 ← «تحديث كبير»، وغيره ← «إصلاح سريع» (يُغيَّر بـ "kind" عند الحاجة).
 
 PATCH_NOTES = [
+    {"v": "5.221.3", "date": "2027-01-01", "rearabize": True, "items": [
+        "أصوات الكلام تُكتب بالعربي كما تُنطق، بطولها وعلاماتها: «Hm?» صارت «همم؟» لا «جلالة الملك؟»، وMmm «مممم» لا «ط ط ط»، وWhoa «أووه» لا «قف». بالإنجليزية والروسية واليابانية، ومع كل خدمات الترجمة وترجمة الشاشة",
+        "صوت في أول الجملة أو آخرها يُكتب وحده وتُترجم بقيتها. الألقاب (HM) والوحدات (mm) والأسماء التي في القاموس لا تتغير",
+        "ترجماتك المحفوظة تُصحَّح أصواتها وحدها بلا ترجمة جديدة، ولا يُمس ما عدّلته بيدك. ألعاب Ren'Py والألعاب التي تُترجم أثناء اللعب تأخذ التصحيح بلا خطوة منك، وغيرها حين تعيد تعريبها"]},
     {"v": "5.221.2", "date": "2027-01-01", "items": [
         "برنامج باتش أُغلق قبل أن يكتمل لا يظهر «مركّب» (Leanna's Slice of Life): يقول لك البرنامج إنه لم يغيّر شيئاً، وكيف تكمله",
         "ألعاب WOLF RPG: تركيب باتش أو إزالته يغيّر نصوص اللعبة مع صورها. كانت نصوص الباتش تبقى بعد إزالته فتطلب اللعبة صوراً غير موجودة"]},
@@ -9262,7 +9266,7 @@ class Translator:
         masked, toks = protect(text)
         for i, rx in enumerate(self._gre):
             masked = rx.sub("⟦G%d⟧" % i, masked)
-        return masked, toks
+        return sound_mask(masked, toks, self._user_terms), toks
 
     def _unglos(self, s):
         def rep(m):
@@ -9278,6 +9282,26 @@ class Translator:
 
     def translate(self, texts, progress=None, stop=None):
         """يعيد dict: source -> translation (للناجح فقط) وقائمة الأخطاء."""
+        # أصوات الكلام (speech_sounds.py): ما كله صوت يُكتب من الجدول، وما أوله أو آخره صوت تُترجم بقيته وحدها
+        parts = {t: p for t, p in ((t, sound_split(t, self._user_terms)) for t in texts if known_ui(t) is None) if p}
+        if not parts:
+            return self._translate_texts(texts, progress, stop)
+        rest = list(dict.fromkeys(parts[t][1] if t in parts else t for t in texts))
+        rest = [t for t in rest if t]
+        res, errs = self._translate_texts(rest, progress, stop) if rest else ({}, [])
+        why = dict(errs)
+        out, bad = {}, []
+        for t in dict.fromkeys(texts):
+            a, mid, b = parts.get(t) or ("", t, "")
+            if not mid:
+                out[t] = a
+            elif res.get(mid):  # بقية لم تُترجم (رجعت كما هي) تُترك كذلك: الصوت وحده لا يجعلها «مترجمة»
+                out[t] = a + res[mid].strip() + b if t in parts and has_arabic(res[mid]) else (t if t in parts else res[mid])
+            elif mid in why:
+                bad.append((t, why[mid]))
+        return out, bad
+
+    def _translate_texts(self, texts, progress=None, stop=None):
         exact = {}
         for t in texts:  # مصطلحات قوائم الألعاب ثابتة قبل أي مترجم (Party «الفريق» لا «حفلة»، MP يبقى MP)
             k = known_ui(t) if t.strip().lower() not in self._user_terms else None
@@ -9456,6 +9480,443 @@ class Translator:
                 else:
                     result[src] = tr
         return result, errors, None
+# ---------------- أصوات الكلام (Hm، Ugh، Хм، えっ) ----------------
+# المترجم يقرؤها كلمات أو اختصارات: «Hm?» ← «جلالة الملك؟»، وMmm ← «ط ط ط»، وWhoa ← «قف». فلا تُرسل إليه: الجدول يعطي مقابلها
+# بطوله وعلاماته، وتُترجم بقية الجملة وحدها. الجدول وافق عليه صاحب المشروع (DECISIONS.md، 2027-01-01).
+
+# المقابل العربي | الحرف الذي يُمدّ | كتابات الصوت بأقصر طولها. كل حرف زائد في الأصل حرف زائد في العربي (Hmmmm ← هممممم)
+_SOUND_TABLE = [
+    ("همم", "م", "hm хм"),
+    ("ممم", "م", "mm мм"),
+    ("أها", "ا", "mhm mmhm mmhmm uhhuh aha угу ага"),
+    ("تؤ تؤ", "", "uhuh nuhuh неа"),
+    ("هاه", "ا", "huh hunh"),
+    ("إيه", "ي", "eh э"),
+    ("أمم", "م", "um erm эм"),
+    ("آآ", "آ", "uh er ээ"),
+    ("أوه", "و", "oh о ох ой"),
+    ("أووه", "و", "ooh ooo whoa woah whoah ого оо"),
+    ("آه", "آ", "ah aaa ах аа"),
+    ("واو", "ا", "wow вау"),
+    ("أوو", "و", "aw"),
+    ("آي", "آ", "ow ай"),
+    ("آخ", "آ", "ouch"),
+    ("أرغ", "ر", "argh urgh agh"),
+    ("نغه", "غ", "ngh нгх нгхх"),
+    ("هنغ", "ن", "hng hngh"),
+    ("أفف", "ف", "ugh"),
+    ("أوف", "و", "oof"),
+    ("ممف", "م", "mph mmph mmf"),
+    ("آك", "آ", "ack"),
+    ("غاه", "ا", "gah"),
+    ("غوه", "و", "guh"),
+    ("أووف", "و", "phew whew фух уф"),
+    ("هاه", "ا", "hah haa ха"),
+    ("هه", "ه", "heh хе"),
+    ("ها", "ا", "ha"),
+    ("بفف", "ف", "pft pfft pff пф"),
+    ("همف", "م", "hmph humph hmpf"),
+    ("باه", "ا", "bah"),
+    ("تش", "ش", "tch тц"),
+    ("تسك", "س", "tsk"),
+    ("يع", "ع", "ew фу"),
+    ("ششش", "ش", "sh shh тсс шш"),
+    ("بسست", "س", "pst psst псс"),
+    ("أوبس", "و", "oops whoops woops упс"),
+    ("ياي", "ا", "yay"),
+    ("ووهوو", "و", "woohoo"),
+    ("إييي", "ي", "eek eep"),
+    ("كياا", "ا", "kya kyaa kyah"),
+    ("غررر", "ر", "grr гр грр"),
+    ("بررر", "ر", "brr бр брр"),
+    ("ززز", "ز", "zzz"),
+    ("احم", "م", "ahem кхм"),
+    ("أتشو", "و", "achoo апчхи"),
+    ("هيك", "ي", "hic"),
+    ("نيا", "ا", "nya ня"),
+    ("مواه", "ا", "mwah чмок"),
+]
+# اليابانية: تعبير (بالهيراغانا)، والمقابل، والحرف الذي يُمدّ، والطول الذي لا مدّ قبله. الترتيب مهم: الأخص أولاً
+_SOUND_JA = [(re.compile(p), ar, st, n) for p, ar, st, n in [
+    (r"ふ[ーうぅ]*む[ーぅっ]*", "همم", "م", 2), (r"う[ーぅう]*ー[ーぅう]*ん|んー+っ?", "همم", "م", 2), (r"ん{2,}", "ممم", "م", 2),
+    (r"はあ|はぁ[ーぁっ]*|はー+っ?", "هاه", "ا", 2), (r"へ[ーえぇ]+っ?", "هاه", "ا", 2),
+    (r"え[っー]*と[ーぉ]*|ええっ?と[ーぉ]*", "أمم", "م", 2), (r"え[ーえぇ]*っ*", "إيه", "ي", 1), (r"あー+", "آآ", "آ", 2),
+    (r"あ[あぁ]*っ*", "آه", "آ", 2), (r"おお+っ+", "أووه", "و", 2), (r"お[ーおぉ]*っ*", "أوه", "و", 2), (r"うわ[ーあぁ]*っ*", "أووه", "و", 2),
+    (r"わ[ーあぁ]+っ*", "واو", "ا", 2), (r"いた[ーぁ]*っ+|痛っ+", "آي", "آ", 2), (r"うぐ[ーぅ]*っ+|ぐ[ーぅ]*っ+", "أرغ", "ر", 2),
+    (r"んぐ?っ+|んぐ[ーぅ]*", "نغه", "غ", 2), (r"うえっ+|うげ[ーぇ]*っ*", "يع", "ع", 2), (r"う[うぅ]+っ*|うっ+", "أفف", "ف", 2),
+    (r"む[ーぅ]*ぐ[ーぅ]*っ*", "ممف", "م", 2), (r"ふ[ーうぅ]+っ*", "أووف", "و", 2), (r"へっ+", "هه", "ه", 1), (r"はっ+", "ها", "ا", 1),
+    (r"ぷっ+", "بفف", "ف", 1), (r"ふんっ*", "همف", "م", 2), (r"ちっ+", "تش", "ش", 1), (r"し[ーぃ]+っ*|しっ+", "ششش", "ش", 2),
+    (r"わ[ーぁ]*い[ーぃ]*っ*", "ياي", "ا", 3), (r"ひ[ーぃ]+っ*|ひっ+", "إييي", "ي", 2), (r"きゃ[ーあぁ]*っ*", "كياا", "ا", 3),
+    (r"ぐ?るる+", "غررر", "ر", 3), (r"ぶるぶる", "بررر", "ر", 4), (r"[こご]ほんっ?", "احم", "م", 3), (r"はっ?くしょ[ーん]*", "أتشو", "و", 5),
+    (r"にゃ[ーあぁ]*ん?っ*", "نيا", "ا", 2), (r"ちゅ[ーぅ]*っ*", "مواه", "ا", 2)]]
+_SOUND_LAUGH = [(re.compile(p), pre, unit, ch) for p, pre, unit, ch in [
+    (r"(?:ha+h*){2,}|(?:ха+х*){2,}|は{2,}ー*っ*", "", "ها", "haхaは"), (r"a+(?:ha+h*){2,}|а+(?:ха+х*){2,}|あは{2,}ー*っ*", "آ", "ها", "hхは"),
+    (r"[mb]wa+h*(?:ha+h*)+", "موا", "ها", "h"),
+    (r"(?:he+h*){2,}|(?:хе+х*){2,}|え?へ{2,}ー*っ*", "", "هي", "hхへ"), (r"(?:hi+h*){2,}|te+he+|(?:хи+х*){2,}|い?ひ{2,}ー*っ*|う?ふ{2,}ー*っ*", "", "هي", "htхひふ"),
+    (r"(?:ho+h*){2,}|(?:хо+х*){2,}|お?ほ{2,}ー*っ*", "", "هو", "hхほ")]]
+# وصف الصوت لا الصوت: بين نجمتين أو قوسين («‎*sigh*‎»)، أو هو النص كله بعلامته («Sigh...»)
+_SOUND_ACTS = {"sigh": "تنهد", "sighs": "تنهد", "gasp": "شهقة", "gasps": "شهقة", "gulp": "بلع ريق", "gulps": "بلع ريق", "yawn": "تثاؤب",
+               "yawns": "تثاؤب", "sob": "نحيب", "sobs": "نحيب", "вздох": "تنهد"}
+# قد تكون لقباً أو وحدة أو اسم زر: بأحرف كبيرة لا تُحوَّل إلا بعلامة كلام (HM? HM...)
+_SOUND_ABBR = {"HM", "MM", "ER", "UM", "HA", "EW", "AA", "EH", "AH", "UH", "OW", "OH", "AW", "SH", "ХМ", "ММ"}
+
+
+def _sound_runs(w):
+    """[(الحرف، تكراره)]."""
+    return [(m.group(1), len(m.group(0))) for m in re.finditer(r"(.)\1*", w)]
+
+
+_SOUND_INDEX = {}
+for _ar, _st, _forms in _SOUND_TABLE:
+    for _f in _forms.split():
+        _SOUND_INDEX.setdefault("".join(c for c, _n in _sound_runs(_f)), []).append((_sound_runs(_f), len(_f), _ar, _st, _forms.split()[0]))
+_SOUND_LATIN = r"A-Za-zА-Яа-яЁё"
+_SOUND_LEX = re.compile(r"(?P<t>⟦[^⟧]*⟧)|(?P<w>[%s]+(?:-[%s]+)*|[ぁ-ゖァ-ヺー痛]+)|(?P<o>[^\W_]+)|(?P<s>\s+)|(?P<p>.)" % ((_SOUND_LATIN,) * 2), re.S)
+_SOUND_QUICK = re.compile(r"[%sぁ-ゖァ-ヺ]" % _SOUND_LATIN)
+_SOUND_END = set(".!?…~～〜♥♡♪♫★☆。！？,،、—–―-")  # ما يفصل الصوت عن بقية الكلام
+_SOUND_OPEN, _SOUND_CLOSE = set("\"'“‘«(（「『*"), set("\"'”’»)）」』*")
+_SOUND_AR = str.maketrans({",": "،", "、": "،", "?": "؟", "？": "؟", "！": "!", "。": ".", "「": "«", "」": "»", "『": "«", "』": "»"})
+
+
+def _sound_stretch(ar, letter, extra):
+    i = ar.rfind(letter) if letter else -1
+    return ar if extra <= 0 or i < 0 else ar[:i] + letter * extra + ar[i:]
+
+
+_SOUND_MEMO = {}
+
+
+def _sound_word(w):
+    """(المقابل، اسم صفه) لكلمة هي صوت، أو None. لا تنظر إلى ما حولها: ذلك في _sound_scan."""
+    if w not in _SOUND_MEMO:
+        if len(_SOUND_MEMO) > 20000:
+            _SOUND_MEMO.clear()
+        _SOUND_MEMO[w] = _sound_word_new(w)
+    return _SOUND_MEMO[w]
+
+
+def _sound_word_new(w):
+    low = w.lower()
+    if re.match(r"[ぁ-ゖァ-ヺー痛]", low):
+        low = "".join(chr(ord(c) - 0x60) if "ァ" <= c <= "ヶ" else c for c in low)
+    flat, parts = low.replace("-", ""), low.split("-")
+    if len(parts) > 1 and len(parts[-1]) > 1 and all(len(p) == 1 and parts[-1].startswith(p) for p in parts[:-1]):  # تأتأة: O-oh
+        last = _sound_word(parts[-1])
+        return ("-".join([last[0][0]] * (len(parts) - 1) + [last[0]]), last[1]) if last else None
+    for rx, pre, unit, ch in _SOUND_LAUGH:
+        if rx.fullmatch(flat):
+            n = len(re.findall("[%s](?=[aeiaеиоoaа])|[はへひふほ]" % re.escape(ch), flat)) or 2
+            return pre + unit * (n - (1 if pre == "موا" else 0)), "ha"
+    if not re.match("[a-zа-яё]", low):
+        for rx, ar, st, n in _SOUND_JA:
+            if rx.fullmatch(low):
+                return _sound_stretch(ar, st, len(low.replace("っ", "")) - n), "ja"
+        return None
+    runs, best = _sound_runs(flat), None
+    for base, size, ar, st, row in _SOUND_INDEX.get("".join(c for c, _n in runs), ()):
+        if all(n >= m for (_c, n), (_d, m) in zip(runs, base)) and (best is None or size > best[0]):
+            best = (size, ar, st, row)
+    if best:
+        return _sound_stretch(best[1], best[2], len(flat) - best[0]), best[3]
+    if len(parts) > 1:  # أصوات موصولة: Ah-uh
+        got = [_sound_word(p) for p in parts]
+        return ("-".join(g[0] for g in got), got[-1][1]) if all(got) else None
+    return None
+
+
+def is_sound(w):
+    """كلمة واحدة هي صوت كلام: ليست اسماً ولا كلمة إنجليزية كُتبت بحروفها."""
+    return bool(_sound_word((w or "").strip()))
+
+
+def _sound_scan(masked, names=()):
+    """(الأجزاء، المجموعات): كل مجموعة أصوات متتالية منفصلة بعلاماتها عما حولها (أول جزء، آخر جزء)."""
+    parts = [(m.lastgroup, m.group(0)) for m in _SOUND_LEX.finditer(masked)]
+    n, groups, i = len(parts), [], 0
+    words = [p for p in parts if p[0] in "wo"]
+    marks = {c for k, t in parts if k == "p" for c in t if c in _SOUND_END and c not in ",،、-"}
+    strong = bool(marks - {"."}) or ".." in masked
+    mixed = any(c.islower() for k, t in words for c in t)
+
+    def sound(j):
+        k, t = parts[j]
+        if k != "w" or t.lower() in names:
+            return None
+        if t.lower() == "а":  # حرف عطف في الروسية، وصوت استغراب حين يكون وحده سؤالاً
+            return ("هاه", "huh") if j + 1 < n and parts[j + 1][1] == "?" else None
+        if t.lower() in _SOUND_ACTS:
+            a, b = parts[j - 1][1] if j else "", parts[j + 1][1] if j + 1 < n else ""
+            inside = (a, b) in (("*", "*"), ("(", ")"), ("[", "]")) or (len(words) > 1 and all(x[1].lower() in _SOUND_ACTS for x in words))
+            return (_SOUND_ACTS[t.lower()], t.lower()) if inside or (len(words) == 1 and marks) else None
+        return _sound_word(t)
+    while i < n:
+        if not sound(i):
+            i += 1
+            continue
+        a = b = i
+        while True:  # Ha ha، Mm mm: الأصوات بينها مسافات فقط
+            j = b + 1
+            while j < n and parts[j][0] in "st":
+                j += 1
+            if j < n and j > b + 1 and sound(j):
+                b = j
+            else:
+                break
+        i = b + 1
+        # ما قبلها: أول النص أو علامة. وما بعدها: علامة أو آخر النص
+        p = a - 1
+        while p >= 0 and (parts[p][0] in "st" or parts[p][1] in _SOUND_OPEN):
+            p -= 1
+        q = b + 1
+        while q < n and (parts[q][0] in "st" or parts[q][1] in _SOUND_CLOSE):
+            q += 1
+        if p >= 0 and parts[p][1] not in _SOUND_END and parts[p][1] not in ":：" and not (groups and groups[-1][1] == p):  # «‎*gulp* *gulp*‎»
+            continue
+        closed = b + 1 < n and parts[b + 1][1] in ("*", ")", "）", '"', "”", "»", "」", "』")
+        if q < n and not closed and parts[q][1] not in _SOUND_END:
+            continue
+        first = parts[a][1]
+        nxt = parts[q][1] if q < n else ""
+        if a == b:
+            if len(words) == 1 and not strong:  # تسمية لا كلام: HM، MM، mm، え
+                if first in _SOUND_ABBR or first in ("mm", "мм") or (len(first) == 1) or (not marks and first.lower() == "er"):
+                    continue
+            elif first in _SOUND_ABBR and nxt in (",", ".", "،") and mixed and ".." not in "".join(t for _k, t in parts[q:q + 2]):
+                continue  # «HM, the King»
+            if first.lower() in ("о", "э") and not nxt:
+                continue  # حرف جر في الروسية
+            if len(first) == 1 and "ぁ" <= first <= "ヺ" and nxt not in ("?", "？", "！", "!", "…"):
+                continue
+        groups.append((a, b))
+    return parts, groups, sound
+
+
+def _sound_text(parts, a, b, sound, toks):
+    """الأجزاء ‎[a:b)‎ بالعربي: الأصوات بمقابلها، والعلامات العربية، والرموز كما هي."""
+    out = []
+    for j in range(a, b):
+        k, t = parts[j]
+        if k == "w":
+            s = sound(j)
+            nxt = next((x[1] for x in parts[j + 1:] if x[0] == "p"), "")
+            if t.lower() == "э" and nxt != "?":
+                s = ("آآ", "uh")
+            out.append(s[0] if s else t)
+        else:
+            out.append(t if k == "t" else t.translate(_SOUND_AR))
+    return _sound_back("".join(out), toks)
+
+
+def _sound_back(s, toks):
+    for _ in range(4):
+        new = re.sub(r"⟦(\d+)⟧", lambda m: toks[int(m.group(1))] if int(m.group(1)) < len(toks) else m.group(0), s)
+        if new == s:
+            break
+        s = new
+    return s
+
+
+def sound_split(text, names=()):
+    """(بالعربي قبل، ما يُترجم، بالعربي بعد) لنص أوله أو آخره أو كله صوت، أو None. الكل صوت ← ما يُترجم فارغ."""
+    if not isinstance(text, str) or not _SOUND_QUICK.search(text) or has_arabic(text):
+        return None
+    masked, toks = protect(text)
+    parts, groups, sound = _sound_scan(masked, names)
+    if not groups:
+        return None
+    inside = {j for a, b in groups for j in range(a, b + 1) if parts[j][0] == "w"}
+
+    def other(j):  # كلام غير الأصوات، أو متغير يحل محل كلمة ([name]، %s)
+        k, t = parts[j]
+        return j not in inside and (k in "wo" or (k == "t" and not re.match(r"[<{\\&\[\]](?![A-Za-z_]\w*\])(?!\d)", _sound_back(t, toks))))
+    rest = [j for j in range(len(parts)) if other(j)]
+    if not any(parts[j][0] in "wo" for j in rest):
+        return _sound_text(parts, 0, len(parts), sound, toks), "", ""
+    lo, hi, n = 0, len(parts), len(parts)
+    if any(a < rest[0] for a, _b in groups):
+        lo = rest[0]
+        while lo and parts[lo - 1][0] == "p" and parts[lo - 1][1] in _SOUND_OPEN and (lo < 2 or parts[lo - 2][0] != "w"):
+            lo -= 1  # «"Hm?" "What?"»: علامة الفتح للجملة التالية
+    if any(b > rest[-1] for _a, b in groups):
+        hi = rest[-1] + 1
+        while hi < n and parts[hi][0] in "pt" and parts[hi][1] not in ",،、—–-" and parts[hi][1] not in _SOUND_OPEN - _SOUND_CLOSE:
+            hi += 1
+    if lo == 0 and hi == n:
+        return None  # الأصوات في الوسط فقط: sound_mask
+    while hi < n and hi - 1 > lo and parts[hi - 1][1] == "*":
+        hi -= 1
+    # علامة إغلاق فتحتها مع الصوت: تبقى خارج ما يُترجم
+    body = "".join(t for _k, t in parts[lo:hi])
+    while hi - 1 > lo and parts[hi - 1][0] in "ps" and (parts[hi - 1][0] == "s" or (
+            parts[hi - 1][1] in "\"”»」』)）" and body.count(parts[hi - 1][1]) % 2 == 1
+            and not any(o in body for o, c in zip("“«「『(（", "”»」』)）") if c == parts[hi - 1][1]))):
+        hi -= 1
+        body = "".join(t for _k, t in parts[lo:hi])
+    head = _sound_text(parts, 0, lo, sound, toks)
+    if head and not head[-1].isspace() and re.search("[ぁ-ヺ]", "".join(t for _k, t in parts[:lo])) and head[-1] not in "«\"'(":
+        head += " "
+    return head, _sound_back(body, toks), _sound_text(parts, hi, n, sound, toks)
+
+
+def sound_mask(masked, toks, names=()):
+    """صوت بين جملتين («Yes. Hm? What?»): يُحفظ مكانه رمزاً محمياً مقابله العربي، فلا يقرؤه المترجم ولا ينقطع الكلام."""
+    parts, groups, sound = _sound_scan(masked, names)
+    for a, b in reversed(groups):
+        toks.append(_sound_text(parts, a, b + 1, sound, toks))
+        parts[a:b + 1] = [("t", "⟦%d⟧" % (len(toks) - 1))]
+    return "".join(t for _k, t in parts)
+
+
+# ---------- الترجمات المحفوظة قبل الجدول ----------
+# ما كتبه المترجم مكان الصوت، لكل صف (بلا تشكيل ولا همزات). غيره لا يُمس: «نعم» لـ Mhm و«رائع» لـ Wow صحيحان
+_SOUND_BAD = {k: re.compile(v) for k, v in {
+    "hm": r"(?:يا )?(?:جلالة الملك|صاحب[ةه]? الجلالة|حسنا)", "mm": r"[طش](?: [طش])*|حسنا|ملم|مليمتر", "mhm": r"[طش](?: [طش])+|جلالة الملك",
+    "um": "واحد", "uh": "واحد|خطا|يخطئ|اخطا|اخطات", "ooh": "قف|توقف", "aw": "واو|عذرا|(?:فصيل )?عبد الواحد", "ow": "واو|نعم", "ouch": "واو",
+    "oof": "عفوا", "pst": "توقيت المحيط الهاد[يئ]ء?", "ngh": "ان جي اتش", "hng": "ان جي اتش", "ugh": "لاف", "ahem": "مهم",
+    "gulp": "جلب|غلب", "gasp": "اللحظات|غاسب"}.items()}
+_SOUND_NEVER = re.compile(r"جلالة الملك|صاحب[ةه]? الجلالة|[طش](?: [طش])+|ان جي اتش|(?:فصيل )?عبد الواحد|توقيت المحيط الهاد[يئ]ء?")  # في أي مكان
+_SOUND_ROYAL = re.compile(r"majest|highness|\bgrace\b|\bking|queen|величеств|высочеств|корол|陛下|殿下|王", re.I)
+_SOUND_BAD_ANY = re.compile("جلال|حسن|قف|ا[تن] جي|إن جي|واو|خط|طئ|عذر|عبد|عفو|محيط|واحد|لاف|مهم|لب|حظات|غاسب|نعم|ملم|مليم|(?<![ء-ي])[طش](?![ء-ي])|جَ|جُ|حَ")
+# أول الجملة وقد ابتلع المترجم الفاصلة: «Aww, man» ← «واو يا رجل»
+_SOUND_GLUED = {"aw": re.compile("واو (?=.)"), "uh": re.compile("خطا (?=.)"), "ooh": re.compile("قف (?=.)")}
+# غربلة سريعة للأصل: ذاكرة اللعبة عشرات الآلاف من الجمل، وأكثرها بلا صوت
+_SOUND_SRC = re.compile("(?<![%s])(?:%s)(?![%s])|[ぁ-ヺ]" % (_SOUND_LATIN, "|".join(sorted(
+    {"".join(c + "+" for c in k) for k, v in _SOUND_INDEX.items() if any(x[4] in _SOUND_BAD for x in v)} | set(_SOUND_ACTS))), _SOUND_LATIN), re.I)
+_SOUND_SEG = re.compile(r"(?:[^\W_]|[\u064B-\u0652\u0670])+(?:[ \u00a0](?:[^\W_]|[\u064B-\u0652\u0670])+)*")
+
+
+def _sound_plain(s):
+    return re.sub("[أإآ]", "ا", re.sub("[\u064B-\u0652\u0670\u0640]", "", s)).replace("\u00a0", " ")
+
+
+def sound_fix(src, tr, names=()):
+    """الترجمة وقد صُحّح فيها ما كُتب مكان الصوت خطأً، والباقي كما هو بلا ترجمة جديدة."""
+    if not isinstance(tr, str) or not isinstance(src, str) or not _SOUND_BAD_ANY.search(tr) or not _SOUND_SRC.search(src):
+        return tr
+    masked, toks = protect(src)
+    parts, groups, sound = _sound_scan(masked, names)
+    if not groups:
+        return tr
+    said = []  # (صفوف المجموعة، مقابلها)
+    for a, b in groups:
+        said.append(({sound(j)[1] for j in range(a, b + 1) if parts[j][0] == "w" and sound(j)}, _sound_text(parts, a, b + 1, sound, toks)))
+    inside = {j for a, b in groups for j in range(a, b + 1)}
+    rest = [j for j, p in enumerate(parts) if p[0] in "wo" and j not in inside]
+    mtr, ttoks = protect(tr)
+    segs = [(m.start(), m.end(), _sound_plain(m.group(0))) for m in _SOUND_SEG.finditer(re.sub("⟦[^⟧]*⟧", lambda m: "\x00" * len(m.group(0)), mtr))]
+
+    def bad(rows, seg):
+        return any(r in _SOUND_BAD and _SOUND_BAD[r].fullmatch(seg) for r in rows)
+    if not rest:
+        if any(bad(rows, s[2]) for rows, _t in said for s in segs):
+            return _sound_text(parts, 0, len(parts), sound, toks)
+        return tr
+    edits = {}
+    if groups[0][0] < rest[0] and segs and bad(said[0][0], segs[0][2]):
+        edits[0] = said[0][1]
+    elif groups[0][0] < rest[0] and segs and any(x in _SOUND_GLUED and _SOUND_GLUED[x].match(segs[0][2]) for x in said[0][0]):
+        a, b, _t = segs[0]
+        segs[0], edits[0] = (a, a + mtr[a:b].index(" "), ""), said[0][1]
+    if groups[-1][1] > rest[-1] and len(segs) > 1 and bad(said[-1][0], segs[-1][2]):
+        edits[len(segs) - 1] = said[-1][1]
+    left = [n for n, s in enumerate(segs) if n not in edits and _SOUND_NEVER.fullmatch(s[2])] if not _SOUND_ROYAL.search(src) else []
+    mid = [t for (a, b), (rows, t) in zip(groups, said) if rest[0] < a and b < rest[-1]
+           and any(r in _SOUND_BAD and _SOUND_BAD[r].fullmatch(segs[x][2]) for x in left for r in rows)]
+    if left and len(left) == len(mid):
+        edits.update(zip(left, mid))
+    if not edits:
+        return tr
+    for n in sorted(edits, reverse=True):
+        mtr = mtr[:segs[n][0]] + edits[n] + mtr[segs[n][1]:]
+    return _sound_back(mtr, ttoks)
+
+
+def sounds_repair(mem, mine=None, names=()):
+    """يصحح الأصوات في ذاكرة ترجمة في مكانها، إلا ما كتبه اللاعب بيده (mine). يعيد {النص: ترجمته الجديدة}."""
+    fixed = {}
+    for k, v in mem.items() if isinstance(mem, dict) else ():
+        new = sound_fix(k, v, names) if isinstance(v, str) else v
+        if new != v and (mine or {}).get(k) != v:
+            fixed[k] = new
+    mem.update(fixed) if fixed else None
+    return fixed
+
+
+def sound_misread(key, tr):
+    """مفتاح ذاكرة الشاشة بلا علامات («hm what is it»): الصوت الخاطئ في أوله أو آخره يكفي لطلب ترجمته من جديد."""
+    if not _SOUND_BAD_ANY.search(tr):
+        return False
+    words, segs = key.split(), [_sound_plain(x) for x in _SOUND_SEG.findall(tr)]
+    if not words or not segs:
+        return False
+    return any(s and s[1] in _SOUND_BAD and _SOUND_BAD[s[1]].fullmatch(seg)
+               for s, seg in ((_sound_word(words[0]), segs[0]), (_sound_word(words[-1]), segs[-1])))
+
+
+def manual_all():
+    """{النص: ترجمة} ما كتبه اللاعب بيده في كل ألعابه: الذاكرة المشتركة لا تعرف لعبة النص."""
+    import glob
+    out = {}
+    for p in glob.glob(os.path.join(CACHE_DIR, "manual", "*.json")):
+        try:
+            with open(p, encoding="utf-8") as f:
+                out.update(json.load(f))
+        except Exception:  # noqa
+            continue  # ملف تالف: manual_load يتجاهله أيضاً
+    return out
+
+
+def _shown_fix(src, shown, wrap=0):
+    """كما sound_fix لنص كُتب للعبة بحروف متصلة معكوسة. يعيد الجديد أو None."""
+    plain = unarabize(shown) if has_arabic(shown) else None
+    new = sound_fix(src, plain) if plain else None
+    return arabize(match_lines(src, new), "reshape_reverse", wrap) if new and new != plain else None
+
+
+def unity_sounds(root):
+    """ملفات XUnity في اللعبة تسبق الذاكرة المشتركة: تُصحَّح أصواتها قبل التشغيل. يعيد عدد ما تغيّر."""
+    n, mine = 0, manual_all()
+    for path in _xunity_files(root):
+        try:
+            with open(path, encoding="utf-8-sig", newline="") as f:
+                lines = f.read().split("\n")
+        except (OSError, UnicodeDecodeError):
+            continue
+        ch = 0
+        for i, ln in enumerate(lines):
+            m = re.search(r"(?<!\\)=", ln)
+            if not m or ln.startswith("//"):
+                continue
+            src = ln[:m.start()].replace("\\=", "=").replace("\\n", "\n")
+            end = "\r" if ln.endswith("\r") else ""
+            val = ln[m.end():].rstrip("\r").replace("\\=", "=").replace("\\n", "\n")
+            new = _shown_fix(src, val) if src not in mine and _sound_scan(protect(src)[0])[1] else None
+            if new:
+                lines[i] = ln[:m.end()] + new.replace("\n", "\\n").replace("=", "\\=") + end
+                ch += 1
+        if ch:
+            try:
+                with open(path + ".tmp", "w", encoding="utf-8-sig", newline="") as f:
+                    f.write("\n".join(lines))
+                os.replace(path + ".tmp", path)
+                n += ch
+            except OSError:
+                continue
+    return n
+
+
+def ue_sounds(root):
+    """الشيء نفسه لملف ترجمة ألعاب Unreal أثناء اللعب (ar.tsv)."""
+    fixed, mine = {}, manual_all()
+    for md in ue_live_mod_dirs(root):
+        for k, v in _ue_tsv_rows(os.path.join(md, "ar.tsv")):
+            if "\v" in k or k in mine:
+                continue
+            plain = (unarabize(v) or "") if has_arabic(v) else ""
+            new = sound_fix(k, plain)
+            if new != plain:
+                fixed[k] = new
+    return ue_live_save(root, fixed, lambda m: None) if fixed else 0
 # =====================================================================
 # 7) المشروع: الملفات + ذاكرة الترجمة
 # =====================================================================
@@ -23434,7 +23895,7 @@ def looks_like_name(s):
     if not t or len(t) > 32 or KNOWN_UI.get(t):
         return False
     words = t.split()
-    if not 1 <= len(words) <= 3 or not all(w.isalpha() and w.isascii() for w in words):
+    if not 1 <= len(words) <= 3 or not all(w.isalpha() and w.isascii() for w in words) or all(map(is_sound, words)):
         return False
     if any(w.upper() in _NAME_ACRONYMS or w.lower() in _ROMAJI_ENGLISH or len(w) < 3 for w in words):
         return False
@@ -23449,7 +23910,7 @@ def _name_candidate(s):
     """كلمة مفردة شكلها اسم ياباني (Aoi، Saki) لكنها ليست مؤكدة: نحكم بعد رؤية الترجمة."""
     t = (s or "").strip()
     return (t.isalpha() and t.isascii() and 3 <= len(t) <= 12 and t[0].isupper() and not KNOWN_UI.get(t)
-            and t.upper() not in _NAME_ACRONYMS and t.lower() not in _ROMAJI_ENGLISH and bool(_ROMAJI_RE.match(t)))
+            and t.upper() not in _NAME_ACRONYMS and t.lower() not in _ROMAJI_ENGLISH and bool(_ROMAJI_RE.match(t)) and not is_sound(t))
 
 
 _LEARNED = [None]  # الأسماء التي اكتُشفت (Aoi → آوي): تثبت في كل جملة تذكرها لاحقاً (Aoi's، Aoi!، AOI)
@@ -23488,7 +23949,7 @@ def english_as_name(src, tr, fmt=None):
     if not src or not tr or not has_arabic(tr):
         return False
     for w in set(re.findall(r"(?<![A-Za-z])[A-Za-z]{3,12}(?![A-Za-z])", src)):
-        if w.lower() in _ROMAJI_ENGLISH and _ROMAJI_RE.match(w):
+        if w.lower() in _ROMAJI_ENGLISH and _ROMAJI_RE.match(w) and not is_sound(w):  # Haha ← «هاها» صوت لا اسم
             ar = name_translit(w)
             if re.search(r"(?<!\w)" + re.escape(fmt(ar) if fmt else ar) + r"(?!\w)", tr):
                 return True
@@ -23560,6 +24021,7 @@ def repair_translation(src, tr):
     - أرقام كتبتها اللعبة 0-9 وأعادها المترجم هندية: ترجع كما هي (رقم النسخة، و{0} في القوالب)."""
     if not tr or not isinstance(src, str):
         return tr
+    tr = sound_fix(src, tr)
     if "&" in tr:
         tr = _HTML_ENT.sub(lambda m: m.group(0) if m.group(0) in src else html_unescape(m.group(0)).replace("\u00a0", " "), tr)
     if re.search("[0-9]", src) and not re.search("[٠-٩۰-۹]", src):
@@ -23825,6 +24287,7 @@ def renpy_load_memory(info, extra_dirs=()):
     # الترجمات القديمة قد تكون مُعالجة (حروف متصلة معكوسة)؛ Ren'Py يحتاج النص الطبيعي
     mem = {k: _drop_stray_tokens(k, v) for k, v in mem.items()}
     mem = {k: _repair_pct(k, v) for k, v in mem.items() if v}  # تلفت متغيراتها: تُترجم من جديد
+    sounds_repair(mem, manual_load(info.get("root") or info["game_dir"]))
     return {k: v for k, v in mem.items() if v and not re.search(r"[\uFB50-\uFDFF\uFE70-\uFEFF]", v)}
 
 
@@ -24150,7 +24613,19 @@ class LiveServer:
         if self.httpd is None:
             return False
         threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+        if self.memory:
+            threading.Thread(target=self._keep_sounds, daemon=True).start()
         return True
+
+    def _keep_sounds(self):
+        """أول تشغيل بعد جدول الأصوات: الذاكرة صُحّحت عند قراءتها، فتُكتب مرة واحدة ولا يعود الفحص."""
+        try:
+            with open(self.mem_path, encoding="utf-8") as f:
+                done = json.dumps(SOUNDS_DONE) in f.read()
+            if not done:
+                live_memory_add({SOUNDS_DONE: "1"})
+        except Exception as ex:  # noqa
+            print("live_memory:", ex)
 
     def stop(self):
         self.save()
@@ -24534,6 +25009,7 @@ def unity_clean_autotr(root, wrap=None):
         r = detect_game(root).get("root") or root
     except Exception:  # noqa
         r = root
+    unity_sounds(r)
     path = os.path.join(r, "BepInEx", "Translation", "ar", "Text", "_AutoGeneratedTranslations.txt")
     if not os.path.isfile(path):
         return 0
@@ -24736,6 +25212,7 @@ def translate_project(proj, cfg, cb, todo=None, draft_root=None):
         _k = known_ui(_s)
         if _k and _s not in _mine:  # إلا ما صحّحه المستخدم بيده
             proj.memory[_s] = _k
+    sounds_repair(proj.memory, _mine, {x[0].lower() for x in list(cfg.get("glossary") or []) + names_glossary(draft_root) if x and x[0]})
     for _s in list(proj.memory):  # ترجمة قديمة بقيت فيها كلمة إنجليزية بين وسمَي تأكيد: تُترجم من جديد
         if _s not in _mine and tag_word_left(_s, proj.memory.get(_s)):
             del proj.memory[_s]
@@ -24851,7 +25328,7 @@ def names_in_texts(texts, min_count=3, limit=40):
                 continue  # أول الجملة: الحرف الكبير لا يدل على اسم
             mid[m.group(1)] += 1
     out = [w for w, c in mid.most_common() if c >= min_count and w.lower() not in lower
-           and w.lower() not in KIN_WORDS and w.lower() not in NAME_STOP and w.lower() not in _NOT_NAMES]
+           and w.lower() not in KIN_WORDS and w.lower() not in NAME_STOP and w.lower() not in _NOT_NAMES and not is_sound(w)]
     out += [s for s, c in speakers.most_common() if c >= 2 and s.lower() not in KIN_WORDS and s not in out]
     return out[:limit]
 
@@ -46084,12 +46561,16 @@ def _xunity_files(root):
 
 
 _LIVE_LOCK = threading.RLock()
+SOUNDS_DONE = "\x00sounds"  # في ملف الذاكرة المشتركة وحده: أصواتها مصححة (speech_sounds.py)، فلا تُفحص مع كل قراءة
 
 
 def _live_memory():
     try:
         with _LIVE_LOCK, open(os.path.join(CACHE_DIR, "live_memory.json"), encoding="utf-8") as f:
-            return json.load(f)
+            d = json.load(f)
+        if d.pop(SOUNDS_DONE, None) is None:  # حُفظت قبل جدول الأصوات: تُصحَّح مرة، وتُكتب مع أول إضافة
+            sounds_repair(d, manual_all())
+        return d
     except Exception:  # noqa
         return {}
 
@@ -46107,7 +46588,8 @@ def live_memory_add(new):
         d.update(new)
         os.makedirs(CACHE_DIR, exist_ok=True)
         with open(p + ".tmp", "w", encoding="utf-8") as f:
-            json.dump(d, f, ensure_ascii=False)
+            json.dump(dict(d, **{SOUNDS_DONE: "1"}), f, ensure_ascii=False)
+        d.pop(SOUNDS_DONE, None)
         replace_busy(p + ".tmp", p)
         st = os.stat(p)
         return d, (st.st_mtime_ns, st.st_size)
@@ -46168,6 +46650,7 @@ def unity_load(info):
         mem.update({k: v for k, v in d.get("memory", d).items() if v and k in seen})
     except Exception:  # noqa
         pass
+    sounds_repair(mem, manual_load(info["root"]))
     if len(mem) < len(keys):
         try:
             back = {k: v for k, v in unity_prefill_recover(info["root"], mem).items() if k in seen}
@@ -50686,7 +51169,7 @@ def game_translations(root):
     def add(k, v):
         if not isinstance(v, str) or not has_arabic(v):
             return
-        k, v = (" ".join(_STYLE_TAGS.sub("", x).split()) for x in (clean_ocr(k), v))
+        k, v = (" ".join(_STYLE_TAGS.sub("", x).split()) for x in (clean_ocr(k), sound_fix(k, v)))
         n = screen_norm(k)
         if n and n not in _WORD_NAMES and not re.search(r"[\[\]{}\\<>%\uFB50-\uFDFF\uFE70-\uFEFC]", k + v):
             out.setdefault(n, {})[k] = v
@@ -50725,7 +51208,8 @@ class ScreenMemory:
             pass
         rev = self.mem.pop(self.REV, None)
         # ترجمات أُعطيت لجملة أخرى: تُطلب من جديد، وتبقى في الملف حتى تصل ترجمتها
-        self.redo = set(rev.split("\n")[1:]) & set(self.mem) if rev else self._borrowed()
+        self.redo = (set(rev.split("\n")[1:]) & set(self.mem) if rev else self._borrowed()) | {
+            k for k, v in self.mem.items() if sound_misread(k, v)}
         self.folds = {}
         for k in self.mem:
             if len(k) >= 12 and k not in self.redo:
@@ -67482,6 +67966,7 @@ def qt_gui():
                                    "اللعبة توقفت معها. ستعمل الآن كما كانت، وتترجمها «ترجمة الشاشة» (%s)."
                                    % screen_hotkey_text(), "warn")
                     ue_live_profile_existing(_ur)
+                    ue_sounds(_ur)
                 except Exception:  # noqa
                     pass
             if IS_LINUX:  # ستيم دك: Proton يحمّل ملفات الإضافات (UE4SS / BepInEx) — يُعاد كل تشغيل (أول تشغيل يُنشئ مجلده)
@@ -83439,7 +83924,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 40), ('core/startup_guard.py', 1024), ('core/telemetry.py', 1307), ('core/outbox.py', 1606), ('core/safe_archive.py', 1738), ('core/arabic_text.py', 1885), ('engines/formats_basic.py', 2371), ('engines/renpy_qsp_formats.py', 3002), ('engines/rgss_formats.py', 3742), ('engines/twine_tyrano_godot_formats.py', 4957), ('engines/more_engines.py', 5346), ('engines/web_story.py', 6151), ('engines/gamemaker.py', 6376), ('engines/system4.py', 6956), ('engines/electron_js.py', 7395), ('engines/pgmmv.py', 7881), ('translation/translator.py', 8221), ('engines/presets_detect.py', 9459), ('engines/html_unreal_wolf.py', 9984), ('engines/wolf_archive3.py', 11786), ('engines/godot_kirikiri.py', 11926), ('engines/artemis.py', 12784), ('engines/libgdx_java.py', 13110), ('platform/install_patches.py', 13797), ('platform/media_relay.py', 15311), ('engines/unity_infile.py', 15434), ('engines/fonts_live_hooks.py', 17425), ('engines/ue4ss_vtable_427.py', 20053), ('engines/ue4ss_compat.py', 20695), ('engines/ue_live_fonts.py', 20943), ('engines/ue_live_edit.py', 21201), ('engines/renpy_runtime.py', 21460), ('engines/renpy_web.py', 23050), ('translation/original_mode.py', 23154), ('translation/names_live_server.py', 23333), ('translation/controller.py', 24161), ('library/library.py', 25361), ('library/library_views.py', 26549), ('library/covers_sgdb.py', 26645), ('library/youtube.py', 27809), ('library/versions_discovery.py', 27951), ('library/store_secret.py', 28557), ('library/stores.py', 28638), ('library/settings_map.py', 30109), ('library/steam_agent.py', 30147), ('library/game_saves.py', 30377), ('library/game_envs.py', 30469), ('library/storage.py', 30805), ('library/storage_items.py', 31339), ('library/storage_tools.py', 31441), ('library/storage_copies.py', 31587), ('library/storage_prevent.py', 31821), ('library/downloads.py', 31862), ('library/steam_app.py', 32559), ('library/steamcmd.py', 32600), ('library/dl_engine.py', 32940), ('library/gog_files.py', 33382), ('library/epic_files.py', 34183), ('library/amazon_api.py', 34779), ('library/amazon_files.py', 34920), ('library/cloud_sync.py', 35253), ('library/gog_cloud.py', 35675), ('library/epic_cloud.py', 35861), ('library/gog_play.py', 36075), ('library/game_versions.py', 36153), ('library/shops.py', 36334), ('library/shop_front.py', 36915), ('runners/wine_nwjs.py', 37031), ('runners/rpgm_plugin_names.py', 38078), ('runners/wine_packages.py', 38185), ('runners/graphics.py', 38675), ('runners/wine_base.py', 38851), ('runners/steam_windows.py', 38996), ('runners/steam_library.py', 39851), ('runners/steam_verify.py', 39966), ('runners/steam_session.py', 40042), ('runners/steam_quiet.py', 40324), ('runners/steam_exit.py', 40369), ('runners/steam_offline.py', 40451), ('runners/steam_cloud.py', 40527), ('runners/steam_settings.py', 40621), ('library/steam_profile.py', 40849), ('library/store_card.py', 41030), ('library/itch_oauth.py', 41112), ('library/steam_local.py', 41191), ('library/install_options.py', 41347), ('library/game_facts.py', 41567), ('library/patch_fit.py', 41836), ('library/patch_index.py', 41928), ('library/steam_uninstall.py', 42015), ('runners/qsp_mkxp.py', 42107), ('runners/godot_runner.py', 43455), ('runners/love_nw_runner.py', 43597), ('runners/electron_runner.py', 43778), ('support/report_clean.py', 43944), ('support/report_digest.py', 44267), ('support/reports.py', 44414), ('support/fd_watch.py', 45244), ('launch/plan.py', 45332), ('launch/needs.py', 45561), ('launch/session.py', 45619), ('launch/profile.py', 45693), ('launch/fallback.py', 45806), ('engines/renpy_sdk_xunity.py', 45844), ('translation/arabize_game.py', 46289), ('translation/chat_refine.py', 46939), ('translation/faithful_lines.py', 47097), ('translation/game_card.py', 47333), ('translation/game_world.py', 47411), ('translation/game_glossary.py', 47493), ('screen/screen_core.py', 47988), ('screen/screen_lang.py', 51580), ('screen/anti_cheat.py', 51788), ('screen/screen_translate.py', 51848), ('screen/screen_context.py', 52027), ('screen/screen_scroll.py', 52300), ('ui/cli.py', 52454), ('ui/tk_gui.py', 52524), ('ui/design_tokens.py', 53089), ('ui/nav_map.py', 53138), ('ui/qt_config.py', 53168), ('ui/qt_start.py', 53738), ('ui/widgets_basic.py', 53924), ('ui/widgets_pages.py', 56028), ('ui/widgets_shop.py', 57669), ('ui/lib_cards.py', 58078), ('ui/lib_grid.py', 58508), ('ui/lib_list.py', 59125), ('ui/lib_recent.py', 59274), ('ui/lib_view_panel.py', 59535), ('ui/widgets_platform.py', 59602), ('bigscreen/big_shelf.py', 59761), ('ui/screen_overlay.py', 60077), ('ui/web_portal.py', 61613), ('ui/main_window.py', 61665), ('bigscreen/main_bigscreen.py', 62044), ('ui/main_library.py', 62240), ('ui/main_lib_owned.py', 62942), ('ui/main_lib_views.py', 63082), ('ui/main_game_page.py', 63211), ('ui/main_game_sections.py', 63902), ('ui/main_game_layouts.py', 64175), ('ui/main_game_settings.py', 64390), ('ui/main_game_quality.py', 64501), ('ui/main_operations.py', 64668), ('ui/main_downloads.py', 66145), ('ui/main_dl_library.py', 66891), ('ui/main_dl_app.py', 67059), ('ui/main_game_update.py', 67146), ('ui/main_play.py', 67420), ('ui/main_steam.py', 68414), ('ui/main_platform.py', 68564), ('ui/main_steam_settings.py', 68908), ('ui/main_steam_card.py', 69089), ('ui/main_store_card.py', 69319), ('ui/main_store_game.py', 69460), ('ui/main_store_cloud.py', 69631), ('ui/main_epic.py', 69891), ('ui/main_amazon.py', 69941), ('ui/main_store_play.py', 69970), ('ui/main_platform_settings.py', 69999), ('ui/main_store_settings.py', 70102), ('ui/main_steam_chat.py', 70165), ('ui/main_steam_exit.py', 70246), ('ui/main_steam_game.py', 70283), ('ui/main_game_addons.py', 70563), ('ui/main_game_patches.py', 70869), ('ui/launch_panel.py', 71020), ('ui/main_screen.py', 71111), ('update/main_update.py', 71816), ('ui/main_accounts_media.py', 71944), ('ui/main_stores.py', 72645), ('ui/main_shops.py', 73540), ('ui/main_shop_front.py', 74072), ('ui/main_shop_game.py', 74206), ('ui/install_dialog.py', 74385), ('ui/main_web.py', 74660), ('ui/main_store_login.py', 74951), ('ui/main_pages.py', 75227), ('ui/main_settings.py', 75743), ('ui/main_dialogs.py', 76405), ('ui/main_settings_extra.py', 76451), ('ui/main_reports.py', 76835), ('ui/main_storage.py', 77010), ('ui/main_nav.py', 77420), ('ui/main_jobs.py', 77707), ('ui/main_chat_refine.py', 78538), ('ui/main_glossary.py', 78711), ('ui/main_editor.py', 79001), ('ui/main_shared.py', 79397), ('bigscreen/gamepad.py', 79712), ('ui/qt_run.py', 80949), ('update/runtime_update.py', 81124), ('update/web_login_head.py', 81455), ('update/web_helper.py', 81567), ('update/steam_chat.py', 82147), ('update/sync.py', 82335), ('library/shared_library.py', 82565), ('update/icons.py', 82981), ('update/launch.py', 83443)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 40), ('core/startup_guard.py', 1028), ('core/telemetry.py', 1311), ('core/outbox.py', 1610), ('core/safe_archive.py', 1742), ('core/arabic_text.py', 1889), ('engines/formats_basic.py', 2375), ('engines/renpy_qsp_formats.py', 3006), ('engines/rgss_formats.py', 3746), ('engines/twine_tyrano_godot_formats.py', 4961), ('engines/more_engines.py', 5350), ('engines/web_story.py', 6155), ('engines/gamemaker.py', 6380), ('engines/system4.py', 6960), ('engines/electron_js.py', 7399), ('engines/pgmmv.py', 7885), ('translation/translator.py', 8225), ('translation/speech_sounds.py', 9483), ('engines/presets_detect.py', 9920), ('engines/html_unreal_wolf.py', 10445), ('engines/wolf_archive3.py', 12247), ('engines/godot_kirikiri.py', 12387), ('engines/artemis.py', 13245), ('engines/libgdx_java.py', 13571), ('platform/install_patches.py', 14258), ('platform/media_relay.py', 15772), ('engines/unity_infile.py', 15895), ('engines/fonts_live_hooks.py', 17886), ('engines/ue4ss_vtable_427.py', 20514), ('engines/ue4ss_compat.py', 21156), ('engines/ue_live_fonts.py', 21404), ('engines/ue_live_edit.py', 21662), ('engines/renpy_runtime.py', 21921), ('engines/renpy_web.py', 23511), ('translation/original_mode.py', 23615), ('translation/names_live_server.py', 23794), ('translation/controller.py', 24636), ('library/library.py', 25838), ('library/library_views.py', 27026), ('library/covers_sgdb.py', 27122), ('library/youtube.py', 28286), ('library/versions_discovery.py', 28428), ('library/store_secret.py', 29034), ('library/stores.py', 29115), ('library/settings_map.py', 30586), ('library/steam_agent.py', 30624), ('library/game_saves.py', 30854), ('library/game_envs.py', 30946), ('library/storage.py', 31282), ('library/storage_items.py', 31816), ('library/storage_tools.py', 31918), ('library/storage_copies.py', 32064), ('library/storage_prevent.py', 32298), ('library/downloads.py', 32339), ('library/steam_app.py', 33036), ('library/steamcmd.py', 33077), ('library/dl_engine.py', 33417), ('library/gog_files.py', 33859), ('library/epic_files.py', 34660), ('library/amazon_api.py', 35256), ('library/amazon_files.py', 35397), ('library/cloud_sync.py', 35730), ('library/gog_cloud.py', 36152), ('library/epic_cloud.py', 36338), ('library/gog_play.py', 36552), ('library/game_versions.py', 36630), ('library/shops.py', 36811), ('library/shop_front.py', 37392), ('runners/wine_nwjs.py', 37508), ('runners/rpgm_plugin_names.py', 38555), ('runners/wine_packages.py', 38662), ('runners/graphics.py', 39152), ('runners/wine_base.py', 39328), ('runners/steam_windows.py', 39473), ('runners/steam_library.py', 40328), ('runners/steam_verify.py', 40443), ('runners/steam_session.py', 40519), ('runners/steam_quiet.py', 40801), ('runners/steam_exit.py', 40846), ('runners/steam_offline.py', 40928), ('runners/steam_cloud.py', 41004), ('runners/steam_settings.py', 41098), ('library/steam_profile.py', 41326), ('library/store_card.py', 41507), ('library/itch_oauth.py', 41589), ('library/steam_local.py', 41668), ('library/install_options.py', 41824), ('library/game_facts.py', 42044), ('library/patch_fit.py', 42313), ('library/patch_index.py', 42405), ('library/steam_uninstall.py', 42492), ('runners/qsp_mkxp.py', 42584), ('runners/godot_runner.py', 43932), ('runners/love_nw_runner.py', 44074), ('runners/electron_runner.py', 44255), ('support/report_clean.py', 44421), ('support/report_digest.py', 44744), ('support/reports.py', 44891), ('support/fd_watch.py', 45721), ('launch/plan.py', 45809), ('launch/needs.py', 46038), ('launch/session.py', 46096), ('launch/profile.py', 46170), ('launch/fallback.py', 46283), ('engines/renpy_sdk_xunity.py', 46321), ('translation/arabize_game.py', 46772), ('translation/chat_refine.py', 47422), ('translation/faithful_lines.py', 47580), ('translation/game_card.py', 47816), ('translation/game_world.py', 47894), ('translation/game_glossary.py', 47976), ('screen/screen_core.py', 48471), ('screen/screen_lang.py', 52064), ('screen/anti_cheat.py', 52272), ('screen/screen_translate.py', 52332), ('screen/screen_context.py', 52511), ('screen/screen_scroll.py', 52784), ('ui/cli.py', 52938), ('ui/tk_gui.py', 53008), ('ui/design_tokens.py', 53573), ('ui/nav_map.py', 53622), ('ui/qt_config.py', 53652), ('ui/qt_start.py', 54222), ('ui/widgets_basic.py', 54408), ('ui/widgets_pages.py', 56512), ('ui/widgets_shop.py', 58153), ('ui/lib_cards.py', 58562), ('ui/lib_grid.py', 58992), ('ui/lib_list.py', 59609), ('ui/lib_recent.py', 59758), ('ui/lib_view_panel.py', 60019), ('ui/widgets_platform.py', 60086), ('bigscreen/big_shelf.py', 60245), ('ui/screen_overlay.py', 60561), ('ui/web_portal.py', 62097), ('ui/main_window.py', 62149), ('bigscreen/main_bigscreen.py', 62528), ('ui/main_library.py', 62724), ('ui/main_lib_owned.py', 63426), ('ui/main_lib_views.py', 63566), ('ui/main_game_page.py', 63695), ('ui/main_game_sections.py', 64386), ('ui/main_game_layouts.py', 64659), ('ui/main_game_settings.py', 64874), ('ui/main_game_quality.py', 64985), ('ui/main_operations.py', 65152), ('ui/main_downloads.py', 66629), ('ui/main_dl_library.py', 67375), ('ui/main_dl_app.py', 67543), ('ui/main_game_update.py', 67630), ('ui/main_play.py', 67904), ('ui/main_steam.py', 68899), ('ui/main_platform.py', 69049), ('ui/main_steam_settings.py', 69393), ('ui/main_steam_card.py', 69574), ('ui/main_store_card.py', 69804), ('ui/main_store_game.py', 69945), ('ui/main_store_cloud.py', 70116), ('ui/main_epic.py', 70376), ('ui/main_amazon.py', 70426), ('ui/main_store_play.py', 70455), ('ui/main_platform_settings.py', 70484), ('ui/main_store_settings.py', 70587), ('ui/main_steam_chat.py', 70650), ('ui/main_steam_exit.py', 70731), ('ui/main_steam_game.py', 70768), ('ui/main_game_addons.py', 71048), ('ui/main_game_patches.py', 71354), ('ui/launch_panel.py', 71505), ('ui/main_screen.py', 71596), ('update/main_update.py', 72301), ('ui/main_accounts_media.py', 72429), ('ui/main_stores.py', 73130), ('ui/main_shops.py', 74025), ('ui/main_shop_front.py', 74557), ('ui/main_shop_game.py', 74691), ('ui/install_dialog.py', 74870), ('ui/main_web.py', 75145), ('ui/main_store_login.py', 75436), ('ui/main_pages.py', 75712), ('ui/main_settings.py', 76228), ('ui/main_dialogs.py', 76890), ('ui/main_settings_extra.py', 76936), ('ui/main_reports.py', 77320), ('ui/main_storage.py', 77495), ('ui/main_nav.py', 77905), ('ui/main_jobs.py', 78192), ('ui/main_chat_refine.py', 79023), ('ui/main_glossary.py', 79196), ('ui/main_editor.py', 79486), ('ui/main_shared.py', 79882), ('bigscreen/gamepad.py', 80197), ('ui/qt_run.py', 81434), ('update/runtime_update.py', 81609), ('update/web_login_head.py', 81940), ('update/web_helper.py', 82052), ('update/steam_chat.py', 82632), ('update/sync.py', 82820), ('library/shared_library.py', 83050), ('update/icons.py', 83466), ('update/launch.py', 83928)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)
