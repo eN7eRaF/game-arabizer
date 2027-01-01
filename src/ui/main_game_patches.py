@@ -49,10 +49,12 @@ def patches_card(self, p, data):
 
 def patch_page_row(self, p, x):
     """سطر باتش رسمي في صفحة ناشره."""
-    bits = ["رسمي"] + (["محتوى للبالغين"] if x["kind"] == "adult" else []) + ["لنسخة Steam"]
+    bits = ["رسمي"] + (["محتوى للبالغين"] if x["kind"] == "adult" else []) + (["لنسخة Steam"] if x["fit"][0] != "no" else [])
     if x["account"]:
         bits.append("يطلب حساباً في موقعه")
-    ctl = [button("افتح صفحته", "accentPill", lambda: self.open_patch_page(p, x))]
+    fit, why = x["fit"]
+    bits.insert(1, {"yes": "يناسب نسختك", "no": "لا يناسب نسختك: " + why, "unsure": "لم نتأكد أنه يناسب نسختك: " + why}[fit])
+    ctl = [button("افتح صفحته", "pillBtn" if fit == "no" else "accentPill", lambda: self.open_patch_page(p, x))]
     if x["verify"]:  # تحقق بشري قد يتكرر في المتصفح المدمج
         bits.append("إن تكرر طلب التحقق فافتحها في متصفح جهازك، ثم «أضف من ملف»")
         ctl.insert(0, button("في متصفح جهازك", "pillBtn", lambda: self.open_url(x["page"])))
@@ -72,3 +74,31 @@ def open_patch_page(self, p, x):
             "patch": {"id": x["pub"], "title": name, "url": x["page"], "game": p, "name": x["name"], "hosts": x["hosts"]},
             "note": "نزّل الباتش من الصفحة، والبرنامج يكمل تركيبه"}
     self.web_dl_window("patch_proc", args, x["name"])
+
+def patches_watch(self, ents):
+    """في خيط الخلفية، بعد فحص تحديثات الألعاب: باتش مسحه التحديث، أو صار لإصدار آخر أو لا يناسب النسخة. ينبَّه عنه مرة."""
+    for e in ents:
+        try:
+            got = patch_alerts(e["path"], e)
+        except Exception as ex:  # noqa
+            _diag("patch alerts: %r" % ex)
+            continue
+        if got:
+            self.bridge.ui.emit(lambda p=e["path"], g=got: self.patches_told(p, g))
+
+def patches_told(self, p, got):
+    e = lib_get(p)
+    if not e or p in self.running or p in (getattr(self, "job_root", None), self.chat_root) or p in self.jq:
+        return
+    lib_set(p, patch_told=dict(e.get("patch_told") or {}, **{x["id"]: why for x, why in got}))
+    later = (e.get("done") or 0) > 0 and cfg.get("auto_rearabize", True) is not False  # يُعرض تركيبه بعد إعادة التعريب (patch_copy_offer)
+    got = [(x, why) for x, why in got if not (why == "gone" and x["copy"] and later)]
+    if not got:
+        return
+    x, why = got[-1]
+    text = {"gone": "مسح تحديث اللعبة الباتش «%s».", "part": "مسح تحديث اللعبة بعض ملفات الباتش «%s».",
+            "stale": "حُدّثت اللعبة بعد تركيب الباتش «%s»، وقد لا يناسب إصدارها الجديد.", "unfit": "الباتش «%s» لم يعد يناسب نسختك."}[why]
+    again = why in ("gone", "part") and x["copy"]
+    act = ("أعد تركيبه", lambda: self.install_patch_ui(p, os.path.join(patch_copy_dir(p), x["copy"]["zip"]), saved=x["copy"])) if again \
+        else ("افتح اللعبة", lambda: self.open_game(p))
+    self.toast(e.get("name") or game_name(p), text % x["name"], "warn", (act,), 15000)

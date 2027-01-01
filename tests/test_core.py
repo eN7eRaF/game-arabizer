@@ -16281,6 +16281,29 @@ class PatchStates(PatchGame, unittest.TestCase):
         self.remove(man)
         self.assertEqual(self.states(), [("P", "off", True)])
 
+    def test_never_vanishes_while_put_back(self):
+        """إعادة التركيب تعمل في الخلفية: من يقرأ القائمة أثناءها يرى الباتش دائماً (كانت تفرغ لحظةً)."""
+        import threading
+        man = self.install({"game/a.txt": "a patch!"}, "P", copy=True)
+        empty, stop = [], threading.Event()
+
+        def read():
+            while not stop.is_set():
+                empty.append(not APP.patches_state(self.g))
+        t = threading.Thread(target=read)
+        t.start()
+        try:
+            for _ in range(60):
+                m = APP.patches_state(self.g)[0]["copy"]
+                APP.patch_drop_old(self.g, man["id"])
+                new = self.install({"game/a.txt": "a patch!"}, "P")
+                APP.patch_copy_set(self.g, m["pid"], new["id"], off=None)
+                man = new
+        finally:
+            stop.set()
+            t.join()
+        self.assertEqual((sum(empty), self.states()), (0, [("P", "on", True)]))
+
     def test_put_back_from_the_copy(self):
         src = {"site": "f95", "url": "https://f95zone.to/threads/1/"}
         man = self.install({"game/a.txt": "a patch!"}, "P", copy=True, src_info=src)
@@ -16394,6 +16417,77 @@ class PatchIndex(PatchGame, unittest.TestCase):
         self.put("start_protected_game.exe", "x")  # لعبة بحماية ضد الغش: لا صفحة مودات
         f = APP.game_patch_facts(self.g, e)
         self.assertEqual((f["page"], f["guard"]), (None, "Easy Anti-Cheat"))
+
+
+class PatchFit(PatchGame, unittest.TestCase):
+    """هل يناسب الباتش نسخة اللاعب؟ «لم نتأكد» لا يصير «يناسب» أبداً، وما نعرف أنه لا يناسب يقول السبب."""
+    X = {"pub": "p", "name": "Pub", "page": "https://pub.com/g", "kind": "", "os": ["windows"], "ver": ["1.0"], "dlc": {}, "no_dlc": {}}
+
+    def fit(self, game=None, **x):
+        g = dict({"store": "steam", "ver": "1.0", "os": "windows", "dlc": set()}, **game or {})
+        return APP.patch_fit(dict(self.X, **x), g)
+
+    def test_answers(self):
+        self.assertEqual(self.fit()[0], "yes")
+        for game, x, state, word in (
+                ({"store": "gog"}, {}, "no", "GOG"), ({"os": "mac"}, {}, "no", "macOS"), ({"ver": "1.1"}, {}, "no", "إصدار آخر"),
+                ({}, {"dlc": {"7": "North"}}, "no", "North"), ({"dlc": {"7"}}, {"no_dlc": {"7": "North"}}, "no", "North"),
+                ({"dlc": {"7"}}, {"dlc": {"7": "North"}}, "yes", ""),
+                ({"store": None}, {}, "unsure", "متجر"), ({"os": None}, {}, "unsure", "نظام"), ({"ver": None}, {}, "unsure", "إصدار"),
+                ({"dlc": None}, {"dlc": {"7": "North"}}, "unsure", "North"), ({}, {"ver": []}, "unsure", "الناشر"), ({}, {"os": []}, "unsure", "الناشر"),
+                ({"store": "gog", "ver": None}, {}, "no", "GOG")):
+            got = self.fit(game, **x)
+            self.assertEqual(got[0], state, (game, x, got))
+            self.assertIn(word, got[1])
+
+    def test_index_fields(self):
+        d = {"publishers": {"p": {"name": "Pub", "site": "pub.com"}}, "patches": [
+            {"steam": 5, "by": "p", "page": "https://pub.com/g", "os": ["windows"], "ver": [12], "dlc": {"7": "North"}}]}
+        x = APP.patch_index_clean(d)["5"][0]
+        self.assertEqual((x["os"], x["ver"], x["dlc"], x["no_dlc"]), (["windows"], ["12"], {"7": "North"}, {}))
+
+    def test_what_copy_is_here(self):
+        self.put("Game.exe", "MZ")
+        g = APP.game_copy_facts(self.g, {"name": "G v1.2"})
+        self.assertEqual((g["store"], g["ver"], g["os"], g["dlc"]), (None, "1.2", "windows", None))
+        os.makedirs(os.path.join(self.g, "Game.app", "Contents"))
+        self.assertIsNone(APP.game_copy_facts(self.g, {})["os"])  # النسختان معاً
+        os.remove(os.path.join(self.g, "Game.exe"))
+        self.put("goggame-9.info", '{"gameId": "9"}')
+        g = APP.game_copy_facts(self.g, {"appid": "5"})
+        self.assertEqual((g["store"], g["os"]), ("gog", "mac"))
+
+    def test_steam_build(self):
+        root = os.path.join(self.g, "steamapps", "common", "Hero")
+        os.makedirs(root)
+        m = os.path.join(self.g, "steamapps", "appmanifest_5.acf")
+        _write(m, '"AppState"\n{\n"appid" "5"\n"installdir" "Hero"\n"buildid" "77"\n"StateFlags" "4"\n}\n')
+        g = APP.game_copy_facts(root, {"appid": "5"})
+        self.assertEqual((g["store"], g["ver"], g["busy"]), ("steam", "77", False))
+        _write(m, _read(m).replace('"4"', '"1026"'))
+        self.assertTrue(APP.game_copy_facts(root, {"appid": "5"})["busy"])
+
+    def alerts(self, e):
+        return [(x["id"], k) for x, k in APP.patch_alerts(self.g, e)]
+
+    def test_alerts(self):
+        """تحديث اللعبة مسح الباتش أو غيّر إصدارها: تنبيه مرة واحدة لكل حال."""
+        APP.lib_set(self.g, name="G", inst_ver="1.0")
+        e = {"path": self.g, "inst_ver": "1.0"}
+        with mock.patch.object(APP, "lib_get", lambda p: e):
+            man = self.install({"game/a.txt": "a patch!", "game/n.png": "png"}, "P", copy=True)
+        self.assertEqual(self.alerts(e), [])
+        e["inst_ver"] = "1.1"
+        self.assertEqual(self.alerts(e), [(man["id"], "stale")])
+        self.assertEqual(APP.game_patch_facts(self.g, e)["items"][0]["why"], "stale")
+        e["patch_told"] = {man["id"]: "stale"}
+        self.assertEqual(self.alerts(e), [])
+        self.put("game/a.txt", "a v2, longer")
+        self.assertEqual(self.alerts(e), [(man["id"], "part")])
+        os.remove(os.path.join(self.g, "game", "n.png"))
+        self.assertEqual(self.alerts(e), [(man["id"], "gone")])
+        self.remove(man)
+        self.assertEqual(self.alerts(e), [])
 
 
 class PatchRemoveAfterUpdate(PatchGame, unittest.TestCase):

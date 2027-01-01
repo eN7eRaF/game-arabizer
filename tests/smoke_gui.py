@@ -3261,8 +3261,9 @@ def drive():
         state["step"] = "patches card"  # بطاقة الباتشات: صفحة الناشر تُفتح في نافذة البرنامج، وما يُنزَّل منها يُركَّب للعبة ومصدره رسمي
         _idx = app_mod.patch_index
         app_mod.patch_index = lambda: {"4242": [{"pub": "p", "name": "Pub", "page": "https://pub.com/g/", "kind": "adult", "title": "G",
-                                                 "account": True, "verify": True, "hosts": ["pub.com"]}]}
-        app_mod.lib_set(pg, appid="4242")
+                                                 "account": True, "verify": True, "hosts": ["pub.com"], "os": [], "ver": [], "dlc": {}, "no_dlc": {}}]}
+        app_mod.lib_set(pg, appid="4242", inst_ver="1.0")
+        _tst, _told = w.toast, []
         w.web_ready = lambda: True
         w.web_spawn = lambda args, on_event, on_exit, safe=False: (_cb.update(ev=on_event, ex=on_exit, args=args), _FakeProc())[1]
         _ofs, _f95u = w.open_f95_store, []
@@ -3273,6 +3274,7 @@ def drive():
             _ptx = lambda: " ".join(l_.text() for l_ in w.patches_host.findChildren(QtWidgets.QLabel))
             _pbs = lambda: {b_.text(): b_ for b_ in w.patches_host.findChildren(QtWidgets.QPushButton)}
             assert "رسمي" in _ptx() and "يطلب حساباً" in _ptx() and {"افتح صفحته", "في متصفح جهازك", "أضف من ملف…", "افتح الصفحة"} <= set(_pbs()), (_ptx(), list(_pbs()))
+            assert "لا يناسب نسختك: الباتش لنسخة Steam، ونسختك من F95zone" in _ptx(), _ptx()
             shot(w, "patches_card")
             _pbs()["افتح الصفحة"].click()
             assert _f95u == ["https://f95zone.to/threads/f95-patch-game.997/"], _f95u
@@ -3292,8 +3294,19 @@ def drive():
             yield from until(lambda: w.patches_host.ready and "افتح صفحته" not in _pbs() and "إزالة" in _pbs())
             assert "مركّب" in _ptx() and "Pub" in _ptx(), _ptx()
             shot(w, "patches_card_on")
+            app_mod.patch_index = lambda: {}  # تحديث اللعبة بعد التركيب: تنبيه مرة واحدة، والبطاقة تقوله
+            app_mod.lib_set(pg, inst_ver="2.0")
+            w.toast = lambda *a_, **k_: _told.append(a_)
+            w.patches_watch([app_mod.lib_get(pg)])
+            yield from until(lambda: _told)
+            assert "حُدّثت اللعبة بعد تركيب" in _told[0][1] and _told[0][3][0][0] == "افتح اللعبة", _told
+            w.patches_watch([app_mod.lib_get(pg)])
+            yield 300
+            assert len(_told) == 1, _told
+            w.open_game(pg)
+            yield from until(lambda: w.patches_host.ready and "وحُدّثت اللعبة بعده" in _ptx())
         finally:
-            app_mod.patch_index, w.open_f95_store = _idx, _ofs
+            app_mod.patch_index, w.open_f95_store, w.toast = _idx, _ofs, _tst
             w.web_spawn, w.web_ready = _ws, _wr
             w.patch_proc = None
             w.web_dls.clear()

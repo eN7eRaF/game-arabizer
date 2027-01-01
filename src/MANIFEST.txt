@@ -79,6 +79,7 @@ library/itch_oauth.py
 library/steam_local.py
 library/install_options.py
 library/game_facts.py
+library/patch_fit.py
 library/patch_index.py
 library/steam_uninstall.py
 runners/qsp_mkxp.py
