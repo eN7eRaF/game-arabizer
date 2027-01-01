@@ -103,12 +103,13 @@ def play(game, scene, answer=None, on=1, ini=True, dat=None):
                 f.write(dat)
         cmd = [os.path.join(d, "Game.exe")]
         r = subprocess.run(cmd if os.name == "nt" else ["wine"] + cmd, cwd=d, env=wine_env("winmm=n,b"), stdout=subprocess.PIPE,
-                           stderr=subprocess.DEVNULL, timeout=90)
+                           stderr=subprocess.PIPE, timeout=90)
         lines = r.stdout.decode("ascii", "replace").split("\r\n" if b"\r\n" in r.stdout else "\n")
         lines = [x.strip() for x in lines if x.strip()]
         log = os.path.join(d, "arabizer_live.log")
         log = open(log, encoding="utf-8", errors="replace").read() if os.path.exists(log) else None
-        assert r.returncode == 0 and lines and lines[-1] == "end", (game, r.returncode, lines[-3:], log)
+        assert r.returncode == 0 and lines and lines[-1] == "end", (game, r.returncode, lines[-3:], log,
+                                                                     r.stderr.decode("utf-8", "replace")[-300:])
         return [x.split(" ") for x in lines[:-1]], srv.asked if srv else [], log
     finally:
         if srv:

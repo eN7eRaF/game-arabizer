@@ -55,7 +55,7 @@ jobs:
       - name: الفحص عبر Wine
         env:
           WINEARCH: win32
-          WINEPREFIX: /tmp/wineprefix
+          WINEPREFIX: ${{ runner.temp }}/wineprefix   # Wine يرفض مجلداً أبوه ليس ملكه، مثل /tmp
         run: /tmp/py/bin/python wolf-plugin/test/run.py out
       - uses: actions/upload-artifact@v4
         with:
