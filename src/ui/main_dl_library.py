@@ -71,7 +71,7 @@ def dl_cards_sync(self, dls):
 def dl_lib_tick(self):
     """كل ثانية: المكتبة تُعاد إن دخل تنزيل أو خرج، وإلا تتحرك أشرطتها. وصفحة اللعبة التي تتنزّل كذلك."""
     page = self.pages.currentIndex()
-    if page not in (0, 8) or not self.isVisible():
+    if page not in (0, 4, 8) or not self.isVisible():
         return
     self.dl_boot()
     try:
@@ -81,6 +81,9 @@ def dl_lib_tick(self):
     if stamp == self._dl_stamp and not self.dl_prog and not self.dl_busy_keys():
         return
     self._dl_stamp = stamp
+    if page == 4:
+        self.patch_dl_tick()
+        return
     if page == 8:
         self.dl_game_tick()
         return

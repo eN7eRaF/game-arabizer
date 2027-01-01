@@ -298,6 +298,7 @@ def game_updates_bg(self, only=None, settled=False):
     running = set(self.running) | set(getattr(self, "ext_running", {}) or {})
     ents = [e for e in lib_load() if e.get("path") and (only is None or e.get("path") in only)
             and (e.get("done") or e.get("updated")) and not e.get("restored") and not e.get("original")]
+    every = [e for e in lib_load() if e.get("path") and (only is None or e["path"] in only) and e["path"] not in running]
 
     def job():
         hits = []
@@ -317,6 +318,7 @@ def game_updates_bg(self, only=None, settled=False):
                     hits.append((p, r))
         finally:
             self.bridge.ui.emit(lambda: self._game_updates_found(hits))
+        self.patches_watch([e for e in every if os.path.isdir(e["path"])])
     threading.Thread(target=job, daemon=True).start()
 
 def wine_base_bg(self):

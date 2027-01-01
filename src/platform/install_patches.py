@@ -399,6 +399,9 @@ _PATCH_TEXT_EXT = (".json", ".txt", ".rpy", ".rpyc", ".qsp", ".gam", ".js", ".cs
                    ".ini", ".cfg", ".yml", ".yaml", ".lua", ".rxdata", ".rvdata", ".rvdata2", ".tjs", ".html", ".css")
 
 
+_PATCH_LOCK = threading.RLock()  # سجلات الباتشات تتغير في الخلفية بينما تقرؤها البطاقة
+
+
 def patch_copy_dir(root):
     return os.path.join(CACHE_DIR, "patch_copies", tr_game_key(root))
 
@@ -444,6 +447,13 @@ def patch_save_exe_copy(root, man, exe, src_info=None):
     return _patch_copy_meta(root, man["id"], man["name"], to, size, [(f, f) for f in here], src_info)
 
 
+def _patch_record(path, data):
+    """يكتب سجل باتش دفعة واحدة: من يقرؤه الآن، أو انقطاع الكهرباء، لا يجد نصفه."""
+    with _PATCH_LOCK:
+        _write_text(path + ".tmp", json.dumps(data, ensure_ascii=False))
+        os.replace(path + ".tmp", path)
+
+
 def _patch_copy_meta(root, pid, name, path, total, pairs, src_info):
     sample = []
     files = sorted(pairs, key=lambda sd: sd[1].lower().endswith(_PATCH_TEXT_EXT))  # الصور والأصوات أولاً
@@ -454,7 +464,7 @@ def _patch_copy_meta(root, pid, name, path, total, pairs, src_info):
             pass
     meta = {"pid": pid, "name": name, "time": time.time(), "zip": os.path.basename(path), "size": total, "src": src_info,
             "game": (lib_get(root) or {}).get("name") or game_name(root), "sample": sample}
-    _write_text(os.path.join(patch_copy_dir(root), pid + ".json"), json.dumps(meta, ensure_ascii=False))
+    _patch_record(os.path.join(patch_copy_dir(root), pid + ".json"), meta)
     return meta
 
 
@@ -462,20 +472,21 @@ def patch_copy_set(root, pid, new_pid=None, **fields):
     """يغيّر سجل نسخة محفوظة: fields، أو رقم سجلها في اللعبة بعد إعادة تركيبها (new_pid)."""
     d = patch_copy_dir(root)
     p = os.path.join(d, pid + ".json")
-    try:
-        with open(p, encoding="utf-8") as f:
-            m = json.load(f)
-        m.update(fields)
-        new_pid = new_pid if new_pid != pid else None
-        if new_pid:
-            z = new_pid + os.path.splitext(m["zip"])[1]
-            os.replace(os.path.join(d, m["zip"]), os.path.join(d, z))
-            m.update(pid=new_pid, zip=z)
-        _write_text(os.path.join(d, m["pid"] + ".json"), json.dumps(m, ensure_ascii=False))
-        if new_pid:
-            os.remove(p)
-    except (OSError, ValueError, KeyError) as ex:
-        _diag("patch copy %s: %r" % (pid, ex))
+    with _PATCH_LOCK:
+        try:
+            with open(p, encoding="utf-8") as f:
+                m = json.load(f)
+            m.update(fields)
+            new_pid = new_pid if new_pid != pid else None
+            if new_pid:
+                z = new_pid + os.path.splitext(m["zip"])[1]
+                os.replace(os.path.join(d, m["zip"]), os.path.join(d, z))
+                m.update(pid=new_pid, zip=z)
+            _patch_record(os.path.join(d, m["pid"] + ".json"), m)
+            if new_pid:
+                os.remove(p)
+        except (OSError, ValueError, KeyError) as ex:
+            _diag("patch copy %s: %r" % (pid, ex))
 
 
 # ---------------- حالة الباتشات: المركّب، وما مسحه تحديث اللعبة، وما أزاله اللاعب ----------------
@@ -497,9 +508,10 @@ def _patch_alive(it, man, root, ours):
 
 
 def patches_state(root):
-    """كل باتشات اللعبة: [{id, name, time, files: عددها، src: مصدره، undo: تمكن إزالته، copy: نسخته المحفوظة أو None،
+    """كل باتشات اللعبة: [{id, name, time, files: عددها، src: مصدره، ver: إصدار اللعبة حين رُكّب، undo: تمكن إزالته، copy: نسخته المحفوظة أو None،
     state: "on" مركّب، "part" بقي بعضه، "gone" مسحه تحديث اللعبة أو إعادة تنزيلها، "off" أزاله اللاعب وبقيت نسخته}]."""
-    mans, copies = patch_list(root), {m.get("pid"): (m, ok) for m, ok in patch_copies(root)}
+    with _PATCH_LOCK:
+        mans, copies = patch_list(root), {m.get("pid"): (m, ok) for m, ok in patch_copies(root)}
     try:
         with open(os.path.join(root, BACKUP_DIR, FP_NAME), encoding="utf-8") as f:
             ours = json.load(f).get("files") or {}
@@ -513,10 +525,10 @@ def patches_state(root):
         its = sorted(its, key=lambda it: it["rel"].lower().endswith(_PATCH_TEXT_EXT))[:40]
         n = sum(_patch_alive(it, man, root, ours) for it in its)
         out.append({"id": man["id"], "name": man.get("name") or man["id"], "time": man.get("time") or 0, "files": len(man.get("files") or []),
-                    "src": man.get("src") or (copy or {}).get("src"), "undo": not man.get("no_undo"), "copy": copy,
+                    "src": man.get("src") or (copy or {}).get("src"), "undo": not man.get("no_undo"), "copy": copy, "ver": man.get("game_ver"),
                     "state": "on" if n >= 0.8 * len(its) else "part" if n else "gone"})
     for m, ok in copies.values():  # نسخ بلا سجل في اللعبة: أُعيد تنزيلها في مكان آخر، أو أزالها اللاعب
-        out.append({"id": m.get("pid"), "name": m.get("name"), "time": m.get("time") or 0, "files": 0, "src": m.get("src"), "undo": False,
+        out.append({"id": m.get("pid"), "name": m.get("name"), "time": m.get("time") or 0, "files": 0, "src": m.get("src"), "undo": False, "ver": None,
                     "copy": m, "state": "off" if m.get("off") else "on" if ok else "gone"})
     return sorted(out, key=lambda x: x["id"] or "")
 
@@ -630,9 +642,10 @@ def _patch_put(root, plan, name, log, src_info):
         shutil.copy2(src, dst)
         items.append(it)
     man = {"id": pid, "name": name, "time": time.time(), "files": items,
-           "new": plan["new"], "replace": plan["replace"], "src": src_info}
+           "new": plan["new"], "replace": plan["replace"], "src": src_info,
+           "game_ver": game_copy_facts(root, lib_get(root))["ver"]}
     os.makedirs(bak, exist_ok=True)
-    json.dump(man, open(os.path.join(bak, "manifest.json"), "w", encoding="utf-8"), ensure_ascii=False)
+    _patch_record(os.path.join(bak, "manifest.json"), man)
     log("ركّبت %d ملف (%d جديد، %d مستبدل)" % (len(items), plan["new"], plan["replace"]))
     return man
 
@@ -690,10 +703,10 @@ def patch_exe_finalize(root, before, name, full=None, log=print, src_info=None):
         items.append(it)
     items += [{"rel": rel, "had_game": False, "had_orig": False, "sum": _file_sum(os.path.join(root, rel))} for rel in added]
     man = {"id": pid, "name": name, "time": time.time(), "files": items, "new": len(added),
-           "replace": len(changed) + len(removed), "exe": True, "no_undo": not full, "src": src_info}
+           "replace": len(changed) + len(removed), "exe": True, "no_undo": not full, "src": src_info,
+           "game_ver": game_copy_facts(root, lib_get(root))["ver"]}
     os.makedirs(bak, exist_ok=True)
-    with open(os.path.join(bak, "manifest.json"), "w", encoding="utf-8") as f:
-        json.dump(man, f, ensure_ascii=False)
+    _patch_record(os.path.join(bak, "manifest.json"), man)
     if full:
         shutil.rmtree(full, ignore_errors=True)
     log("باتش برنامج: %d ملف تغيّر، %d جديد، %d حُذف" % (len(changed), len(added), len(removed)))

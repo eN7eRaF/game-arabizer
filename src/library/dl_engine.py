@@ -30,6 +30,11 @@ class _DlRetry(Exception):
         self.busy = busy  # 429 / 503: الخادم لا يريد اتصالات أكثر
 
 
+def dl_url_clean(url):
+    """الرابط كما يقبله الطلب: المسافات والعربي مرمّزة، وما رُمّز من قبل يبقى كما هو."""
+    return urllib.parse.quote(url, safe="%/:=&?~#+!$,;'@()*[]")
+
+
 def _dl_open(url, headers=None, start=None, end=None, timeout=DL_STALL):
     """طلب HTTP، مع Range إن طُلب جزء (end غير شامل). الأخطاء تُصنَّف: عابر / رابط منتهٍ / غير ذلك."""
     import socket
@@ -39,7 +44,9 @@ def _dl_open(url, headers=None, start=None, end=None, timeout=DL_STALL):
     if start is not None:
         hd["Range"] = "bytes=%d-%s" % (start, "" if end is None else end - 1)
     try:
-        return urllib.request.urlopen(urllib.request.Request(url, headers=hd), timeout=timeout)
+        return urllib.request.urlopen(urllib.request.Request(dl_url_clean(url), headers=hd), timeout=timeout)
+    except http.client.InvalidURL:  # ليس انقطاع إنترنت: لا ينفع معه الانتظار
+        raise StoreError("رابط التنزيل غير صالح. افتح الصفحة وابدأ التنزيل منها مرة أخرى.")
     except urllib.error.HTTPError as e:
         if e.code in (401, 403, 404, 410):
             raise DlLinkExpired("الخادم رفض الرابط (%d)" % e.code)

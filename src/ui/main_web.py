@@ -147,14 +147,16 @@ def web_login(self, kind):
 
 
 # ---------- متجر F95zone ----------
-def open_f95_store(self, url=None, pick=False):
+def open_f95_store(self, url=None, pick=False, game=None):
     """صفحة «آخر التحديثات» الرسمية في F95zone بكل فلاترها في نافذة مستقلة: ما تنزّله من صفحة لعبة يُحفظ
-    ويظهر في التنزيلات ثم يُثبَّت ويُضاف لمكتبتك تلقائياً."""
+    ويظهر في التنزيلات ثم يُثبَّت ويُضاف لمكتبتك تلقائياً. game: لعبة فُتحت الصفحة من بطاقة باتشاتها، فما يُنزَّل باتشاً فهو لها."""
     if not self.web_ready():
         return
+    e = lib_get(game) or {} if game else {}
+    fg = {"path": game, "name": e.get("name") or game_name(game), "tid": upd_f95_thread(e.get("page_url")) or ""} if game else None
     pr = getattr(self, "f95_proc", None)
     if pr is not None and pr.state() == QtCore.QProcess.ProcessState.Running:
-        self.web_send(pr, cmd="open", url=url or F95_STORE, pick=pick, owned=f95_lib_threads(), web_hosts=dl_web_hosts())
+        self.web_send(pr, cmd="open", url=url or F95_STORE, pick=pick, owned=f95_lib_threads(), web_hosts=dl_web_hosts(), for_game=fg)
         return
     self.dl_boot()
     self.web_dls = getattr(self, "web_dls", {})
@@ -171,7 +173,8 @@ def open_f95_store(self, url=None, pick=False):
                     self.accounts_after_link()
     args = {"mode": "store", "url": url or F95_STORE, "home": F95_STORE, "title": "F95zone",
             "owned": f95_lib_threads(), "web_hosts": dl_web_hosts(), "size": [1100, 760] if pick else [1280, 860],
-            "pick": pick, "note": "اختر رابط التنزيل، والبرنامج يكمل التثبيت" if pick else
+            "pick": pick, "for_game": fg, "note": "نزّل الباتش من الصفحة، والبرنامج يكمل تركيبه" if game else
+            "اختر رابط التنزيل، والبرنامج يكمل التثبيت" if pick else
             "⬇ ما تنزّله من صفحة لعبة يُثبَّت ويُضاف لمكتبتك تلقائياً"}
     self.web_dl_window("f95_proc", args, "F95zone", cookie)
 
@@ -216,26 +219,25 @@ def web_dl_event(self, ev, attr):
         dl_enqueue(g)
         dl_update(key, status="downloading", ver=(upd or {}).get("ver") or ev.get("ver") or None, ext_url=ev["url"],
                   ext_host=host, web=True, direct=None, patch_for=game, patch_src=ev.get("src"))
+        if (dl_load().get(key) or {}).get("relink"):
+            dl_update(key, relink=None)
         # إيقاف/استئناف/إلغاء من صفحة التنزيلات يصل لعملية المتصفح كأمر (كان True فتعطّل «إلغاء»: Sentry APP-1)
         self.web_dls[key] = _WebDl(self, ev["key"], attr)
-        self.toast("⬇ " + ev["title"], "يتنزّل الباتش، ثم تُفتح نافذة تركيبه." if ev.get("patch") else
-                   "يتنزّل الآن من F95zone — تابعه في «التنزيلات»، وسيُثبَّت تلقائياً.",
-                   actions=(("عرض التنزيلات", lambda: self.open_downloads()),))
+        self.web_dl_told(ev["title"], game, "يتنزّل الآن من F95zone — تابعه في «التنزيلات»، وسيُثبَّت تلقائياً.")
         self.ops_refresh()
     elif d == "handoff":  # المتصفح وصل إلى الملف: محرك البرنامج ينزّله (أجزاء، استئناف، يصمد عند إغلاق الـ VPN)
         f = ev["file"]
-        patch = bool(ev.get("patch"))
         if upd:
             kmap[ev["key"]] = key = upd["key"]
         title = upd["title"] if upd else ev["title"]
         dl_enqueue({"store": ev.get("store") or "f95", "id": ev["id"], "key": key, "title": title, "url": ev["url"]})
         dl_update(key, ver=(upd or {}).get("ver") or ev.get("ver") or None, ext_url=ev["url"], ext_host=host,
-                  web=None, direct={"name": f["name"], "url": f["url"], "headers": f.get("headers") or {}},
+                  web=None, relink=None, direct={"name": f["name"], "url": f["url"], "headers": f.get("headers") or {}},
                   files=[{"name": f["name"], "size": 0}],
                   patch_for=game, patch_src=ev.get("src"))
-        self.toast("⬇ " + title, ("يتنزّل الباتش «%s»، ثم تُفتح نافذة تركيبه." % f["name"]) if patch else
-                   "يتنزّل الآن — تابعه في «التنزيلات»، وسيُثبَّت تلقائياً.",
-                   actions=(("عرض التنزيلات", lambda: self.open_downloads()),))
+        self.web_dls.pop(key, None)
+        self.web_given = dict(getattr(self, "web_given", {}), **{key: (ev["key"], attr)})
+        self.web_dl_told(title, game, "يتنزّل الآن — تابعه في «التنزيلات»، وسيُثبَّت تلقائياً.")
         self.dl_kick()
         self.ops_refresh()
     elif d == "img":
@@ -258,6 +260,32 @@ def web_dl_event(self, ev, attr):
         if (dl_load().get(key) or {}).get("status") != "cancelled":
             dl_update(key, status="error", err="انقطع التنزيل — افتح الصفحة ونزّله من جديد")
         self.ops_refresh()
+
+
+def web_dl_told(self, title, game, text):
+    """إشعار بدء التنزيل. game: لعبة الباتش («?» = ليست معروفة)، وتقدّمه في بطاقة باتشاتها."""
+    known = game and game != "?"
+    if known and self.pages.currentIndex() == 4 and self.game_path == game:
+        return  # بطاقته أمامه وفيها التقدّم: الإشعار يغطيها
+    act = (("افتح بطاقته", lambda: self.open_game(game)),) if known else (("عرض التنزيلات", lambda: self.open_downloads()),)
+    self.toast("⬇ " + title, "يتنزّل الباتش في بطاقة «الباتشات والمودات»، ثم تُفتح نافذة تركيبه." if known else
+               "يتنزّل الباتش، ثم تُفتح نافذة تركيبه." if game else text, actions=act)
+
+
+def web_dl_take(self, key):
+    """رفض الموقع محرك البرنامج من أول الملف (ملفه مربوط بجلسة المتصفح): النافذة التي سلّمته تنزّله بنفسها. يعيد False إن أُغلقت."""
+    wkey, attr = getattr(self, "web_given", {}).get(key) or (None, None)
+    pr = getattr(self, attr, None) if attr else None
+    url = ((dl_load().get(key) or {}).get("direct") or {}).get("url")
+    if not url or not self.web_alive(pr):
+        return False
+    self.web_send(pr, cmd="take", key=wkey, url=dl_url_clean(url))
+
+    def check():  # لم يبدأ: يُطلب من اللاعب كما لو انتهى الرابط
+        if (dl_load().get(key) or {}).get("status") == "browser":
+            self.dl_relink_told(key)
+    QtCore.QTimer.singleShot(15000, check)
+    return True
 
 
 def f95_game_title(self, thread):

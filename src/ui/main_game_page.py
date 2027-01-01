@@ -1,9 +1,7 @@
 # @arabizer-part indent=8
 # ================= صفحة اللعبة (بأسلوب منصات الألعاب) =================
 def build_game_page(self):
-    self.game_scroll = QtWidgets.QScrollArea()
-    self.game_scroll.setWidgetResizable(True)
-    self.game_scroll.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
+    self.game_scroll = PageScroll()
     self.game_scroll.setWidget(QtWidgets.QWidget())
     self.game_path = None
     return self.game_scroll

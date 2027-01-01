@@ -15186,6 +15186,16 @@ class DlEngine(unittest.TestCase):
         with self.assertRaises(APP.DlHtmlInstead):
             APP.dl_engine_fetch(self.srv.url, os.path.join(self.d, "other.zip"), reject_html=True)
 
+    def test_url_with_spaces(self):
+        """Color mod monochrome v0.43.rar من gofile: مسافات الرابط رُفضت داخل البرنامج فبقي «بانتظار الإنترنت»."""
+        APP.dl_engine_fetch(self.srv.url + "/Color mod v0.43 نسخة%2B.zip?a=1&b=%20", self.dest)
+        self.assertEqual(self._read(), self.data)
+        self.assertEqual(APP.dl_url_clean("https://a.b/x y%20z.rar?t=1%2F&k=a+b"), "https://a.b/x%20y%20z.rar?t=1%2F&k=a+b")
+
+    def test_bad_url_is_an_error_not_waiting(self):
+        with mock.patch.object(APP, "DL_BACKOFF", (0, 0)), self.assertRaisesRegex(APP.StoreError, "غير صالح"):
+            APP.dl_engine_fetch("http://127.0.0.1:port/x.zip", self.dest, stop=lambda c=iter(range(50)): next(c, None) is None)
+
     def test_broken_archive(self):
         bad = os.path.join(self.d, "bad.zip")
         b = bytearray(self.data)
@@ -15208,14 +15218,22 @@ class DlEngine(unittest.TestCase):
         APP.dl_enqueue({"store": "f95", "id": "424242", "key": pk, "title": "Engine Game — p", "url": "u"})
         APP.dl_update(pk, direct={"name": "p.zip", "url": self.srv.url}, patch_for="?")
         self.assertEqual(APP.dl_run(pk, lambda: False)[1], "PATCH")
-        self.srv.expire_after = self.srv.n
+        self.srv.html = True  # الموقع يعطي الملف للمتصفح وحده: يعود إليه، ولا يُنزَّل من ذلك الموقع هنا ثانية
+        tk = "f95patch:434343:t"
+        APP.dl_enqueue({"store": "f95", "id": "434343", "key": tk, "title": "Engine Game — t", "url": "u"})
+        APP.dl_update(tk, direct={"name": "t.zip", "url": self.srv.url}, patch_for="?")
+        self.assertEqual(APP.dl_run(tk, lambda: False)[1], "TAKE")
+        self.assertIn("127.0.0.1", APP.dl_web_hosts())
+        self.assertIn("gofile.io", APP.dl_web_hosts())
+        self.srv.html = False
+        self.srv.expire_after, self.srv.slow = self.srv.n + 2, 0.01  # انتهى في وسطه
         rk = "f95:434343"
         APP.dl_enqueue({"store": "f95", "id": "434343", "key": rk, "title": "Engine Game 2", "url": "u"})
         APP.dl_update(rk, direct={"name": "g.zip", "url": self.srv.url})
         self.assertEqual(APP.dl_run(rk, lambda: False)[1], "RELINK")
         j = APP.dl_load()[rk]
         self.assertEqual((j["status"], j.get("relink")), ("browser", True))
-        for k in (key, pk, rk):
+        for k in (key, pk, rk, tk):
             APP.dl_cancel(k)
 
     def test_patch_name_detection(self):
@@ -16281,6 +16299,29 @@ class PatchStates(PatchGame, unittest.TestCase):
         self.remove(man)
         self.assertEqual(self.states(), [("P", "off", True)])
 
+    def test_never_vanishes_while_put_back(self):
+        """إعادة التركيب تعمل في الخلفية: من يقرأ القائمة أثناءها يرى الباتش دائماً (كانت تفرغ لحظةً)."""
+        import threading
+        man = self.install({"game/a.txt": "a patch!"}, "P", copy=True)
+        empty, stop = [], threading.Event()
+
+        def read():
+            while not stop.is_set():
+                empty.append(not APP.patches_state(self.g))
+        t = threading.Thread(target=read)
+        t.start()
+        try:
+            for _ in range(60):
+                m = APP.patches_state(self.g)[0]["copy"]
+                APP.patch_drop_old(self.g, man["id"])
+                new = self.install({"game/a.txt": "a patch!"}, "P")
+                APP.patch_copy_set(self.g, m["pid"], new["id"], off=None)
+                man = new
+        finally:
+            stop.set()
+            t.join()
+        self.assertEqual((sum(empty), self.states()), (0, [("P", "on", True)]))
+
     def test_put_back_from_the_copy(self):
         src = {"site": "f95", "url": "https://f95zone.to/threads/1/"}
         man = self.install({"game/a.txt": "a patch!"}, "P", copy=True, src_info=src)
@@ -16383,6 +16424,20 @@ class PatchIndex(PatchGame, unittest.TestCase):
 
     def test_card(self):
         self.assertIsNone(APP.game_patch_facts(self.g, {}))
+        # لعبة Steam لا نعرف لها صفحة باتش (Leanna's Slice of Life): بطاقتها تظهر بموقعها الرسمي، ولا تختفي
+        got = {"77": {"success": True, "data": {"website": "https://www.maker.com/g"}}}
+        with mock.patch.object(APP, "_sreq", return_value=got) as ask, mock.patch.object(APP, "lib_set") as put:
+            f = APP.game_patch_facts(self.g, {"appid": "77"})
+            self.assertEqual((f["site"], f["official"], f["items"], f["page"]), ("https://www.maker.com/g", [], [], None))
+            self.assertEqual(APP.game_patch_facts(self.g, {"appid": "77", "site": put.call_args[1]["site"]})["site"], f["site"])
+            self.assertEqual(ask.call_count, 1)
+            for bad in ("javascript:alert(1)", "https://www.pub.com/"):  # والثاني ناشر في الفهرس ولعبته هذه غير مراجَعة
+                got["77"]["data"]["website"] = bad
+                self.assertEqual(APP.game_patch_facts(self.g, {"appid": "77"})["site"], "", bad)
+            got["77"]["data"]["website"] = ""
+            self.assertEqual(APP.game_patch_facts(self.g, {"appid": "77"})["site"], "")
+            ask.side_effect = OSError("offline")
+            self.assertEqual(APP.game_patch_facts(self.g, {"appid": "77"})["site"], "")
         e = {"appid": "5", "page_url": "https://f95zone.to/threads/g.77/"}
         f = APP.game_patch_facts(self.g, e)
         self.assertEqual(([x["pub"] for x in f["official"]], f["page"], f["guard"], f["items"]), (["p"], e["page_url"], "", []))
@@ -16394,6 +16449,77 @@ class PatchIndex(PatchGame, unittest.TestCase):
         self.put("start_protected_game.exe", "x")  # لعبة بحماية ضد الغش: لا صفحة مودات
         f = APP.game_patch_facts(self.g, e)
         self.assertEqual((f["page"], f["guard"]), (None, "Easy Anti-Cheat"))
+
+
+class PatchFit(PatchGame, unittest.TestCase):
+    """هل يناسب الباتش نسخة اللاعب؟ «لم نتأكد» لا يصير «يناسب» أبداً، وما نعرف أنه لا يناسب يقول السبب."""
+    X = {"pub": "p", "name": "Pub", "page": "https://pub.com/g", "kind": "", "os": ["windows"], "ver": ["1.0"], "dlc": {}, "no_dlc": {}}
+
+    def fit(self, game=None, **x):
+        g = dict({"store": "steam", "ver": "1.0", "os": "windows", "dlc": set()}, **game or {})
+        return APP.patch_fit(dict(self.X, **x), g)
+
+    def test_answers(self):
+        self.assertEqual(self.fit()[0], "yes")
+        for game, x, state, word in (
+                ({"store": "gog"}, {}, "no", "GOG"), ({"os": "mac"}, {}, "no", "macOS"), ({"ver": "1.1"}, {}, "no", "إصدار آخر"),
+                ({}, {"dlc": {"7": "North"}}, "no", "North"), ({"dlc": {"7"}}, {"no_dlc": {"7": "North"}}, "no", "North"),
+                ({"dlc": {"7"}}, {"dlc": {"7": "North"}}, "yes", ""),
+                ({"store": None}, {}, "unsure", "متجر"), ({"os": None}, {}, "unsure", "نظام"), ({"ver": None}, {}, "unsure", "إصدار"),
+                ({"dlc": None}, {"dlc": {"7": "North"}}, "unsure", "North"), ({}, {"ver": []}, "unsure", "الناشر"), ({}, {"os": []}, "unsure", "الناشر"),
+                ({"store": "gog", "ver": None}, {}, "no", "GOG")):
+            got = self.fit(game, **x)
+            self.assertEqual(got[0], state, (game, x, got))
+            self.assertIn(word, got[1])
+
+    def test_index_fields(self):
+        d = {"publishers": {"p": {"name": "Pub", "site": "pub.com"}}, "patches": [
+            {"steam": 5, "by": "p", "page": "https://pub.com/g", "os": ["windows"], "ver": [12], "dlc": {"7": "North"}}]}
+        x = APP.patch_index_clean(d)["5"][0]
+        self.assertEqual((x["os"], x["ver"], x["dlc"], x["no_dlc"]), (["windows"], ["12"], {"7": "North"}, {}))
+
+    def test_what_copy_is_here(self):
+        self.put("Game.exe", "MZ")
+        g = APP.game_copy_facts(self.g, {"name": "G v1.2"})
+        self.assertEqual((g["store"], g["ver"], g["os"], g["dlc"]), (None, "1.2", "windows", None))
+        os.makedirs(os.path.join(self.g, "Game.app", "Contents"))
+        self.assertIsNone(APP.game_copy_facts(self.g, {})["os"])  # النسختان معاً
+        os.remove(os.path.join(self.g, "Game.exe"))
+        self.put("goggame-9.info", '{"gameId": "9"}')
+        g = APP.game_copy_facts(self.g, {"appid": "5"})
+        self.assertEqual((g["store"], g["os"]), ("gog", "mac"))
+
+    def test_steam_build(self):
+        root = os.path.join(self.g, "steamapps", "common", "Hero")
+        os.makedirs(root)
+        m = os.path.join(self.g, "steamapps", "appmanifest_5.acf")
+        _write(m, '"AppState"\n{\n"appid" "5"\n"installdir" "Hero"\n"buildid" "77"\n"StateFlags" "4"\n}\n')
+        g = APP.game_copy_facts(root, {"appid": "5"})
+        self.assertEqual((g["store"], g["ver"], g["busy"]), ("steam", "77", False))
+        _write(m, _read(m).replace('"4"', '"1026"'))
+        self.assertTrue(APP.game_copy_facts(root, {"appid": "5"})["busy"])
+
+    def alerts(self, e):
+        return [(x["id"], k) for x, k in APP.patch_alerts(self.g, e)]
+
+    def test_alerts(self):
+        """تحديث اللعبة مسح الباتش أو غيّر إصدارها: تنبيه مرة واحدة لكل حال."""
+        APP.lib_set(self.g, name="G", inst_ver="1.0")
+        e = {"path": self.g, "inst_ver": "1.0"}
+        with mock.patch.object(APP, "lib_get", lambda p: e):
+            man = self.install({"game/a.txt": "a patch!", "game/n.png": "png"}, "P", copy=True)
+        self.assertEqual(self.alerts(e), [])
+        e["inst_ver"] = "1.1"
+        self.assertEqual(self.alerts(e), [(man["id"], "stale")])
+        self.assertEqual(APP.game_patch_facts(self.g, e)["items"][0]["why"], "stale")
+        e["patch_told"] = {man["id"]: "stale"}
+        self.assertEqual(self.alerts(e), [])
+        self.put("game/a.txt", "a v2, longer")
+        self.assertEqual(self.alerts(e), [(man["id"], "part")])
+        os.remove(os.path.join(self.g, "game", "n.png"))
+        self.assertEqual(self.alerts(e), [(man["id"], "gone")])
+        self.remove(man)
+        self.assertEqual(self.alerts(e), [])
 
 
 class PatchRemoveAfterUpdate(PatchGame, unittest.TestCase):
