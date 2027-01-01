@@ -38,7 +38,7 @@ def patches_card(self, p, data):
         gl.addWidget(self.set_card([self.patch_row(p, x) for x in data["items"]]))
     rows = [self.patch_page_row(p, x) for x in data["official"]]
     if data["page"]:
-        rows.append(self.set_row("باتشات اللاعبين في F95zone", "في صفحة اللعبة: اضغط رابط الباتش ونزّله، ويسألك البرنامج قبل تركيبه. "
+        rows.append(self.card_row("باتشات اللاعبين في F95zone", "في صفحة اللعبة: اضغط رابط الباتش ونزّله، ويسألك البرنامج قبل تركيبه. "
                                  "غير رسمية، فاقرأ وصف كل باتش وإصداره.",
                                  self.set_ctl(button("افتح الصفحة", "pillBtn", lambda: self.open_f95_store(data["page"], pick=True)))))
     if rows:
@@ -56,7 +56,7 @@ def patch_page_row(self, p, x):
     if x["verify"]:  # تحقق بشري قد يتكرر في المتصفح المدمج
         bits.append("إن تكرر طلب التحقق فافتحها في متصفح جهازك، ثم «أضف من ملف»")
         ctl.insert(0, button("في متصفح جهازك", "pillBtn", lambda: self.open_url(x["page"])))
-    r = self.set_row("باتش \u2068%s\u2069" % x["name"], " · ".join(bits), self.set_ctl(*ctl))
+    r = self.card_row("باتش \u2068%s\u2069" % x["name"], " · ".join(bits), self.set_ctl(*ctl))
     r.pub = x["pub"]
     return r
 

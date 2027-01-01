@@ -3,6 +3,7 @@
 
 معطلة = محذوفة (404 أو 410) أو حُوّلت إلى الصفحة الرئيسية، في محاولتين بينهما وقت. موقع يطلب تحققاً بشرياً (verify) لا يُفحص: حاله غير
 معروف لا معطل. وكذلك كل رد آخر (منع، عطل في الموقع، انقطاع)."""
+import http.client
 import json
 import os
 import sys
@@ -21,7 +22,7 @@ def fetch(url):
             return r.status, r.geturl()
     except urllib.error.HTTPError as ex:
         return ex.code, ex.geturl()
-    except OSError:
+    except (OSError, ValueError, http.client.HTTPException):
         return None, None
 
 

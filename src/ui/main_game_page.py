@@ -566,9 +566,9 @@ def open_game_build(self, p):
         B["desc"] = self.game_about(media["desc"], p)  # وصف اللعبة من نظرتها العامة، لا من إعداداتها
 
     self.game_sections(p, e, sec, how, media, {"eng": eng, "ver": ver, "rl": rl, "n_hidden": n_hidden})
+    B["addons"] = self.game_addons(p)
     self._gl_built = self.game_layout_kind()
     _fit = self.game_layout(self._gl_built, B, v, t, nm_)
-    self.game_addons(p, v)
     v.addStretch(1)
     # من هنا يبدأ التبديل: ما قبله بناء لا يمس الصفحة المعروضة (open_game يرجع عنه إن فشل)، وما بعده يستبدلها
     self.game_settings_fill(p, nm_, sec)  # الإعدادات في صفحتها، بزر «إعدادات اللعبة»

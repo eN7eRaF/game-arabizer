@@ -3246,6 +3246,16 @@ def drive():
         assert os.path.isfile(os.path.join(pg, "game", "incest patch.rpa"))
         assert "f95patch:997:x" not in app_mod.dl_load()
         app_mod.patch_uninstall(pg, app_mod.patch_list(pg)[0]["id"], log=lambda m: None)
+        # باتش نُزّل وللعبة نفسها تحديث ينتظر ملفه: لا يأخذ سجل التحديث (كان التحديث يُركَّب باتشاً)
+        app_mod.dl_save({"f95:997@2": {"key": "f95:997@2", "store": "f95", "id": "997", "title": "F95 Patch Game", "update_of": pg,
+                                       "status": "browser", "files": [], "t": time.time()}})
+        w.web_dl_event({"dl": "start", "key": "f95patch:997:y", "id": "997", "title": "F95 Patch Game — y", "url": "https://f95zone.to/y",
+                        "patch": True}, "f95_proc")
+        _dj = app_mod.dl_load()
+        assert not _dj["f95:997@2"].get("patch_for") and _dj["f95patch:997:y"]["patch_for"] == pg, _dj
+        w.web_dls.pop("f95patch:997:y", None)
+        for k_ in ("f95:997@2", "f95patch:997:y"):
+            w.dl_forget(k_)
         ok("✔ محرك التنزيل: «بانتظار الإنترنت»، تجديد الرابط، وباتش من صفحة اللعبة يُركَّب للعبة في المكتبة")
 
         state["step"] = "patches card"  # بطاقة الباتشات: صفحة الناشر تُفتح في نافذة البرنامج، وما يُنزَّل منها يُركَّب للعبة ومصدره رسمي
@@ -3653,7 +3663,7 @@ def drive():
                                       "free": False, "shown": True}, **k)
         _shop = [_it("21", "Ashes of the Lantern"), _it("22", "Winter Chapter"), _it("23", "Original Soundtrack"),
                  _it("31", "Harbor Story", price="22.49 SAR", was="74.95 SAR", off=70), _it("32", "Free Costume Pack", free=True),
-                 _it("33", "Chapter V"), _it("40", "Digital Artbook", price="7.18 SAR")]
+                 _it("33", "Chapter V: The Long Road Home Through the Burning Valley of Old Kings, Deluxe Edition"), _it("40", "Digital Artbook", price="7.18 SAR")]
         _shop += [_it(str(60 + i_), "Costume %d" % i_, price="3.75 SAR") for i_ in range(6)]
         app_mod.game_dlc_facts = lambda p_, e_: {"store": "steam", "id": "55", "by": "win", "owned": {55, 21, 22, 23}, "local": _mine()}
         app_mod.dlc_saved = lambda *a_: None
@@ -3688,6 +3698,18 @@ def drive():
             _y = w.addons_host.mapTo(w.game_scroll.viewport(), QtCore.QPoint(0, 0)).y()
             assert w.pages.currentIndex() == 4 and -20 <= _y < w.game_scroll.viewport().height() - 100, _y
             shot(w, "dlc_card")
+            _was = w.size()
+            for sz_ in ((1440, 900), (1040, 760), (820, 700)):  # البطاقة في عمود «عن اللعبة» وبعرضه، لا بعرض الصفحة كلها
+                w.resize(*sz_)
+                yield 300
+                _span = lambda x_: (x_.mapTo(w, QtCore.QPoint(0, 0)).x(), x_.width())  # noqa: E731
+                assert _span(w.addons_host) == _span(w.game_stage), (sz_, _span(w.addons_host), _span(w.game_stage))
+                assert w.game_scroll.widget().width() <= w.game_scroll.viewport().width(), ("البطاقة وسّعت الصفحة عن النافذة", sz_, w.game_scroll.widget().width(), w.addons_host.minimumSizeHint().width(), w.width())
+                shot(w, "dlc_card_%d" % sz_[0])
+            w.resize(_was)
+            yield 300
+            w.addons_show(renpy)
+            yield 200
             for r_ in _rows().values():
                 assert r_.width() <= w.addons_host.width() and r_.height() >= r_.minimumSizeHint().height(), "صف إضافة مقصوص"
             _btn("22").click()  # التثبيت بلا سؤال، ولا يغيّر غيرها

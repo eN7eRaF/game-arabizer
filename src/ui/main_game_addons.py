@@ -5,10 +5,15 @@ ADDONS_FIRST = 5  # صفوف كل مجموعة قبل «عرض الكل»: لب�
 ADDONS_EXTRA = {"music": "موسيقى، لا تغيّر اللعبة", "art": "ملفات مرافقة، لا تغيّر اللعبة"}
 
 
-def game_addons(self, p, v):
-    """مكان البطاقتين في آخر الصفحة: الإضافات ثم الباتشات."""
+def game_addons(self, p):
+    """مكان البطاقتين، قطعة من قطع الصفحة توضع تحت «عن اللعبة» وبعرضها: الإضافات ثم الباتشات."""
+    w = QtWidgets.QWidget()
+    v = QtWidgets.QVBoxLayout(w)
+    v.setContentsMargins(0, 0, 0, 0)
+    v.setSpacing(DS_SPACE[3])
     self.card_host(p, v, "addons_host", self.addons_card, self.addons_load)
     self.card_host(p, v, "patches_host", self.patches_card, self.patches_load)
+    return w
 
 
 def card_host(self, p, v, name, make, load):
@@ -123,6 +128,16 @@ def addons_card(self, p, data):
     return w
 
 
+def card_row(self, title, desc, control):
+    """صف في البطاقتين: الاسم الطويل ينزل سطراً (واسم ملف بلا مسافات ينقطع عند رموزه)، فلا يوسّع الصفحة."""
+    r = self.set_row(title, desc, control)
+    t = r.findChild(QtWidgets.QLabel, "setTitle")
+    t.setText(re.sub(r"\S{25,}", lambda m: re.sub(r"([_.-])(?=\w)", "\\1\u200b", m[0]), t.text()))
+    t.setWordWrap(True)
+    t.setContentsMargins(6, 0, 0, 0)  # Qt يزيح سطراً لاتينياً ملفوفاً بعرض مسافته الأخيرة: كان أول حرفه يُقصّ
+    return r
+
+
 def addons_row(self, p, x, store):
     """صف إضافة: اسمها وحالتها، ثم سعرها وزرها."""
     size = fmt_size(x["disk"]) if x["disk"] else ""
@@ -147,15 +162,21 @@ def addons_row(self, p, x, store):
             f = was.font()
             f.setStrikeOut(True)
             was.setFont(f)
-            ctl.append(was)
-        if cost:
+            both = QtWidgets.QWidget()  # السعر فوق السابق: متجاورين كانا يوسّعان الصفحة في نافذة ضيقة
+            bv = QtWidgets.QVBoxLayout(both)
+            bv.setContentsMargins(0, 0, 0, 0)
+            bv.setSpacing(0)
+            bv.addWidget(ar_label(cost, "setTitle"))
+            bv.addWidget(was)
+            ctl.append(both)
+        elif cost:
             ctl.append(ar_label(cost, "setTitle"))
-        else:
+        if not cost:
             bits.append("لا سعر لها في المتجر الآن" if store == "steam" else "سعرها في صفحتها")
         ctl.append(button("فتح صفحتها في " + STORE_NAMES[store], "pillBtn", lambda: self.addons_page(p, x["url"])))
     if x["kind"] != "play":
         bits.append(self.ADDONS_EXTRA[x["kind"]])
-    r = self.set_row("\u2068%s\u2069" % x["name"], " · ".join(bits), self.set_ctl(*ctl) if ctl else None)
+    r = self.card_row("\u2068%s\u2069" % x["name"], " · ".join(bits), self.set_ctl(*ctl) if ctl else None)
     r.addon = x["id"]
     return r
 

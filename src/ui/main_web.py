@@ -191,9 +191,10 @@ def web_dl_event(self, ev, attr):
     key = kmap.get(ev.get("key"), ev.get("key"))
     game = (ev.get("game") or f95_lib_game(ev["id"]) or "?") if ev.get("patch") else None
     host = urllib.parse.urlparse(ev.get("url") or "").hostname or ""
+    # تحديث للعبة نفسها ينتظر ملفه من المتصفح: الملف الذي وصل هو تحديثها، إلا الباتش فله سجله
+    upd = None if ev.get("patch") or d not in ("start", "handoff") else next(
+        (j for k, j in dl_load().items() if k.startswith("f95:%s@" % ev["id"]) and j.get("update_of") and j.get("status") == "browser"), None)
     if d == "start":
-        upd = next((j for k, j in dl_load().items() if k.startswith("f95:%s@" % ev["id"]) and j.get("update_of")
-                    and j.get("status") == "browser"), None)
         if upd:  # زر «تحديث» في صفحة اللعبة: النسخة الجديدة إلى مجلدها الخاص (لا فوق القديمة)
             kmap[ev["key"]] = key = upd["key"]
         g = {"store": ev.get("store") or "f95", "id": ev["id"], "key": key, "title": upd["title"] if upd else ev["title"], "url": ev["url"]}
@@ -209,8 +210,6 @@ def web_dl_event(self, ev, attr):
     elif d == "handoff":  # المتصفح وصل إلى الملف: محرك البرنامج ينزّله (أجزاء، استئناف، يصمد عند إغلاق الـ VPN)
         f = ev["file"]
         patch = bool(ev.get("patch"))
-        upd = None if patch else next((j for k, j in dl_load().items() if k.startswith("f95:%s@" % ev["id"])
-                                       and j.get("update_of") and j.get("status") == "browser"), None)
         if upd:
             kmap[ev["key"]] = key = upd["key"]
         title = upd["title"] if upd else ev["title"]
