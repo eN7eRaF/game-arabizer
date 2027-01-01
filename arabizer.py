@@ -34,7 +34,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.213.0"
+VERSION = "5.213.1"
 
 PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل عند الفتح، ويُغلق البرنامج بعد انتهائها (اختصار Steam)
 # ---------------- ملاحظات التحديث (قسم «ملاحظات التحديث» في الإعدادات) ----------------
@@ -43,6 +43,9 @@ PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل ع
 # النوع من رقم الإصدار: آخر رقم 0 ← «تحديث كبير»، وغيره ← «إصلاح سريع» (يُغيَّر بـ "kind" عند الحاجة).
 
 PATCH_NOTES = [
+    {"v": "5.213.1", "date": "2027-01-01", "items": [
+        "تحديث لعبة ينقل الآن حفظها الذي داخل بيئة Windows الخاصة بها أيضاً، لا حفظ مجلدها وحده. وتبقى نسخة منه مع النسخة القديمة",
+        "إن تعذر نقل الحفظ أو لم نجد حفظاً، يقول البرنامج ذلك قبل أن يسألك عن حذف النسخة القديمة"]},
     {"v": "5.213.0", "date": "2027-01-01", "items": [
         "باتش لا ينزل ويبقى «بانتظار الإنترنت»: أُصلح. كان يحدث لأي ملف في اسمه مسافات، لعبة أو باتشاً",
         "ملفات gofile وأمثالها، التي لا تُعطى إلا لمن فتح صفحتها، ينزّلها المتصفح المدمج نفسه بلا ضغطة ثانية",
@@ -25197,9 +25200,8 @@ GAME_KEYED_DIRS = ("memories", "drafts", "flags", "refused", "names", "manual", 
                    "wine-games", "proton", "renpyweb", "love_games", "nw_apps")
 
 
-def move_game_data(old, new):
-    """يعيد تسمية بيانات اللعبة في مجلد البرنامج بعد نقلها: الترجمات، وبيئة Windows وحفظها، وملف المتصفح، وأصول الباتش.
-    ما كان للمكان الجديد من قبل لا يُستبدل. يعيد عدد ما انتقل."""
+def _keyed_renamer(old, new):
+    """دالة: اسم بيانات اللعبة في مجلد البرنامج وهي في old ← اسمها وهي في new، أو None لما ليس لها."""
     import hashlib
     md5, sha = {}, {}
     for a, b, isd in _moved_pairs(old, new):
@@ -25207,7 +25209,20 @@ def move_game_data(old, new):
         base = os.path.basename((b if isd else os.path.dirname(b)).rstrip("/"))
         sha[hashlib.sha1(a.encode("utf-8")).hexdigest()[:8]] = "%s-%s" % (
             re.sub(r"[^\w.-]+", "_", base)[:40] or "game", hashlib.sha1(b.encode("utf-8")).hexdigest()[:8])
-    moved = 0
+
+    def to(n):
+        m = re.match(r"(?s)(qnav_)?([0-9a-f]{12})(.*)$", n)
+        s = re.match(r"(?s).+-([0-9a-f]{8})(\.\w+)?$", n)
+        if m and m.group(2) in md5:
+            return (m.group(1) or "") + md5[m.group(2)] + m.group(3)
+        return sha[s.group(1)] + (s.group(2) or "") if s and s.group(1) in sha else None
+    return to
+
+
+def move_game_data(old, new):
+    """يعيد تسمية بيانات اللعبة في مجلد البرنامج بعد نقلها: الترجمات، وبيئة Windows وحفظها، وملف المتصفح، وأصول الباتش.
+    ما كان للمكان الجديد من قبل لا يُستبدل. يعيد عدد ما انتقل."""
+    name, moved = _keyed_renamer(old, new), 0
     for sub in GAME_KEYED_DIRS:
         d = os.path.join(CACHE_DIR, sub)
         try:
@@ -25215,22 +25230,50 @@ def move_game_data(old, new):
         except OSError:
             continue
         for n in names:
-            m = re.match(r"(?s)(qnav_)?([0-9a-f]{12})(.*)$", n)
-            s = re.match(r"(?s).+-([0-9a-f]{8})(\.\w+)?$", n)
-            if m and m.group(2) in md5:
-                to = (m.group(1) or "") + md5[m.group(2)] + m.group(3)
-            elif s and s.group(1) in sha:
-                to = sha[s.group(1)] + (s.group(2) or "")
-            else:
-                continue
-            dst = os.path.join(d, to)
-            if to != n and not os.path.exists(dst):
+            to = name(n)
+            if to and to != n and not os.path.exists(os.path.join(d, to)):
                 try:
-                    os.replace(os.path.join(d, n), dst)
+                    os.replace(os.path.join(d, n), os.path.join(d, to))
                     moved += 1
                 except OSError:
                     pass
     return moved
+
+
+# بيانات في مجلد البرنامج قد يكون فيها حفظ اللعبة: تُنسخ للنسخة الجديدة، وتبقى للقديمة ما دامت موجودة
+GAME_SAVE_KEYED = ("wine-games", "proton", "qnav_saves", "nwjs_profiles")
+
+
+def copy_game_envs(old, new, log=print):
+    """ينسخ بيئة Windows وملف المتصفح للنسخة الجديدة: كثير من الألعاب تحفظ فيها (AppData والسجل) لا في مجلدها.
+    بيئة للنسخة الجديدة فيها شيء لا تُمس. يعيد (كم نُسخ، أسباب ما تعذر)."""
+    import shutil
+    name, n, bad = _keyed_renamer(os.path.abspath(old), os.path.abspath(new)), 0, []
+    for sub in GAME_SAVE_KEYED:
+        d = os.path.join(CACHE_DIR, sub)
+        try:
+            names = os.listdir(d)
+        except OSError:
+            continue
+        for x in names:
+            src, to = os.path.join(d, x), name(x)
+            if not to or to == x or x.endswith((".copy", ".seed")) or not os.path.isdir(src) or not os.listdir(src):  # الأخيران بقايا نسخ انقطع
+                continue
+            dst = os.path.join(d, to)
+            tmp = dst + ".copy"
+            try:
+                if os.path.isdir(dst) and os.listdir(dst):
+                    raise OSError(17, "للنسخة الجديدة بيئة مستعملة من قبل")
+                tree_clone(src, tmp)
+                if os.path.isdir(dst):  # مجلد فارغ
+                    os.rmdir(dst)
+                os.replace(tmp, dst)
+                n += 1
+            except (OSError, shutil.Error) as ex:
+                shutil.rmtree(tmp, True)
+                bad.append(str(ex.strerror or ex)[:200])
+                log("تعذر نسخ بيئة اللعبة %s: %s" % (x, ex))
+    return n, bad
 
 
 @_lib_step
@@ -34842,10 +34885,10 @@ def copy_game_saves(old, new, log=print):
     return n
 
 
-def game_version_adopt(old, new, ver, log=print):
+def game_version_adopt(old, new, ver, log=print, failed=None):
     """النسخة الجديدة (new) صارت مثبتة: المجلدان إصداران لبطاقة واحدة، والجديد هو المختار للعب.
     مجلد التنزيل الجديد يُضاف للمكتبة إن لم يكن فيها (بمجلد محتوى اللعبة الذي يكتشفه المحرك).
-    يعيد (عدد ملفات الحفظ المنسوخة، مسار الإصدار الجديد في المكتبة)."""
+    يعيد (عدد ما نُسخ من ملفات الحفظ وبيئاتها، مسار الإصدار الجديد في المكتبة). failed: قائمة تُملأ بأسباب ما تعذر نسخه."""
     items = lib_load()
     if not any(os.path.abspath(x.get("path", "")) == os.path.abspath(old) for x in items):
         raise RuntimeError("النسخة القديمة ليست في المكتبة")
@@ -34868,7 +34911,10 @@ def game_version_adopt(old, new, ver, log=print):
             break
         new = os.path.join(new, subs[0])
     path = _version_adopt_lib(old, new, ver, info)  # الفحص قبلها ونسخ الحفظ بعدها: قد يطولان
-    return copy_game_saves(old, new, log), path
+    n, bad = copy_game_envs(old, new, log)
+    if failed is not None:
+        failed.extend(bad)
+    return n + copy_game_saves(old, new, log), path
 
 
 @_lib_step
@@ -37475,10 +37521,28 @@ def wine_base_build(wine, progress=None, step=print):
     return {"ok": ok, "failed": failed}
 
 
+def tree_clone(src, dst):
+    """نسخة من مجلد بيئة إلى dst (يُستبدل إن وُجد). الاختصارات تبقى اختصارات: تشير إلى مستندات اللاعب الحقيقية.
+    على ماك نسخة فورية تشارك الكتل مع الأصل حتى تتغير (clonefile)، وعلى غيره تُفحص المساحة قبل البدء."""
+    import shutil
+    import subprocess
+    shutil.rmtree(dst, True)
+    if sys.platform == "darwin":
+        try:
+            if subprocess.run(["/bin/cp", "-cR", src, dst], capture_output=True, timeout=300).returncode == 0:
+                return
+        except (OSError, subprocess.SubprocessError):
+            pass
+        shutil.rmtree(dst, True)
+    free, need = disk_free(os.path.dirname(dst)), dir_size(src)
+    if free is not None and free < need:
+        raise OSError(28, "لا توجد مساحة كافية (تحتاج %s، المتاح %s)" % (fmt_size(need), fmt_size(free)))
+    shutil.copytree(src, dst, symlinks=True)
+
+
 def wine_seed_prefix(prefix, wine):
     """بيئة لعبة جديدة تبدأ بنسخة من البيئة الأساسية. True إن نُسخت؛ بيئة موجودة لا تُمس أبداً (حفظ اللعبة فيها)."""
     import shutil
-    import subprocess
     if os.path.exists(os.path.join(prefix, "system.reg")):
         return False
     base = wine_base_ready(wine)
@@ -37486,16 +37550,7 @@ def wine_seed_prefix(prefix, wine):
         return False
     os.makedirs(os.path.dirname(prefix), exist_ok=True)
     tmp = prefix + ".seed"
-    shutil.rmtree(tmp, True)
-    done = False
-    if sys.platform == "darwin":  # clonefile: نسخة فورية تشارك الكتل مع الأصل حتى تتغير
-        try:
-            done = subprocess.run(["/bin/cp", "-cR", base, tmp], capture_output=True, timeout=300).returncode == 0
-        except (OSError, subprocess.SubprocessError):
-            done = False
-    if not done:
-        shutil.rmtree(tmp, True)
-        shutil.copytree(base, tmp, symlinks=True)
+    tree_clone(base, tmp)
     try:
         os.remove(os.path.join(tmp, "base.json"))
     except OSError:
@@ -65716,17 +65771,32 @@ def qt_gui():
             if not new or not os.path.isdir(new):
                 self.toast("تعذر تثبيت التحديث", "لم أجد مجلد النسخة الجديدة.", tone="warn")
                 return
-            try:
-                n, new = game_version_adopt(old, new, ver)
-            except Exception as ex:  # noqa
-                self.toast("تعذر ربط النسخة الجديدة", friendly_error(ex), tone="warn")
-                return
-            lib_set(new, upd_ask_old=old, upd_saves=n)
-            self.refresh_library()
-            self.open_game(new)
-            self.toast("✔ ثُبّتت v%s" % ver, "نُقل الحفظ (%d ملف) والإعدادات — يُعرَّب الجديد الآن." % n if n else
-                       "نُقلت الإعدادات — يُعرَّب الجديد الآن.")
-            self.start_job(new)
+            self.statusBar().showMessage("⏳ نقل حفظ اللعبة وإعداداتها إلى v%s…" % ver)
+
+            def job():  # في الخلفية: بيئة Windows للعبة قد تكون كبيرة
+                bad = []
+                try:
+                    n, got = game_version_adopt(old, new, ver, failed=bad)
+                    err = None
+                except Exception as ex:  # noqa
+                    n, got, err = 0, None, friendly_error(ex)
+                self.bridge.ui.emit(lambda: done(n, got, err, bad))
+
+            def done(n, got, err, bad):
+                self.statusBar().clearMessage()
+                if err:
+                    self.toast("تعذر ربط النسخة الجديدة", err, tone="warn")
+                    return
+                lib_set(got, upd_ask_old=old, upd_saves=n, upd_save_err=bad[0] if bad else None)
+                self.refresh_library()
+                self.open_game(got)
+                if bad:
+                    self.toast("ثُبّتت v%s، ولم يُنقل كل الحفظ" % ver, "حفظك باقٍ مع النسخة القديمة. السبب: %s" % bad[0], tone="warn")
+                else:
+                    self.toast("✔ ثُبّتت v%s" % ver, "نُقل الحفظ والإعدادات — يُعرَّب الجديد الآن." if n else
+                               "نُقلت الإعدادات، ولم نجد حفظاً ننقله — يُعرَّب الجديد الآن.")
+                self.start_job(got)
+            threading.Thread(target=job, daemon=True).start()
 
 
         def game_update_ask_old(self, new, old, r):
@@ -65747,14 +65817,20 @@ def qt_gui():
                 v = QtWidgets.QVBoxLayout(d)
                 v.addWidget(label("✔ حُدّثت «%s» إلى v%s" % (en.get("group_name") or en.get("name") or game_name(new),
                                                             en.get("ver_label") or ""), "h2"))
-                v.addWidget(label("نُقل الحفظ والترجمات. " + (r.get("title") or "").lstrip("✔ ").strip(), None, True))
+                err = en.get("upd_save_err")
+                v.addWidget(label(("نُقلت الترجمات، ولم يُنقل كل الحفظ: %s. لا تحذف النسخة القديمة قبل أن تتأكد من حفظك في الجديدة. " % err if err else
+                                   "نُقل الحفظ والترجمات. " if en.get("upd_saves") else
+                                   "نُقلت الترجمات، ولم نجد حفظاً ننقله. افتح الجديدة وتأكد قبل حذف القديمة. ")
+                                  + (r.get("title") or "").lstrip("✔ ").strip(), None, True))
                 v.addWidget(label("النسخة القديمة (v%s، %s) ما زالت في مكانها." % (eo.get("ver_label") or "?", fmt_size(sz)),
                                   "muted", True))
                 row = QtWidgets.QHBoxLayout()
-                dele = button("حذف النسخة القديمة", "accentPill", d.accept)
+                sure = en.get("upd_saves") and not err  # وإلا فالخيار الظاهر إبقاؤها: قد يكون الحفظ فيها وحدها
+                dele = button("حذف النسخة القديمة", "accentPill" if sure else "pillBtn", d.accept)
                 dele.setAccessibleName("updDeleteOld")
-                row.addWidget(dele)
-                row.addWidget(button("إبقاؤها", "pillBtn", d.reject))
+                keep = button("إبقاؤها", "pillBtn" if sure else "accentPill", d.reject)
+                for b_ in (dele, keep) if sure else (keep, dele):
+                    row.addWidget(b_)
                 row.addStretch(1)
                 v.addLayout(row)
                 if d.exec() == QtWidgets.QDialog.DialogCode.Accepted:
@@ -81439,7 +81515,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 40), ('core/startup_guard.py', 970), ('core/telemetry.py', 1253), ('core/safe_archive.py', 1538), ('core/arabic_text.py', 1685), ('engines/formats_basic.py', 2171), ('engines/renpy_qsp_formats.py', 2802), ('engines/rgss_formats.py', 3542), ('engines/twine_tyrano_godot_formats.py', 4757), ('engines/more_engines.py', 5146), ('engines/web_story.py', 5951), ('engines/gamemaker.py', 6176), ('engines/system4.py', 6756), ('engines/electron_js.py', 7195), ('engines/pgmmv.py', 7681), ('translation/translator.py', 8021), ('engines/presets_detect.py', 9257), ('engines/html_unreal_wolf.py', 9782), ('engines/wolf_archive3.py', 11544), ('engines/godot_kirikiri.py', 11684), ('engines/artemis.py', 12542), ('engines/libgdx_java.py', 12868), ('platform/install_patches.py', 13555), ('engines/unity_infile.py', 15056), ('engines/fonts_live_hooks.py', 17047), ('engines/ue4ss_vtable_427.py', 19675), ('engines/ue4ss_compat.py', 20317), ('engines/ue_live_fonts.py', 20565), ('engines/ue_live_edit.py', 20823), ('engines/renpy_runtime.py', 21082), ('engines/renpy_web.py', 22672), ('translation/original_mode.py', 22776), ('translation/names_live_server.py', 22955), ('translation/controller.py', 23783), ('library/library.py', 24983), ('library/library_views.py', 26126), ('library/covers_sgdb.py', 26222), ('library/youtube.py', 27386), ('library/versions_discovery.py', 27528), ('library/store_secret.py', 28134), ('library/stores.py', 28215), ('library/settings_map.py', 29686), ('library/steam_agent.py', 29724), ('library/storage.py', 29954), ('library/downloads.py', 30499), ('library/steam_app.py', 31177), ('library/steamcmd.py', 31218), ('library/dl_engine.py', 31538), ('library/gog_files.py', 31980), ('library/epic_files.py', 32781), ('library/amazon_api.py', 33377), ('library/amazon_files.py', 33518), ('library/cloud_sync.py', 33851), ('library/gog_cloud.py', 34271), ('library/epic_cloud.py', 34457), ('library/gog_play.py', 34671), ('library/game_versions.py', 34749), ('library/shops.py', 34927), ('library/shop_front.py', 35508), ('runners/wine_nwjs.py', 35624), ('runners/rpgm_plugin_names.py', 36639), ('runners/wine_packages.py', 36746), ('runners/graphics.py', 37234), ('runners/wine_base.py', 37409), ('runners/steam_windows.py', 37527), ('runners/steam_library.py', 38382), ('runners/steam_verify.py', 38497), ('runners/steam_session.py', 38573), ('runners/steam_quiet.py', 38855), ('runners/steam_exit.py', 38900), ('runners/steam_offline.py', 38982), ('runners/steam_cloud.py', 39058), ('runners/steam_settings.py', 39152), ('library/steam_profile.py', 39380), ('library/store_card.py', 39561), ('library/itch_oauth.py', 39643), ('library/steam_local.py', 39722), ('library/install_options.py', 39878), ('library/game_facts.py', 40098), ('library/patch_fit.py', 40367), ('library/patch_index.py', 40459), ('library/steam_uninstall.py', 40546), ('runners/qsp_mkxp.py', 40638), ('runners/godot_runner.py', 41985), ('runners/love_nw_runner.py', 42127), ('runners/electron_runner.py', 42308), ('support/report_clean.py', 42474), ('support/report_digest.py', 42797), ('support/reports.py', 42944), ('support/fd_watch.py', 43752), ('launch/plan.py', 43840), ('launch/needs.py', 44069), ('launch/session.py', 44127), ('launch/profile.py', 44201), ('launch/fallback.py', 44314), ('engines/renpy_sdk_xunity.py', 44352), ('translation/arabize_game.py', 44804), ('translation/chat_refine.py', 45454), ('translation/faithful_lines.py', 45612), ('translation/game_card.py', 45848), ('translation/game_world.py', 45926), ('translation/game_glossary.py', 46008), ('screen/screen_core.py', 46503), ('screen/screen_lang.py', 50095), ('screen/anti_cheat.py', 50303), ('screen/screen_translate.py', 50363), ('screen/screen_context.py', 50542), ('screen/screen_scroll.py', 50815), ('ui/cli.py', 50969), ('ui/tk_gui.py', 51039), ('ui/design_tokens.py', 51604), ('ui/nav_map.py', 51653), ('ui/qt_config.py', 51683), ('ui/qt_start.py', 52253), ('ui/widgets_basic.py', 52439), ('ui/widgets_pages.py', 54543), ('ui/widgets_shop.py', 56182), ('ui/lib_cards.py', 56591), ('ui/lib_grid.py', 57016), ('ui/lib_list.py', 57633), ('ui/lib_recent.py', 57782), ('ui/lib_view_panel.py', 58043), ('ui/widgets_platform.py', 58110), ('bigscreen/big_shelf.py', 58269), ('ui/screen_overlay.py', 58585), ('ui/web_portal.py', 60121), ('ui/main_window.py', 60173), ('bigscreen/main_bigscreen.py', 60546), ('ui/main_library.py', 60742), ('ui/main_lib_owned.py', 61444), ('ui/main_lib_views.py', 61584), ('ui/main_game_page.py', 61713), ('ui/main_game_sections.py', 62404), ('ui/main_game_layouts.py', 62675), ('ui/main_game_settings.py', 62890), ('ui/main_game_quality.py', 63001), ('ui/main_operations.py', 63168), ('ui/main_downloads.py', 64620), ('ui/main_dl_library.py', 65366), ('ui/main_dl_app.py', 65534), ('ui/main_game_update.py', 65621), ('ui/main_play.py', 65874), ('ui/main_steam.py', 66866), ('ui/main_platform.py', 67016), ('ui/main_steam_settings.py', 67360), ('ui/main_steam_card.py', 67541), ('ui/main_store_card.py', 67771), ('ui/main_store_game.py', 67912), ('ui/main_store_cloud.py', 68081), ('ui/main_epic.py', 68309), ('ui/main_amazon.py', 68359), ('ui/main_store_play.py', 68388), ('ui/main_platform_settings.py', 68417), ('ui/main_store_settings.py', 68520), ('ui/main_steam_chat.py', 68583), ('ui/main_steam_exit.py', 68664), ('ui/main_steam_game.py', 68701), ('ui/main_game_addons.py', 68981), ('ui/main_game_patches.py', 69250), ('ui/launch_panel.py', 69394), ('ui/main_screen.py', 69485), ('update/main_update.py', 70190), ('ui/main_accounts_media.py', 70318), ('ui/main_stores.py', 71019), ('ui/main_shops.py', 71914), ('ui/main_shop_front.py', 72446), ('ui/main_shop_game.py', 72580), ('ui/install_dialog.py', 72759), ('ui/main_web.py', 73034), ('ui/main_store_login.py', 73325), ('ui/main_pages.py', 73601), ('ui/main_settings.py', 74117), ('ui/main_dialogs.py', 74782), ('ui/main_settings_extra.py', 74828), ('ui/main_nav.py', 75423), ('ui/main_jobs.py', 75710), ('ui/main_chat_refine.py', 76541), ('ui/main_glossary.py', 76714), ('ui/main_editor.py', 77004), ('ui/main_shared.py', 77400), ('bigscreen/gamepad.py', 77715), ('ui/qt_run.py', 78949), ('update/runtime_update.py', 79124), ('update/web_login_head.py', 79455), ('update/web_helper.py', 79567), ('update/steam_chat.py', 80147), ('update/sync.py', 80335), ('library/shared_library.py', 80565), ('update/icons.py', 80981), ('update/launch.py', 81443)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 40), ('core/startup_guard.py', 973), ('core/telemetry.py', 1256), ('core/safe_archive.py', 1541), ('core/arabic_text.py', 1688), ('engines/formats_basic.py', 2174), ('engines/renpy_qsp_formats.py', 2805), ('engines/rgss_formats.py', 3545), ('engines/twine_tyrano_godot_formats.py', 4760), ('engines/more_engines.py', 5149), ('engines/web_story.py', 5954), ('engines/gamemaker.py', 6179), ('engines/system4.py', 6759), ('engines/electron_js.py', 7198), ('engines/pgmmv.py', 7684), ('translation/translator.py', 8024), ('engines/presets_detect.py', 9260), ('engines/html_unreal_wolf.py', 9785), ('engines/wolf_archive3.py', 11547), ('engines/godot_kirikiri.py', 11687), ('engines/artemis.py', 12545), ('engines/libgdx_java.py', 12871), ('platform/install_patches.py', 13558), ('engines/unity_infile.py', 15059), ('engines/fonts_live_hooks.py', 17050), ('engines/ue4ss_vtable_427.py', 19678), ('engines/ue4ss_compat.py', 20320), ('engines/ue_live_fonts.py', 20568), ('engines/ue_live_edit.py', 20826), ('engines/renpy_runtime.py', 21085), ('engines/renpy_web.py', 22675), ('translation/original_mode.py', 22779), ('translation/names_live_server.py', 22958), ('translation/controller.py', 23786), ('library/library.py', 24986), ('library/library_views.py', 26169), ('library/covers_sgdb.py', 26265), ('library/youtube.py', 27429), ('library/versions_discovery.py', 27571), ('library/store_secret.py', 28177), ('library/stores.py', 28258), ('library/settings_map.py', 29729), ('library/steam_agent.py', 29767), ('library/storage.py', 29997), ('library/downloads.py', 30542), ('library/steam_app.py', 31220), ('library/steamcmd.py', 31261), ('library/dl_engine.py', 31581), ('library/gog_files.py', 32023), ('library/epic_files.py', 32824), ('library/amazon_api.py', 33420), ('library/amazon_files.py', 33561), ('library/cloud_sync.py', 33894), ('library/gog_cloud.py', 34314), ('library/epic_cloud.py', 34500), ('library/gog_play.py', 34714), ('library/game_versions.py', 34792), ('library/shops.py', 34973), ('library/shop_front.py', 35554), ('runners/wine_nwjs.py', 35670), ('runners/rpgm_plugin_names.py', 36685), ('runners/wine_packages.py', 36792), ('runners/graphics.py', 37280), ('runners/wine_base.py', 37455), ('runners/steam_windows.py', 37582), ('runners/steam_library.py', 38437), ('runners/steam_verify.py', 38552), ('runners/steam_session.py', 38628), ('runners/steam_quiet.py', 38910), ('runners/steam_exit.py', 38955), ('runners/steam_offline.py', 39037), ('runners/steam_cloud.py', 39113), ('runners/steam_settings.py', 39207), ('library/steam_profile.py', 39435), ('library/store_card.py', 39616), ('library/itch_oauth.py', 39698), ('library/steam_local.py', 39777), ('library/install_options.py', 39933), ('library/game_facts.py', 40153), ('library/patch_fit.py', 40422), ('library/patch_index.py', 40514), ('library/steam_uninstall.py', 40601), ('runners/qsp_mkxp.py', 40693), ('runners/godot_runner.py', 42040), ('runners/love_nw_runner.py', 42182), ('runners/electron_runner.py', 42363), ('support/report_clean.py', 42529), ('support/report_digest.py', 42852), ('support/reports.py', 42999), ('support/fd_watch.py', 43807), ('launch/plan.py', 43895), ('launch/needs.py', 44124), ('launch/session.py', 44182), ('launch/profile.py', 44256), ('launch/fallback.py', 44369), ('engines/renpy_sdk_xunity.py', 44407), ('translation/arabize_game.py', 44859), ('translation/chat_refine.py', 45509), ('translation/faithful_lines.py', 45667), ('translation/game_card.py', 45903), ('translation/game_world.py', 45981), ('translation/game_glossary.py', 46063), ('screen/screen_core.py', 46558), ('screen/screen_lang.py', 50150), ('screen/anti_cheat.py', 50358), ('screen/screen_translate.py', 50418), ('screen/screen_context.py', 50597), ('screen/screen_scroll.py', 50870), ('ui/cli.py', 51024), ('ui/tk_gui.py', 51094), ('ui/design_tokens.py', 51659), ('ui/nav_map.py', 51708), ('ui/qt_config.py', 51738), ('ui/qt_start.py', 52308), ('ui/widgets_basic.py', 52494), ('ui/widgets_pages.py', 54598), ('ui/widgets_shop.py', 56237), ('ui/lib_cards.py', 56646), ('ui/lib_grid.py', 57071), ('ui/lib_list.py', 57688), ('ui/lib_recent.py', 57837), ('ui/lib_view_panel.py', 58098), ('ui/widgets_platform.py', 58165), ('bigscreen/big_shelf.py', 58324), ('ui/screen_overlay.py', 58640), ('ui/web_portal.py', 60176), ('ui/main_window.py', 60228), ('bigscreen/main_bigscreen.py', 60601), ('ui/main_library.py', 60797), ('ui/main_lib_owned.py', 61499), ('ui/main_lib_views.py', 61639), ('ui/main_game_page.py', 61768), ('ui/main_game_sections.py', 62459), ('ui/main_game_layouts.py', 62730), ('ui/main_game_settings.py', 62945), ('ui/main_game_quality.py', 63056), ('ui/main_operations.py', 63223), ('ui/main_downloads.py', 64675), ('ui/main_dl_library.py', 65421), ('ui/main_dl_app.py', 65589), ('ui/main_game_update.py', 65676), ('ui/main_play.py', 65950), ('ui/main_steam.py', 66942), ('ui/main_platform.py', 67092), ('ui/main_steam_settings.py', 67436), ('ui/main_steam_card.py', 67617), ('ui/main_store_card.py', 67847), ('ui/main_store_game.py', 67988), ('ui/main_store_cloud.py', 68157), ('ui/main_epic.py', 68385), ('ui/main_amazon.py', 68435), ('ui/main_store_play.py', 68464), ('ui/main_platform_settings.py', 68493), ('ui/main_store_settings.py', 68596), ('ui/main_steam_chat.py', 68659), ('ui/main_steam_exit.py', 68740), ('ui/main_steam_game.py', 68777), ('ui/main_game_addons.py', 69057), ('ui/main_game_patches.py', 69326), ('ui/launch_panel.py', 69470), ('ui/main_screen.py', 69561), ('update/main_update.py', 70266), ('ui/main_accounts_media.py', 70394), ('ui/main_stores.py', 71095), ('ui/main_shops.py', 71990), ('ui/main_shop_front.py', 72522), ('ui/main_shop_game.py', 72656), ('ui/install_dialog.py', 72835), ('ui/main_web.py', 73110), ('ui/main_store_login.py', 73401), ('ui/main_pages.py', 73677), ('ui/main_settings.py', 74193), ('ui/main_dialogs.py', 74858), ('ui/main_settings_extra.py', 74904), ('ui/main_nav.py', 75499), ('ui/main_jobs.py', 75786), ('ui/main_chat_refine.py', 76617), ('ui/main_glossary.py', 76790), ('ui/main_editor.py', 77080), ('ui/main_shared.py', 77476), ('bigscreen/gamepad.py', 77791), ('ui/qt_run.py', 79025), ('update/runtime_update.py', 79200), ('update/web_login_head.py', 79531), ('update/web_helper.py', 79643), ('update/steam_chat.py', 80223), ('update/sync.py', 80411), ('library/shared_library.py', 80641), ('update/icons.py', 81057), ('update/launch.py', 81519)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)

@@ -95,10 +95,10 @@ def copy_game_saves(old, new, log=print):
     return n
 
 
-def game_version_adopt(old, new, ver, log=print):
+def game_version_adopt(old, new, ver, log=print, failed=None):
     """النسخة الجديدة (new) صارت مثبتة: المجلدان إصداران لبطاقة واحدة، والجديد هو المختار للعب.
     مجلد التنزيل الجديد يُضاف للمكتبة إن لم يكن فيها (بمجلد محتوى اللعبة الذي يكتشفه المحرك).
-    يعيد (عدد ملفات الحفظ المنسوخة، مسار الإصدار الجديد في المكتبة)."""
+    يعيد (عدد ما نُسخ من ملفات الحفظ وبيئاتها، مسار الإصدار الجديد في المكتبة). failed: قائمة تُملأ بأسباب ما تعذر نسخه."""
     items = lib_load()
     if not any(os.path.abspath(x.get("path", "")) == os.path.abspath(old) for x in items):
         raise RuntimeError("النسخة القديمة ليست في المكتبة")
@@ -121,7 +121,10 @@ def game_version_adopt(old, new, ver, log=print):
             break
         new = os.path.join(new, subs[0])
     path = _version_adopt_lib(old, new, ver, info)  # الفحص قبلها ونسخ الحفظ بعدها: قد يطولان
-    return copy_game_saves(old, new, log), path
+    n, bad = copy_game_envs(old, new, log)
+    if failed is not None:
+        failed.extend(bad)
+    return n + copy_game_saves(old, new, log), path
 
 
 @_lib_step

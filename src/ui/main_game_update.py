@@ -97,17 +97,32 @@ def game_update_installed(self, old, new, ver):
     if not new or not os.path.isdir(new):
         self.toast("تعذر تثبيت التحديث", "لم أجد مجلد النسخة الجديدة.", tone="warn")
         return
-    try:
-        n, new = game_version_adopt(old, new, ver)
-    except Exception as ex:  # noqa
-        self.toast("تعذر ربط النسخة الجديدة", friendly_error(ex), tone="warn")
-        return
-    lib_set(new, upd_ask_old=old, upd_saves=n)
-    self.refresh_library()
-    self.open_game(new)
-    self.toast("✔ ثُبّتت v%s" % ver, "نُقل الحفظ (%d ملف) والإعدادات — يُعرَّب الجديد الآن." % n if n else
-               "نُقلت الإعدادات — يُعرَّب الجديد الآن.")
-    self.start_job(new)
+    self.statusBar().showMessage("⏳ نقل حفظ اللعبة وإعداداتها إلى v%s…" % ver)
+
+    def job():  # في الخلفية: بيئة Windows للعبة قد تكون كبيرة
+        bad = []
+        try:
+            n, got = game_version_adopt(old, new, ver, failed=bad)
+            err = None
+        except Exception as ex:  # noqa
+            n, got, err = 0, None, friendly_error(ex)
+        self.bridge.ui.emit(lambda: done(n, got, err, bad))
+
+    def done(n, got, err, bad):
+        self.statusBar().clearMessage()
+        if err:
+            self.toast("تعذر ربط النسخة الجديدة", err, tone="warn")
+            return
+        lib_set(got, upd_ask_old=old, upd_saves=n, upd_save_err=bad[0] if bad else None)
+        self.refresh_library()
+        self.open_game(got)
+        if bad:
+            self.toast("ثُبّتت v%s، ولم يُنقل كل الحفظ" % ver, "حفظك باقٍ مع النسخة القديمة. السبب: %s" % bad[0], tone="warn")
+        else:
+            self.toast("✔ ثُبّتت v%s" % ver, "نُقل الحفظ والإعدادات — يُعرَّب الجديد الآن." if n else
+                       "نُقلت الإعدادات، ولم نجد حفظاً ننقله — يُعرَّب الجديد الآن.")
+        self.start_job(got)
+    threading.Thread(target=job, daemon=True).start()
 
 
 def game_update_ask_old(self, new, old, r):
@@ -128,14 +143,20 @@ def game_update_ask_old(self, new, old, r):
         v = QtWidgets.QVBoxLayout(d)
         v.addWidget(label("✔ حُدّثت «%s» إلى v%s" % (en.get("group_name") or en.get("name") or game_name(new),
                                                     en.get("ver_label") or ""), "h2"))
-        v.addWidget(label("نُقل الحفظ والترجمات. " + (r.get("title") or "").lstrip("✔ ").strip(), None, True))
+        err = en.get("upd_save_err")
+        v.addWidget(label(("نُقلت الترجمات، ولم يُنقل كل الحفظ: %s. لا تحذف النسخة القديمة قبل أن تتأكد من حفظك في الجديدة. " % err if err else
+                           "نُقل الحفظ والترجمات. " if en.get("upd_saves") else
+                           "نُقلت الترجمات، ولم نجد حفظاً ننقله. افتح الجديدة وتأكد قبل حذف القديمة. ")
+                          + (r.get("title") or "").lstrip("✔ ").strip(), None, True))
         v.addWidget(label("النسخة القديمة (v%s، %s) ما زالت في مكانها." % (eo.get("ver_label") or "?", fmt_size(sz)),
                           "muted", True))
         row = QtWidgets.QHBoxLayout()
-        dele = button("حذف النسخة القديمة", "accentPill", d.accept)
+        sure = en.get("upd_saves") and not err  # وإلا فالخيار الظاهر إبقاؤها: قد يكون الحفظ فيها وحدها
+        dele = button("حذف النسخة القديمة", "accentPill" if sure else "pillBtn", d.accept)
         dele.setAccessibleName("updDeleteOld")
-        row.addWidget(dele)
-        row.addWidget(button("إبقاؤها", "pillBtn", d.reject))
+        keep = button("إبقاؤها", "pillBtn" if sure else "accentPill", d.reject)
+        for b_ in (dele, keep) if sure else (keep, dele):
+            row.addWidget(b_)
         row.addStretch(1)
         v.addLayout(row)
         if d.exec() == QtWidgets.QDialog.DialogCode.Accepted:
