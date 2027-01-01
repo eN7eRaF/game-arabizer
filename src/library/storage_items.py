@@ -11,44 +11,51 @@ def storage_items(stop=None):
         if k == "tools":
             out += storage_tool_items(stop)
             continue
-        got = storage_clean_list(k)
+        got = storage_clean_list(k, stop=stop)
         if k not in STORAGE_ASK:
             n = sum(x["size"] for x in got)
             if n:
                 out.append({"id": k, "kind": k, "name": title, "why": why, "size": n, "safe": True, "paths": None})
             continue
         for x in got:
-            name = "\u2068%s\u2069: %s" % (x["name"], "ملف اللعبة المضغوط" if k == "archives" else "نسخة الباتش")
-            out.append({"id": "%s:%s" % (k, x["path"]), "kind": k, "name": name, "why": why, "size": x["size"], "safe": False,
-                        "paths": [x["path"]]})
+            out.append(dict(x, id="%s:%s" % (k, x["path"]), safe=False, paths=[x["path"]]))
     return sorted(out, key=lambda x: (not x["safe"], -x["size"]))
+
+
+def storage_final(x):
+    """هل يتحرر حجم هذا البند فوراً؟ ما يعود وحده، والمحفوظ القديم على قرص بلا سلة. والباقي ينتظر في السلة."""
+    return x["safe"] or x["kind"] == "kept"
 
 
 def storage_clean_items(items, busy=(), wait=4.0):
     """يحذف هذه البنود وحدها ويقيس المساحة الحرة قبله وبعده. كل بند يُحسب من جديد لحظة حذفه: ما صار قيد الاستعمال يبقى.
-    يعيد {"items": [البند + "done": ما حُذف، "left": لماذا بقي أو None]، "direct"، "trash"، "before"، "free"، "gained"}."""
+    يعيد {"items": [البند + "done": ما حُذف، "left": لماذا بقي أو None]، "direct"، "trash"، "kept": مجلد على قرص بلا سلة أو None، "before"، "free"،
+    "gained"}."""
     before = disk_free(CACHE_DIR) or 0
     res = []
     for x in items:
+        info = {}
         try:
-            n, err = storage_clean(x["kind"], busy=busy, only=x["paths"]), None
+            n, err = storage_clean(x["kind"], busy=busy, only=x["paths"], info=info), None
         except Exception as ex:  # noqa
             n, err = 0, friendly_error(ex)
         left = None
         if not n:
             left = err or (
+                "قيد الاستعمال الآن، فلم يُنقل. أعد التنظيف بعد إغلاق اللعبة" if not x["safe"] and storage_is_busy(x["paths"][0], busy) else
                 "تعذر النقل إلى سلة المحذوفات، فبقي في مكانه" if not x["safe"] and os.path.exists(x["paths"][0]) else
                 "قيد الاستعمال الآن، فلم يُحذف. أغلق المتصفح المدمج ثم أعد التنظيف" if x["kind"] == "web" and busy else
                 "قيد الاستعمال الآن، فلم يُحذف. أعد التنظيف بعد انتهاء التعريب" if x["kind"] == "fonts" and busy else
                 "قيد الاستعمال الآن، فلم يُحذف. أعد التنظيف بعد إغلاق اللعبة" if x["kind"] == "tools" and busy else
                 "لم يبق منه ما يُحذف الآن")
-        res.append(dict(x, done=n, left=left))
-    direct, trash = (sum(x["done"] for x in res if x["safe"] == s) for s in (True, False))
+        res.append(dict(x, done=n, left=left, kept=info.get("kept")))
+    direct, trash = (sum(x["done"] for x in res if storage_final(x) == s) for s in (True, False))
     end, free = time.time() + wait, disk_free(CACHE_DIR) or 0
     while direct > 1 << 20 and free - before < direct * 0.95 and time.time() < end:  # macOS يحررها متأخراً قليلاً
         time.sleep(0.25)
         free = disk_free(CACHE_DIR) or 0
-    return {"items": res, "direct": direct, "trash": trash, "before": before, "free": free, "gained": max(0, free - before)}
+    return {"items": res, "direct": direct, "trash": trash,
+            "kept": next((x["kept"] for x in res if x["kept"]), None), "before": before, "free": free, "gained": max(0, free - before)}
 
 
 def storage_result_lines(r):
@@ -60,7 +67,8 @@ def storage_result_lines(r):
         out.append((fmt_size(r["direct"]), "حُذف، ولم يظهر كله بعد في المساحة الحرة"))
     out.append((fmt_size(r["free"]), "المساحة الحرة الآن، وكانت \u2068%s\u2069" % fmt_size(r["before"])))
     if r["trash"]:
-        out.append((fmt_size(r["trash"]), "في سلة المحذوفات، ويتحرر حين تفرغها"))
+        out.append((fmt_size(r["trash"]), "في سلة المحذوفات، ويتحرر حين تفرغها" if not r.get("kept") else
+                    "نُقل، ويتحرر حين تفرغ السلة أو تحذف مجلد \u2068%s\u2069" % KEPT_DIR))
     return out
 
 

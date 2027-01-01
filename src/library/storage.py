@@ -86,6 +86,7 @@ STORAGE_DIRS = {
     "epic": ("tools", "أداة Epic Games ودخولها", "ألعاب Epic Games", "no", "never"),
     "amazon": ("tools", "مكونات ألعاب Amazon Games", "ألعاب Amazon Games", "download", "tool"),
     # مؤقت
+    "kept_trash.json": ("other", "ما نُقل إلى مجلد محفوظ لأن قرصه بلا سلة", "تنظيف التخزين", "no", "never"),
     "removing": ("tools", "مجلدات تُحذف الآن، أو بقيت من حذف لم يكتمل", "تنظيف التخزين", "self", "temp"),
     "downloads": ("downloads", "مثبّتات الأدوات وأجزاء تنزيلها", "تثبيت الأدوات", "download", "temp"),
     "tmp_fonts*": ("tools", "خطوط جاهزة لألعاب Unity", "تعريب ألعاب Unity", "download", "temp"),
@@ -122,9 +123,12 @@ STORAGE_CLEAN = {
     "tools": ("أدوات تشغيل لا تحتاجها لعبة", "تعود بالتنزيل إن احتاجتها لعبة"),
     "logs": ("السجلات والتقارير القديمة", "ما مضى عليه أكثر من 7 أيام"),
     "archives": ("ملفات الألعاب المنزّلة", "لا تحتاجه اللعبة لتعمل، ويفيد إعادة التثبيت بلا إنترنت. بعد حذفه تحتاج إعادة التثبيت تنزيلاً جديداً"),
+    "patches": ("نسخ باتشات مركّبة", "الباتش مركّب في اللعبة. تلزم نسخته إن أعدت تثبيت اللعبة أو مسحه تحديثها، وبعد حذفها تنزّله بيدك"),
+    "dupes": ("نسخ ألعاب مكررة", "تركها مثبّت اللعبة، واللعبة تعمل من مجلدها. يُنقل المطابق لها وحده، وما يختلف عنها، كالحفظ، يبقى"),
+    "kept": ("محفوظ على قرص بلا سلة", "الحذف الآن نهائي"),
     "orphans": ("باتشات ألعاب محذوفة", "نسخة محفوظة من الباتش، واللعبة لم تعد على جهازك. إن ثبّتّها من جديد يلزمك تنزيله بيدك"),
 }
-STORAGE_ASK = ("archives", "orphans")  # لا يُحذف إلا ما اختاره اللاعب بنداً بنداً، ويذهب إلى سلة المحذوفات
+STORAGE_ASK = ("archives", "orphans", "patches", "dupes", "kept")  # لا يُحذف إلا ما اختاره اللاعب بنداً بنداً، ويذهب إلى سلة المحذوفات
 _PARTIAL = (".part", ".part.json", ".part.json.tmp", ".ytdl", ".tmp", ".crdownload")
 
 
@@ -383,12 +387,6 @@ def _clean_targets(kind, stop=None):
         return [os.path.join(CACHE_DIR, "logs"), os.path.join(CACHE_DIR, "reports")]
     if kind == "tools":
         return [p for _t, _v, p in tools_unused(stop)]
-    if kind == "archives":  # ملفات الألعاب المثبتة فقط؛ الموقوفة والتي تُثبَّت الآن تبقى
-        jobs = [(dl_archive_dir(j["store"], j["title"]), j.get("status")) for j in dl_jobs()]
-        open_ = {d for d, st in jobs if st != "done"}
-        return sorted({d for d, st in jobs if st == "done"} - open_)
-    if kind == "orphans":
-        return storage_orphan_patch_copies()
     return []
 
 
@@ -403,27 +401,26 @@ def _clean_keep(kind, path, now):
     return age < {"logs": 7 * 86400, "downloads": 3600}.get(kind, float("-inf"))
 
 
+def storage_is_busy(path, busy):
+    return any(path == b or path.startswith(b + os.sep) for b in busy)
+
+
 def storage_clean_list(kind, now=None, busy=(), stop=None):
     """ما سيحذفه تنظيف هذا النوع الآن: [{path، name، files، size}]، وsize ما سيتحرر فعلاً. لا يحذف شيئاً.
     busy: مجلدات قيد الاستعمال الآن (متصفح مفتوح، تعريب جارٍ)."""
     if kind not in STORAGE_CLEAN:
         return []
     now, out = now or time.time(), []
+    if kind in STORAGE_ASK:
+        return [x for x in storage_ask_items(stop, (kind,)) if not storage_is_busy(x["path"], busy)]
     for d in _clean_targets(kind, stop):
-        if d in busy or os.path.dirname(d) in busy or not os.path.isdir(d) or os.path.islink(d):
+        if storage_is_busy(d, busy) or not os.path.isdir(d) or os.path.islink(d):
             continue
         files = [(f, disk_row(f)) for f in _disk_files(d) if not _clean_keep(kind, f, now)]
         files = [(f, r) for f, r in files if r]
         if files:
             out.append({"path": d, "name": os.path.basename(d), "files": [f for f, _r in files],
                         "size": disk_freed([r for _f, r in files])})
-    if kind == "orphans":
-        for x in out:
-            x["name"] = patch_copies_game(x["path"]) or x["name"]
-    if kind == "archives":
-        titles = {dl_archive_dir(j["store"], j["title"]): j["title"] for j in dl_jobs()}
-        for x in out:
-            x["name"] = titles.get(x["path"]) or x["name"]
     return out
 
 
@@ -486,9 +483,10 @@ def storage_orphan_patch_copies():
     return out
 
 
-def storage_clean(kind, now=None, busy=(), only=None):
+def storage_clean(kind, now=None, busy=(), only=None, info=None):
     """ينظّف نوعاً من STORAGE_CLEAN ويعيد ما تحرر من القرص بالبايت (ولما في STORAGE_ASK: حجم ما نُقل إلى سلة المحذوفات، ولا
     يتحرر حتى تُفرغ). only: هذه المجلدات وحدها من بنود النوع.
+    info["kept"]: المجلد الذي حُفظ فيه ما نُقل من قرص بلا سلة.
     القائمة تُحسب من جديد لحظة الحذف: ما صار قيد الاستعمال بعد عرضها لا يُحذف."""
     import shutil
     done = 0
@@ -497,8 +495,7 @@ def storage_clean(kind, now=None, busy=(), only=None):
         if only is not None and d not in only:
             continue
         if kind in STORAGE_ASK:  # لا تعود وحدها: إلى السلة، وإن تعذرت السلة لا يُحذف شيء
-            if not move_to_trash(d) and not os.path.exists(d):
-                done += x["size"]
+            done += storage_clean_ask(x, {} if info is None else info)
             continue
         if kind == "tools":
             done += x["size"] if storage_drop_dir(d) else 0

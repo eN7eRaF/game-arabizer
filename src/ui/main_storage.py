@@ -89,7 +89,7 @@ def settings_storage(self):
     ui["nums"] = FlowLayout(nums, 14)
     v.addWidget(nums)
     v.addWidget(items("done", "ما جرى"))
-    ui["trash"] = button("فتح السلة", "pillBtn", open_trash)
+    ui["trash"] = button("فتح السلة", "pillBtn", lambda: self.open_folder(ui["kept"]) if ui.get("kept") else open_trash())
     ui["ok"] = button("تم", "accentPill", lambda: self.storage_show("home"))
     v.addLayout(self.storage_foot(ar_label("لم يُمس حفظ ولا ترجمة.", "setDesc", True), ui["trash"], ui["ok"]))
     return [ui["home"], ui["review"], ui["result"]]
@@ -308,7 +308,7 @@ def storage_review(self):
 def storage_picked(self):
     """سطر أسفل المراجعة: كم سيتحرر الآن، وكم يبقى في السلة حتى تُفرغ."""
     ui = self.stor_ui
-    now, later = (sum(x["size"] for x in ui["chosen"] if ui["on"][x["id"]] and x["safe"] == s) for s in (True, False))
+    now, later = (sum(x["size"] for x in ui["chosen"] if ui["on"][x["id"]] and storage_final(x) == s) for s in (True, False))
     iso = "\u2068%s\u2069"
     ui["pick"].setText("لم تحدد شيئاً." if not now and not later else "، ".join(
         t for n, t in ((now, "يتحرر الآن %s" % iso % fmt_size(now)),
@@ -326,7 +326,9 @@ def storage_busy(self):
     if self.busy:
         out.append(os.path.join(CACHE_DIR, "tmp_fonts"))
     if self.sessions:  # لعبة تعمل: أداتها مفتوحة الآن
-        out += [tool_root(t) for t in STORAGE_TOOLS]
+        out += [tool_root(t) for t in STORAGE_TOOLS] + [os.path.join(CACHE_DIR, "wine-games"), os.path.join(CACHE_DIR, "proton")]
+    if self.sessions or self.busy:
+        out.append(os.path.join(CACHE_DIR, "patch_copies"))
     return out
 
 
@@ -362,8 +364,12 @@ def storage_done(self, r):
             v.addWidget(ar_label(text, "setDesc"))
             ui["nums"].addWidget(c)
         self.storage_fill("done", [
-            (x["name"], (x["left"] or ("حُذف، ويعود وحده عند الحاجة" if x["safe"] else "في سلة المحذوفات، ويمكنك استرجاعه منها")) + ".",
+            (x["name"], (x["left"] or ("حُذف، ويعود وحده عند الحاجة" if x["safe"] else "حُذف نهائياً" if storage_final(x) else
+                                         "قرصه بلا سلة، فنُقل إلى مجلد \u2068%s\u2069 عليه. بعد %d يوماً يسألك البرنامج عن حذفه" % (KEPT_DIR, KEPT_DAYS)
+                                         if x["kept"] else "في سلة المحذوفات، ويمكنك استرجاعه منها")) + ".",
              label(fmt_size(x["done"]) if x["done"] else "بقي", "setTitle")) for x in r["items"]], 0)
+        ui["kept"] = r["kept"]
+        ui["trash"].setText("فتح المجلد" if r["kept"] else "فتح السلة")
         ui["trash"].setVisible(bool(r["trash"]))
         if ui["view"] == "review":
             self.storage_show("result")
