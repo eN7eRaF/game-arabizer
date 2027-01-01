@@ -17440,6 +17440,31 @@ class PatchRemoveAfterUpdate(PatchGame, unittest.TestCase):
         self.assertEqual([self.get("game/%s.txt" % n) for n in ("a", "b", "gone", "gone2")],
                          ["a v2", "b v1", "gone v2", "gone2 v1"])
 
+    def test_same_program_patch_run_twice(self):
+        """Leanna's Slice of Life: شُغّل الباتش مرتين معاً، فسُجّلت نسخة ملفه المؤقتة ملفاً من ملفات اللعبة، ثم نُبّه اللاعب أن التحديث مسحه."""
+        before = APP.patch_snapshot(self.g)
+        full = APP.patch_full_backup(self.g, log=lambda m: None)
+        self.put("game/a.txt", "a patch")
+        self.put(APP.PATCH_STAGED + "EN Patch v5.exe", "MZ")
+        one = APP.patch_exe_finalize(self.g, before, "exe", full, log=lambda m: None)
+        self.assertEqual([it["rel"] for it in one["files"]], [os.path.join("game", "a.txt")])
+        # سجل قديم حُفظ قبل الإصلاح: الملف المؤقت وحده ملكه، وبقية ملفاته في الباتش الذي بعده
+        m = os.path.join(APP.patch_store(self.g), one["id"], "manifest.json")
+        d = json.loads(_read(m))
+        d["files"].append({"rel": APP.PATCH_STAGED + "EN Patch v5.exe", "had_game": False, "had_orig": False, "sum": [2, 0]})
+        _write(m, json.dumps(d))
+        os.remove(os.path.join(self.g, APP.PATCH_STAGED + "EN Patch v5.exe"))
+        self.assertEqual([x["state"] for x in APP.patches_state(self.g)], ["on"])
+        two = self.install({"game/a.txt": "a patch"}, copy=False)
+        two_name = two["name"]
+        d["name"] = two_name
+        _write(m, json.dumps(d))
+        self.assertEqual([(x["id"], x["state"]) for x in APP.patches_state(self.g)], [(two["id"], "on")])
+        self.remove(two)
+        self.assertEqual([(x["id"], x["state"]) for x in APP.patches_state(self.g)], [(one["id"], "on")])
+        self.remove(one)
+        self.assertEqual(self.get("game/a.txt"), "a v1")
+
     def test_while_playing_without_arabization(self):
         """«العب بدون تعريب» مفعّل: ملفات الباتش المعرّبة محفوظة جانباً، فتُزال معه ويبقى الوضع كما اختاره اللاعب."""
         man = self.install({"game/a.txt": "a patch"})
