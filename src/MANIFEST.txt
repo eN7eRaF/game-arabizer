@@ -45,6 +45,7 @@ library/stores.py
 library/settings_map.py
 library/steam_agent.py
 library/storage.py
+library/storage_items.py
 library/downloads.py
 library/steam_app.py
 library/steamcmd.py
@@ -175,6 +176,7 @@ ui/main_pages.py
 ui/main_settings.py
 ui/main_dialogs.py
 ui/main_settings_extra.py
+ui/main_storage.py
 ui/main_nav.py
 ui/main_jobs.py
 ui/main_chat_refine.py

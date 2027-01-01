@@ -8910,7 +8910,7 @@ class StorageSafety(unittest.TestCase):
             os.symlink(os.path.dirname(mine), os.path.join(d, "Documents"))
         except OSError:
             self.skipTest("لا اختصارات هنا")
-        APP.storage_clean("media")
+        APP.storage_clean("art")
         self.assertTrue(os.path.isfile(mine))
 
     def test_running_and_partial_downloads_stay(self):
@@ -8936,7 +8936,11 @@ class StorageSafety(unittest.TestCase):
             self.assertEqual(APP.storage_clean("archives"), 0)
             self.assertTrue(os.path.isfile(f))
             del jobs[1]
-            self.assertGreater(APP.storage_clean("archives"), 0)
+            with mock.patch.object(APP, "move_to_trash", return_value="لا سلة"):  # لا تُحذف نهائياً أبداً
+                self.assertEqual(APP.storage_clean("archives"), 0)
+            self.assertTrue(os.path.isfile(f))
+            with mock.patch.object(APP, "move_to_trash", side_effect=shutil.rmtree):
+                self.assertGreater(APP.storage_clean("archives"), 0)
         self.assertFalse(os.path.isdir(d))
 
     def test_moved_game_keeps_env_saves_and_patch_originals(self):
@@ -9056,7 +9060,7 @@ class StorageSafety(unittest.TestCase):
                   ("covers", "media", "d.jpg")):
             self._put(self._cache(*p), 50000)
         before = APP.storage_usage()["clean"]
-        for k in ("web", "fonts", "media"):
+        for k in ("web", "fonts", "media", "art"):
             self.assertGreaterEqual(before[k], 50000, k)
             self.assertEqual(APP.storage_clean(k), before[k], k)
             self.assertEqual(APP.storage_usage()["clean"][k], 0, k)
@@ -9064,22 +9068,94 @@ class StorageSafety(unittest.TestCase):
 
     def test_open_browser_cache_is_left_and_clean_is_measured(self):
         a, b = self._put(self._cache("web", "cache", "a"), 3 << 20), self._put(self._cache("web", "steam-chat", "cache", "b"), 50000)
-        r = APP.storage_clean_measured(["web"], busy=[os.path.dirname(b)], wait=0.5)
+        web = [x for x in APP.storage_items() if x["id"] == "web"]
+        r = APP.storage_clean_items(web, busy=[os.path.dirname(b)], wait=0.5)
         self.assertEqual([os.path.exists(a), os.path.exists(b)], [False, True])  # الدردشة مفتوحة: مؤقتها لا يُمس
-        self.assertGreaterEqual(r["deleted"], 3 << 20)
-        self.assertEqual(set(r), {"deleted", "gained", "free"})
+        self.assertGreaterEqual(r["direct"], 3 << 20)
+        r = APP.storage_clean_items(web, busy=[os.path.dirname(b)], wait=0)
+        self.assertEqual(r["direct"], 0)
+        self.assertIn("قيد الاستعمال", r["items"][0]["left"])
         os.remove(b)
 
+    def _two_archives(self):
+        """لعبتان نُزّل ملفهما المضغوط: واحدة يختارها اللاعب والأخرى لا."""
+        ds = [APP.dl_archive_dir("itch", t) for t in ("Stor One", "Stor Two")]
+        self._made.extend(ds)
+        for d in ds:
+            self._put(os.path.join(d, "g.zip"), 200000)
+        return ds, mock.patch.object(APP, "dl_jobs", lambda: [
+            {"store": "itch", "title": t, "status": "done"} for t in ("Stor One", "Stor Two")])
+
+    def test_only_what_the_player_chose_is_cleaned(self):
+        """«تلغي بنداً فلا يُحذف»: في المؤقت، وفي ملفات الألعاب لكل لعبة وحدها."""
+        pic, art = self._put(self._cache("covers", "media", "p.jpg"), 50000), self._put(self._cache("store_art", "a.jpg"), 50000)
+        ds, jobs = self._two_archives()
+        with jobs, mock.patch.object(APP, "move_to_trash", side_effect=shutil.rmtree) as trash:
+            got = {x["id"]: x for x in APP.storage_items()}
+            mine = ["archives:" + d for d in ds]
+            self.assertTrue({"media", "art", *mine} <= set(got), sorted(got))
+            for x in got.values():
+                self.assertTrue(x["why"] and x["size"] > 0 and APP.has_arabic(x["name"]), x)
+                self.assertEqual(x["safe"], x["kind"] not in APP.STORAGE_ASK, x)
+            self.assertIn("Stor One", got[mine[0]]["name"])
+            r = APP.storage_clean_items([got["media"], got[mine[0]]], wait=0)
+            self.assertEqual([c.args[0] for c in trash.call_args_list], [ds[0]])
+        self.assertEqual([os.path.exists(p) for p in (pic, art, *ds)], [False, True, False, True])
+        self.assertEqual([x["left"] for x in r["items"]], [None, None])
+        self.assertEqual((r["direct"], r["trash"]), (got["media"]["size"], got[mine[0]]["size"]))
+        os.remove(art)
+
+    def test_item_that_became_used_after_the_list_stays(self):
+        ds, jobs = self._two_archives()
+        with jobs:
+            x = next(x for x in APP.storage_items() if x["path"] == ds[0])
+        with mock.patch.object(APP, "dl_jobs", lambda: [{"store": "itch", "title": "Stor One", "status": "paused"}]), \
+                mock.patch.object(APP, "move_to_trash", side_effect=shutil.rmtree):
+            r = APP.storage_clean_items([x], wait=0)
+        self.assertTrue(os.path.isdir(ds[0]))
+        self.assertEqual(r["items"][0]["done"], 0)
+        self.assertTrue(r["items"][0]["left"])
+        with jobs, mock.patch.object(APP, "move_to_trash", return_value="لا سلة"):
+            r = APP.storage_clean_items([x], wait=0)
+        self.assertTrue(os.path.isfile(os.path.join(ds[0], "g.zip")))
+        self.assertIn("سلة المحذوفات", r["items"][0]["left"])
+
+    def test_scan_waits_while_a_game_runs(self):
+        self._put(self._cache("store_art", "w.jpg"), 50000)
+        playing, got = [True], []
+        with mock.patch.object(APP, "STORAGE_HOLD", [lambda: playing[0]]):
+            t = threading.Thread(target=lambda: got.append(APP.storage_usage(stop=lambda: False)), daemon=True)
+            t.start()
+            t.join(1.0)
+            self.assertTrue(t.is_alive() and not got)  # لعبة تعمل: لا قراءة للقرص
+            playing[0] = False
+            t.join(60)
+            self.assertEqual(len(got), 1)
+            self.assertGreaterEqual(got[0]["clean"]["art"], 50000)
+            playing[0] = True  # الخروج من الصفحة يوقف الفحص حتى ولعبة تعمل
+            t = threading.Thread(target=lambda: APP.storage_usage(stop=lambda: True), daemon=True)
+            t.start()
+            t.join(20)
+            self.assertFalse(t.is_alive())
+
     def test_result_says_what_the_disk_gained(self):
-        r = {"deleted": 3 << 30, "gained": 3 << 30, "free": 50 << 30}
-        t = APP.storage_result_text(r, ["media"])
-        self.assertTrue("زادت المساحة الحرة" in t and "3 GB" in t and "50 GB" in t, t)
-        t = APP.storage_result_text(dict(r, gained=0), ["media"])
-        self.assertTrue(t.startswith("حُذف") and "زادت" not in t, t)  # لا يقول إن المساحة زادت وهي لم تزد
-        self.assertIn("سلة المحذوفات", APP.storage_result_text(dict(r, gained=0), ["orphans"]))
-        self.assertIn("قيد الاستعمال", APP.storage_result_text(dict(r, deleted=0), ["web"], ["x"]))
-        n = APP.storage_note({"free": 1 << 30, "estimated": True, "unknown": [("backup-old", 90 << 20), ("tiny", 5)]})
+        g = 1 << 30
+        r = {"direct": 3 * g, "trash": 0, "gained": 3 * g, "before": 47 * g, "free": 50 * g}
+        t = APP.storage_result_lines(r)
+        self.assertEqual(t[0], ("3 GB", "تحرر فعلاً"))
+        self.assertTrue(t[1][0] == "50 GB" and "47 GB" in t[1][1] and len(t) == 2, t)
+        t = APP.storage_result_lines(dict(r, gained=0))
+        self.assertNotIn("تحرر فعلاً", str(t))  # لا يقول إن المساحة زادت وهي لم تزد
+        t = APP.storage_result_lines(dict(r, direct=0, gained=0, trash=2 * g))
+        self.assertTrue(t[-1][0] == "2 GB" and "سلة المحذوفات" in t[-1][1] and "حُذف" not in str(t), t)
+        n = APP.storage_note({"free": g, "estimated": True, "unknown": [("backup-old", 90 << 20), ("tiny", 5)]})
         self.assertTrue("تقديرية" in n and "backup-old" in n and "tiny" not in n, n)
+
+    def test_bar_merges_small_kinds(self):
+        b = APP.storage_bar({"media": 100 << 20, "envs": 900 << 20, "logs": 1 << 20, "web": 2 << 20})
+        self.assertEqual([x[2] for x in b], [900 << 20, 100 << 20, 3 << 20])
+        self.assertEqual(b[-1][0], "غيرها")
+        self.assertEqual(APP.storage_bar({}), [])
 
     def test_size_is_what_will_really_be_freed(self):
         d = os.path.join(HOME, "honest")
@@ -10030,7 +10106,8 @@ class DownloadManager(unittest.TestCase):
         self.assertTrue(os.path.isfile(os.path.join(adir, "game-v2.zip")))
         self.assertIsNone(APP.dl_load()["itch:7"].get("update_ver"))
         # تنظيف المساحة يحذف ملفات المثبتة فقط
-        self.assertGreater(APP.storage_clean("archives"), 0)
+        with mock.patch.object(APP, "move_to_trash", side_effect=shutil.rmtree):
+            self.assertGreater(APP.storage_clean("archives"), 0)
         self.assertFalse(os.path.isdir(adir))
 
     def test_cancel_removes_partial(self):
@@ -20224,7 +20301,7 @@ class SettingsMap(unittest.TestCase):
         "الحفظ السحابي": None, "منطقة التنزيل": None, "تفعيل مفتاح لعبة": None, "إخفاء ألعابك المخفية": None,
         "إصلاح بيانات Steam": None, "حسابك في ": None, "مكان التثبيت": None, "لغة الألعاب": None, "إصلاح بيانات ": None,
         "فحص التحديث": None, "صفحة المشروع": None, "الإبلاغ عن مشكلة": None, "سجلات البرنامج": None, "حالة Steam": None,
-        "أبقِ Steam جاهزاً": None, "مسح الذاكرة المؤقتة": "تنظيف المؤقت كله", "إعادة ضبط الإعدادات": None,
+        "أبقِ Steam جاهزاً": None, "مسح الذاكرة المؤقتة": "مراجعة وتنظيف", "إعادة ضبط الإعدادات": None,
         "ملاحظات التحديث": None, "التقارير السابقة": None}
     KEYS = ("ambient auto_rearabize auto_refine auto_update big_mode faithful fast_first gh_report_token lib_recent live_fast "
             "media_autoplay rail_hover sgdb_key start_page telemetry tr_sync ui_sounds unity_prefill win_proton win_runner "
