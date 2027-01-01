@@ -493,10 +493,11 @@ def dl_run(key, stop, progress=None, log=print):
             return None, str(e)
         if isinstance(e, DlHtmlInstead):  # موقع الاستضافة يحتاج المتصفح نفسه: التنزيلات القادمة منه تبقى فيه
             dl_web_host_add(urllib.parse.urlparse(j["direct"].get("url") or "").hostname or "")
+        early = not dl_dir_done(adir)  # رُفض من أوله: الملف مربوط بجلسة المتصفح، فينزّله المتصفح (dl_web_take)
         # رابط F95 الذي أُخذ من المتصفح انتهى (أو تغيّر عنوانك بإغلاق الـ VPN): تبدأ التنزيل من صفحة اللعبة
         # مرة أخرى، والملف نفسه يكمل من حيث توقف
         dl_update(key, status="browser", relink=True, err=None, net=None, browser_t=time.time())
-        return None, "RELINK"
+        return None, "TAKE" if early else "RELINK"
     except DlNeedsBrowser as e:
         # لا يُنزَّل مباشرة: يُفتح في المتصفح، ويُلتقط الملف من مجلد التنزيلات حين يكتمل
         dl_update(key, status="browser", ext_url=e.url, ext_host=e.host or j.get("ext_host"), browser_t=time.time(),
@@ -509,8 +510,8 @@ def dl_run(key, stop, progress=None, log=print):
 
 
 def dl_web_hosts():
-    """مواقع استضافة تنزيلاتها تبقى في المتصفح المدمج (تحقق داخل الصفحة، أو تشفير مثل Mega)."""
-    return sorted(set(load_cfg().get("dl_web_hosts") or []) | {"mega.nz", "mega.io", "mega.co.nz"})
+    """مواقع استضافة تنزيلاتها تبقى في المتصفح المدمج (تحقق داخل الصفحة، أو تشفير مثل Mega، أو ملف لا يُعطى إلا لمن فتح صفحته مثل gofile)."""
+    return sorted(set(load_cfg().get("dl_web_hosts") or []) | {"mega.nz", "mega.io", "mega.co.nz", "gofile.io"})
 
 
 def dl_web_host_add(host):

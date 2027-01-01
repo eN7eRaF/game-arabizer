@@ -71,16 +71,22 @@ sys.exit(app.exec())
                 self.send_header("Content-Type", "text/html")
                 self.send_header("Set-Cookie", "remembered=1; Max-Age=99999; Path=/")
                 visits.append("remembered" in (self.headers.get("Cookie") or ""))
-            elif self.path.startswith("/game.zip"):
+            elif self.path.startswith("/game") and "keep=1" not in (self.headers.get("Cookie") or ""):  # بلا جلسة الصفحة: صفحة لا ملف
+                body = b"<h1>open the page first</h1>"
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html")
+            elif self.path.startswith("/game"):
                 body = b"PK\x05\x06" + b"\0" * 18
                 self.send_response(200)
                 self.send_header("Content-Type", "application/zip")
-                self.send_header("Content-Disposition", "attachment; filename=game.zip")
+                self.send_header("Content-Disposition", "attachment; filename=\"game file.zip\"")
             else:
-                body = (b"<a id=d href='/game.zip'>dl</a>"
+                body = (b"<a id=d href='/game%20file%2B%D8%A8.zip'>dl</a>"
                         b"<script>setTimeout(function(){document.getElementById('d').click()},800)</script>")
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html")
+                if "keep=1" not in (self.headers.get("Cookie") or ""):  # مثل gofile: تُعطى مرة وتُحفظ، والملف يُطلب بها
+                    self.send_header("Set-Cookie", "keep=1; Max-Age=99999; Path=/")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
@@ -91,7 +97,7 @@ sys.exit(app.exec())
     _th.Thread(target=srv.serve_forever, daemon=True).start()
     pages.append(("handoff", "http://127.0.0.1:%d/page" % srv.server_address[1]))
     runs = [(pages[0], False, ""), (pages[1], False, ""), (pages[2], False, ""), (pages[3], False, ""),
-            (pages[3], False, ""), (pages[0], True, "")]
+            (pages[3], False, ""), (pages[3], False, "askpatch"), (pages[0], True, "")]
     pages_seen = set()
     for (pname, page), safe, skip in runs:
         env = m.web_helper_env(safe)
@@ -104,6 +110,8 @@ sys.exit(app.exec())
                 "thread": {"id": "1", "url": "https://f95zone.to/threads/t.1/", "title": "Test Game [v1.0] [Dev]"}}
         pub = pname == "handoff" and pname in pages_seen  # صفحة ناشر: كل تنزيل منها باتش رسمي للعبته، بلا سؤال
         pages_seen.add(pname)
+        if "askpatch" in pname:  # فُتحت من بطاقة باتشات لعبة موضوعها 2، والملف من الموضوع 1
+            args["for_game"] = {"path": "/g2", "name": "G2", "tid": "2"}
         if pub:
             args = {"mode": "patch", "url": page, "home": page, "title": "t", "patch": {
                 "id": "pub1", "title": "Game", "url": page, "game": "/g", "name": "Pub", "hosts": ["127.0.0.1"]}}
@@ -130,7 +138,7 @@ sys.exit(app.exec())
                     q.put(ln)
             threading.Thread(target=rd, daemon=True).start()
             t1 = time.time()
-            while time.time() - t1 < 20 and "done" not in got_dl and "handoff" not in got_dl:
+            while time.time() - t1 < 20 and "done" not in got_dl and (pub or "handoff" not in got_dl):
                 try:
                     ln = q.get(timeout=1)
                 except queue.Empty:
@@ -138,7 +146,18 @@ sys.exit(app.exec())
                 if '"dl"' in ln:
                     ev = json.loads(ln)
                     got_dl.append(ev["dl"])
-                    if pub and not (ev["patch"] and ev["game"] == "/g" and ev["store"] == "patch" and ev["src"]["official"]
+                    if ev["dl"] == "handoff":  # الرابط مرمّز كما هو على الموقع
+                        fl = ev["file"]
+                        if not fl["url"].endswith("/game%20file%2B%D8%A8.zip"):
+                            got_dl.insert(0, "bad: %s" % fl)
+                        if pub:  # رفضه الموقع بلا كوكيز المتصفح المحفوظة: تنزّله النافذة نفسها حين يعيده البرنامج إليها
+                            p.stdin.write(json.dumps({"cmd": "take", "key": ev["key"], "url": fl["url"]}) + "\n")
+                            p.stdin.flush()
+                    if ev["dl"] == "done" and not open(ev["path"], "rb").read().startswith(b"PK"):
+                        got_dl.insert(0, "bad: %s" % ev)
+                    if "askpatch" in pname and "patch" in ev and not (ev["patch"] and ev.get("game") == "/g2"):  # مود في موضوع غير موضوع اللعبة
+                        got_dl.insert(0, "bad: %s" % ev)
+                    if pub and "patch" in ev and not (ev["patch"] and ev["game"] == "/g" and ev["store"] == "patch" and ev["src"]["official"]
                                     and ev["src"]["url"] == page and ev["key"].startswith("pub:pub1:")):
                         got_dl.insert(0, "bad: %s" % ev)
         alive = p.poll() is None
@@ -152,7 +171,7 @@ sys.exit(app.exec())
         err = p.stderr.read()
         ok = ready and alive and p.returncode == 0 and (not pname.startswith("download") or got_dl[:1] == ["start"]
                                                          and "done" in got_dl) and (
-            not pname.startswith("handoff") or got_dl[:1] == ["handoff"])
+            not pname.startswith("handoff") or got_dl == (["handoff", "start", "done"] if pub else ["handoff"]))
         if pname.startswith(("download", "handoff")):
             print("download events:", got_dl)
         print("%s %s safe=%s ready=%s alive=%s rc=%s" % ("✔" if ok else "✘", pname, safe, ready, alive, p.returncode))

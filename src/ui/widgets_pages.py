@@ -1101,6 +1101,19 @@ class AmbientBody(QtWidgets.QWidget):
         p.end()
 
 
+class PageScroll(QtWidgets.QScrollArea):
+    """صفحة لعبة بالتمرير، وعرضها لا يتغيّر بظهور الشريط: مكانه محجوز دائماً، ويُرى حين يوجد ما يُمرَّر.
+    ارتفاع المعرض يتبع عرض الصفحة، فصفحة بطول النافذة تقريباً كانت تُظهر الشريط ثم تخفيه ثم تُظهره بلا نهاية، ويتوقف البرنامج."""
+    def __init__(self):
+        super().__init__()
+        self.setWidgetResizable(True)
+        self.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
+        bar = self.verticalScrollBar()
+        bar.setEnabled(False)
+        bar.rangeChanged.connect(lambda a, b: bar.setEnabled(b > a))
+
+
 class MediaStage(QtWidgets.QWidget):
     """معرض صفحة اللعبة: صورة كبيرة 16:9، وداخلها صف مصغّرات للصور والمقاطع آخره يوتيوب، يظهر حين تقف
     بالمؤشر على الصورة (وفي الشاشة الكبيرة يبقى ظاهراً: لا مؤشر مع يد التحكم)."""

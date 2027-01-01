@@ -15186,6 +15186,16 @@ class DlEngine(unittest.TestCase):
         with self.assertRaises(APP.DlHtmlInstead):
             APP.dl_engine_fetch(self.srv.url, os.path.join(self.d, "other.zip"), reject_html=True)
 
+    def test_url_with_spaces(self):
+        """Color mod monochrome v0.43.rar من gofile: مسافات الرابط رُفضت داخل البرنامج فبقي «بانتظار الإنترنت»."""
+        APP.dl_engine_fetch(self.srv.url + "/Color mod v0.43 نسخة%2B.zip?a=1&b=%20", self.dest)
+        self.assertEqual(self._read(), self.data)
+        self.assertEqual(APP.dl_url_clean("https://a.b/x y%20z.rar?t=1%2F&k=a+b"), "https://a.b/x%20y%20z.rar?t=1%2F&k=a+b")
+
+    def test_bad_url_is_an_error_not_waiting(self):
+        with mock.patch.object(APP, "DL_BACKOFF", (0, 0)), self.assertRaisesRegex(APP.StoreError, "غير صالح"):
+            APP.dl_engine_fetch("http://127.0.0.1:port/x.zip", self.dest, stop=lambda c=iter(range(50)): next(c, None) is None)
+
     def test_broken_archive(self):
         bad = os.path.join(self.d, "bad.zip")
         b = bytearray(self.data)
@@ -15208,14 +15218,22 @@ class DlEngine(unittest.TestCase):
         APP.dl_enqueue({"store": "f95", "id": "424242", "key": pk, "title": "Engine Game — p", "url": "u"})
         APP.dl_update(pk, direct={"name": "p.zip", "url": self.srv.url}, patch_for="?")
         self.assertEqual(APP.dl_run(pk, lambda: False)[1], "PATCH")
-        self.srv.expire_after = self.srv.n
+        self.srv.html = True  # الموقع يعطي الملف للمتصفح وحده: يعود إليه، ولا يُنزَّل من ذلك الموقع هنا ثانية
+        tk = "f95patch:434343:t"
+        APP.dl_enqueue({"store": "f95", "id": "434343", "key": tk, "title": "Engine Game — t", "url": "u"})
+        APP.dl_update(tk, direct={"name": "t.zip", "url": self.srv.url}, patch_for="?")
+        self.assertEqual(APP.dl_run(tk, lambda: False)[1], "TAKE")
+        self.assertIn("127.0.0.1", APP.dl_web_hosts())
+        self.assertIn("gofile.io", APP.dl_web_hosts())
+        self.srv.html = False
+        self.srv.expire_after, self.srv.slow = self.srv.n + 2, 0.01  # انتهى في وسطه
         rk = "f95:434343"
         APP.dl_enqueue({"store": "f95", "id": "434343", "key": rk, "title": "Engine Game 2", "url": "u"})
         APP.dl_update(rk, direct={"name": "g.zip", "url": self.srv.url})
         self.assertEqual(APP.dl_run(rk, lambda: False)[1], "RELINK")
         j = APP.dl_load()[rk]
         self.assertEqual((j["status"], j.get("relink")), ("browser", True))
-        for k in (key, pk, rk):
+        for k in (key, pk, rk, tk):
             APP.dl_cancel(k)
 
     def test_patch_name_detection(self):
@@ -16406,6 +16424,20 @@ class PatchIndex(PatchGame, unittest.TestCase):
 
     def test_card(self):
         self.assertIsNone(APP.game_patch_facts(self.g, {}))
+        # لعبة Steam لا نعرف لها صفحة باتش (Leanna's Slice of Life): بطاقتها تظهر بموقعها الرسمي، ولا تختفي
+        got = {"77": {"success": True, "data": {"website": "https://www.maker.com/g"}}}
+        with mock.patch.object(APP, "_sreq", return_value=got) as ask, mock.patch.object(APP, "lib_set") as put:
+            f = APP.game_patch_facts(self.g, {"appid": "77"})
+            self.assertEqual((f["site"], f["official"], f["items"], f["page"]), ("https://www.maker.com/g", [], [], None))
+            self.assertEqual(APP.game_patch_facts(self.g, {"appid": "77", "site": put.call_args[1]["site"]})["site"], f["site"])
+            self.assertEqual(ask.call_count, 1)
+            for bad in ("javascript:alert(1)", "https://www.pub.com/"):  # والثاني ناشر في الفهرس ولعبته هذه غير مراجَعة
+                got["77"]["data"]["website"] = bad
+                self.assertEqual(APP.game_patch_facts(self.g, {"appid": "77"})["site"], "", bad)
+            got["77"]["data"]["website"] = ""
+            self.assertEqual(APP.game_patch_facts(self.g, {"appid": "77"})["site"], "")
+            ask.side_effect = OSError("offline")
+            self.assertEqual(APP.game_patch_facts(self.g, {"appid": "77"})["site"], "")
         e = {"appid": "5", "page_url": "https://f95zone.to/threads/g.77/"}
         f = APP.game_patch_facts(self.g, e)
         self.assertEqual(([x["pub"] for x in f["official"]], f["page"], f["guard"], f["items"]), (["p"], e["page_url"], "", []))

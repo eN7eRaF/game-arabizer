@@ -33,18 +33,59 @@ def patches_card(self, p, data):
     gl.addLayout(top)
     if data["guard"]:
         gl.addWidget(ar_label("في هذه اللعبة حماية ضد الغش (\u2068%s\u2069)، فلا يُركَّب عليها إلا باتش ناشرها." % data["guard"], "muted", True))
+    self.patch_dl = QtWidgets.QWidget()  # ما يتنزّل منها الآن
+    self.patch_dl._root, self.patch_dl._sig, self.patch_dl._rows = p, None, []
+    dv = QtWidgets.QVBoxLayout(self.patch_dl)
+    dv.setContentsMargins(0, 0, 0, 0)
+    dv.setSpacing(DS_SPACE[2])
+    gl.addWidget(self.patch_dl)
+    self.patch_dl_tick()
     if data["items"]:
         gl.addWidget(ar_label("عندك", "setDesc"))
         gl.addWidget(self.set_card([self.patch_row(p, x) for x in data["items"]]))
     rows = [self.patch_page_row(p, x) for x in data["official"]]
+    if data["site"]:
+        host = urllib.parse.urlparse(data["site"]).hostname.replace("www.", "")
+        x = {"pub": "site", "name": host, "page": data["site"], "hosts": []}  # مصدره لا يُعدّ رسمياً: لم يراجعه أحد
+        rows.append(self.card_row("موقع اللعبة الرسمي", "لا نعرف لها صفحة باتش. إن كان لها باتش فقد تجده في \u2068%s\u2069، وما تنزّله منه يُركَّب هنا." % host,
+                                  self.set_ctl(button("في متصفح جهازك", "pillBtn", lambda: self.open_url(x["page"])),
+                                               button("افتح الموقع", "pillBtn", lambda: self.open_patch_page(p, x)))))
+    elif not rows and not data["page"] and not data["items"]:
+        gl.addWidget(ar_label("لا نعرف لها باتشاً بعد. إن كان عندك ملفه فأضفه من هنا.", "muted", True))
     if data["page"]:
         rows.append(self.card_row("باتشات اللاعبين في F95zone", "في صفحة اللعبة: اضغط رابط الباتش ونزّله، ويسألك البرنامج قبل تركيبه. "
                                  "غير رسمية، فاقرأ وصف كل باتش وإصداره.",
-                                 self.set_ctl(button("افتح الصفحة", "pillBtn", lambda: self.open_f95_store(data["page"], pick=True)))))
+                                 self.set_ctl(button("افتح الصفحة", "pillBtn", lambda: self.open_f95_store(data["page"], pick=True, game=p)))))
     if rows:
         gl.addWidget(ar_label("المتاح", "setDesc"))
         gl.addWidget(self.set_card(rows))
     return w
+
+
+def patch_dl_tick(self):
+    """باتشات هذه اللعبة التي تتنزّل: صف لكل منها في البطاقة بتقدّمه وأزراره. يُعاد الصف حين تتغير حاله، وإلا يتحرك شريطه."""
+    box = getattr(self, "patch_dl", None)
+    try:
+        if box is None:
+            return
+        self.dl_boot()
+        jobs = [j for j in dl_jobs() if j.get("patch_for") == box._root and j.get("status") not in ("done", "cancelled")]
+        sig = [(j["key"], j.get("status")) for j in jobs]
+        if sig != box._sig:
+            box._sig = sig
+            while box.layout().count():
+                old = box.layout().takeAt(0).widget()
+                old.hide()
+                old.deleteLater()
+            box._rows = [self.dl_row(dict(j, title=(j.get("title") or "").rsplit(" — ", 1)[-1]), thumb=False) for j in jobs]
+            if jobs:
+                box.layout().addWidget(ar_label("يتنزّل الآن", "setDesc"))
+                box.layout().addWidget(self.set_card(box._rows))
+            box.setVisible(bool(jobs))
+        for r in box._rows:
+            self.dl_row_tick(r)
+    except RuntimeError:  # أُعيد بناء الصفحة
+        self.patch_dl = None
 
 
 def patch_page_row(self, p, x):

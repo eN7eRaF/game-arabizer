@@ -562,6 +562,7 @@ def qss(theme, accent=None):
     QScrollBar::handle { background: %(border2)s; border-radius: 3px; margin: 2px; }
     QScrollBar::handle:vertical { min-height: 40px; }
     QScrollBar::handle:horizontal { min-width: 40px; }
+    QScrollBar::handle:disabled { background: transparent; }
     QScrollBar::handle:hover { background: %(faint)s; }
     QScrollBar::add-line, QScrollBar::sub-line { width: 0; height: 0; }
     QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }

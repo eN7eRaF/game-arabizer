@@ -174,9 +174,8 @@ def dl_finished(self, key, path, msg, root):
             self.steam_unified_login(lambda: self.dl_resume(key), pw_first=True)
     elif msg == "BROWSER":
         self.dl_open_browser(key)
-    elif msg == "RELINK":
-        self.toast("انتهى رابط «%s»" % title, "افتح صفحة اللعبة وابدأ التنزيل مرة أخرى: يكمل الملف من حيث توقف.",
-                   tone="warn", actions=(("افتح صفحة اللعبة", lambda: self.dl_open_browser(key)),))
+    elif msg == "RELINK" or msg == "TAKE" and not self.web_dl_take(key):
+        self.dl_relink_told(key)
     elif j.get("status") == "error":
         self.toast("تعذر تنزيل " + title, j.get("err") or msg or "", tone="warn",
                    actions=(("إعادة المحاولة", lambda: self.dl_resume(key)),))
@@ -329,6 +328,11 @@ def dl_delete_archive(self, key):
     self.dl_page_refresh(True)
 
 
+def dl_relink_told(self, key):
+    self.toast("انتهى رابط «%s»" % ((dl_load().get(key) or {}).get("title") or ""), "افتح صفحته وابدأ التنزيل مرة أخرى: يكمل الملف من حيث توقف.",
+               tone="warn", actions=(("افتح صفحته", lambda: self.dl_open_browser(key)),))
+
+
 def dl_patch_ready(self, key, path):
     """باتش نُزّل من صفحة لعبة: تُفتح نافذة «تركيب باتش» للعبة في المكتبة، وإلا يُحفظ في مجلد التنزيلات."""
     import shutil
@@ -413,7 +417,7 @@ def dl_status_text(self, j):
     return "، ".join(x for x in (t, store, "ملف التثبيت محفوظ %s" % _ltr(fmt_size(sz)) if ok else "") if x)
 
 
-def dl_row(self, j):
+def dl_row(self, j, thumb=True):
     """صف تنزيل رفيع مثل بقية صفوف العمليات: صورة صغيرة، والاسم وتحته حاله، وإجراء بالنص والباقي رموز."""
     row = QtWidgets.QFrame()
     row.setObjectName("opsRow")
@@ -422,13 +426,14 @@ def dl_row(self, j):
     h.setSpacing(16)
     key, st = j["key"], j.get("status")
     # صورة مصغرة للعبة (غلاف المنصة، أو غلافها في المكتبة)، وأيقونة خافتة إن لم توجد
-    thumb = QtWidgets.QLabel()
-    thumb.setObjectName("dlThumb")
-    thumb.setFixedSize(DL_THUMB_W, DL_THUMB_H)
-    thumb.setAlignment(Qt.AlignmentFlag.AlignCenter)
-    thumb.setPixmap(make_icon("image", colors["faint"], 18).pixmap(18, 18))
-    h.addWidget(thumb)
-    self.dl_thumb_load(thumb, j)
+    if thumb:
+        pic = QtWidgets.QLabel()
+        pic.setObjectName("dlThumb")
+        pic.setFixedSize(DL_THUMB_W, DL_THUMB_H)
+        pic.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        pic.setPixmap(make_icon("image", colors["faint"], 18).pixmap(18, 18))
+        h.addWidget(pic)
+        self.dl_thumb_load(pic, j)
     mid = QtWidgets.QVBoxLayout()
     mid.setSpacing(2)
     right = Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignAbsolute | Qt.AlignmentFlag.AlignVCenter
@@ -635,7 +640,8 @@ def dl_open_browser(self, key):
         return
     if j.get("store") == "f95":  # صفحة اللعبة في المتجر المدمج: التنزيل منها يُلتقط مباشرة
         dl_update(key, status="browser", browser_t=time.time())
-        self.open_f95_store(j.get("url") or j["ext_url"])
+        game = j.get("patch_for")
+        self.open_f95_store(j.get("url") or j["ext_url"], game=game if game and os.path.isdir(game) else None)
         self.dl_page_refresh(True)
         return
     if j.get("store") == "patch":  # صفحة ناشر: تُفتح من بطاقة لعبته بمواقع ملفاته، وإلا في متصفح الجهاز
@@ -703,6 +709,9 @@ def dl_import_ui(self, key, path=None, ask=True):
             "ملفات الألعاب (*.zip *.rar *.7z *.exe *.dmg *.pkg *.tar.gz *.tgz *.tar.xz *.001);;كل الملفات (*)")
         if not path:
             return
+    if j.get("patch_for"):  # باتش: يُركَّب للعبته، ولا يُثبَّت كلعبة
+        self.dl_patch_ready(key, path)
+        return
     self.dl_busy_ops.add(key)
     self.dl_page_refresh(True)
     title = j.get("title") or ""

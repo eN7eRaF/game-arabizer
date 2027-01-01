@@ -374,27 +374,36 @@ def web_helper_main(argv):
     # ---------- التنزيلات (متجر F95zone) ----------
     state["owned"] = set(str(x) for x in args.get("owned") or [])
     state["web_hosts"] = list(args.get("web_hosts") or [])
+    state["for_game"] = args.get("for_game")
+    given = {}  # ما سُلّم لمحرك البرنامج: إن رفضه الموقع أعاده البرنامج إلى هنا (أمر take)
 
     def patch_link(link):
         """«تنزيل كباتش لهذه اللعبة»: أول تنزيل يبدأ من هذا الرابط يُعامل باتشاً بلا سؤال."""
         state["next_patch"] = time.time()
         view.load(link)
 
+    def card_game(tid):
+        """اللعبة التي فُتحت النافذة من بطاقة باتشاتها: مودها قد يكون في موضوع آخر. لا تُحسب لموضوع لعبة أخرى في المكتبة."""
+        fg = state.get("for_game")
+        return fg if fg and (str(tid) == str(fg["tid"]) or str(tid) not in state["owned"]) else None
+
     def web_is_patch(name, tid):
         """True باتش، False اللعبة نفسها، None ألغى. يُسأل حين تكون اللعبة في المكتبة أو يشبه الاسم باتشاً."""
         if time.time() - state.get("next_patch", 0) < 600:
             state["next_patch"] = 0
             return True
+        fg = card_game(tid)
         if _web_skip("askpatch"):
-            return False
-        looks = bool(WEB_PATCH_NAME.search(name or ""))
+            return bool(fg)
+        looks = bool(fg or WEB_PATCH_NAME.search(name or ""))
         if str(tid) not in state["owned"] and not looks:
             return False
         box = QtWidgets.QMessageBox(w)
         box.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
         box.setWindowTitle("تنزيل من صفحة اللعبة")
         box.setText("«%s»\n\nهذا الملف هو اللعبة نفسها، أم باتش لها؟" % name)
-        box.setInformativeText("الباتش يُنزَّل ثم تُفتح نافذة «تركيب باتش» للعبة في مكتبتك."
+        box.setInformativeText("الباتش يُنزَّل في بطاقة «الباتشات والمودات» للعبة «%s»، ثم تُفتح نافذة تركيبه." % fg["name"] if fg else
+                               "الباتش يُنزَّل ثم تُفتح نافذة «تركيب باتش» للعبة في مكتبتك."
                                if str(tid) in state["owned"] else "اللعبة ليست في مكتبتك بعد: الباتش يُحفظ في مجلد التنزيلات.")
         b_patch = box.addButton("باتش لها", QtWidgets.QMessageBox.ButtonRole.AcceptRole)
         b_game = box.addButton("اللعبة نفسها", QtWidgets.QMessageBox.ButtonRole.AcceptRole)
@@ -407,6 +416,13 @@ def web_helper_main(argv):
     pub = args.get("patch") if mode == "patch" else None  # صفحة ناشر: كل ما يُنزَّل منها باتش للعبة التي فُتحت من بطاقتها
 
     def on_download(req):
+        again, state["take"] = state.get("take"), None
+        if again:
+            if "html" in (req.mimeType() or ""):  # صفحة لا ملف: يلزم أن يفتحها اللاعب
+                req.cancel()
+                return
+            keep(req, again)
+            return
         th = pub or state["thread"]
         name = req.downloadFileName() or "download.bin"
         if not th:
@@ -431,6 +447,8 @@ def web_helper_main(argv):
         u = req.url()
         host = (u.host() or "").lower()
         more = {"src": patch_source("f95", th["url"])} if patch else {}
+        if patch and not pub and card_game(th["id"]):
+            more["game"] = card_game(th["id"])["path"]
         if pub:  # Mega وأمثاله: الملف يُبنى داخل الصفحة بلا عنوان، فموقعه موقع الصفحة التي بنته
             from_ = host or (QtCore.QUrl(u.path()).host() or view.url().host() or "").lower()
             more = {"store": "patch", "game": pub["game"], "src": patch_source(
@@ -444,21 +462,27 @@ def web_helper_main(argv):
             if ck:
                 hd["Cookie"] = ck
             req.cancel()
-            emit(dl="handoff", key=key, id=th["id"], title=title, ver=ver, url=th["url"], patch=patch, **more,
-                 file={"name": name, "url": u.toString(), "headers": hd})
+            ev = dict(more, key=key, id=th["id"], title=title, ver=ver, url=th["url"], patch=patch)
+            given[key] = dict(ev, name=name)
+            emit(dl="handoff", **ev, file={"name": name, "url": bytes(u.toEncoded()).decode("ascii"), "headers": hd})
             if state["pick"]:
                 state["pick"] = False
                 QtCore.QTimer.singleShot(1200, w.hide)
             return
-        adir = dl_archive_dir("patch" if pub else "f95", title)
+        if state["pick"]:
+            state["pick"] = False
+            QtCore.QTimer.singleShot(1200, w.hide)  # بدأ التنزيل: البقية في البرنامج
+        keep(req, dict(more, key=key, id=th["id"], title=title, ver=ver, url=th["url"], patch=patch, name=name))
+
+    def keep(req, ev):
+        """المتصفح نفسه ينزّل الملف، والبرنامج يعرض تقدمه."""
+        key, name = ev["key"], ev["name"]
+        adir = dl_archive_dir(ev.get("store") or "f95", ev["title"])
         os.makedirs(adir, exist_ok=True)
         req.setDownloadDirectory(adir)
         req.setDownloadFileName(name)
         reqs[key] = req
-        if state["pick"]:
-            state["pick"] = False
-            QtCore.QTimer.singleShot(1200, w.hide)  # بدأ التنزيل: البقية في البرنامج
-        emit(dl="start", key=key, id=th["id"], title=title, ver=ver, url=th["url"], patch=patch, **more)
+        emit(dl="start", **{k: x for k, x in ev.items() if k != "name"})
         # صورة اللعبة لصف التنزيل: og:image في صفحة الموضوع، وإلا أول صورة في أول مشاركة
         view.page().runJavaScript(
             "(function(){var m=document.querySelector('meta[property=\"og:image\"]');if(m&&m.content)return m.content;"
@@ -512,8 +536,12 @@ def web_helper_main(argv):
                 r.resume()
             elif c.get("cmd") == "cancel" and r:
                 r.cancel()
+            elif c.get("cmd") == "take" and k in given:
+                state["take"] = given[k]
+                view.page().download(QtCore.QUrl.fromEncoded(c["url"].encode("ascii", "ignore")), given[k]["name"])
             elif c.get("cmd") == "open" and c.get("url"):
                 state["pick"] = c.get("pick")
+                state["for_game"] = c.get("for_game")
                 if c.get("owned") is not None:
                     state["owned"] = set(str(x) for x in c["owned"])
                 if c.get("web_hosts") is not None:

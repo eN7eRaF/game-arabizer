@@ -3,9 +3,7 @@
 # الصفحة نفسها التي تراها بعد التثبيت (main_game_page): القطع نفسها في B، والترتيب نفسه من game_layout.
 # الفرق في المحتوى فقط: «نزّل وثبّت» مكان «العب»، وبطاقتا التنزيل وروابطه.
 def build_shop_game(self):
-    self.shop_game_scroll = QtWidgets.QScrollArea()
-    self.shop_game_scroll.setWidgetResizable(True)
-    self.shop_game_scroll.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
+    self.shop_game_scroll = PageScroll()
     self.shop_game_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
     self.shop_game_scroll.setWidget(QtWidgets.QWidget())
     self.shop_game = self.shop_gl = None

@@ -3267,7 +3267,7 @@ def drive():
         w.web_ready = lambda: True
         w.web_spawn = lambda args, on_event, on_exit, safe=False: (_cb.update(ev=on_event, ex=on_exit, args=args), _FakeProc())[1]
         _ofs, _f95u = w.open_f95_store, []
-        w.open_f95_store = lambda url=None, pick=False: _f95u.append(url)
+        w.open_f95_store = lambda url=None, pick=False, game=None: _f95u.append((url, game))
         try:
             w.open_game(pg)
             yield from until(lambda: w.patches_host.ready and w.patches_host.data)
@@ -3277,13 +3277,40 @@ def drive():
             assert "لا يناسب نسختك: الباتش لنسخة Steam، ونسختك من F95zone" in _ptx(), _ptx()
             shot(w, "patches_card")
             _pbs()["افتح الصفحة"].click()
-            assert _f95u == ["https://f95zone.to/threads/f95-patch-game.997/"], _f95u
+            assert _f95u == [("https://f95zone.to/threads/f95-patch-game.997/", pg)], _f95u
             _pbs()["افتح صفحته"].click()
             assert _cb["args"]["mode"] == "patch" and _cb["args"]["patch"]["game"] == pg, _cb["args"]
             _ps = {"key": "pub:p:1", "id": "p", "title": "G — patch", "url": "https://pub.com/g/", "patch": True, "store": "patch", "game": pg,
                    "src": app_mod.patch_source("pub", "https://pub.com/g/", pub="p", name="Pub", official=True)}
             _cb["ev"](dict(_ps, dl="start"))
             assert app_mod.dl_load()["pub:p:1"]["patch_for"] == pg
+            # التنزيل في البطاقة نفسها: اسمه وتقدّمه وأزراره، ويختفي حين ينتهي أو يُلغى
+            assert "يتنزّل الآن" not in _ptx()
+            yield from until(lambda: "يتنزّل الآن" in _ptx())
+            _cb["ev"]({"dl": "prog", "key": "pub:p:1", "a": 3 << 20, "b": 12 << 20})
+            yield from until(lambda: w.patch_dl._rows[0]._bar.value() == 250)
+            _dlb = lambda: [b_ for b_ in w.patch_dl.findChildren(QtWidgets.QAbstractButton) if b_.isVisibleTo(w.patch_dl)]
+            assert [b_.toolTip() for b_ in _dlb()] == ["إيقاف مؤقت", "إلغاء"], [b_.toolTip() for b_ in _dlb()]
+            assert any(l_.text() == "patch" for l_ in w.patch_dl.findChildren(QtWidgets.QLabel)), _ptx()
+            w.game_scroll.ensureWidgetVisible(w.patches_host) if hasattr(w, "game_scroll") else None
+            yield 200
+            shot(w, "patches_card_dl")
+            _dlb()[0].click()
+            yield from until(lambda: any(b_.text() == "استئناف" for b_ in w.patch_dl.findChildren(QtWidgets.QPushButton)))
+            app_mod.dl_update("pub:p:1", status="error", err="تعذر")
+            yield from until(lambda: any(b_.text() == "أعد المحاولة" for b_ in w.patch_dl.findChildren(QtWidgets.QPushButton)))
+            _cb["ev"](dict(_ps, dl="start"))
+            # الموقع رفض محرك البرنامج من أول الملف: يعود التنزيل إلى النافذة التي سلّمته، بلا ضغطة ثانية
+            _tk, _snd = [], w.web_send
+            w.web_send = lambda pr, **c_: _tk.append(c_)
+            try:
+                w.web_given = {"pub:p:1": ("pub:p:1", "patch_proc")}
+                app_mod.dl_update("pub:p:1", direct={"name": "p x.zip", "url": "https://h.io/p x.zip"})
+                assert w.web_dl_take("pub:p:1") and _tk == [{"cmd": "take", "key": "pub:p:1", "url": "https://h.io/p%20x.zip"}], _tk
+                w.web_given = {}
+                assert w.web_dl_take("pub:p:1") is False
+            finally:
+                w.web_send = _snd
             _cb["ev"]({"dl": "done", "key": "pub:p:1", "path": prpa})
             t_end = time.time() + 20
             while not app_mod.patch_list(pg):
@@ -3305,6 +3332,15 @@ def drive():
             assert len(_told) == 1, _told
             w.open_game(pg)
             yield from until(lambda: w.patches_host.ready and "وحُدّثت اللعبة بعده" in _ptx())
+            _sts, app_mod.steam_site = app_mod.steam_site, lambda p_, e_: "https://www.maker.com/g"  # لا صفحة باتش معروفة: موقعها الرسمي
+            try:
+                w.open_game(pg)
+                yield from until(lambda: w.patches_host.ready and "maker.com" in _ptx())
+                _pbs()["افتح الموقع"].click()
+                assert _cb["args"]["url"] == "https://www.maker.com/g" and _cb["args"]["patch"]["game"] == pg, _cb["args"]
+                shot(w, "patches_card_site")
+            finally:
+                app_mod.steam_site = _sts
         finally:
             app_mod.patch_index, w.open_f95_store, w.toast = _idx, _ofs, _tst
             w.web_spawn, w.web_ready = _ws, _wr
@@ -3978,14 +4014,11 @@ def drive():
         yield 100
         shot(w, "game_page_hub")
         w.go(0)  # أول فتح لصفحة لعبة: مكانها ما زال بمقاسه الابتدائي (640) حتى تظهر
-        _vp = w.game_scroll.verticalScrollBarPolicy()  # بلا ظهور شريط التمرير وقتها: كان ظهوره يصحح الترتيب صدفةً
-        w.game_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
         w.game_scroll.resize(640, 480)
         w.open_game(renpy)
         yield 400
         assert w.game_scroll.viewport().width() > 1000 and w.game_scroll.widget().layout().contentsMargins().left() == 48 and \
             _gx(w.gp["bar"]).top() < _gx(w.game_stage).bottom(), "أول فتح للصفحة رُتّب لنافذة ضيقة"
-        w.game_scroll.setVerticalScrollBarPolicy(_vp)
         _sz0 = w.size()
         w.resize(820, 700)  # نافذة ضيقة: اللوحة تنزل تحت المعرض
         yield 300
@@ -4001,6 +4034,15 @@ def drive():
         w.open_game(w.game_path)
         yield 400
         assert w._gl_built == "bar" and w.game_play.isVisible()
+        # صفحة بطول النافذة تقريباً: ارتفاع المعرض يتبع عرضها، فظهور شريط التمرير كان يغيّر العرض ويخفيه بلا نهاية (انهيار على Mac)
+        for _x in range(-16, 20, 2):
+            _vp = w.game_scroll.viewport()
+            w.resize(_sz0.width(), w.height() - _vp.height() + w.game_scroll.widget().heightForWidth(_vp.width()) + _x)
+            w.open_game(w.game_path)
+            assert w.game_scroll.viewport().width() == _vp.width() == w.game_scroll.widget().width(), (_x, _vp.width())
+            yield 0
+        w.resize(_sz0)
+        yield 200
         _chk = lambda: any("فحص التعريب" in b_.text() for b_ in w.game_body.findChildren(QtWidgets.QPushButton))  # noqa: E731
         _gp0 = w.game_path
         for _e in [x for x in app_mod.lib_load() if os.path.isdir(x["path"]) and not x.get("original")][:12]:
