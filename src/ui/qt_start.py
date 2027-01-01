@@ -34,6 +34,9 @@ def qt_gui():
         except Exception:  # noqa
             pass
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication(sys.argv)
+    # الواجهة تأخذ قفل بايثون آلاف المرات في فتح صفحة، وتنتظر الخيط الخلفي في كل مرة هذه المدة (الأصل 5 مللي ثانية، فيقف
+    # البرنامج ثواني والتعريب أو الفحص يعمل). الخيوط الخلفية تبطئ نحو 2% فقط.
+    sys.setswitchinterval(0.001)
     app.setApplicationName("Game Arabizer")
     try:  # أيقونة النافذة وشريط المهام / الـDock
         _pm = QtGui.QPixmap()

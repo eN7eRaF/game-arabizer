@@ -146,18 +146,17 @@ def store_updates_bg(self):
     """يفحص في الخلفية نسخ ألعاب المتاجر المثبتة، مرة كل يوم لكل لعبة. النتيجة في صفحة اللعبة والتنزيلات."""
     if getattr(self, "_store_upd_busy", False):
         return
-    now = time.time()
-    keys = [j["key"] for j in dl_load().values() if (j.get("gog_files") or j.get("epic_files") or j.get("amazon_files")) and j.get("status") == "done"
-            and store_account(j["store"]) and os.path.isdir(j.get("dest") or "") and now - (j.get("chk_t") or 0) > self.STORE_UPD_AGE]
-    if not keys:
-        return
     self._store_upd_busy = True
 
     def job():
-        try:
+        now = time.time()
+        try:  # السجل والمجلدات تُقرأ هنا لا في خيط الواجهة: قرص نائم يوقفها ثواني
+            keys = [j["key"] for j in dl_load().values()
+                    if (j.get("gog_files") or j.get("epic_files") or j.get("amazon_files")) and j.get("status") == "done"
+                    and store_account(j["store"]) and os.path.isdir(j.get("dest") or "") and now - (j.get("chk_t") or 0) > self.STORE_UPD_AGE]
             for k in keys:
                 dl_update(k, chk_t=now)
-            found = dl_check_updates(keys)
+            found = dl_check_updates(keys) if keys else []
         except Exception as ex:  # noqa
             _diag("store updates: %r" % ex)
             found = []

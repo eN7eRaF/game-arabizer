@@ -1889,7 +1889,9 @@ def drive():
             yield from until(lambda: not getattr(w, "_store_upd_busy", False))
             app_mod.gog_latest_ver = lambda j_: "build:2|"
             app_mod.dl_update("gog:77", chk_t=0)
-            w.store_updates_bg()
+            with DiskWatch() as _dw:
+                w.store_updates_bg()
+            assert not _dw.hits, "فحص نسخ المتاجر يقرأ القرص في خيط الواجهة: %s" % _dw.hits
             yield from until(lambda: app_mod.dl_load()["gog:77"].get("update_ver"))
             w.open_game(_gd1)
             yield from until(lambda: _btn() is not None)
