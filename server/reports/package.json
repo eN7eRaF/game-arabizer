@@ -1,0 +1,7 @@
+{
+  "name": "arabizer-reports",
+  "private": true,
+  "type": "module",
+  "scripts": { "test": "node --test" },
+  "devDependencies": { "miniflare": "5.20261217.1" }
+}

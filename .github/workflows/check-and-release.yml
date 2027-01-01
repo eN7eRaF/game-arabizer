@@ -14,6 +14,7 @@ on:
     paths-ignore:
       - "unity-plugin/**"
       - "steam-art/**"
+      - "server/**"            # وسيط التقارير: له فحصه (reports-server.yml) وليس في البرنامج
       - "version.txt"          # رفع النشر نفسه لا يلغي فحص الماك الجاري
       - "GameArabizer.zip"
   pull_request:

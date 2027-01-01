@@ -1,0 +1,25 @@
+# وسيط تقارير «معرّب الألعاب». الخطة المجانية وحدها: لا R2 ولا خدمة تحتاج بطاقة.
+name = "arabizer-reports"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+workers_dev = true
+
+# السجلات مغلقة: لا يُحفظ طلب ولا عنوان إنترنت
+[observability]
+enabled = false
+
+# تُنشأ مرة واحدة داخل الاتحاد الأوروبي، ولا يمكن نقلها بعدها:
+#   npx wrangler d1 create arabizer-reports --jurisdiction=eu
+# والرقم الذي يطبعه الأمر يوضع هنا (ليس سراً)
+[[d1_databases]]
+binding = "DB"
+database_name = "arabizer-reports"
+database_id = "00000000-0000-0000-0000-000000000000"
+
+# الحذف التلقائي كل ليلة
+[triggers]
+crons = ["17 1 * * *"]
+
+# سرّان يُضافان بالأمر `npx wrangler secret put <الاسم>`، ولا يُكتبان في أي ملف:
+#   READ_KEY  مفتاح قراءة التقارير (لا يحذف ولا يكتب)
+#   SALT      نص عشوائي طويل لبصمة عنوان الإنترنت
