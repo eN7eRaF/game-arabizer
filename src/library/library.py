@@ -188,45 +188,94 @@ def _hash12(path):
     return hashlib.md5(os.path.abspath(path).encode("utf-8")).hexdigest()[:12]
 
 
-def migrate_game_path(old, new):
-    """ينقل كل ما يرتبط بمسار اللعبة القديم إلى الجديد: المكتبة، الترجمات، المسودات، البلاغات، الأسماء،
-    الأغلفة، وملفات حفظ ألعاب RPG Maker. (النسخة الاحتياطية للأصل داخل مجلد اللعبة فتنتقل معها.)"""
-    old, new = os.path.abspath(old), os.path.abspath(new)
-    # المجلدات الفرعية الشائعة (game/ www/ ...): نطابق قديمها بجديدها نسبياً
-    pairs = [(old, new)]
-    try:
-        for d1 in os.listdir(new):
-            p1 = os.path.join(new, d1)
-            if not os.path.isdir(p1) or d1.startswith("."):
+_KEYED_FILES = re.compile(r"(?i)\.(qsp|gam|exe|nw|love|zip|pck|pak|asar|dat)$")  # ملف لعبة تُسمّى بيانات البرنامج بمساره
+
+
+def _moved_pairs(old, new, depth=4):
+    """مجلدات اللعبة وملفات تشغيلها بمكانيها القديم والجديد: [(قديم، جديد، مجلد؟)]. بيانات البرنامج مسمّاة بمسار مجلد
+    اللعبة، أو مجلد فرعي فيها (www، game…)، أو ملف تشغيل منها. الصور والأصوات لا تُجمع: هي بالآلاف ولا بيانات باسمها."""
+    pairs, queue = [(old, new, True)], [(old, new, 1)]
+    for o, n, lv in queue:
+        try:
+            with os.scandir(n) as it:
+                ents = list(it)
+        except OSError:
+            continue
+        for x in ents:
+            isd = x.is_dir(follow_symlinks=False)
+            if x.name.startswith(".") or x.name in (BACKUP_DIR, "_arabizer_work") or not (isd or _KEYED_FILES.search(x.name)):
                 continue
-            pairs.append((os.path.join(old, d1), p1))
-            try:
-                for d2 in os.listdir(p1)[:60]:
-                    p2 = os.path.join(p1, d2)
-                    if os.path.isdir(p2) and not d2.startswith("."):
-                        pairs.append((os.path.join(old, d1, d2), p2))
-            except OSError:
-                pass
-    except OSError:
-        pass
-    hmap = {_hash12(a): _hash12(b) for a, b in pairs}
+            pairs.append((os.path.join(o, x.name), x.path, isd))
+            if isd and lv < depth:
+                queue.append((os.path.join(o, x.name), x.path, lv + 1))
+    return pairs
+
+
+# مجلدات البيانات المسمّاة بمسار اللعبة: بصمة المسار (ومعها لاحقة، أو قبلها qnav_)، أو «اسم المجلد-بصمة»
+GAME_KEYED_DIRS = ("memories", "drafts", "flags", "refused", "names", "manual", "nwjs_profiles", "qnav_saves", "patches",
+                   "wine-games", "proton", "renpyweb", "love_games", "nw_apps")
+
+
+def move_game_data(old, new):
+    """يعيد تسمية بيانات اللعبة في مجلد البرنامج بعد نقلها: الترجمات، وبيئة Windows وحفظها، وملف المتصفح، وأصول الباتش.
+    ما كان للمكان الجديد من قبل لا يُستبدل. يعيد عدد ما انتقل."""
+    import hashlib
+    md5, sha = {}, {}
+    for a, b, isd in _moved_pairs(old, new):
+        md5[_hash12(a)] = _hash12(b)
+        base = os.path.basename((b if isd else os.path.dirname(b)).rstrip("/"))
+        sha[hashlib.sha1(a.encode("utf-8")).hexdigest()[:8]] = "%s-%s" % (
+            re.sub(r"[^\w.-]+", "_", base)[:40] or "game", hashlib.sha1(b.encode("utf-8")).hexdigest()[:8])
     moved = 0
-    for sub in ("memories", "drafts", "flags", "names", "nwjs_profiles", "manual"):
+    for sub in GAME_KEYED_DIRS:
         d = os.path.join(CACHE_DIR, sub)
         try:
             names = os.listdir(d)
         except OSError:
             continue
         for n in names:
-            h = n[:12]
-            if h in hmap and hmap[h] != h:
-                dst = os.path.join(d, hmap[h] + n[12:])
-                if not os.path.exists(dst):
-                    try:
-                        os.replace(os.path.join(d, n), dst)
-                        moved += 1
-                    except OSError:
-                        pass
+            m = re.match(r"(?s)(qnav_)?([0-9a-f]{12})(.*)$", n)
+            s = re.match(r"(?s).+-([0-9a-f]{8})(\.\w+)?$", n)
+            if m and m.group(2) in md5:
+                to = (m.group(1) or "") + md5[m.group(2)] + m.group(3)
+            elif s and s.group(1) in sha:
+                to = sha[s.group(1)] + (s.group(2) or "")
+            else:
+                continue
+            dst = os.path.join(d, to)
+            if to != n and not os.path.exists(dst):
+                try:
+                    os.replace(os.path.join(d, n), dst)
+                    moved += 1
+                except OSError:
+                    pass
+    return moved
+
+
+@_lib_step
+def lib_heal_moved():
+    """ألعاب نُقلت بإصدار سابق لم ينقل بيئتها وأصول باتشها: تُنقل الآن مرة واحدة. يعيد عدد ما انتقل."""
+    items, n, changed = lib_load(), 0, False
+    paths = {os.path.abspath(e.get("path") or "") for e in items}
+    for e in items:
+        old, new = e.get("moved_from"), e.get("path")
+        if not old or not new or e.get("moved_done") == old or not os.path.isdir(new):
+            continue
+        if os.path.exists(old) or os.path.abspath(old) in paths:
+            continue  # في المكان القديم لعبة الآن: بياناته لها. يُعاد الفحص إن خلا
+        n += move_game_data(os.path.abspath(old), os.path.abspath(new))
+        e["moved_done"] = old
+        changed = True
+    if changed:
+        lib_save(items)
+    return n
+
+
+def migrate_game_path(old, new):
+    """ينقل كل ما يرتبط بمسار اللعبة القديم إلى الجديد: المكتبة، وبياناتها في مجلد البرنامج (move_game_data)، والأغلفة.
+    (النسخة الاحتياطية للأصل داخل مجلد اللعبة فتنتقل معها.)"""
+    old, new = os.path.abspath(old), os.path.abspath(new)
+    moved = move_game_data(old, new)
     ho, hn = _hash12(old), _hash12(new)
     try:
         for n in os.listdir(COVER_DIR):
@@ -252,7 +301,7 @@ def migrate_game_path(old, new):
             if os.path.abspath(e.get("path", "")) == old:
                 items[i] = fix(e)
                 items[i]["path"] = new
-                items[i]["moved_from"] = old
+                items[i]["moved_from"] = items[i]["moved_done"] = old
         lib_save(items)
     return moved
 
@@ -581,6 +630,14 @@ def game_update_adopt(root, changed, log=print):
 @_lib_step
 def lib_remove(path):
     ap = os.path.abspath(path)
+    try:  # هويتها تُعرف من اسمها في المكتبة: نحفظها قبل إزالتها، فلا تُعد نسخ باتشاتها لعبة محذوفة وهي على القرص
+        c = load_cfg()
+        keys = {p: k for p, k in (c.get("lib_removed_keys") or {}).items() if p != ap}
+        keys[ap] = tr_game_key(ap)
+        c["lib_removed_keys"] = dict(list(keys.items())[-300:])
+        save_cfg(c)
+    except Exception:  # noqa
+        pass
     lib_save([x for x in lib_load() if os.path.abspath(x.get("path", "")) != ap])
     try:  # أزالها المستخدم وملفاتها باقية: لا تُعرض عليه من جديد بين «مثبتة وليست في مكتبتك»
         if os.path.isdir(ap):

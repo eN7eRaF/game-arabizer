@@ -45,6 +45,8 @@ python3 ../game-arabizer/tools/report_summary.py reports/<الجهاز>/<الت�
   `caveman-compress` (يضغط ملفات التعليمات؛ يرسل النص لمزوّد النموذج؛ لا يُشغَّل على `CLAUDE.md` إلا بطلب المستخدم).
 - **اقتصاد التوكنز**: سجلات الألعاب والتقارير كبيرة — `grep`/`tail`/`head` لا قراءة كاملة. البحث الواسع لـ
   `cavecrew-investigator` أو `caveman-explore`. من الملف الطويل الجزء المطلوب فقط.
+- مجلد أو ملف جديد تحت `CACHE_DIR`: سطره في `STORAGE_DIRS` (`src/library/storage.py`)، وإن كان اسمه من مسار اللعبة ففي
+  `GAME_KEYED_DIRS` أيضاً (`library.py`) لينتقل معها. `test_core` (`StorageSafety`) يرفض غير المسجّل.
 - أيقونة البرنامج وصور Steam: `tools/make_icons.py` يرسمها من علامة «ع» الذهبية (لا تُعدَّل يدوياً).
 - نصوص الواجهة وأسماء المنصات ومكان كل خيار جديد: `docs/project/UI-TEXT.md`، و`test_core` (`UIText` و`SettingsMap`) يرفض المخالف.
 - نظافة الكود: `python3 tools/code_health.py` (بعد البناء) يسرد التعريفات غير المذكورة، والتكرار، و`import` والمتغيرات

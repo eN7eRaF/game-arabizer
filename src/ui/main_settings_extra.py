@@ -18,6 +18,10 @@ def settings_storage(self):
     legend = QtWidgets.QWidget()
     lf = FlowLayout(legend, 16)
     sl.addWidget(legend)
+    note = ar_label("", "setDesc", True)
+    note.hide()
+    sl.addWidget(note)
+    descs = {k: ar_label(desc + ".", "setDesc", True) for k, (_t, desc) in STORAGE_CLEAN.items()}
 
     gamesw = QtWidgets.QWidget()
     gv = QtWidgets.QVBoxLayout(gamesw)
@@ -32,11 +36,12 @@ def settings_storage(self):
     grid.setColumnStretch(0, 1)
     grid.setColumnStretch(1, 1)
     gv.addWidget(grid_w)
-    self.stor_ui = dict(total=total, bar=bar, legend=legend, lf=lf, status=status, grid=grid, gen=0, data=None)
+    self.stor_ui = dict(total=total, bar=bar, legend=legend, lf=lf, status=status, grid=grid, gen=0, data=None, note=note, descs=descs)
     return [
         group("المساحة", [sumc]),
-        group("التنظيف", [srow(title, desc + ".", button("تنظيف", "pillBtn", lambda k=k: self.storage_clean_ui(k)))
-                          for k, (title, desc) in STORAGE_CLEAN.items()],
+        group("التنظيف", [srow(title, descs[k], button("حذف" if k in STORAGE_ASK else "تنظيف", "pillBtn",
+                                                            lambda k=k: self.storage_clean_ui(k)))
+                          for k, (title, _d) in STORAGE_CLEAN.items()],
               button("تنظيف المؤقت كله", "pillBtn", self.cache_clear_ui)),
         group("الألعاب المعرّبة", [gamesw], button("إعادة الحساب", "pillBtn", lambda: self.storage_refresh(force=True))),
         group("الملفات على جهازك", [srow("مجلد بيانات البرنامج", "ذاكرة الترجمة والأغلفة والسجلات محفوظة هنا على جهازك.", button(
@@ -86,9 +91,15 @@ def storage_render(self, data):
             n = data["kinds"].get(k, 0)
             if not n:
                 continue
-            lb = QtWidgets.QLabel('<span style="color:%s">●</span>&nbsp; %s&nbsp; <b>%s</b>' % (col, name, "\u2068%s\u2069" % fmt_size(n)))
+            lb = QtWidgets.QLabel('\u200f<span style="color:%s">●</span>&nbsp; %s&nbsp; <b>%s</b>' % (col, name, "\u2068%s\u2069" % fmt_size(n)))
             lb.setObjectName("setDesc")
             lf.addWidget(lb)
+        for k, lb in ui["descs"].items():
+            n = (data.get("clean") or {}).get(k, 0)
+            lb.setText("%s %s. %s." % ("يتحرر" if k != "orphans" else "حجمها", "\u2068%s\u2069" % fmt_size(n), STORAGE_CLEAN[k][1])
+                       if n else "لا شيء منها الآن. %s." % STORAGE_CLEAN[k][1])
+        ui["note"].setText(storage_note(data))
+        ui["note"].show()
         grid = ui["grid"]
         while grid.count():
             it = grid.takeAt(0)
@@ -143,14 +154,50 @@ def storage_game_card(self, g):
     return c
 
 
+def storage_busy(self):
+    """ما لا يُنظَّف الآن لأنه قيد الاستعمال: مؤقت متصفح مفتوح، وخطوط Unity أثناء التعريب."""
+    web, out = os.path.join(CACHE_DIR, "web"), []
+    if self.web_open():
+        out.append(os.path.join(web, "cache"))
+    if self.steam_chat_running():
+        out.append(os.path.join(web, "steam-chat", "cache"))
+    if self.busy:
+        out.append(os.path.join(CACHE_DIR, "tmp_fonts"))
+    return out
+
+
 def storage_clean_ui(self, kind):
+    """تنظيف نوع واحد. المؤقت مباشرة، وما يحتاج قرار اللاعب (STORAGE_ASK) بعد أن يرى بنوده وأحجامها."""
     title = STORAGE_CLEAN.get(kind, ("", ""))[0]
+    if kind not in STORAGE_ASK:
+        return self.storage_clean_run([kind], title)
+
+    def ask(items):
+        if not items:
+            return self.toast(title, "لا شيء منها الآن")
+        lines = ["• \u2068%s\u2069: \u2068%s\u2069" % (x["name"], fmt_size(x["size"])) for x in items[:12]]
+        if len(items) > 12:
+            lines.append("وبقيتها: %d" % (len(items) - 12))
+        r = QtWidgets.QMessageBox.question(
+            self, "حذف " + title, "%s\n\n%s.\n\nحذفها؟" % ("\n".join(lines), STORAGE_CLEAN[kind][1]),
+            QtWidgets.QMessageBox.StandardButton.Yes | QtWidgets.QMessageBox.StandardButton.No,
+            QtWidgets.QMessageBox.StandardButton.No)
+        if r == QtWidgets.QMessageBox.StandardButton.Yes:
+            self.storage_clean_run([kind], title)
 
     def job():
-        freed = storage_clean(kind)
-        self.bridge.ui.emit(lambda: (self.toast("✔ تنظيف: " + title, "حُرّرت %s" % fmt_size(freed)
-                                                if freed else "لا شيء يحتاج تنظيفاً"),
-                                     self.storage_refresh(force=True)))
+        items = storage_clean_list(kind)
+        self.bridge.ui.emit(lambda: ask(items))
+    threading.Thread(target=job, daemon=True).start()
+
+
+def storage_clean_run(self, kinds, title):
+    """ينظّف في الخلفية، ثم يقول كم زادت المساحة الحرة فعلاً بقياسها قبل التنظيف وبعده."""
+    busy = self.storage_busy()
+
+    def job():
+        r = storage_clean_measured(kinds, busy)
+        self.bridge.ui.emit(lambda: (self.toast(title, storage_result_text(r, kinds, busy)), self.storage_refresh(force=True)))
     threading.Thread(target=job, daemon=True).start()
 
 
@@ -539,16 +586,11 @@ def ai_order_dialog(self):
 
 
 def cache_clear_ui(self):
-    """«تنظيف المؤقت كله»: الصور والمقاطع والتنزيلات والسجلات القديمة (تُعاد عند الحاجة)."""
+    """«تنظيف المؤقت كله»: كل ما في STORAGE_TEMP، بعد سؤال واحد."""
     r = QtWidgets.QMessageBox.question(
         self, "تنظيف المؤقت كله",
-        "يُحذف المؤقت فقط: صور ومقاطع صفحات الألعاب، ملفات التنزيل المستخدمة، والسجلات الأقدم من 7 أيام.\n\n"
-        "لا تُمس ترجماتك ولا ألعابك ولا الأغلفة التي اخترتها بنفسك. متابعة؟")
-    if r != QtWidgets.QMessageBox.StandardButton.Yes:
-        return
-
-    def job():
-        freed = sum(storage_clean(k) for k in ("media", "downloads", "logs"))
-        self.bridge.ui.emit(lambda: (self.toast("✔ نُظّف المؤقت كله", "حُرّرت %s" % fmt_size(freed)),
-                                     self.storage_refresh(force=True)))
-    threading.Thread(target=job, daemon=True).start()
+        "يُنظَّف المؤقت فقط: %s.\n\n"
+        "لا تُمس ترجماتك ولا ألعابك ولا حفظها ولا الأغلفة التي اخترتها بنفسك. متابعة؟"
+        % "، و".join(STORAGE_CLEAN[k][0] for k in STORAGE_TEMP))
+    if r == QtWidgets.QMessageBox.StandardButton.Yes:
+        self.storage_clean_run(STORAGE_TEMP, "تنظيف المؤقت كله")

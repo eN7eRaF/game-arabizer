@@ -63,7 +63,22 @@ def web_spawn(self, args, on_event, on_exit, safe=False, flag="--web"):
     pr.finished.connect(fin)
     script = os.path.abspath(sys.modules[__name__].__file__) if __name__ in sys.modules else os.path.abspath(sys.argv[0])
     pr.start(sys.executable, [script, flag, json.dumps(args, ensure_ascii=False)])
+    if flag == "--web":
+        self.web_procs = [x for x in getattr(self, "web_procs", []) if self.web_alive(x)] + [pr]
     return pr
+
+
+def web_alive(self, pr):
+    """عملية المتصفح هذه ما زالت تعمل (أو تبدأ)؟"""
+    try:
+        return pr is not None and pr.state() != QtCore.QProcess.ProcessState.NotRunning
+    except RuntimeError:
+        return False
+
+
+def web_open(self):
+    """نافذة من المتصفح المدمج مفتوحة الآن (غير دردشة Steam)؟"""
+    return any(self.web_alive(x) for x in getattr(self, "web_procs", []))
 
 
 def web_send(self, pr, **cmd):
