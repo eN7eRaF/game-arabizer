@@ -1051,6 +1051,9 @@ def drive():
                 yield 60
             _rg.setCurrentRow(0)
             QTest.keyClick(_rg, QtCore.Qt.Key.Key_Space)
+            from PySide6.QtGui import QKeyEvent as _KE
+            _rg.keyPressEvent(_KE(QtCore.QEvent.Type.KeyPress, QtCore.Qt.Key.Key_Space,
+                                  QtCore.Qt.KeyboardModifier.NoModifier, " ", True))  # تكرار تلقائي: لا أمر ثانٍ
             yield 60
             assert _calls == [("play", renpy), ("job", renpy), ("open", renpy), ("play", renpy)], _calls
         finally:

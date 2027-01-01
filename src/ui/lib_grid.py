@@ -572,7 +572,7 @@ class LibGrid(StoreGrid):
             return
         self.keys = True
         if ev.key() == Qt.Key.Key_Space and card:  # تشغيلها مباشرة، كعلامة التشغيل بالفأرة
-            if card.can_play():
+            if card.can_play() and not ev.isAutoRepeat():  # إبقاء المفتاح مضغوطاً أمر واحد
                 QtCore.QTimer.singleShot(0, card.play)
             return
         super().keyPressEvent(ev)
