@@ -16,7 +16,7 @@ cd ../game-arabizer-reports && git pull -q && git log -15 --format='%ci %s' -- r
 python3 ../game-arabizer/tools/report_summary.py reports/<الجهاز>/<التقرير>.zip
 ```
 - «وصف المستخدم» وصوره أولاً (مهارة `analyze-report`). قارن إصدار التقرير بآخر إصدار: ما أُصلح بعده لا يُعاد.
-- Sentry (يصل تلقائياً من كل المستخدمين منذ 5.91.0): `search_issues` (المنظمة `game-arabizer`، المشروع
+- Sentry (منذ 5.221.1 ممن وافق على الإرسال وحدهم، فقلّة الأخطاء ليست دليل سلامة): `search_issues` (المنظمة `game-arabizer`، المشروع
   `game-arabizer-app`، `is:unresolved`). مكان الخطأ بمسار `src/` ورقم السطر. بعد الإصلاح: `update_issue` resolved مع الإصدار.
 - لا تقرير جديد ← سطر واحد وتابع.
 - في الرد: سطر لكل تقرير (اللعبة ← السبب ← ما أصلحته أو ما ينقص).

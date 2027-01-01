@@ -3,6 +3,7 @@ core/header.py
 core/patch_notes.py
 core/startup_guard.py
 core/telemetry.py
+core/outbox.py
 core/safe_archive.py
 core/arabic_text.py
 engines/formats_basic.py
@@ -181,6 +182,7 @@ ui/main_pages.py
 ui/main_settings.py
 ui/main_dialogs.py
 ui/main_settings_extra.py
+ui/main_reports.py
 ui/main_storage.py
 ui/main_nav.py
 ui/main_jobs.py
