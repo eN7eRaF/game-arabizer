@@ -1410,8 +1410,6 @@ def sync_running(self, p):
     try:
         if getattr(self, "game_path", None) == p and hasattr(self, "game_play"):
             self.set_play_state(p, "running" if on else "idle")
-        if getattr(self, "hero_path", None) == p:
-            self.hero_play_sync()
     except RuntimeError:
         pass
 

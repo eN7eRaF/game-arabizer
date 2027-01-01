@@ -571,6 +571,10 @@ class LibGrid(StoreGrid):
             QtCore.QTimer.singleShot(0, card.open)
             return
         self.keys = True
+        if ev.key() == Qt.Key.Key_Space and card:  # تشغيلها مباشرة، كعلامة التشغيل بالفأرة
+            if card.can_play():
+                QtCore.QTimer.singleShot(0, card.play)
+            return
         super().keyPressEvent(ev)
         self.scrollTo(self.currentIndex())
         self.viewport().update()

@@ -476,11 +476,6 @@ def qss(theme, accent=None):
     QPushButton#thumbTile:hover { background: %(panel3)s; color: %(text)s; }
     QLabel#pageH1 { font-size: 20px; font-weight: 600; }
     QLabel#pageSub { font-size: 14px; color: %(muted)s; }
-    QFrame#contCard { background: %(panel)s; border: none; border-radius: 16px; }
-    QLabel#contMeta { font-size: 13px; color: %(muted)s; }
-    QLabel#contTitle { font-size: 26px; font-weight: 600; }
-    QLabel#contPct { font-size: 13px; color: %(accent)s; }
-    QLabel#contPct[full="true"] { color: %(ok)s; }
     QLabel#acctName { font-size: 16px; font-weight: 500; }
     QLabel#acctSub { font-size: 13px; color: %(muted)s; }
     QLabel#acctSub[tone="ok"] { color: %(ok)s; }
@@ -530,6 +525,8 @@ def qss(theme, accent=None):
     QLabel#rowInfo { font-size: 13px; color: %(muted)s; }
     QLabel#tabCount { font-size: 13px; color: %(faint)s; }
     QToolButton#rowIcon { background: transparent; border: none; border-radius: 8px; }
+    QPushButton#rowIcon { background: transparent; border: none; border-radius: 8px; padding: 6px; min-height: 0; }
+    QPushButton#rowIcon:hover, QPushButton#rowIcon:focus { background: %(panel2)s; }
     QToolButton#rowIcon:hover, QToolButton#rowIcon:focus { background: %(panel2)s; }
     QPlainTextEdit#opsLog { font-size: 12px; color: %(muted)s; }
     QLabel#notice { background: %(panel3)s; color: %(text)s; border-radius: 12px; padding: 10px 18px; font-size: 13px; }

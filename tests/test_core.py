@@ -9737,6 +9737,31 @@ class LibraryViews(unittest.TestCase):
                 x = list(cols.values())
                 self.assertTrue(all(a[0] >= b[0] + b[1] for a, b in zip(x, x[1:])) and x[-1][0] >= 0, (w, h, cols))
 
+    def test_recent_row(self):
+        now, d = time.time(), tempfile.mkdtemp(dir=HOME)
+        def g(n, **kw):
+            p = os.path.join(d, n)
+            if n != "gone":
+                os.makedirs(p, exist_ok=True)
+            return dict({"path": p, "name": n}, **kw)
+        items = [g("old", last_played=now - 9e5), g("both", last_played=now - 5000, arabized_at=now - 100, installed_at=now - 9000),
+                 g("new", installed_at=now - 50), g("gone", last_played=now), g("none", installed_at=0, added=now),
+                 g("v1", group="x", last_played=now - 300), g("v2", group="x", arabized_at=now - 200)]
+        self.assertEqual([(x["name"], w) for x, w, _t in APP.lib_recent_list(items)],
+                         [("new", "install"), ("both", "arabic"), ("v2", "arabic"), ("old", "play")])
+        many = [g("m%02d" % i, last_played=now - i) for i in range(40)]
+        self.assertEqual([x["name"] for x, _w, _t in APP.lib_recent_list(many)], ["m%02d" % i for i in range(15)])
+        self.assertEqual(APP.lib_recent_list([]), [])
+
+    def test_recent_text(self):
+        noon = time.mktime((2026, 12, 31, 12, 0, 0, 0, 0, -1))
+        t = lambda why, h, **kw: APP.lib_recent_text(why, noon - h * 3600, noon, **kw)  # noqa: E731
+        self.assertEqual(t("play", 3), "لعبتها اليوم")
+        self.assertEqual(t("install", 14), "ثُبّتت أمس")  # قبل منتصف الليل: أمس وإن لم يمضِ يوم كامل
+        self.assertEqual(t("arabic", 50), "اكتمل تعريبها منذ يومين")
+        self.assertEqual(t("arabic", 24 * 12, short=True), "عُرّبت منذ 12 يوماً")
+        self.assertEqual(t("play", -5), "لعبتها اليوم")
+
     def test_big_screen_keeps_saved(self):
         c = {"lib_view": "mini", "lib_size": {"mini": 0}}
         self.assertEqual(APP.lib_view_get(c, big=True), ("cover", 1))
@@ -19100,7 +19125,7 @@ class SettingsMap(unittest.TestCase):
         "لعبة لم تتعرّب كما ينبغي؟": "الإبلاغ عن مشكلة", "طول السطر": None, "حذف التشكيل": None,
         "وضع الشاشة الكبيرة": "الشاشة الكبيرة", "المظهر": None, "لون التمييز": None, "أصوات الواجهة": None, "إضاءة الغلاف": None,
         "تمديد الشريط الجانبي عند الوقوف عليه": "تمديد الشريط الجانبي", "الصفحة عند فتح البرنامج": None,
-        "بطاقة «آخر ما لعبت»": None, "شكل صفحة اللعبة": None, "تشغيل المقطع تلقائياً": None, "جولة الترحيب": None, "الإصدار": None,
+        "صف «آخر ما لعبت»": None, "شكل صفحة اللعبة": None, "تشغيل المقطع تلقائياً": None, "جولة الترحيب": None, "الإصدار": None,
         "التحديث التلقائي": None, "إعادة التعريب بعد تحديث اللعبة": None, "مجلد بيانات البرنامج": None,
         "إرسال تقارير الأخطاء تلقائياً": None, "رفع التقارير إلى GitHub": None, "مزامنة التعريبات بين أجهزتك": None,
         "الحفظ السحابي": None, "منطقة التنزيل": None, "تفعيل مفتاح لعبة": None, "إخفاء ألعابك المخفية": None,

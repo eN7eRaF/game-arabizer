@@ -62,6 +62,7 @@ def lib_view_apply(self):
     v = self.lib_view_now()
     for s in self.sections:
         s.set_view(*v)
+    self.lib_recent.set_view(*v)
     self.sections_box.setSpacing(12 if v[0] == "list" else 26)  # العناوين قريبة من سطورها
     self.lib_head.sync()
     self.lib_view_btn_sync()
@@ -99,3 +100,29 @@ def lib_spot_back(self, spot):
     g = card.grid
     y = g.mapTo(body, QtCore.QPoint(0, 0)).y() + g.visualRect(g.model().index(g.rows[card.key], 0)).y()
     bar.setValue(y - spot[1])
+
+
+# ================= صف «آخر ما لعبت» =================
+def lib_recent_sync(self, items):
+    """items: كل المكتبة، أو لا شيء أثناء البحث والتصفية."""
+    rows = [] if cfg.get("lib_recent", True) is False else lib_recent_list(items)
+    self.lib_recent.fill([(GameCard(self, x), why, t) for x, why, t in rows])
+
+
+def lib_recent_show(self, on):
+    cfg["lib_recent"] = bool(on)
+    save_cfg(cfg)
+    sw = getattr(self, "lib_recent_sw", None)
+    if sw is not None:
+        sw.blockSignals(True)
+        sw.setChecked(bool(on))
+        sw.blockSignals(False)
+    self.refresh_library()
+    if not on:
+        self.statusBar().showMessage("أُخفي صف «آخر ما لعبت». يعود من %s" % settings_path("library"), 8000)
+
+
+def lib_cards_of(self, key):
+    """بطاقات اللعبة المعروضة الآن: في المكتبة، وفي صف «آخر ما لعبت» إن كانت فيه."""
+    g = self.lib_recent.grid
+    return [c for c in (self.lib_cards.get(key), g.cards[g.rows[key]] if key in g.rows else None) if c is not None and c.grid is not None]
