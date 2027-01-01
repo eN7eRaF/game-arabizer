@@ -545,6 +545,8 @@ def dl_cancel(key, delete_files=True):
                 epic_forget_gone(str(j["id"]))
         if j.get("installed_ver"):
             j.update(status="done", err=None, verify=None)
+            if j.get("dlc_was") is not None:  # لم يُطبَّق اختيار الإضافات
+                j.update(dlc_off=j["dlc_was"], dlc_was=None)
         else:
             d.pop(key, None)
             _store_rm_empty(j.get("dest") or "")

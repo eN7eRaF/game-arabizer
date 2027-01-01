@@ -85,10 +85,10 @@ def gog_owned_ids():
     return {str(x) for x in d.get("owned") or []}
 
 
-def gog_products(meta, pid, owned):
-    """اللعبة نفسها وما يملكه اللاعب من إضافاتها."""
+def gog_products(meta, pid, owned, off=None):
+    """اللعبة نفسها وما يملكه اللاعب من إضافاتها، بلا ما أزاله (off)."""
     ids = [str(p.get("productId")) for p in meta.get("products") or []]
-    return [str(pid)] + sorted(x for x in dict.fromkeys(ids) if x != str(pid) and x in owned)
+    return [str(pid)] + sorted(x for x in dict.fromkeys(ids) if x != str(pid) and x in owned and x not in (off or ()))
 
 
 def gog_ver(build, prods):
@@ -98,7 +98,7 @@ def gog_ver(build, prods):
 def gog_latest_ver(j):
     """رقم آخر نسخة كما يُحفظ في installed_ver، أو None إن لم تعد للعبة نسخة بالملفات."""
     got = gog_pick_build(j)
-    return gog_ver(got[1], gog_products(gog_json(got[1]["link"]), j["id"], gog_owned_ids())) if got else None
+    return gog_ver(got[1], gog_products(gog_json(got[1]["link"]), j["id"], gog_owned_ids(), j.get("dlc_off"))) if got else None
 
 
 def gog_lang_match(langs, code):
@@ -199,7 +199,7 @@ def gog_plan(j, picked=None):
         return None
     os_, b = got
     meta = gog_json(b["link"])
-    prods = gog_products(meta, j["id"], gog_owned_ids())
+    prods = gog_products(meta, j["id"], gog_owned_ids(), j.get("dlc_off"))
     base = b["link"].split("/meta/")[0] + "/meta/"
     lists = [(gog_json(base + gog_hash_path(d["manifest"])), str(d["productId"]))
              for d in gog_depots(meta, prods, j.get("lang") or "en")]
@@ -215,6 +215,11 @@ def gog_plan(j, picked=None):
         gog_read_depot(x, pid, out, prefix, cases)
     if not out["files"]:
         raise StoreError("لم أستطع قراءة قائمة ملفات اللعبة من GOG.")
+    if j.get("dlc_off") and j.get("installed_ver") and not gog_record(j):  # ثبّتها مثبّت GOG: ملفات المزالة من قائمتها هي
+        drop = {"files": {}, "links": {}, "parts": {}, "boxes": {}}
+        for d in gog_depots(meta, [str(x) for x in j["dlc_off"]], j.get("lang") or "en"):
+            gog_read_depot(gog_json(base + gog_hash_path(d["manifest"])), str(d["productId"]), drop, prefix, cases)
+        out["drop"] = drop["files"]
     return out
 
 
@@ -303,6 +308,7 @@ def gog_diff(j, plan, full, stop=None, say=None):
     old = (rec or {}).get("files") or {}
     roots = gog_backup_roots(dest) if os.path.isdir(dest) else []
     full = full or not old and bool(j.get("installed_ver"))
+    old = old or plan.get("drop") or {}
     need, seen = {}, [0, -1]
     total = sum(f["size"] for f in plan["files"].values()) or 1
 
@@ -771,12 +777,14 @@ def store_files_apply(j, plan, src, stop, progress=None, say=None):
     n = len(need) + len(gone)
     if not had:
         msg = "✔ ثُبّتت اللعبة وأضيفت إلى مكتبتك."
+    elif j.get("dlc_was") is not None:
+        msg = "✔ طُبّق اختيارك للإضافات."
     elif verify:
         msg = "أُصلح %s." % ar_n(n, "ملف واحد", "ملفان", "ملفات", "ملفاً") if n else "كل ملفات اللعبة سليمة."
     else:
         msg = "✔ حُدّثت اللعبة."
     return dest, msg, {"installed_ver": plan["ver"], "ver": plan["ver"], src.kind + "_files": True, "os": plan["os"], "files": [],
-                       "ver_name": plan["name"], "verify": None, "update_ver": None,
+                       "ver_name": plan["name"], "verify": None, "update_ver": None, "dlc_was": None,
                        "did": ("verify" if verify else "update") if had else "install", "changed": n if had else 0}
 
 

@@ -115,7 +115,7 @@ def steam_dlc_state(appid):
 
 def steam_install_size(data, branch="public", off=()):
     """(ما ينزل، ما تشغله) للفرع المختار مع الإضافات المختارة."""
-    down, disk = steam_download_size(0, data["info"], branch)
+    down, disk = steam_download_size(0, data["info"], branch) if data["info"] else data["base"]
     for x in data["dlc"]:
         if x["id"] not in off:
             down, disk = down + x["down"], disk + x["disk"]
