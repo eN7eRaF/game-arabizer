@@ -16526,6 +16526,92 @@ class PatchStates(PatchGame, unittest.TestCase):
         self.assertEqual(self.get("game/a.txt"), "a patch!")
 
 
+class VideoThatStalls(unittest.TestCase):
+    """تجمّد البرنامج عند مؤيد 5 دقائق (2027-01-01): مقطع متجر وقف تحميله بلا مهلة، والواجهة انتظرت المشغّل الذي يقرؤه."""
+
+    def setUp(self):
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        self.seen, self.go = [], threading.Event()
+        case = self
+
+        class Site(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_GET(self):
+                case.seen.append((self.path, self.headers.get("Range")))
+                body = b"#EXTM3U\nhttps://cdn.example/a.m4s\nseg.m4s\n" if "m3u8" in self.path else b"0123456789"
+                if self.path == "/old.m3u8":
+                    self.send_response(302)
+                    self.send_header("Location", "/new/v.m3u8")
+                    return self.end_headers()
+                if self.path == "/gone":
+                    return self.send_error(404)
+                self.send_response(206 if self.headers.get("Range") else 200)
+                self.send_header("Content-Length", "1000" if self.path == "/stall" else str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                self.wfile.flush()
+                if self.path == "/stall":
+                    case.go.wait(30)
+        self.site = ThreadingHTTPServer(("127.0.0.1", 0), Site)
+        self.site.daemon_threads = True
+        threading.Thread(target=self.site.serve_forever, daemon=True).start()
+        self.addCleanup(self.site.server_close)
+        self.addCleanup(self.site.shutdown)
+        self.addCleanup(self.go.set)
+        self.base = "http://127.0.0.1:%d" % self.site.server_address[1]
+        self.r = APP.MediaRelay(stall=1)
+        self.addCleanup(lambda: self.r.srv and (self.r.srv.shutdown(), self.r.srv.server_close()))
+
+    def read(self, url, **h):
+        with urllib.request.urlopen(urllib.request.Request(url, headers=h), timeout=20) as f:
+            return f.read()
+
+    def drain(self, url):
+        import http.client
+        t, n = time.monotonic(), 0
+        with urllib.request.urlopen(url, timeout=20) as f:
+            try:
+                n = len(f.read())
+            except http.client.IncompleteRead as ex:
+                n = len(ex.partial)
+        return n, time.monotonic() - t
+
+    def test_a_stall_ends(self):
+        n, took = self.drain(self.r.url(self.base + "/stall"))
+        self.assertEqual(n, 10)
+        self.assertLess(took, 8)
+        self.assertTrue(self.r.slow)  # المشغّل يعيد القطعة مرات: التالية بمهلة أقصر، حتى يصل شيء
+        self.assertEqual(self.read(self.r.url(self.base + "/v.mp4")), b"0123456789")
+        self.assertFalse(self.r.slow)
+
+    def test_stop_cuts_it_at_once(self):
+        self.r.stall = 25
+        u = self.r.url(self.base + "/stall")
+        threading.Timer(0.7, self.r.cut).start()
+        n, took = self.drain(u)
+        self.assertEqual(n, 10)
+        self.assertLess(took, 8)
+        with self.assertRaises(urllib.error.HTTPError) as e:  # رابط مقطع أُوقف
+            self.read(u)
+        self.assertEqual(e.exception.code, 410)
+        self.assertEqual(self.read(self.r.url(self.base + "/v.mp4")), b"0123456789")
+
+    def test_what_the_player_gets(self):
+        u = self.r.url(self.base + "/old.m3u8")
+        with urllib.request.urlopen(u, timeout=20) as f:
+            text, at = f.read().decode(), f.geturl()
+        self.assertTrue(at.endswith("/new/v.m3u8"))
+        self.assertRegex(text, r"\nhttp://127\.0\.0\.1:\d+/\w+/https/cdn\.example/a\.m4s\n")
+        self.assertEqual(self.read(urllib.parse.urljoin(at, "seg.m4s"), Range="bytes=5-"), b"0123456789")
+        self.assertEqual(self.seen[-1], ("/new/seg.m4s", "bytes=5-"))
+        with self.assertRaises(urllib.error.HTTPError) as e:
+            self.read(self.r.url(self.base + "/gone"))
+        self.assertEqual(e.exception.code, 404)
+        self.assertEqual(self.r.url("/tmp/a.mp4"), "/tmp/a.mp4")
+
+
 class PatchIndex(PatchGame, unittest.TestCase):
     """فهرس صفحات الناشرين: صفحة كل سطر في موقع ناشره، ويُجلب مرة في اليوم، وما رُكّب لا يُعرض ثانية."""
 

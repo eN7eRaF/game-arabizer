@@ -23,6 +23,7 @@ engines/godot_kirikiri.py
 engines/artemis.py
 engines/libgdx_java.py
 platform/install_patches.py
+platform/media_relay.py
 engines/unity_infile.py
 engines/fonts_live_hooks.py
 engines/ue4ss_vtable_427.py
