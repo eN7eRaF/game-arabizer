@@ -4974,6 +4974,13 @@ def drive():
             yield 400
             assert w.tel_cb.isChecked() and len(_seen) == 1 and app_mod.tel_answer() == "yes", (_seen, app_mod.tel_answer())
             assert "أُرسل في آخر 30 يوماً" in w.tel_lbl.text()
+            w.sessions["smoke-playing"] = {}  # لعبة تعمل: المؤقت لا يرسل ولا يسأل
+            try:
+                app_mod.outbox_put(dict(_seen[0], event_id="0" * 32), "smoke-playing")
+                w.reports_tick()
+                assert app_mod.outbox_flush(2) == 0 and len(_seen) == 1, "أُرسل تقرير أثناء اللعب"
+            finally:
+                w.sessions.pop("smoke-playing")
             # الإغلاق بلا اختيار «لا»، والمفتاح يرجع مغلقاً
             w.tel_cb.setChecked(False)
             w.tel_cb.setChecked(True)

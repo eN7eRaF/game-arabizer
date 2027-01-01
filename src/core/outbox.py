@@ -7,8 +7,8 @@
 # الموافقة في الإعدادات: telemetry (False = رفض، وتفهمه الإصدارات الأقدم) وtelemetry_ok = {"terms", "at", "app"}.
 TEL_TERMS = 1  # نص الموافقة: يزيد حين يتغير ما يُرسل أو من يستقبله، فيُسأل اللاعب من جديد
 OUTBOX_MAX, OUTBOX_DAYS, OUTBOX_SENT_MAX, OUTBOX_SENT_DAYS = 20, 14, 60, 30
-# lock للملفات وحدها، وsending يمسكه خيط الإرسال طوال انتظاره الشبكة: الواجهة لا تنتظره أبداً. playing: تضعها الواجهة
-_OUTBOX = {"lock": threading.Lock(), "sending": threading.Lock(), "playing": lambda: False}
+# lock للملفات وحدها، وsending يمسكه خيط الإرسال طوال انتظاره الشبكة: الواجهة لا تنتظره أبداً
+_OUTBOX = {"lock": threading.Lock(), "sending": threading.Lock()}
 
 
 def outbox_dir(sub=""):
@@ -105,7 +105,7 @@ def outbox_flush(timeout=4):
         _outbox_trim("", OUTBOX_MAX, OUTBOX_DAYS)
         _outbox_trim("sent", OUTBOX_SENT_MAX, OUTBOX_SENT_DAYS)
         for p, _at, ev in outbox_read():
-            if tel_answer() != "yes" or _OUTBOX["playing"]():  # قد يرفض اللاعب أو يبدأ لعبة بين تقرير وآخر
+            if tel_answer() != "yes" or PLAYING[0]():  # قد يرفض اللاعب أو يبدأ لعبة بين تقرير وآخر
                 break
             code = _tel_post(ev, timeout)
             if code == 200:

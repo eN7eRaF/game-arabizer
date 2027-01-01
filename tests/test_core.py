@@ -12841,7 +12841,7 @@ class ReportConsent(unittest.TestCase):
         shutil.rmtree(APP.outbox_dir(), True)
         self.posted, self.code = [], 200
         for a in (mock.patch.object(APP, "_tel_post", lambda ev, timeout=4: self.posted.append(ev) or self.code),
-                  mock.patch.dict(APP._TEL, {"seen": set(), "sent": 0}), mock.patch.dict(APP._OUTBOX, {"playing": lambda: False}),
+                  mock.patch.dict(APP._TEL, {"seen": set(), "sent": 0}), mock.patch.object(APP, "PLAYING", [lambda: False]),
                   mock.patch.dict(os.environ)):
             a.start()
             self.addCleanup(a.stop)
@@ -12892,9 +12892,9 @@ class ReportConsent(unittest.TestCase):
         self.assertTrue(self.problem("net"))
         self.assertEqual(APP.outbox_waiting(), 1)
         self.code = 200
-        APP._OUTBOX["playing"] = lambda: True
+        APP.PLAYING[0] = lambda: True
         self.assertEqual(APP.outbox_flush(), 0)
-        APP._OUTBOX["playing"] = lambda: False
+        APP.PLAYING[0] = lambda: False
         self.assertEqual(APP.outbox_flush(), 1)
         self.code = 400  # مرفوض لشكله: لا يبقى إلى الأبد
         self.problem("bad")

@@ -10,14 +10,10 @@ REPORT_TERMS = (
 
 def reports_start(self):
     """يرسل ما انتظر (بلا إنترنت، أو أثناء لعبة)، ويسأل عن الموافقة حين تكون أول مشكلة بانتظار الجواب."""
-    _OUTBOX["playing"] = self.game_playing
     self._report_asked = False
     self.report_t = QtCore.QTimer(self)
     self.report_t.timeout.connect(self.reports_tick)
     self.report_t.start(20000)
-
-def game_playing(self):
-    return any(s.proc is not None or s.pids for s in list(self.sessions.values()))
 
 def welcome_open(self):
     try:
@@ -26,7 +22,7 @@ def welcome_open(self):
         return False
 
 def reports_tick(self):
-    if self.game_playing() or not telemetry_enabled() or not outbox_waiting():
+    if PLAYING[0]() or not telemetry_enabled() or not outbox_waiting():
         return
     if tel_answer() == "yes":
         threading.Thread(target=outbox_flush, daemon=True).start()
