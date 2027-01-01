@@ -6732,7 +6732,8 @@ class KinshipActors(unittest.TestCase):
         self.assertEqual(out["Sis"], "أختي")  # الكلمة وحدها: من أسماء اللعبة
         self.assertEqual(out["Aunt"], "العمة")  # Sister وAunt بقيتا بالإنجليزي في Actors.json
         self.assertFalse(any(x.strip() == "Aunt" for x in sent))
-        self.assertTrue(any("Hello Sis and ⟦G0⟧" in x for x in sent), sent)  # داخل الجملة: تُترجم بالمعنى
+        self.assertTrue(any("Hello Sis and Harold" in x for x in sent), sent)  # داخل الجملة: تُترجم بالمعنى
+        self.assertIn("هارولد", out["Hello Sis and Harold"])
         self.assertTrue(any("older Sis around" in x for x in sent), sent)
         self.assertIn("\\n<\\N[3]>", out[self.line])
 
@@ -12646,6 +12647,128 @@ class SilentGameProblem(unittest.TestCase):
         self.assertIn(".bin", ev)
         self.assertNotIn(g, ev)
         self.assertEqual(sent[0]["fingerprint"], ["game:unknown_engine:custom:Castle in the Clouds"])
+
+
+class GoogleReadsTheSentence(unittest.TestCase):
+    """قياس 2027-01-01 (92 جملة من ألعاب مؤيد، والردود هنا كما وصلت من Google): الاسم يصل كلمةً لا رمزاً، والجملة المقسومة
+    سطراً واحداً، وبلا تأتأة. ما لم يُعرف مكانه يُعاد بالطريقة القديمة."""
+    GOOGLE = {"Are you cold, Iris?": "هل أنتِ باردة يا إيريس؟", "Iris": "قزحية", "Roxy": "روكسي", "Fina": "فينا", "Hope": "أمل",
+              "As promised, Roxy started with innocent and simple things.": "كما وعدت، بدأت روكسي بأشياء بريئة وبسيطة.",
+              "Fina wanted to visit me.. for inspection.. yes,": "أرادت فينا زيارتي.. للمعاينة.. نعم،",
+              "Hope is waiting for you.": "الرجاء في انتظارك.", "⟦G0⟧ is waiting for you.": "⟦G0⟧ في انتظارك.",
+              "...I don't have the energy for cherry blossom viewing.": "...ليس لدي الطاقة لمشاهدة أزهار الكرز.",
+              "You can do more if you want...": "يمكنك أن تفعل المزيد إذا أردت..."}
+
+    def setUp(self):
+        self.asked = []
+
+        def google(_t, s):
+            self.asked.append(s)
+            return "\n".join(self.GOOGLE.get(x, "ترجمة " + " ".join(re.findall("⟦[^⟧]*⟧", x))) for x in s.split("\n"))
+        p = mock.patch.object(APP.Translator, "_google", google)
+        p.start()
+        self.addCleanup(p.stop)
+        for m in (mock.patch.object(APP, "learned_names", dict), mock.patch.dict(APP.__dict__.get("_NAME_ALONE", {}), clear=True)):
+            m.start()
+            self.addCleanup(m.stop)
+
+    def tr(self, text, *names, **k):
+        t = APP.Translator("google", source_lang="en", glossary=[(a, b, True) for a, b in names])
+        t.quick = k.get("quick")
+        res, errs = t.translate([text])
+        self.assertEqual(errs, [])
+        return res[text]
+
+    def test_name_is_sent_as_a_word_and_written_as_in_the_glossary(self):
+        self.assertEqual(self.tr("Are you cold, Iris?", ("Iris", "ايريس")), "هل أنتِ باردة يا ايريس؟")
+        self.assertEqual(self.tr("As promised, Roxy started with innocent and simple things.", ("Roxy", "روكسي")),
+                         "كما وعدت، بدأت روكسي بأشياء بريئة وبسيطة.")
+        self.assertEqual(self.tr("Fina wanted to visit me.. for inspection.. yes,", ("Fina", "فينّا")),
+                         "أرادت فينّا زيارتي.. للمعاينة.. نعم،")
+        self.assertFalse([s for s in self.asked if "⟦" in s])
+
+    def test_lost_name_goes_back_as_a_token(self):
+        self.assertEqual(self.tr("Hope is waiting for you.", ("Hope", "هوب")), "هوب في انتظارك.")
+        self.assertEqual(self.asked, ["Hope", "Hope is waiting for you.", "⟦G0⟧ is waiting for you."])
+
+    def test_waiting_screen_gets_one_request(self):
+        self.assertEqual(self.tr("Hope is waiting for you.", ("Hope", "هوب"), quick=5), "هوب في انتظارك.")
+        self.assertEqual(len(self.asked), 1)
+
+    def test_every_mention_of_the_name_must_be_there(self):
+        self.GOOGLE = dict(self.GOOGLE, **{"Roxy, where is Roxy today?": "روكسي، أين هي اليوم؟",
+                                           "⟦G0⟧, where is ⟦G0⟧ today?": "⟦G0⟧، أين ⟦G0⟧ اليوم؟"})
+        self.assertEqual(self.tr("Roxy, where is Roxy today?", ("Roxy", "روكسي")), "روكسي، أين روكسي اليوم؟")
+
+    def test_tags_survive_and_a_name_inside_a_tag_is_not_touched(self):
+        self.GOOGLE = dict(self.GOOGLE, **{"⟦0⟧Roxy came to see me⟦1⟧ today.": "⟦0⟧جاءت روكسي لرؤيتي⟦1⟧ اليوم."})
+        self.assertEqual(self.tr("<link=Roxy>Roxy came to see me</link> today.", ("Roxy", "روكسي")),
+                         "<link=Roxy>جاءت روكسي لرؤيتي</link> اليوم.")
+
+    def test_split_sentence_is_one_line_for_google_and_two_in_the_game(self):
+        src = "...I don't have the energy for\ncherry blossom viewing."
+        out = self.tr(src)
+        self.assertEqual(out.split(), "...ليس لدي الطاقة لمشاهدة أزهار الكرز.".split())
+        self.assertEqual(out.count("\n"), 1)
+        self.assertTrue(all(len(x.split()) > 1 for x in out.split("\n")), out)
+
+    def test_only_a_split_sentence_is_joined(self):
+        j = APP.join_split_lines
+        self.assertEqual(j("Kain:\nI was thinking of eradicating some monsters later\nafter doing a bit of training."),
+                         ("Kain:\nI was thinking of eradicating some monsters later after doing a bit of training.", [1, 2]))
+        self.assertEqual(j("The trout was added to the\nAquarium Library in your base!\nGo see her now.")[1], [2, 1])
+        for s in ("It is over now, my friend.\nand then we left the place", "New Game\nload game\nquit the game", "Sword of Kings\nShield of Kings",
+                  "Old man\nwho goes there at this hour", "- apples and pears\n- more apples and pears", "One line only"):
+            self.assertEqual(j(s), (s, None), s)
+
+    def test_lost_line_goes_back_the_old_way(self):
+        src = "Kain:\nI don't have the energy for\ncherry blossom viewing."
+        self.GOOGLE = dict(self.GOOGLE, **{"Kain: ⟦L⟧ I don't have the energy for cherry blossom viewing.": "كاين: ليس لدي الطاقة.",
+                                           "Kain: ⟦L⟧ I don't have the energy for ⟦L⟧ cherry blossom viewing.": "كاين: ⟦L⟧ ليس لدي ⟦L⟧ الطاقة."})
+        self.assertEqual(self.tr(src), "كاين:\nليس لدي\nالطاقة.")
+
+    def test_stutter_is_not_sent(self):
+        self.assertEqual(self.tr("Y-You can do more if you want..."), "يمكنك أن تفعل المزيد إذا أردت...")
+        for s, want in (("...I-I should stop", "...I should stop"), ("W-w-what is it", "What is it"), ("b-but why", "but why"),
+                        ("C-Cute? Oh you", "Cute? Oh you"), ("I-it's you", "It's you"), ("K-⟦G0⟧, wait", "⟦G0⟧, wait")):
+            self.assertEqual(APP.unstutter(s, [("Kain", "كاين", True)]), want)
+        for s in ("T-shirt", "X-ray", "D-Day", "A-B-C", "J-⟦G0⟧", "a well-liked man", "H-H-H", "Plan B-B2", "⟦0⟧-ok"):
+            self.assertEqual(APP.unstutter(s, [("Kain", "كاين", True)]), s)
+
+    def test_many_lines_keep_their_order_and_their_errors(self):
+        names = [("Roxy", "روكسي"), ("Hope", "هوب")]
+        texts = ["As promised, Roxy started with innocent and simple things.", "Hope is waiting for you.", "Nothing to fix in this one."]
+        seen = []
+        res, errs = APP.Translator("google", source_lang="en", glossary=[(a, b, True) for a, b in names]).translate(
+            texts, progress=lambda d, n: seen.append((d, n)))
+        self.assertEqual((sorted(res), errs), (sorted(texts), []))
+        self.assertIn("هوب", res[texts[1]])
+        self.assertEqual(seen[-1], (3, 3))
+        self.assertEqual(seen, sorted(seen))
+
+
+class OrdinaryWordsAreNotNames(unittest.TestCase):
+    """«Wait for me here.» ← «انتظر لي هنا»، و«a Core» ← «كور»: كلمات عادية دخلت قاموس الأسماء (قياس 2027-01-01)."""
+
+    def test_not_collected_from_the_texts(self):
+        texts = ["He told me to Wait for him.", "You should Wait there.", "I said Wait please.", "Take this Core now.", "Bring a Core to me.",
+                 "We need a Core today.", "Go and see Ellswyn now.", "I like Ellswyn a lot.", "They love Ellswyn too."]
+        self.assertEqual(APP.names_in_texts(texts), ["Ellswyn"])
+
+    def test_old_ones_are_not_forced_but_the_player_and_characters_win(self):
+        root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, root, True)
+        APP.names_save(root, [["Wait", "انتظر"], ["Core", "كور"], ["Kain", "كاين"]])
+        names = lambda: [x[0] for x in APP.names_glossary(root)]  # noqa: E731
+        self.assertEqual(names(), ["Kain"])
+        self.assertEqual(len(APP.names_load(root)), 3)  # القاموس نفسه لم يُمس
+        APP.glossary_meta_save(root, {"terms": {"Core": {"kind": "person", "ar": "كور"}}})
+        self.assertEqual(names(), ["Core", "Kain"])
+        APP.glossary_meta_save(root, {"terms": {"Wait": {"kind": "spell", "ar": "مهلة"}}})  # خالف ما كتبه البرنامج: كتبه اللاعب
+        self.assertEqual(names(), ["Wait", "Kain"])
+        APP.glossary_meta_save(root, {"terms": {}})
+        with mock.patch.object(APP, "lib_get", lambda _r: {"terms_mine": ["Core"]}):
+            self.assertEqual(names(), ["Core", "Kain"])
 
 
 class NamesInTexts(unittest.TestCase):

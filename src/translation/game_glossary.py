@@ -392,7 +392,7 @@ def glossary_fix(src, tr, rules):
                 break
         else:
             bones, other = _ar_bones(ar), {w for a in right if a != ar for w in a.split()}
-            near = [w for w in dict.fromkeys(re.findall(r"\w+", new)) if len(w) >= 3 and w not in other and w[0] == ar[0]
+            near = [w for w in dict.fromkeys(re.findall(r"\w+", new)) if len(w) >= 3 and w not in other and re.sub("[أإآ]", "ا", w[0]) == re.sub("[أإآ]", "ا", ar[0])
                     and _ar_bones(w) == bones] if " " not in ar and len(bones) >= 2 and not plain else []
             if len(near) == 1:  # شكل آخر للاسم نفسه (ريز، راز)
                 new = re.sub(r"(?<!\w)" + re.escape(near[0]) + r"(?!\w)", lambda m, ar=ar: ar, new)
@@ -441,10 +441,11 @@ def glossary_run(root, cfg, cb, stop):
     pairs = names_load(root)
     if stop.is_set() or not pairs:
         return out
+    plain = names_ordinary(root)
     applied, mine = names_applied(root) or {}, manual_load(root)
     olds = {en: list((meta["terms"].get(en) or {}).get("old") or []) + [applied.get(en), proj.memory.get(en)]
             for en, *_ in pairs}
-    rules = glossary_rules(pairs, olds)
+    rules = glossary_rules([x for x in pairs if x[0] not in plain], olds)
     e, drafts = lib_get(root) or {}, drafts_load(root)
     ai = e.get("refined_with") or e.get("refine_some")  # جمل حسّنها النموذج: يُصحَّح المصطلح فيها ولا تعود إلى Google
     seen, tried = _chat_seen_load(root), dict(meta.get("tried") or {})
