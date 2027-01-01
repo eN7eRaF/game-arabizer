@@ -876,6 +876,8 @@ WOLF_FILE_RE = re.compile(r"\.(png|jpe?g|bmp|gif|webp|ogg|wav|mp3|mid|midi|ttf|o
 WOLF_SKIP_FIELD = re.compile(r"ファイル|画像|ｸﾞﾗﾌｨｯｸ|グラフィック|効果音|音声|ＢＧＭ|BGM|BGS|ﾌｫﾝﾄ|フォント|"
                              r"(?i:file|image|graphic|sound|font|path)")
 WOLF_LEAD = re.compile(r"^(?:@\d+\r?\n)?(?:\\E)?")
+# حروف يابانية لما لا يُترجم (رخصة OFL)
+WOLF_JA_FONT_URL = "https://raw.githubusercontent.com/google/fonts/d50d12f162efc7bde4ce60f64b03949c56c9f317/ofl/mplus1p/MPLUS1p-Regular.ttf"
 WOLF_FONT = "Arabizer Sans"  # اسم عائلة فريد: لا يختلط بخط Tahoma الخاص بـ Wine
 WOLF_FONT_FILE = "ArabizerSans.ttf"
 AUTO_WRAP_WOLF = 55
@@ -1135,6 +1137,102 @@ def wolf_slots(path, b=None):
     return out
 
 
+# قيم قاعدة البيانات التي تستعملها اللعبة ولا تعرضها (Leanna's Slice of Life: «data name does not exist in type23»، وصور
+# عدادات ناقصة): ما يبحث عنه أمر بنصه، أو يقارن به، أو يدخل في اسم ملف. ترجمتها تقطع ما بينها وبين الأحداث أو الملفات.
+_WOLF_VAR = re.compile(r"\\[A-Za-z]+\d*\[(?:[^\[\]]|\[[^\[\]]*\])*\]")
+_WOLF_KEYS_MEMO = {}
+
+
+def _wolf_template(t):
+    """نص فيه متغيرات ← تعبير يلتقط قيمها، أو None إن لم يبق فيه حرف ثابت."""
+    parts = _WOLF_VAR.split(t)
+    if len(parts) < 2 or not re.search(r"\w", "".join(parts)):
+        return None
+    return re.compile("(.+?)".join(re.escape(x) for x in parts), re.I | re.S)
+
+
+def _wolf_dir_files(data, top):
+    """أسماء الملفات تحت ‎Data/<top>‎ (بلا ‎<top>/‎): من المجلد ومن أرشيفه."""
+    root, out = os.path.dirname(data), set()
+    for r, _d, names in os.walk(os.path.join(data, top)):
+        out |= {os.path.relpath(os.path.join(r, n), os.path.join(data, top)).replace(os.sep, "/") for n in names}
+    for a, pre in ((os.path.join(data, top + ".wolf"), ""), (os.path.join(root, top + ".wolf"), ""),
+                   (os.path.join(root, "Data.wolf"), top.lower() + "/")):
+        try:
+            if os.path.isfile(a) and wolf_archive_ok(a):
+                out |= {n[len(pre):] for n in dxa_read(a, names_only=True) or {} if n.lower().startswith(pre)}
+        except Exception:  # noqa
+            continue  # أرشيف لا يُقرأ: لا نعرف أسماء ملفاته
+    return out
+
+
+def _wolf_event_files(path):
+    """(مجلد Data في اللعبة، ملفات الأحداث والخرائط): من مجلد قاعدة البيانات نفسه، وما ينقص النسخة الاحتياطية من اللعبة."""
+    import glob
+    here = live = os.path.dirname(os.path.dirname(os.path.abspath(path)))
+    sep = os.sep + BACKUP_DIR + os.sep
+    if sep in here:
+        live = here.replace(sep, os.sep, 1)
+    files = {}
+    for base in (live, here):
+        for p in [os.path.join(base, "BasicData", "CommonEvent.dat")] + \
+                glob.glob(os.path.join(glob.escape(base), "MapData", "*.mps")):
+            if os.path.isfile(p):
+                files[os.path.relpath(p, base)] = p
+    return live, sorted(files.values())
+
+
+def wolf_keys(path):
+    """(نصوص، [تعابير]، أجزاء أسماء ملفات بحروف صغيرة): قيم قاعدة البيانات ‎path‎ التي لا تُترجم."""
+    data, files = _wolf_event_files(path)
+    sig = (data,) + tuple((p, os.path.getsize(p), os.stat(p).st_mtime_ns) for p in files)
+    if sig in _WOLF_KEYS_MEMO:
+        return _WOLF_KEYS_MEMO[sig]
+    names, paths = set(), set()
+    for p in files:
+        with open(p, "rb") as fh:
+            b = fh.read()
+        enc = "cp932" if wolf_sjis(b) else "utf-8"
+        try:
+            lists = _wolf_map_lists(b) if p.lower().endswith(".mps") else _wolf_common_lists(b)
+        except Exception:  # noqa
+            continue  # ملف أحداث لا يُقرأ لا يُترجم أيضاً
+        for cid, _args, strs in (c for cmds in lists for c in cmds):
+            if cid in (103, 106):  # تعليق، نص تصحيح
+                continue
+            txt = [b[q + 4:q + 3 + ln].decode(enc, "replace") if ln else "" for q, ln in strs]
+            if cid == 250:  # قاعدة البيانات: القيمة، النوع، اسم البيانات، الحقل
+                names.update(txt[2:3])
+            elif cid == 112:  # مقارنة نص: الجمل تُترجم في الطرفين، والكلمة المفردة تبقى في الأمر فتبقى هنا
+                names.update(t for t in txt if not _wolf_sentence(t))
+            paths.update(t for t in txt if "/" in t and "\n" not in t)
+    names.discard("")
+    parts, seen = set(), {}
+    for t in paths:
+        t = re.sub(r"^(?:\./)?Data/", "", t, flags=re.I)
+        top, _, rest = t.partition("/")
+        if not top or "\\" in top or top in (".", ".."):
+            continue
+        if rest == "" or rest.endswith("/"):  # «voice/» تُكمَّل باسم الملف بعدها
+            rest += "\\s[0]"
+        # اسم بلا امتداد، أو المجلد وحده: القيمة هي الاسم كله أو بلا امتداده
+        rx = _wolf_template(rest) or (re.compile("(.+)", re.S) if _WOLF_VAR.fullmatch(rest) else None)
+        if rx is None:
+            continue
+        if top.lower() not in seen:
+            seen[top.lower()] = _wolf_dir_files(data, top)
+        for f in seen[top.lower()]:
+            for name in (f, os.path.splitext(f)[0]):
+                m = rx.fullmatch(name)
+                if m:
+                    parts.update(x.lower() for x in m.groups())
+    out = ({n for n in names if not _WOLF_VAR.search(n)},
+           [r for r in map(_wolf_template, (n for n in names if _WOLF_VAR.search(n))) if r], parts)
+    _WOLF_KEYS_MEMO.clear()
+    _WOLF_KEYS_MEMO[sig] = out
+    return out
+
+
 class WolfHandler(Handler):
     name = "WOLF RPG Editor"
 
@@ -1155,8 +1253,11 @@ class WolfHandler(Handler):
         """[(الموضع، الطول، رموز البداية، النص للترجمة)] — نفس النتيجة عند الاستخراج والكتابة."""
         out = []
         enc = "cp932" if wolf_sjis(b) else "utf-8"
+        names, rxs, parts = wolf_keys(path) if os.path.basename(path) in WOLF_DB_FILES else ((), (), ())
         for q, ln, strict in wolf_slots(path, b):
             s = b[q + 4:q + 3 + ln].decode(enc, "replace")
+            if s in names or s.lower() in parts or any(r.fullmatch(s) for r in rxs):
+                continue
             lead, core, tail = self._split(s)
             if WOLF_FILE_RE.search(core) and " " not in core.strip():
                 continue
@@ -1305,11 +1406,24 @@ def _dxa_unpress(src):
 def dxa_read(path, names_only=False):
     """يفك أرشيف ‎.wolf‎ من WOLF RPG Editor 2.x (DXLib الإصدار 5 أو 6) أو 3.x (الإصدار 8). يعيد {المسار: بايتات} أو None.
     البنية كما في أداة WolfDec مفتوحة المصدر (مكتبة DXLib)."""
-    import struct
     if wolf3_archive(path):
         return dxa8_read(path, names_only)
+    with _dxa_open(path, names_only) as raw:
+        return _dxa_parse(raw, names_only)
+
+
+def _dxa_open(path, names_only):
+    """بايتات الأرشيف. للأسماء وحدها يُفتح دون قراءته: جدوله في آخره، وأرشيف الأصوات مئات الميغابايت."""
+    import contextlib
+    import mmap
     with open(path, "rb") as fh:
-        raw = fh.read()
+        if names_only and os.path.getsize(path):
+            return contextlib.closing(mmap.mmap(fh.fileno(), 0, access=mmap.ACCESS_READ))
+        return contextlib.nullcontext(fh.read())
+
+
+def _dxa_parse(raw, names_only):
+    import struct
     for key in _dxa_keys(raw):
         h = _dxa_xor(raw[:4], key, 0)
         if h[:2] != b"DX" or h[3] != 0:
@@ -1700,6 +1814,46 @@ def wolf_unshadow(root, log=print):
     return n
 
 
+def wolf_unpacked_drop(root, log=print):
+    """قبل تركيب باتش أو إزالته: أرشيفا النصوص يعودان من النسخة الاحتياطية إلى مكانهما، ويُحذف ما فكّه التعريب منهما. وإلا بقيت نصوص
+    نسخة مع صور الأخرى. ما ليس في الأرشيف، ومجلد فيه ملفات باتش مفكوكة، لا يُلمس. يعيد True إن تغيّر شيء (فيلزم إعادة التعريب)."""
+    import shutil
+    changed = False
+    parked = _wolf_parked(root)
+    if os.path.isdir(parked) and os.path.isfile(os.path.join(root, BACKUP_DIR, "Data.wolf")):
+        shutil.rmtree(parked, ignore_errors=True)
+        changed = True
+    try:
+        with open(os.path.join(root, BACKUP_DIR, "installed.json"), encoding="utf-8") as f:
+            ours = {n.replace("\\", "/") for n in json.load(f)}
+    except (OSError, ValueError):
+        return changed
+    loose = [it["rel"].replace("\\", "/") for m in patch_list(root) for it in m.get("files") or []]
+    for stem in WOLF2_ARCS:
+        out = os.path.join(root, "Data", stem)
+        kept = next((a for a in (os.path.join(root, BACKUP_DIR, d, stem + ".wolf") for d in ("Data", "")) if os.path.isfile(a)), None)
+        if not kept or "Data/" + stem not in ours or not os.path.isdir(out) or any(r.startswith("Data/%s/" % stem) for r in loose):
+            continue
+        try:
+            names = list(dxa_read(kept, names_only=True) or ())
+        except Exception as ex:  # noqa
+            log("WOLF: تعذرت قراءة %s (%s)" % (os.path.basename(kept), ex))
+            continue
+        arc = os.path.join(root, os.path.relpath(kept, os.path.join(root, BACKUP_DIR)))
+        if not os.path.exists(arc):
+            os.replace(kept, arc)  # أولاً: اللعبة تقرأ الأرشيف قبل المجلد، فانقطاع هنا لا يعطلها
+        for base in (out, os.path.join(root, BACKUP_DIR, "Data", stem)):
+            for n in names:
+                p = os.path.join(base, *n.split("/"))
+                if os.path.isfile(p):
+                    os.remove(p)
+            for dp, _ds, _fs in os.walk(base, topdown=False):
+                if not os.listdir(dp):
+                    os.rmdir(dp)
+        changed = True
+    return changed
+
+
 def install_wolf_font(info, log=print):
     """يضع خطاً عربياً (باسم عائلة فريد) في مجلد اللعبة ومجلد Data، ويجعله كل خطوط Game.dat."""
     import struct
@@ -1722,6 +1876,10 @@ def install_wolf_font(info, log=print):
             return False
         with open(dsts[0], "rb") as fh:
             nf = font_alias_cps(fh.read(), s4_unicode_map())
+        try:  # ما بقي يابانياً في اللعبة، والرموز (★ ■ ：): بلا أشكالها في الخط تظهر مربعات
+            nf = font_add_missing(nf, _cached(WOLF_JA_FONT_URL, "MPLUS1p-Regular.ttf", log))
+        except Exception as ex:  # noqa
+            log("WOLF: تعذر إضافة الحروف اليابانية إلى الخط (%s) — ما لم يُترجم منها يظهر مربعات" % friendly_error(ex))
         with open(dsts[0], "wb") as o:
             o.write(nf)
     import shutil

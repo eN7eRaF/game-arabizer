@@ -4730,7 +4730,7 @@ class UiFreezeWatch(unittest.TestCase):
                     sum(range(2000))
             bw = threading.Thread(target=busy_worker_for_test, name="job")
             bw.start()
-            APP.ui_freeze_watch(hb, t.ident, limit=0.6, logp=logp)
+            APP.ui_freeze_watch(hb, t.ident, limit=0.6, logp=logp, asleep=lambda: False)
             t_end = time.monotonic() + 15  # لا نبضة: «الواجهة» متوقفة، حتى عيّنة ثانية (جهاز الماك في CI بطيء مع خيط مشغول)
             while time.monotonic() < t_end and not (os.path.isfile(logp) and "-- بعد" in _read(logp)):
                 time.sleep(0.1)
@@ -4756,6 +4756,58 @@ class UiFreezeWatch(unittest.TestCase):
             shutil.rmtree(tmp, ignore_errors=True)
 
 
+class UiFreezeWatchAsleep(unittest.TestCase):
+    """ثلاثة «تجمّدات» في سجل ماك المستخدم (5.214.0) كلها والجهاز نائم والشاشة مطفأة."""
+
+    def _watch(self, **k):
+        tmp = tempfile.mkdtemp(prefix="frz-")
+        self.addCleanup(shutil.rmtree, tmp, True)
+        p = os.path.join(tmp, "f.log")
+        hb = [time.monotonic()]
+        APP.ui_freeze_watch(hb, threading.main_thread().ident, limit=0.6, logp=p, **k)
+        self.addCleanup(lambda: hb.__setitem__(0, time.monotonic() + 1e6))  # المراقب يبقى حتى نهاية الفحوص: لا يكتب بعدها
+        return p
+
+    def _until(self, p, text):
+        end = time.monotonic() + 20
+        while time.monotonic() < end and not (os.path.isfile(p) and text in _read(p)):
+            time.sleep(0.1)
+        return _read(p) if os.path.isfile(p) else ""
+
+    def test_screen_off_is_not_a_freeze(self):
+        off = [True]
+        p = self._watch(asleep=lambda: off[0])
+        time.sleep(3)
+        self.assertFalse(os.path.exists(p), "سُجّل تجمّد والشاشة مطفأة")
+        off[0] = False  # عاد اللاعب والواجهة ما زالت متوقفة: تجمّد حقيقي
+        self.assertIn("الواجهة لا تستجيب", self._until(p, "الواجهة لا تستجيب"))
+        off[0] = True
+        self.assertIn("نام الجهاز", self._until(p, "نام الجهاز"))
+
+    def test_sleep_is_not_a_freeze(self):
+        slept = [0.0]
+
+        def gap():
+            slept[0] += 30  # ينام بين كل نظرتين
+            return slept[0]
+        p = self._watch(asleep=lambda: False, gap=gap)
+        time.sleep(3)
+        self.assertFalse(os.path.exists(p), "سُجّل تجمّد حول النوم")
+
+    def test_real_clocks(self):
+        self.assertAlmostEqual(APP.sleep_gap(), APP.sleep_gap(), delta=0.5)
+        self.assertIn(APP.screen_asleep(), (True, False))
+
+
+class OneAppEventFilter(unittest.TestCase):
+    """مرشّح بايثون على كل أحداث البرنامج يوقف الواجهة ثواني حين يعمل خيط خلفي (5.221.1): واحد فقط، ولكل نوع من يريده."""
+
+    def test_only_app_events_and_open_panels(self):
+        src = _read(os.path.join(H.REPO, "arabizer.py"))
+        n = len(re.findall(r"(?:QApplication\.instance\(\)|\bapp)\.installEventFilter\(", src))
+        self.assertEqual(n, 4, "مرشّح جديد على كل البرنامج: استعمل app_events.add(self, أنواعه)")  # هو، وثلاث لوحات ما دامت مفتوحة
+
+
 class SettingsSaveWhileRead(unittest.TestCase):
     """ويندوز يرفض استبدال ملف يقرؤه خيط آخر لحظتها، فكان الاختيار (شكل المكتبة مثلاً) لا يُحفظ بصمت (فحص 5.213.2 على ويندوز)."""
 
@@ -4772,6 +4824,10 @@ class SettingsSaveWhileRead(unittest.TestCase):
         with mock.patch.object(os, "replace", busy):
             APP.save_cfg({"lib_view": "wide"}, fp)
         self.assertEqual(json.loads(_read(fp)), {"lib_view": "wide"})
+        left[0], acc = 3, os.path.join(tmp, "stores.json")  # والدخول إلى حساب: كان ينتهي بـ«انقطع الاتصال» (5.221.5، فحص ويندوز)
+        with mock.patch.object(os, "replace", busy), mock.patch.object(APP, "STORES_FILE", acc):
+            APP.stores_save({"amazon": {"name": "a"}})
+        self.assertEqual(json.loads(_read(acc)), {"amazon": {"name": "a"}})
 
 
 class DlStatusInMemory(unittest.TestCase):
@@ -7001,6 +7057,7 @@ class UnityMemoryKept(unittest.TestCase):
     """Chained Echoes (تقرير 5.113.1): عُرّبت كاملة، وبعد اللعب اختفت 29 ألف ترجمة وطُلب تعريبها من جديد."""
 
     def setUp(self):
+        os.makedirs(APP.CACHE_DIR, exist_ok=True)
         self.p = os.path.join(APP.CACHE_DIR, "live_memory.json")
         self.old = _read(self.p) if os.path.isfile(self.p) else None
 
@@ -7972,6 +8029,141 @@ class FaithfulLines(unittest.TestCase):
         self.assertEqual(APP.unclear_lines([["Shut up, boy, you bastard!", "Ok."]]), {"Shut up, boy, you bastard!"})
         self.assertIn("You bitch!", APP.unclear_lines([["The students are here.", "You bitch!"]]))
         self.assertEqual(APP.unclear_lines([["I don't fucking know.", "Fuck you!", "What the fuck?"]]), set())
+
+
+class SpeechSounds(unittest.TestCase):
+    """طلب مؤيد (2027-01-01): «Hm?» ← «جلالة الملك؟» في 20 ملفاً من ترجماته، وMmm ← «ط ط ط»."""
+    GOOGLE = {"What is it?": "ما هذا؟", "Что это?": "ما هذا؟", "No chips": "لا رقائق", "Yes.": "نعم."}
+
+    def setUp(self):
+        self.asked = []
+
+        def google(_t, s):
+            self.asked.append(s)
+            return "\n".join(self.GOOGLE.get(x) or "ترجمة " + " ".join(re.findall("⟦[^⟧]*⟧|[.!?]", x)) for x in s.split("\n"))
+        p = mock.patch.object(APP.Translator, "_google", google)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def tr(self, text, **k):
+        res, errs = APP.Translator("google", **k).translate([text])
+        self.assertEqual(errs, [])
+        return res[text]
+
+    def test_whole_sound_never_sent(self):
+        for src, ar in (("Hm?", "همم؟"), ("Hmmmm...!", "هممممم...!"), ("Хм?", "همم؟"), ("Mmm...", "مممم..."), ("Um", "أمم"), ("Um...", "أمم..."),
+                        ("Ngh!", "نغه!"), ("Hmm?", "هممم؟"), ("Ugh!", "أفف!"), ("Haha!", "هاها!"), ("Ha-ha-ha!", "هاهاها!"), ("Hehe~", "هيهي~"),
+                        ("Uh-huh.", "أها."), ("Nuh-uh!", "تؤ تؤ!"), ("O-oh!", "أ-أوه!"), ("Ahh... ahh...", "آآه... آآه..."), ("Psst!", "بسست!"),
+                        ("*sigh*", "*تنهد*"), ("Sigh...", "تنهد..."), ("*gulp* *gulp*", "*بلع ريق* *بلع ريق*"), ("Тсс!", "ششش!"), ("Хаха!", "هاها!"),
+                        ("А?", "هاه؟"), ("えっ？", "إيه؟"), ("ふふふ…", "هيهيهي…"), ("うーん…", "هممم…"), ("「はぁ…」", "«هاه…»"), ("{i}Hm?{/i}", "{i}همم؟{/i}"),
+                        ("HMM?!", "هممم؟!"), ("Whoa!", "أووه!"), ("Err...", "آآآ..."), ("Mm-hm.", "أها.")):
+            self.assertEqual(self.tr(src), ar, src)
+        self.assertEqual(self.asked, [])
+
+    def test_rest_of_the_sentence_alone(self):
+        for src, ar in (("Hm? What is it?", "همم؟ ما هذا؟"), ("Хм? Что это?", "همم؟ ما هذا؟"), ("No chips, hm?", "لا رقائق، همم؟"),
+                        ('"Hm? What is it?"', '"همم؟ ما هذا؟"'), ("{i}Hm?{/i} What is it?", "{i}همم؟{/i} ما هذا؟"),
+                        ("*sigh* What is it?", "*تنهد* ما هذا؟"), ("Ugh... hmm. What is it?", "أفف... هممم. ما هذا؟")):
+            self.assertEqual(self.tr(src), ar, src)
+        self.assertFalse([s for s in self.asked if re.search("h+m|хм|ugh|sigh", s, re.I)], self.asked)
+
+    def test_sound_between_sentences_keeps_its_place(self):
+        self.assertIn("همم", self.tr("You came. Hm? You are late."))
+        self.assertFalse([s for s in self.asked if "Hm" in s])
+
+    def test_not_a_sound(self):
+        for src in ("HM", "HM, the King", "MM", "mm", "5 mm", "It is 5 mm.", "HMS Herald", "Who is HM?", "Oh my god", "Ah: hello", "Ohio", "He",
+                    "О нас", "А ты?", "え", "はい", "Press ER to run", "Hey!", "Sigh", "Oh-so-good thing"):
+            self.assertIsNone(APP.sound_split(src), src)
+
+    def test_dictionary_name_wins(self):
+        for src in ("Um", "Um, what is it?", "Look, Ah!"):
+            self.assertIsNotNone(APP.sound_split(src), src)
+            self.assertIsNone(APP.sound_split(src, {"um", "ah"}), src)
+        self.assertEqual(self.tr("Um!", glossary=[("Um", "أوم", True)]).count("أمم"), 0)
+
+    def test_every_service(self):
+        for p, call in (("ms_free", "_ms_call"), ("deepl", "_deepl_call"), ("openai", "_llm")):
+            sent = []
+            with mock.patch.object(APP.Translator, call, lambda _s, xs: sent.extend(xs) or ["ما هذا؟" for _ in xs]):
+                res, errs = APP.Translator(p, "k").translate(["Hm? What is it?", "Mmm..."])
+            self.assertEqual((res, errs), ({"Hm? What is it?": "همم؟ ما هذا؟", "Mmm...": "مممم..."}, []), p)
+            self.assertEqual(sent, ["What is it?"], p)
+
+    def test_failure_belongs_to_the_line(self):
+        with mock.patch.object(APP.Translator, "_translate_texts", lambda _s, xs, *a: ({}, [(x, APP.AI_MINOR) for x in xs])):
+            self.assertEqual(APP.Translator("google").translate(["Hm? What is it?"]), ({}, [("Hm? What is it?", APP.AI_MINOR)]))
+
+    def test_untranslated_rest_is_not_marked_done(self):
+        with mock.patch.object(APP.Translator, "_google", lambda _s, x: x):
+            self.assertFalse(APP.has_arabic(self.tr("Hm? What is it?")))
+
+    SAVED = {"Hm?": ("جلالة الملك؟", "همم؟"), "Hm? What is it?": ("جلالة الملك؟ ما هذا؟", "همم؟ ما هذا؟"),
+             "Хм? Войдите.": ("جلالة الملك؟ ادخل.", "همم؟ ادخل."), "Mmm...": ("ط ط ط ...", "مممم..."), "Ngh!": ("إن جي إتش!", "نغه!"),
+             "Hmm?": ("حسنًا؟", "هممم؟"), "Um": ("واحد", "أمم"), "*: Hm? That?": ("*: جلالة الملك؟ ذلك؟", "*: همم؟ ذلك؟"), "Whoa! Stop!": ("قف! توقف!", "أووه! توقف!"), "Aww, man.": ("واو يا رجل.", "أووو يا رجل."),
+             "No chips, hm? Bye!": ("لا رقائق، صاحبة الجلالة؟ الوداع!", "لا رقائق، همم؟ الوداع!"),
+             # صحيحة: لا تتغير
+             "Hmm, okay.": ("همم، حسنًا.", None), "Mhm.": ("نعم.", None), "Ugh...": ("اه...", None), "Hm, Your Majesty?": ("همم، جلالة الملك؟", None),
+             "HM": ("جلالة الملك", None), "There are none left, my Grace.": ("لم يبق أحد يا صاحبة الجلالة.", None),
+             "The HMS Herald was under attack.": ("تعرضت سفينة جلالة الملك هيرالد للهجوم.", None), "5 mm": ("5 ملم", None), "Okay.": ("حسنًا.", None)}
+
+    def test_saved_translations_fixed_in_place(self):
+        mem = {k: v[0] for k, v in self.SAVED.items()}
+        fixed = APP.sounds_repair(mem, {"Um": "واحد"})
+        want = {k: v[1] or v[0] for k, v in self.SAVED.items()}
+        want["Um"] = "واحد"  # عدّله اللاعب بيده
+        self.assertEqual(mem, want)
+        self.assertEqual(len(fixed), 10)
+        self.assertEqual(APP.sounds_repair(mem), {"Um": "أمم"})
+        self.assertEqual(self.asked, [])
+
+    def test_xunity_file_fixed_before_play(self):
+        root = tempfile.mkdtemp()
+        d = os.path.join(root, "BepInEx", "Translation", "ar", "Text")
+        os.makedirs(d)
+        p = os.path.join(d, "_ArabizerPrefill.txt")
+
+        def ar(t):
+            return APP.arabize(t, "reshape_reverse", 0)
+        _write(p, "Hm? What is it?=%s\nOkay.=%s\n" % (ar("جلالة الملك؟ ما هذا؟"), ar("حسنًا.")))
+        self.assertEqual(APP.unity_sounds(root), 1)
+        self.assertEqual(_read(p).lstrip("\ufeff"), "Hm? What is it?=%s\nOkay.=%s\n" % (ar("همم؟ ما هذا؟"), ar("حسنًا.")))
+        self.assertEqual(APP.unity_sounds(root), 0)
+
+    def test_shared_memory_fixed_once(self):
+        p = os.path.join(APP.CACHE_DIR, "live_memory.json")
+        old = _read(p) if os.path.isfile(p) else None
+        self.addCleanup(lambda: _write(p, old) if old is not None else os.remove(p))
+        os.makedirs(APP.CACHE_DIR, exist_ok=True)
+        _write(p, json.dumps({"Hm?": "جلالة الملك؟"}))
+        s = APP.LiveServer(lambda: None)
+        self.assertEqual(s.peek("Hm?", "none"), "همم؟")
+        s._keep_sounds()
+        self.assertEqual(json.loads(_read(p)), {"Hm?": "همم؟", APP.SOUNDS_DONE: "1"})
+        with mock.patch.object(APP, "sounds_repair", side_effect=AssertionError):
+            self.assertEqual(APP._live_memory()["Hm?"], "همم؟")
+
+    def test_renpy_game_fixed_by_the_update(self):
+        """renpy_upgrade_all يعيد كتابة ملف كل لعبة Ren'Py بعد التحديث من هذه الذاكرة: التصحيح يصل بلا إعادة تعريب."""
+        g = tempfile.mkdtemp()
+        _write(os.path.join(g, "arabizer_ar.json"), json.dumps({"Hm?": "جلالة الملك؟", "Whoa!": "قف!"}))
+        APP.manual_mark(g, {"Whoa!": "قف!"})
+        self.assertEqual(APP.renpy_load_memory({"game_dir": g, "root": g}), {"Hm?": "همم؟", "Whoa!": "قف!"})
+
+    def test_screen_memory_asks_again(self):
+        p = os.path.join(tempfile.mkdtemp(), "g.json")
+        _write(p, json.dumps({"hm what is it": "جلالة الملك؟ ما هذا؟", "okay": "حسنًا"}))
+        m = APP.ScreenMemory("g", p)
+        self.assertIsNone(m.get("Hm? What is it?"))
+        self.assertEqual(m.get("Okay"), "حسنًا")
+
+    def test_arabize_again_fixes_saved(self):
+        proj, root = APP.Project(), tempfile.mkdtemp()
+        proj.files = [{"path": root, "root": root, "handler": None, "entries": [("0", "Hm?"), ("1", "Ugh. Hmm?")]}]
+        proj.memory = {"Hm?": "جلالة الملك؟", "Ugh. Hmm?": "أوه. حسنًا؟"}
+        APP.manual_mark(root, {"Ugh. Hmm?": "أوه. حسنًا؟"})
+        APP.translate_project(proj, {"provider": "google"}, APP.Callbacks(log=lambda m: None, status=lambda m: None), draft_root=root)
+        self.assertEqual(proj.memory, {"Hm?": "همم؟", "Ugh. Hmm?": "أوه. حسنًا؟"})
 
 
 class FaithfulArabize(_RefineCase):
@@ -14977,6 +15169,11 @@ class WolfV2Archive(unittest.TestCase):
     """WOLF RPG Editor 2.x (Sister Travel و Leanna's Slice of Life من ستيم دك): أرشيفات DXLib الإصدار 6 تُفك،
     والنصوص Shift-JIS تُكتب بالرموز المحجوزة (كـ System 4)، وخط اللعبة يرسمها حروفاً عربية."""
 
+    def setUp(self):
+        off = mock.patch.object(APP, "_cached", side_effect=OSError("offline"))  # لا تنزيل للخط الياباني في الفحوص
+        off.start()
+        self.addCleanup(off.stop)
+
     @staticmethod
     def _dxa(files, press=(), key=None):
         """أرشيف DXLib إصدار 6 بمفتاح WOLF 2.20 (كما يكتبه المحرك)، أو بمفتاح خاص باللعبة."""
@@ -15115,6 +15312,168 @@ class WolfV2Archive(unittest.TestCase):
         self.assertEqual([f_ for f_ in proj.files if f_["out"] == mp], [], "ملف معرّب أُعيدت ترجمته بلا أصل")
         self.assertTrue(any("Map001.mps" in m for m in logs), logs)
 
+    def _patched_game(self):
+        """لعبة مجلدها Data فيه أرشيفاتها (كما في Leanna's Slice of Life)، معرّبة: النصوص مفكوكة والأرشيفات في النسخة الاحتياطية."""
+        g = tempfile.mkdtemp()
+        for d in (g, APP.patch_store(g), APP.patch_copy_dir(g)):
+            self.addCleanup(shutil.rmtree, d, True)
+        os.makedirs(os.path.join(g, "Data"))
+        os.makedirs(os.path.join(g, "Save"))
+        _write(os.path.join(g, "Save", "SaveData01.sav"), "save")
+        self._arcs(g, b"old hill")
+        self._arabize(g)
+        return g
+
+    def _arcs(self, g, msg):
+        for nm, files in (("BasicData", {"Game.dat": self._gamedat(), "CommonEvent.dat": msg}), ("MapData", {"Map001.mps": self._map(msg)})):
+            with open(os.path.join(g, "Data", nm + ".wolf"), "wb") as f:
+                f.write(self._dxa(files))
+
+    def _arabize(self, g):
+        APP.wolf2_unpack(g, log=lambda m: None)
+        mp = os.path.join(g, "Data", "MapData", "Map001.mps")
+        APP._backup_once(g, mp)
+        h = APP.handler_for(mp)
+        h.write(mp, mp, {h.extract(mp)[0][0]: APP.arabize("تل", "reshape_reverse", 0)})
+        APP.wolf_unshadow(g, log=lambda m: None)
+
+    def _events(self, g):
+        APP.wolf2_unpack(g, log=lambda m: None)
+        with open(os.path.join(g, "Data", "BasicData", "CommonEvent.dat"), "rb") as f:
+            return f.read()
+
+    def test_patch_program_then_removal_change_the_unpacked_text_too(self):
+        """Leanna's Slice of Life (تقرير 18:26): أُزيل الباتش وبقيت نصوصه المفكوكة، فطلبت صورة لا توجد إلا فيه."""
+        g = self._patched_game()
+        _write(os.path.join(g, "Data", "MapData", "mine.txt"), "x")  # ليس من الأرشيف: لا يُحذف
+        self.assertTrue(APP.wolf_unpacked_drop(g))
+        self.assertFalse(APP.wolf_unpacked_drop(g))
+        self.assertEqual(sorted(os.listdir(os.path.join(g, "Data"))), ["BasicData.wolf", "MapData", "MapData.wolf"])
+        self.assertEqual(os.listdir(os.path.join(g, "Data", "MapData")), ["mine.txt"])
+        before = APP.patch_snapshot(g)
+        full = APP.patch_full_backup(g, log=lambda m: None)
+        self._arcs(g, b"patch hill, longer")
+        man = APP.patch_exe_finalize(g, before, "P", full, log=lambda m: None)
+        self._arabize(g)
+        self.assertEqual(self._events(g), b"patch hill, longer")
+        self.assertEqual(APP.patch_uninstall(g, man["id"], log=lambda m: None)["kept"], [])
+        self.assertEqual(self._events(g), b"old hill")
+        self.assertEqual(_read(os.path.join(g, "Save", "SaveData01.sav")), "save")
+
+    def test_patch_archive_over_arabized_game(self):
+        g = self._patched_game()
+        src = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, src, True)
+        os.makedirs(os.path.join(src, "Data"))
+        self._arcs(src, b"patch hill, longer")
+        man = APP.patch_install(g, APP.patch_plan(g, src), "P", log=lambda m: None)
+        self.assertEqual(self._events(g), b"patch hill, longer")
+        self._arabize(g)
+        APP.patch_uninstall(g, man["id"], log=lambda m: None)
+        self.assertEqual(self._events(g), b"old hill")
+
+    def test_loose_patch_files_in_the_unpacked_folder_stay(self):
+        g = self._patched_game()
+        src = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, src, True)
+        os.makedirs(os.path.join(src, "Data", "BasicData"))
+        _write(os.path.join(src, "Data", "BasicData", "CommonEvent.dat"), "loose")
+        APP.patch_install(g, APP.patch_plan(g, src), "L", log=lambda m: None)
+        APP.wolf_unpacked_drop(g)
+        self.assertEqual(_read(os.path.join(g, "Data", "BasicData", "CommonEvent.dat")), "loose")
+
+    @staticmethod
+    def _txt(t):
+        import struct
+        return struct.pack("<I", len(t) + 1) + t + b"\0" if t else struct.pack("<I", 1) + b"\0"
+
+    def _event_file(self, cmds, enc="cp932"):
+        """CommonEvent.dat بحدث مشترك واحد أوامره [(رقم، [نصوص])]."""
+        import struct
+        body = struct.pack("<I", len(cmds) + 1)
+        for cid, strs in cmds + [(0, [])]:
+            body += bytes([1]) + struct.pack("<I", cid) + bytes([0, len(strs)]) + \
+                b"".join(self._txt(x.encode(enc)) for x in strs) + b"\0"
+        u8 = b"\x55" if enc == "utf-8" else b"\0"
+        return b"\x00W\x00\x00OL" + u8 + b"FC\0\0" + struct.pack("<I", 1) + \
+            b"\x8e" + struct.pack("<I", 0) + b"\0" * 11 + self._txt(b"ev") + body + b"\x8f"
+
+    def _db_file(self, rows, enc="cp932"):
+        """DataBase.dat بنوع واحد فيه حقل نصي واحد."""
+        import struct
+        u8 = b"\x55" if enc == "utf-8" else b"\0"
+        return b"\x00W\x00\x00OL" + u8 + b"FM\0\0" + struct.pack("<I", 1) + struct.pack("<5I", 0xFFFFFFFE, 0, 1, 2000, len(rows)) + \
+            b"".join(self._txt(r.encode(enc)) for r in rows) + b"\0"
+
+    def test_database_keys_stay_untranslated(self):
+        """تقرير Leanna's Slice of Life (5.221.1): «data name does not exist in type23» وصور العدادات ناقصة.
+        قيم قاعدة البيانات التي يبحث عنها أمر بنصها، أو يقارن بها، أو تدخل في اسم ملف، ليست للعرض."""
+        for enc in ("cp932", "utf-8"):
+            with self.subTest(enc):
+                g = tempfile.mkdtemp()
+                self.addCleanup(shutil.rmtree, g, True)
+                bd = os.path.join(g, "Data", "BasicData")
+                os.makedirs(bd)
+                with open(os.path.join(g, "Data", "SystemFile.wolf"), "wb") as f:
+                    f.write(self._dxa({"gauge_base_hakkaku.png": b"PNG", "other.png": b"PNG"}))
+                os.makedirs(os.path.join(g, "Data", "Portrait"))
+                open(os.path.join(g, "Data", "Portrait", "Smile.png"), "wb").close()
+                with open(os.path.join(bd, "CommonEvent.dat"), "wb") as f:
+                    f.write(self._event_file([
+                        (250, ["", "Evguaid", "[バイト]曜日", "3項目用値"]), (250, ["", "Evguaid", "Job pay", ""]),
+                        (250, ["", "Evguaid", "Shop\\cself[3]", ""]), (250, ["Nia", "Evguaid", "", ""]),
+                        (112, ["Filio", "", "", ""]), (122, ["SystemFile/gauge_base_\\cself[6].png"]),
+                        (122, ["Data/Portrait/"]), (103, ["SystemFile/\\cself[1].png"])], enc))
+                keys = ["[バイト]曜日", "Job pay", "Shop12", "Filio", "hakkaku", "Smile"]
+                shown = ["Stamina", "You worked hard today.", "Nia", "Tool shop", "other"]
+                db = os.path.join(bd, "DataBase.dat")
+                with open(db, "wb") as f:
+                    f.write(self._db_file(keys + shown, enc))
+                h = APP.handler_for(db)
+                ents = h.extract(db)
+                self.assertEqual([t for _, t in ents], shown)
+                h.write(db, db, {k: APP.arabize("نص", "reshape_reverse", 0) for k, _ in ents})
+                b = open(db, "rb").read()
+                for k in keys:
+                    self.assertIn(k.encode(enc) + b"\0", b)
+                self.assertNotIn(b"Stamina", b)
+
+    def test_keys_read_from_backup_event_file(self):
+        """الاستخراج من النسخة الاحتياطية: المفاتيح من أحداثها، والصور من مجلد اللعبة."""
+        g = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, g, True)
+        bk = os.path.join(g, APP.BACKUP_DIR, "Data", "BasicData")
+        os.makedirs(bk)
+        os.makedirs(os.path.join(g, "Data", "MapData"))
+        with open(os.path.join(g, "Data", "SystemFile.wolf"), "wb") as f:
+            f.write(self._dxa({"gauge_hakkaku.png": b"PNG"}))
+        with open(os.path.join(bk, "CommonEvent.dat"), "wb") as f:
+            f.write(self._event_file([(250, ["", "T", "Job pay", ""]), (150, ["SystemFile/gauge_\\cself[6].png"])]))
+        with open(os.path.join(bk, "DataBase.dat"), "wb") as f:
+            f.write(self._db_file(["Job pay", "hakkaku", "Stamina"]))
+        db = os.path.join(bk, "DataBase.dat")
+        self.assertEqual([t for _, t in APP.handler_for(db).extract(db)], ["Stamina"])
+
+    def test_poisoned_memory_is_dropped(self):
+        """ذاكرة Leanna فيها نصوص عربية مرموزة قُرئت كانجي وتُرجمت هذياناً: تُحذف وحدها، ويبقى الياباني والصيني."""
+        poison = APP.s4_encode(APP.arabize("مقدمة طويلة", "reshape_reverse", 0)).decode("cp932")
+        mem = {poison: "جوشاي وديشاي", "Hello": "مرحباً", "罪悪感": "الذنب", "燃燒的猴子": "القرد المحترق"}
+        good = {k: v for k, v in mem.items() if k != poison}
+        g = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, g, True)
+        p = os.path.join(g, APP.BACKUP_DIR, "memory.json")
+        os.makedirs(os.path.dirname(p))
+        with open(p, "w", encoding="utf-8") as f:
+            json.dump({"memory": mem}, f)
+        proj = APP.Project()
+        proj.load_memory(p)
+        self.assertEqual(proj.memory, good)
+        self.assertEqual(APP.tr_load(p), good)
+        os.remove(p)
+        with mock.patch.object(APP, "tr_memory_path", lambda root: p):  # ما يصل من جهاز آخر أو من GitHub
+            self.assertEqual(APP.tr_merge_into(g, mem), 3)
+        self.assertEqual(APP.tr_load(p), good)
+
     def test_repack_single_data_wolf(self):
         """Imouto! Life على الماك: المجلد المفكوك وحده يُسقط اللعبة حتى بملفاتها الأصلية، وأرشيفها يعمل. الملفات المعرّبة
         تُكتب في Data.wolf جديد بنفس المفتاح والبنية، من الأصل المحفوظ، والمجلد يبقى للعمل."""
@@ -15138,6 +15497,58 @@ class WolfV2Archive(unittest.TestCase):
         self.assertEqual(files["pic.txt"], b"ABCDEFGHABCDEFGH")  # المضغوط يُنسخ كما هو
         self.assertEqual(APP.wolf_unshadow(g, log=lambda m: None), 0)  # Data.wolf الواحد لا يُنقل بعد الآن
         self.assertTrue(os.path.isfile(os.path.join(g, "Data.wolf")))
+
+    def test_japanese_left_in_the_game_is_not_boxes(self):
+        """Leanna's Slice of Life (مربعات): الخط العربي بلا حروف يابانية، فما بقي منها في اللعبة (أيام الأسبوع، أسماء تبحث عنها)
+        ظهر مربعات. حروفها تُضاف من خط ياباني بمقاس الخط العربي، والرموز المحجوزة تبقى عربية."""
+        if not APP._ensure_module("fontTools", "fonttools", lambda m: None):
+            self.skipTest("لا fontTools")
+        from fontTools.fontBuilder import FontBuilder
+        from fontTools.pens.ttGlyphPen import TTGlyphPen
+        from fontTools.ttLib import TTFont
+        kanji = next(iter(APP.s4_unicode_map()))
+
+        def font(path, upem, chars, size):
+            names = [".notdef"] + ["g%04X" % c for c in chars] + ["part"]
+            fb = FontBuilder(upem, isTTF=True)
+            fb.setupGlyphOrder(names)
+            fb.setupCharacterMap({c: "g%04X" % c for c in chars})
+            pen = TTGlyphPen(None)
+            pen.moveTo((0, 0)), pen.lineTo((size, 0)), pen.lineTo((size, size)), pen.closePath()
+            box = pen.glyph()
+            pen = TTGlyphPen({"part": box})
+            pen.addComponent("part", (1, 0, 0, 1, 0, 0))
+            comp = pen.glyph()
+            fb.setupGlyf({n: comp if n.startswith("g") else box for n in names})
+            fb.setupHorizontalMetrics({n: (upem, 0) for n in names})
+            fb.setupHorizontalHeader(ascent=upem, descent=0)
+            fb.setupNameTable({"familyName": "T", "styleName": "Regular"})
+            fb.setupOS2()
+            fb.setupPost()
+            fb.save(path)
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        ar, ja = os.path.join(d, "ar.ttf"), os.path.join(d, "ja.ttf")
+        font(ar, 2048, [0x41, 0xFE8D], 500)
+        font(ja, 1000, [0x41, 0x6708, 0x30A2, kanji], 1000)
+        with open(ar, "rb") as f:
+            base = APP.font_alias_cps(f.read(), {kanji: 0xFE8D})
+        out = TTFont(io.BytesIO(APP.font_add_missing(base, ja)))
+        cm, gl = out.getBestCmap(), out["glyf"]
+        self.assertEqual(sorted(cm), sorted([0x41, 0xFE8D, kanji, 0x6708, 0x30A2]))
+        self.assertEqual(cm[kanji], cm[0xFE8D])
+        for c, size, adv in ((0x41, 500, 2048), (0x6708, 2048, 2048), (0x30A2, 2048, 2048)):
+            xs = [x for x, _ in gl[cm[c]].getCoordinates(gl)[0]]
+            self.assertEqual((max(xs), out["hmtx"][cm[c]][0]), (size, adv))
+        g = os.path.join(d, "game")
+        os.makedirs(os.path.join(g, "Data", "BasicData"))
+        gd = os.path.join(g, "Data", "BasicData", "Game.dat")
+        for cached, want in ((lambda *a: ja, True), (mock.Mock(side_effect=OSError("offline")), False)):  # بلا إنترنت: الخط كما كان
+            with open(gd, "wb") as f:
+                f.write(self._gamedat())
+            with mock.patch.object(APP, "_rgss_font", lambda log=print: (ar, "T")), mock.patch.object(APP, "_cached", cached):
+                self.assertTrue(APP.install_wolf_font({"root": g}, log=lambda m: None))
+            self.assertEqual(0x6708 in TTFont(os.path.join(g, "Data", "ArabizerSans.ttf")).getBestCmap(), want)
 
     def test_font_keeps_gamedat_size_field(self):
         """Imouto! Life (تقرير 5.128.1): «Basic info data Game.dat is corrupted» بعد التعريب. بعد نصوص Game.dat خانة
@@ -17539,6 +17950,19 @@ class PatchRemoveAfterUpdate(PatchGame, unittest.TestCase):
         self.remove(man)
         self.assertEqual([self.get("game/%s.txt" % n) for n in ("a", "b", "gone", "gone2")],
                          ["a v2", "b v1", "gone v2", "gone2 v1"])
+
+    def test_program_that_changed_nothing_is_not_a_patch(self):
+        """Leanna's Slice of Life: أُغلق المثبّت بلا تركيب، وعدّل البرنامج نفسه Game.ini قبل تشغيله، فقالت البطاقة «مركّب»."""
+        full = APP.patch_full_backup(self.g, log=lambda m: None)
+        man = APP.patch_exe_finalize(self.g, APP.patch_snapshot(self.g), "exe", full, log=lambda m: None)
+        self.assertEqual((man["files"], APP.patch_list(self.g), os.path.exists(full)), ([], [], False))
+        before = APP.patch_snapshot(self.g)  # سجل حُفظ قبل الإصلاح: Game.ini وحده، ومعه نسخة المثبّت
+        self.put("Game.ini", "SoftModeFlag=1")
+        man = APP.patch_exe_finalize(self.g, before, "exe", None, log=lambda m: None)
+        exe = os.path.join(self.g, "p.exe")
+        _write(exe, "MZ")
+        APP.patch_save_exe_copy(self.g, man, exe)
+        self.assertEqual(APP.patches_state(self.g), [])
 
     def test_same_program_patch_run_twice(self):
         """Leanna's Slice of Life: شُغّل الباتش مرتين معاً، فسُجّلت نسخة ملفه المؤقتة ملفاً من ملفات اللعبة، ثم نُبّه اللاعب أن التحديث مسحه."""

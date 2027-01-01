@@ -53,6 +53,13 @@ def s4_has_arabic(b):
     return bool(S4_RUN_RE.search(b))
 
 
+def s4_clean_memory(mem):
+    """ذاكرة الترجمة بلا ما مصدره عربي مرموز: ملف معرّب قُرئ كانجي وتُرجم هذياناً (Leanna's Slice of Life)."""
+    def ours(t):
+        return isinstance(t, str) and s4_has_arabic(t.encode("cp932", "replace"))
+    return {k: v for k, v in mem.items() if not ours(k)} if isinstance(mem, dict) else mem
+
+
 def s4_encode(text):
     """نص مشكّل (بترتيب العرض) ← بايتات Shift-JIS، والحروف العربية برموزها المحجوزة."""
     out = bytearray()
@@ -96,6 +103,42 @@ def font_alias_cps(data, alias):
             g = cm.get(old)
             if g and (t.format != 4 or new <= 0xFFFF):
                 t.cmap[new] = g
+    out = io.BytesIO()
+    f.save(out)
+    return out.getvalue()
+
+
+def font_add_missing(data, src):
+    """خط TTF ‎data‎ وفيه كل حرف ينقصه من خط TTF آخر ‎src‎ (بمقاسه). ما فيه من حروف لا يتغير."""
+    from fontTools.ttLib import TTFont
+    from fontTools.ttLib.scaleUpem import scale_upem
+    f, s = TTFont(io.BytesIO(data)), TTFont(src)
+    cm, new = f.getBestCmap() or {}, {}
+    if s["head"].unitsPerEm != f["head"].unitsPerEm:
+        scale_upem(s, f["head"].unitsPerEm)
+    gs, gd, names = s["glyf"], f["glyf"], {}
+
+    def take(g):  # الحرف وأجزاؤه المركبة، بأسماء لا تختلط بأسماء الخط الأول
+        if g not in names:
+            names[g] = "ja." + g
+            x = gs[g]
+            x.removeHinting()  # تعليمات الرسم تخص خطها
+            if x.isComposite():
+                for c in x.components:
+                    c.glyphName = take(c.glyphName)
+            gd[names[g]] = x
+            f["hmtx"][names[g]] = s["hmtx"][g]
+        return names[g]
+    room = 0xFFFF - len(f.getGlyphOrder()) - 1000  # حد عدد الأشكال في الخط، مع هامش للأجزاء
+    for c, g in sorted((s.getBestCmap() or {}).items()):
+        if c not in cm and c <= 0xFFFF and len(names) < room:
+            new[c] = take(g)
+    for t in f["cmap"].tables:
+        if t.isUnicode():
+            t.cmap.update(new)
+    for t in ("hdmx", "LTSH", "VDMX", "DSIG"):  # جداول بعدد الأشكال القديم، وتوقيع لم يعد صحيحاً
+        if t in f:
+            del f[t]
     out = io.BytesIO()
     f.save(out)
     return out.getvalue()

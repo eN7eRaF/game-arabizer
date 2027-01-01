@@ -103,7 +103,7 @@ def looks_like_name(s):
     if not t or len(t) > 32 or KNOWN_UI.get(t):
         return False
     words = t.split()
-    if not 1 <= len(words) <= 3 or not all(w.isalpha() and w.isascii() for w in words):
+    if not 1 <= len(words) <= 3 or not all(w.isalpha() and w.isascii() for w in words) or all(map(is_sound, words)):
         return False
     if any(w.upper() in _NAME_ACRONYMS or w.lower() in _ROMAJI_ENGLISH or len(w) < 3 for w in words):
         return False
@@ -118,7 +118,7 @@ def _name_candidate(s):
     """كلمة مفردة شكلها اسم ياباني (Aoi، Saki) لكنها ليست مؤكدة: نحكم بعد رؤية الترجمة."""
     t = (s or "").strip()
     return (t.isalpha() and t.isascii() and 3 <= len(t) <= 12 and t[0].isupper() and not KNOWN_UI.get(t)
-            and t.upper() not in _NAME_ACRONYMS and t.lower() not in _ROMAJI_ENGLISH and bool(_ROMAJI_RE.match(t)))
+            and t.upper() not in _NAME_ACRONYMS and t.lower() not in _ROMAJI_ENGLISH and bool(_ROMAJI_RE.match(t)) and not is_sound(t))
 
 
 _LEARNED = [None]  # الأسماء التي اكتُشفت (Aoi → آوي): تثبت في كل جملة تذكرها لاحقاً (Aoi's، Aoi!، AOI)
@@ -157,7 +157,7 @@ def english_as_name(src, tr, fmt=None):
     if not src or not tr or not has_arabic(tr):
         return False
     for w in set(re.findall(r"(?<![A-Za-z])[A-Za-z]{3,12}(?![A-Za-z])", src)):
-        if w.lower() in _ROMAJI_ENGLISH and _ROMAJI_RE.match(w):
+        if w.lower() in _ROMAJI_ENGLISH and _ROMAJI_RE.match(w) and not is_sound(w):  # Haha ← «هاها» صوت لا اسم
             ar = name_translit(w)
             if re.search(r"(?<!\w)" + re.escape(fmt(ar) if fmt else ar) + r"(?!\w)", tr):
                 return True
@@ -229,6 +229,7 @@ def repair_translation(src, tr):
     - أرقام كتبتها اللعبة 0-9 وأعادها المترجم هندية: ترجع كما هي (رقم النسخة، و{0} في القوالب)."""
     if not tr or not isinstance(src, str):
         return tr
+    tr = sound_fix(src, tr)
     if "&" in tr:
         tr = _HTML_ENT.sub(lambda m: m.group(0) if m.group(0) in src else html_unescape(m.group(0)).replace("\u00a0", " "), tr)
     if re.search("[0-9]", src) and not re.search("[٠-٩۰-۹]", src):
@@ -494,6 +495,7 @@ def renpy_load_memory(info, extra_dirs=()):
     # الترجمات القديمة قد تكون مُعالجة (حروف متصلة معكوسة)؛ Ren'Py يحتاج النص الطبيعي
     mem = {k: _drop_stray_tokens(k, v) for k, v in mem.items()}
     mem = {k: _repair_pct(k, v) for k, v in mem.items() if v}  # تلفت متغيراتها: تُترجم من جديد
+    sounds_repair(mem, manual_load(info.get("root") or info["game_dir"]))
     return {k: v for k, v in mem.items() if v and not re.search(r"[\uFB50-\uFDFF\uFE70-\uFEFF]", v)}
 
 
@@ -819,7 +821,19 @@ class LiveServer:
         if self.httpd is None:
             return False
         threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+        if self.memory:
+            threading.Thread(target=self._keep_sounds, daemon=True).start()
         return True
+
+    def _keep_sounds(self):
+        """أول تشغيل بعد جدول الأصوات: الذاكرة صُحّحت عند قراءتها، فتُكتب مرة واحدة ولا يعود الفحص."""
+        try:
+            with open(self.mem_path, encoding="utf-8") as f:
+                done = json.dumps(SOUNDS_DONE) in f.read()
+            if not done:
+                live_memory_add({SOUNDS_DONE: "1"})
+        except Exception as ex:  # noqa
+            print("live_memory:", ex)
 
     def stop(self):
         self.save()

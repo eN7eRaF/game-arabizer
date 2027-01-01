@@ -74,7 +74,7 @@ def tr_memory_path(root):
 def tr_load(path):
     try:
         d = json.loads(_read_text(path)[0])
-        return d.get("memory", d) if isinstance(d, dict) else {}
+        return s4_clean_memory(d.get("memory", d)) if isinstance(d, dict) else {}
     except Exception:  # noqa
         return {}
 
@@ -93,7 +93,7 @@ def tr_merge_into(root, mem, prefer_local=True):
     path = tr_memory_path(root)
     local = tr_load(path) if os.path.isfile(path) else {}
     new = 0
-    for k, v in (mem or {}).items():
+    for k, v in s4_clean_memory(mem or {}).items():
         if not isinstance(v, str) or not v:
             continue
         if k not in local or (not prefer_local and local.get(k) != v):
