@@ -360,6 +360,10 @@ class Main(QtWidgets.QMainWindow):
         gh_t = QtCore.QTimer(self)  # لعبة تُثبَّت في GameHub والبرنامج مفتوح تظهر خلال دقيقة
         gh_t.timeout.connect(lambda: self.pages.currentIndex() == 0 and self.gamehub_auto_sync())
         gh_t.start(60000)
+        ld_t = QtCore.QTimer(self)
+        ld_t.timeout.connect(self.low_disk_check)
+        ld_t.start(600000)
+        QtCore.QTimer.singleShot(60000, self.low_disk_check)
 
         def _upgrade():
             n = renpy_upgrade_all(lambda m: None)

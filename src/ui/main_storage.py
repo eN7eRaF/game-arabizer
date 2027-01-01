@@ -37,7 +37,7 @@ def settings_storage(self):
     tv.addWidget(ui["sum"])
     tv.addWidget(ui["hint"])
     hl.addLayout(tv, 1)
-    ui["go"] = button("مراجعة وتنظيف", "accentPill", self.storage_review)
+    ui["go"] = button("مراجعة وتنظيف", "accentPill", lambda: self.storage_review())
     ui["go"].setEnabled(False)
     hl.addWidget(ui["go"])
     v.addWidget(hero)
@@ -286,10 +286,10 @@ def storage_game_card(self, g):
 
 
 # ---------- المراجعة والحذف والنتيجة ----------
-def storage_review(self):
-    """كل بند وسببه وحجمه ومفتاحه. المؤقت محدد، وما يحتاج قرار اللاعب غير محدد."""
+def storage_review(self, items=None):
+    """كل بند وسببه وحجمه ومفتاحه. المؤقت محدد، وما يحتاج قرار اللاعب غير محدد. items: بنود لعبة أُزيلت بدل بنود الصفحة."""
     ui = self.stor_ui
-    ui["chosen"] = list((ui["data"] or {}).get("items") or [])
+    ui["chosen"] = items if items is not None else list((ui["data"] or {}).get("items") or [])
     ui["on"] = {x["id"]: x["safe"] for x in ui["chosen"]}
     for key, safe in (("r_safe", True), ("r_ask", False)):
         rows = []
@@ -378,3 +378,34 @@ def storage_done(self, r):
     except RuntimeError:
         return
     self.storage_refresh(force=True)
+
+
+# ---------- منع التراكم ----------
+def storage_after_remove(self, name, places):
+    """لعبة أُزيلت: إن بقي منها شيء فإشعار واحد يفتح مراجعته. لا يُحذف شيء وحده."""
+    def job():
+        try:
+            items = storage_leftovers(places)
+        except Exception as ex:  # noqa
+            _diag("leftovers: %r" % ex)
+            return
+        if items:
+            self.bridge.ui.emit(lambda: self.toast(
+                "بقي من «%s» ما لا تحتاجه لعبة" % name, "يمكن تنظيف %s: %s." % ("\u2068%s\u2069" % fmt_size(sum(x["size"] for x in items)),
+                                                                    "، ".join(x["name"] for x in items[:3])),
+                actions=(("مراجعة", lambda: (self.show_settings("storage"), self.storage_review(items))),), ms=15000))
+    threading.Thread(target=job, daemon=True).start()
+
+
+def low_disk_check(self):
+    """كل 10 دقائق: تنبيه واحد حين تقل المساحة الحرة، لا وقت اللعب."""
+    if self.sessions:
+        return
+    free = disk_free(CACHE_DIR)
+    tell, told = low_disk_step(free, bool(cfg.get("low_disk_told")))
+    if told != bool(cfg.get("low_disk_told")):
+        cfg["low_disk_told"] = told
+        save_cfg(cfg)
+    if tell:
+        self.toast("المساحة الحرة قليلة", "بقي %s على قرصك. افتح «التخزين» لترى ما يمكن تنظيفه." % ("\u2068%s\u2069" % fmt_size(free)),
+                   tone="warn", actions=(("فتح التخزين", lambda: self.show_settings("storage")),), ms=15000)
