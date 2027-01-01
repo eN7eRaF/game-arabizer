@@ -8708,7 +8708,9 @@ class Storage(unittest.TestCase):
         self._put(os.path.join(g, "_arabizer_work", "unreal", "a.bin"), "w" * 2000)
         APP.lib_add_discovered({"name": "StorGame", "path": g, "engine": "custom", "label": ""})
         r = APP.storage_game(APP.lib_get(g))
-        self.assertTrue(3000 <= r["backup"] < 70000 and 2000 <= r["work"] < 70000, r)  # المحجوز على القرص لا الظاهر
+        want = [APP.disk_freed(APP.disk_rows(os.path.join(g, *p))) for p in (("www", APP.BACKUP_DIR), ("_arabizer_work",))]
+        self.assertEqual([r["backup"], r["work"]], want)  # المحجوز على القرص لا الظاهر (4096 غالباً، ويختلف بنظام الملفات)
+        self.assertTrue(3000 <= want[0] < 70000 and 2000 <= want[1] < 70000, want)
         media = os.path.join(APP.COVER_DIR, "media", "x.jpg")
         mem = os.path.join(APP.CACHE_DIR, "memories", "keep.json")
         old_log = os.path.join(APP.CACHE_DIR, "logs", "old.log")
@@ -8767,10 +8769,13 @@ class StorageSafety(unittest.TestCase):
         APP.lib_save(self._lib)
         APP.save_cfg(self._cfg)
         for p in self._made:
+            if os.path.isfile(p):
+                os.remove(p)
             shutil.rmtree(p, ignore_errors=True)
 
     def _put(self, path, n=100):
         os.makedirs(os.path.dirname(path), exist_ok=True)
+        self._made.append(path)
         with open(path, "wb") as f:
             f.write(os.urandom(n))
         return path
@@ -8910,6 +8915,32 @@ class StorageSafety(unittest.TestCase):
         APP.lib_save(items)
         self.assertEqual(APP.lib_heal_moved(), 0)
         self.assertTrue(os.path.isfile(sav))
+
+    def test_big_game_moves_its_data_and_a_taken_old_place_waits(self):
+        new = self._game("Big")
+        old = os.path.join(HOME, "Games", "stor", "BigOld")
+        self._made.append(old)
+        os.makedirs(os.path.join(new, "a_img"))
+        for i in range(5200):
+            open(os.path.join(new, "a_img", "%d.png" % i), "w").close()
+        self._put(os.path.join(new, "z", "www", "index.html"))
+        sav = self._put(self._cache("nwjs_profiles", APP._hash12(os.path.join(old, "z", "www")), "s"))
+        items = APP.lib_load()
+        next(e for e in items if e["path"] == new)["moved_from"] = old
+        APP.lib_save(items)
+        os.makedirs(old)  # لعبة أخرى في المكان القديم الآن: لا نأخذ بياناتها، ولا ننسى الأمر
+        self.assertEqual(APP.lib_heal_moved(), 0)
+        self.assertTrue(os.path.isfile(sav))
+        os.rmdir(old)
+        self.assertEqual(APP.lib_heal_moved(), 1)
+        self.assertTrue(os.path.isfile(self._cache("nwjs_profiles", APP._hash12(os.path.join(new, "z", "www")), "s")))
+
+    def test_locked_fonts_are_not_counted_as_freed(self):
+        self._put(self._cache("tmp_fonts", "f.bundle"), 50000)
+        with mock.patch.object(shutil, "rmtree"):  # Windows: الملف مفتوح
+            self.assertEqual(APP.storage_clean("fonts"), 0)
+        self.assertGreaterEqual(APP.storage_clean("fonts"), 50000)
+        self.assertEqual([n for n in os.listdir(APP.CACHE_DIR) if n.startswith("tmp_fonts")], [])
 
     def test_patch_copies_only_of_games_really_gone(self):
         pc = self._cache("patch_copies")

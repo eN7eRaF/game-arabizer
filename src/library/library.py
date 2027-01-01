@@ -188,25 +188,26 @@ def _hash12(path):
     return hashlib.md5(os.path.abspath(path).encode("utf-8")).hexdigest()[:12]
 
 
-def _moved_pairs(old, new, cap=5000):
-    """كل ما داخل اللعبة بمكانيه القديم والجديد: [(قديم، جديد، مجلد؟)]، الأقرب للجذر أولاً. بيانات البرنامج مسمّاة بمسار
-    مجلد اللعبة، أو مجلد فرعي فيها (www، game…)، أو ملف منها (qsp. وnw.)."""
-    pairs, queue = [(old, new, True)], [(old, new, 0)]
-    for o, n, depth in queue:
+_KEYED_FILES = re.compile(r"(?i)\.(qsp|gam|exe|nw|love|zip|pck|pak|asar|dat)$")  # ملف لعبة تُسمّى بيانات البرنامج بمساره
+
+
+def _moved_pairs(old, new, depth=4):
+    """مجلدات اللعبة وملفات تشغيلها بمكانيها القديم والجديد: [(قديم، جديد، مجلد؟)]. بيانات البرنامج مسمّاة بمسار مجلد
+    اللعبة، أو مجلد فرعي فيها (www، game…)، أو ملف تشغيل منها. الصور والأصوات لا تُجمع: هي بالآلاف ولا بيانات باسمها."""
+    pairs, queue = [(old, new, True)], [(old, new, 1)]
+    for o, n, lv in queue:
         try:
             with os.scandir(n) as it:
-                ents = sorted(it, key=lambda x: x.name)
+                ents = list(it)
         except OSError:
             continue
         for x in ents:
-            if len(pairs) >= cap:
-                return pairs
-            if x.name.startswith(".") or x.name in (BACKUP_DIR, "_arabizer_work"):
-                continue
             isd = x.is_dir(follow_symlinks=False)
+            if x.name.startswith(".") or x.name in (BACKUP_DIR, "_arabizer_work") or not (isd or _KEYED_FILES.search(x.name)):
+                continue
             pairs.append((os.path.join(o, x.name), x.path, isd))
-            if isd and depth < 3:
-                queue.append((os.path.join(o, x.name), x.path, depth + 1))
+            if isd and lv < depth:
+                queue.append((os.path.join(o, x.name), x.path, lv + 1))
     return pairs
 
 
@@ -260,8 +261,9 @@ def lib_heal_moved():
         old, new = e.get("moved_from"), e.get("path")
         if not old or not new or e.get("moved_done") == old or not os.path.isdir(new):
             continue
-        if not os.path.exists(old) and os.path.abspath(old) not in paths:
-            n += move_game_data(os.path.abspath(old), os.path.abspath(new))
+        if os.path.exists(old) or os.path.abspath(old) in paths:
+            continue  # في المكان القديم لعبة الآن: بياناته لها. يُعاد الفحص إن خلا
+        n += move_game_data(os.path.abspath(old), os.path.abspath(new))
         e["moved_done"] = old
         changed = True
     if changed:

@@ -431,8 +431,8 @@ def track_moved_games(self):
             for old, new in find_moved_games():
                 migrate_game_path(old, new)
                 moved.append((old, new))
-            lib_heal_moved()  # نُقلت بإصدار سابق وبقيت بيئتها باسمها القديم
             lib_ensure_marks()
+            lib_heal_moved()  # نُقلت بإصدار سابق وبقيت بيئتها باسمها القديم
         except Exception:  # noqa
             pass
 

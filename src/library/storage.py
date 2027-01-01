@@ -479,12 +479,15 @@ def storage_clean(kind, now=None, busy=()):
                 done += x["size"]
             continue
         if kind == "fonts":  # المجلد كله أو لا شيء: بقاؤه ناقصاً يمنع تنزيل الخطوط ثانية
+            gone = d if d.endswith(".del") else d + ".del"
             try:
-                os.replace(d, d + ".del") if not d.endswith(".del") else None
+                if gone != d:
+                    os.replace(d, gone)
             except OSError:
                 continue
-            shutil.rmtree(d if d.endswith(".del") else d + ".del", ignore_errors=True)
-            done += x["size"]
+            shutil.rmtree(gone, ignore_errors=True)
+            left = disk_freed(disk_rows(gone)) if os.path.isdir(gone) else 0  # ملف مفتوح على Windows: يُنظَّف المرة القادمة
+            done += max(0, x["size"] - left)
             continue
         rows = []
         for f in x["files"]:
