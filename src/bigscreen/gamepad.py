@@ -557,7 +557,7 @@ class PadNav(QtCore.QObject):
         self.reader = PadReader()
         self.reader.button.connect(self.on_button)
         self.reader.axis.connect(self.on_axis)
-        QtWidgets.QApplication.instance().installEventFilter(self)
+        app_events.add(self, QtCore.QEvent.Type.Resize, QtCore.QEvent.Type.MouseMove, QtCore.QEvent.Type.MouseButtonPress)
 
     def restyle(self):
         """شكل مؤشر التحديد وتلميح الأزرار حسب الوضع (عادي / شاشة كبيرة)."""

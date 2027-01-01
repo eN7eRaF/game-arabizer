@@ -1,5 +1,33 @@
 # @arabizer-part indent=4
 # ---------------------------------------------------------------
+class AppEvents(QtCore.QObject):
+    """المرشّح الوحيد على كل أحداث البرنامج، ويعطي كل نوع لمن يريده وحده. كانت ستة مرشّحات بايثون تمر على كل حدث لكل عنصر، وكل
+    مرور ينتظر قفل بايثون إن كان خيط خلفي يعمل: فتح الإعدادات صار ثانيتين (ui_freeze.log، 5.221.1)."""
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.by = {}
+
+    def add(self, f, *types):
+        for t in types:
+            self.by.setdefault(t, []).insert(0, f)  # الأحدث أولاً، كما يفعل Qt
+        f.destroyed.connect(lambda *_: self.drop(f))
+
+    def drop(self, f):
+        for fs in self.by.values():
+            if f in fs:
+                fs.remove(f)
+
+    def eventFilter(self, obj, ev):
+        for f in self.by.get(ev.type(), ()):
+            if f.eventFilter(obj, ev):
+                return True
+        return False
+
+
+app_events = AppEvents(app)
+app.installEventFilter(app_events)
+
+
 class Bridge(QtCore.QObject):
     log = Signal(str)
     status = Signal(str)
@@ -830,7 +858,8 @@ class GlassPopups(QtCore.QObject):
         super().__init__(main)
         self.main = main
         self.bgs = {}
-        QtWidgets.QApplication.instance().installEventFilter(self)
+        ET = QtCore.QEvent.Type
+        app_events.add(self, ET.Polish, ET.Show, ET.Paint, ET.Hide)
 
     @staticmethod
     def _popup(w):

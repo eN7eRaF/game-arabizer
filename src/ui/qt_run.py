@@ -50,7 +50,7 @@ try:  # تصحيح قيمة كسر السطر إن تغيّرت بالخطأ (م
 except Exception:  # noqa
     pass
 _wg = _WheelGuard(app)
-app.installEventFilter(_wg)
+app_events.add(_wg, QtCore.QEvent.Type.Wheel)
 
 try:
     qt_gui.snd = UiSound()
@@ -58,7 +58,8 @@ except Exception:  # noqa
     qt_gui.snd = None
 try:  # حركة الأيقونات في كل البرنامج
     qt_gui.icon_fx = IconFx(app)
-    app.installEventFilter(qt_gui.icon_fx)
+    app_events.add(qt_gui.icon_fx, QtCore.QEvent.Type.Enter, QtCore.QEvent.Type.Leave,
+                   QtCore.QEvent.Type.MouseButtonPress, QtCore.QEvent.Type.MouseButtonRelease)
 except Exception:  # noqa
     pass
 w = qt_gui.main = Main()
