@@ -876,6 +876,7 @@ WOLF_FILE_RE = re.compile(r"\.(png|jpe?g|bmp|gif|webp|ogg|wav|mp3|mid|midi|ttf|o
 WOLF_SKIP_FIELD = re.compile(r"ファイル|画像|ｸﾞﾗﾌｨｯｸ|グラフィック|効果音|音声|ＢＧＭ|BGM|BGS|ﾌｫﾝﾄ|フォント|"
                              r"(?i:file|image|graphic|sound|font|path)")
 WOLF_LEAD = re.compile(r"^(?:@\d+\r?\n)?(?:\\E)?")
+WOLF_PLACE = re.compile(r"(?:\\(?:mx|my|ax|ay|f|m|space)\[-?\d+\])+(?=[^\\]+$)")
 # حروف يابانية لما لا يُترجم (رخصة OFL)
 WOLF_JA_FONT_URL = "https://raw.githubusercontent.com/google/fonts/d50d12f162efc7bde4ce60f64b03949c56c9f317/ofl/mplus1p/MPLUS1p-Regular.ttf"
 WOLF_FONT = "Arabizer Sans"  # اسم عائلة فريد: لا يختلط بخط Tahoma الخاص بـ Wine
@@ -1167,6 +1168,37 @@ class _WolfCalls:
                         out |= self.use(self.called(cid, args, txt), j, depth + 1)
         return out
 
+    def shown(self, e, j):
+        """هل الكلمة التي يضعها الأمر j في متغير الحدث e تُعرض ولا تُستعمل لغير العرض؟ («File» و«Playtime:» في شاشة الحفظ)"""
+        num = self.lists[e][j][1][0]
+        if (e, num, "returned") not in self.memo:  # حدث يعيد قيمة لمن استدعاه: لا نعرف ما يفعله بها
+            self.memo[e, num, "returned"] = any(
+                cid in (210, 300) and len(args) > 1 and args[1] & 0x1000000 and e in self.called(cid, args, [self.text(*q) for q in strs[:1]])
+                for cmds in self.lists for cid, args, strs in cmds)
+        if self.memo[e, num, "returned"]:
+            return False
+        ref, seen, path = b"\\cself[%d]" % (num - 1600000), False, False
+        for cid, args, strs in self.lists[e]:
+            txt = [self.text(q, ln) for q, ln in strs]
+            hit = any(ref in t for t in txt)
+            if cid in (103, 106):
+                continue
+            if cid == 122:
+                if hit or any(a & 0xFFFFFF == num for a in args[1:]):
+                    return False  # يُنسخ إلى متغير آخر
+                if args and args[0] == num and not (len(args) > 1 and args[1] & 0xF00 == 0x100):
+                    path = bool(txt) and b"/" in txt[0]
+            elif cid == 150 and args and (args[0] & 0x70) != 0x20:
+                if hit or (any(a & 0xFFFFFF == num for a in args) and not path):  # اسم صورة: إلا إن وُضع فيه مسارها قبلها مباشرة
+                    return False
+            elif any(a & 0xFFFFFF == num for a in args):
+                return False
+            elif hit:
+                if cid not in (101, 102, 150):
+                    return False
+                seen = True
+        return seen
+
     def called(self, cid, args, txt):
         if cid == 300:
             return [k for k, n in enumerate(self.names) if n == txt[0]]
@@ -1212,8 +1244,8 @@ def wolf_slots(path, b=None):
                 if ln > 1 and not WOLF_SKIP_FIELD.search(fname or "")]
     lists = _wolf_map_lists(b) if path.lower().endswith(".mps") else _wolf_common_lists(b)
     out, calls = [], None
-    for cmds in lists:
-        for cid, args, strs in cmds:
+    for e, cmds in enumerate(lists):
+        for j, (cid, args, strs) in enumerate(cmds):
             if not strs:
                 continue
             if cid in (210, 300) and any(ln > 1 for _, ln in strs[1:]):
@@ -1225,7 +1257,10 @@ def wolf_slots(path, b=None):
             elif cid == 150 and args and (args[0] & 0x70) == 0x20:  # صورة نصية
                 out.append(strs[0] + (False,))
             elif cid == 122 and len(args) > 1 and (args[1] & 0xF00) in (0x000, 0x100):  # تعيين نص لمتغير
-                out.append(strs[0] + (True,))
+                word = b[7:9] == b"FC" and strs[0][1] > 1 and 1600000 <= args[0] < 1600100
+                if word:
+                    calls = calls or _wolf_calls(path, b)
+                out.append(strs[0] + (not (word and calls and calls.shown(e, j)),))
             elif cid == 112:  # نصوص قوائم: الكلمات المفردة قد تكون مفاتيح
                 out += [(q, ln, True) for q, ln in strs if ln > 1]
     return out
@@ -1361,6 +1396,9 @@ class WolfHandler(Handler):
             if s in names or s.lower() in parts or any(r.fullmatch(s) for r in rxs):
                 continue
             lead, core, tail = self._split(s)
+            m = WOLF_PLACE.match(core)
+            if m and " " not in core:  # ‎\\my[-3]File‎: رمز المكان ليس من الكلمة
+                lead, core = lead + m.group(0), core[m.end():]
             if strict == 2:  # نص ممرَّر لحدث: ليس اسماً يبحث عنه أمر، وكلمة واحدة فيه رسالة إن كان فيه سطران أو علامة وقف
                 called = called or wolf_keys(path)
                 if s in called[0]:
@@ -1930,7 +1968,7 @@ def wolf_unpacked_drop(root, log=print):
     """قبل تركيب باتش أو إزالته: أرشيفا النصوص يعودان من النسخة الاحتياطية إلى مكانهما، ويُحذف ما فكّه التعريب منهما. وإلا بقيت نصوص
     نسخة مع صور الأخرى. ما ليس في الأرشيف، ومجلد فيه ملفات باتش مفكوكة، لا يُلمس. يعيد True إن تغيّر شيء (فيلزم إعادة التعريب)."""
     import shutil
-    changed = False
+    changed = wolf_images_drop(root)
     parked = _wolf_parked(root)
     if os.path.isdir(parked) and os.path.isfile(os.path.join(root, BACKUP_DIR, "Data.wolf")):
         shutil.rmtree(parked, ignore_errors=True)

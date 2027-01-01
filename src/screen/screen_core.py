@@ -1896,8 +1896,8 @@ def platform_mac_ver():
     return platform.mac_ver()[0] or "0"
 
 
-def ocr_image(png, backend, src_lang="auto", cut=None):
-    """يقرأ صورة ويعيد الفقرات [{"text","x","y","w","h","lh","n"}] بإحداثيات الصورة."""
+def ocr_lines(png, backend, src_lang="auto"):
+    """يقرأ صورة ويعيد أسطرها كما هي [{"text","x","y","w","h","conf"}]."""
     if backend == "vision":
         lines = ocr_vision(png, src_lang)
     elif backend == "winocr":
@@ -1928,6 +1928,12 @@ def ocr_image(png, backend, src_lang="auto", cut=None):
         lines = ocr_tesseract(png, tess_lang(src_lang))
     else:
         raise RuntimeError("لا يوجد محرك قراءة للشاشة")
+    return lines
+
+
+def ocr_image(png, backend, src_lang="auto", cut=None):
+    """يقرأ صورة ويعيد الفقرات [{"text","x","y","w","h","lh","n"}] بإحداثيات الصورة."""
+    lines = ocr_lines(png, backend, src_lang)
     return [p for p in merge_lines(lines, cut) if ocr_worth(p["text"])]
 
 

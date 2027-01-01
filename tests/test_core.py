@@ -15581,6 +15581,42 @@ class WolfV2Archive(unittest.TestCase):
                 self.assertTrue(APP.install_wolf_font({"root": g}, log=lambda m: None))
             self.assertEqual(0x6708 in TTFont(os.path.join(g, "Data", "ArabizerSans.ttf")).getBestCmap(), want)
 
+    def test_word_shown_from_a_variable_is_translated(self):
+        """شاشة الحفظ: «File» و«Playtime:» تُوضع في متغير ثم تُعرض. كلمة واحدة، فكانت تُحسب مفتاحاً وتبقى بالإنجليزي.
+        تُترجم حين لا يستعمل الحدث المتغير إلا للعرض."""
+        import struct
+
+        def s(t):
+            t = t.encode("cp932")
+            return struct.pack("<I", len(t) + 1) + t + b"\0"
+
+        def cmd(cid, strs=(), args=()):
+            return bytes([1 + len(args)]) + struct.pack("<I", cid) + struct.pack("<%di" % len(args), *args) + \
+                bytes([0, len(strs)]) + b"".join(map(s, strs)) + b"\0"
+        put = lambda t, v=5: cmd(122, [t], [1600000 + v, 0])  # noqa: E731
+        show = cmd(150, ["\\cself[5]"], [0x20])
+        image = cmd(150, [], [0x10, 1600005])
+        events = [("save", [put("\\my[-3]File"), show, put("SystemFile/save.png"), image]),
+                  ("compared", [put("Calm"), show, cmd(112, ["Angry", ""], [1, 1600005])]),
+                  ("searched", [put("Sword"), show, cmd(250, ["", "Items", "\\cself[5]", ""])]),
+                  ("copied", [put("Gate"), show, put("\\cself[5]", 6)]),
+                  ("picture", [put("Face"), show, image]), ("hidden", [put("Mode")]),
+                  ("returns", [put("North"), show]), ("caller", [cmd(300, ["returns"], [0, 0x1000000, 1600007])])]
+        b = b"\x00W\x00\x00OL\x00FC\x00\x00" + struct.pack("<I", len(events))
+        for i, (name, cmds) in enumerate(events):
+            b += b"\x8e" + struct.pack("<I", i) + b"\0" * 11 + s(name) + struct.pack("<I", len(cmds) + 1) + b"".join(cmds) + cmd(0)
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        p = os.path.join(d, "CommonEvent.dat")
+        with open(p, "wb") as f:
+            f.write(b)
+        h = APP.handler_for(p)
+        got = h.extract(p)
+        self.assertEqual([t for _, t in got], ["File"])
+        h.write(p, p, {got[0][0]: APP.arabize("ملف", "reshape_reverse", 0)})
+        with open(p, "rb") as f:
+            self.assertIn(b"\\my[-3]" + APP.s4_encode(APP.arabize("ملف", "reshape_reverse", 0)) + b"\0", f.read())
+
     def test_text_passed_to_an_event_is_translated(self):
         """Leanna's Slice of Life: أغلب الحوار نص يُمرَّر لحدث يعرضه (الأمر 300 باسمه، و210 برقمه)، فبقي بالإنجليزي.
         يُترجم المعروض وحده: لا اسم الحدث، ولا ما يستعمله الحدث اسماً في قاعدة البيانات أو ملفاً أو يقارن به."""
@@ -15772,6 +15808,155 @@ class WolfV2Archive(unittest.TestCase):
             f.write(b"\x11\x22\x33\x44" + b"\x00" * 60)
         self.assertFalse(APP.wolf_archive_ok(os.path.join(g2, "BasicData.wolf")))
         self.assertIn("ترجمة الشاشة", APP.wolf_files(g2)[1])
+
+
+class SystemFontCopy(unittest.TestCase):
+    """خط النظام على Mac محمي: نسخ خصائصه يُرفض بعد نسخ محتواه، فكان البرنامج ينزّل خطاً آخر في أول تعريب."""
+
+    def test_protected_system_font_is_used_the_first_time(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        src = "/System/Library/Fonts/Supplemental/Tahoma.ttf"
+        real = os.path.join(d, "sys.ttf")
+        with open(real, "wb") as f:
+            f.write(b"x" * 200000)
+        isfile, getsize, copyfile = os.path.isfile, os.path.getsize, shutil.copyfile
+
+        def denied(*_a, **_k):
+            raise PermissionError(1, "Operation not permitted")
+        with mock.patch.object(APP, "CACHE_DIR", d), mock.patch.object(APP, "download", denied), \
+                mock.patch.object(os.path, "isfile", lambda p: p == src or (not str(p).startswith(("/System", "/Library", "C:")) and isfile(p))), \
+                mock.patch.object(os.path, "getsize", lambda p: getsize(real if p == src else p)), \
+                mock.patch.object(shutil, "copystat", denied), \
+                mock.patch.object(shutil, "copyfile", lambda a, b, **k: copyfile(real if a == src else a, b)):
+            path, fam = APP._rgss_font(lambda *_: None)
+        self.assertEqual((fam, os.path.basename(path), getsize(path)), ("Tahoma", "Tahoma.ttf", 200000))
+
+
+class WolfImageText(unittest.TestCase):
+    """أزرار البداية والقائمة في ألعاب WOLF صور مكتوب عليها: تُقرأ، ويُمسح ما كُتب، ويُرسم العربي مكانه داخل الأرشيف."""
+
+    @classmethod
+    def setUpClass(cls):
+        if not APP._ensure_module("PIL", "pillow", lambda *_: None):
+            raise unittest.SkipTest("Pillow غير مثبّتة")
+        cls.ttf = os.path.join(HOME, "wolf_img.ttf")
+        try:
+            from PIL import ImageFont
+            with open(cls.ttf, "wb") as f:
+                f.write(ImageFont.load_default(20).font_bytes)
+        except Exception as ex:  # noqa — Pillow بلا FreeType
+            raise unittest.SkipTest(str(ex))
+
+    def setUp(self):
+        self.g = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.g, True)
+        self.reads = []
+        for name, val in (("wolf_image_ocr", self._ocr), ("screen_backend", lambda: ("fake", "")), ("_rgss_font", lambda *_: (self.ttf, "T"))):
+            m = mock.patch.object(APP, name, val)
+            m.start()
+            self.addCleanup(m.stop)
+
+    def test_word_with_low_letters_is_in_the_middle(self):
+        """«خروج»: الجيم والواو تنزلان تحت السطر، فكانت الكلمة تظهر أسفل وسط الزر بنحو 10 نقاط."""
+        from PIL import Image
+        im = Image.new("RGBA", (300, 90), (20, 20, 60, 255))
+        ink = {"box": (110, 28, 190, 62), "stroke": None, "fill": (255, 255, 255)}
+        APP._wolf_img_draw(im, ink, "gjpgj", self.ttf, 40, True, 34)
+        rows = [y for y in range(90) if any(im.getpixel((x, y))[0] > 130 for x in range(300))]
+        self.assertAlmostEqual((rows[0] + rows[-1]) / 2, 45, delta=2)
+
+    def _ocr(self, png):
+        """قارئ وهمي: الزر العريض مكتوب عليه New Game (كلمتان)، والمربع بلا كتابة."""
+        from PIL import Image
+        with Image.open(png) as im:
+            self.reads.append(im.size)
+            if im.width < 300:
+                return []
+        return [{"text": "New", "x": 120, "y": 40, "w": 70, "h": 40}, {"text": "Game", "x": 200, "y": 40, "w": 90, "h": 40}]
+
+    def _png(self, size=(200, 60), noise=False):
+        from io import BytesIO
+        from PIL import Image, ImageDraw
+        im = Image.effect_noise(size, 120).convert("RGBA") if noise else Image.new("RGBA", size, (30, 40, 60, 255))
+        d = ImageDraw.Draw(im)
+        d.rectangle((0, 0, size[0] - 1, size[1] - 1), outline=(200, 200, 90, 255))
+        for x in range(62, 144, 8):  # حروف من أعمدة بيضاء
+            d.rectangle((x, 22, x + 4, 38), fill=(255, 255, 255, 255))
+        b = BytesIO()
+        im.save(b, "PNG")
+        return b.getvalue()
+
+    def _game(self, **arcs):
+        os.makedirs(os.path.join(self.g, "Data"))
+        for nm, files in arcs.items():
+            with open(os.path.join(self.g, "Data", nm + ".wolf"), "wb") as f:
+                f.write(WolfV2Archive._dxa(files))
+        return os.path.join(self.g, "Data", "Picture.wolf")
+
+    def _arabize(self):
+        info = {"engine": "wolf", "root": self.g, "files": []}
+        proj = APP.prepare_in_place(info, log=lambda m: None)
+        proj.memory["New Game"] = "لعبة جديدة"
+        proj.export(None, "reshape_reverse", 20, log=lambda m: None)
+        return proj
+
+    def test_button_is_redrawn_inside_its_archive(self):
+        from PIL import Image
+        from io import BytesIO
+        btn, box = self._png(), self._png((60, 60))
+        arc = self._game(Picture={"btn.png": btn, "box.png": box, "a.txt": b"x"}, BGM={"new.png": btn}, Save={"b.txt": b"x"})
+        proj = self._arabize()
+        self.assertEqual([(os.path.basename(f["out"]), [t for _, t in f["entries"]]) for f in proj.files], [("Picture.wolf", ["New Game"])])
+        got = APP.dxa_read(arc)
+        self.assertEqual((got["box.png"], got["a.txt"]), (box, b"x"))
+        im, old = (Image.open(BytesIO(x)).convert("RGBA") for x in (got["btn.png"], btn))
+        self.assertNotEqual(im.tobytes(), old.tobytes())
+        self.assertEqual(im.size, old.size)
+        self.assertEqual(im.crop((0, 0, 200, 12)).tobytes(), old.crop((0, 0, 200, 12)).tobytes())  # الإطار كما كان
+        self.assertIn((255, 255, 255, 255), [c for _, c in im.getcolors(1 << 16)])  # بلون الأصل
+        self.assertTrue(APP._has_arabic_file(arc))
+        # تحديث التعريب يبدأ من الأصل، ولا يقرأ الصورة نفسها مرة ثانية
+        n = len(self.reads)
+        self._arabize()
+        self.assertEqual(len(self.reads), n)
+        self.assertEqual(APP.dxa_read(arc), got)
+        self.assertEqual(APP.restore_original(self.g), 1)
+        self.assertEqual(APP.dxa_read(arc)["btn.png"], btn)
+
+    def test_text_over_a_drawing_stays(self):
+        arc = self._game(Picture={"btn.png": self._png(noise=True)})
+        before = APP.dxa_read(arc)
+        self._arabize()
+        self.assertEqual(APP.dxa_read(arc), before)
+
+    def test_archive_changed_by_an_update_is_the_new_original(self):
+        arc = self._game(Picture={"btn.png": self._png()})
+        self._arabize()
+        new = {"btn.png": self._png((220, 60)), "more.png": self._png((60, 60))}
+        with open(arc, "wb") as f:
+            f.write(WolfV2Archive._dxa(new))
+        self._arabize()
+        self.assertEqual(APP.dxa_read(os.path.join(self.g, APP.BACKUP_DIR, "Data", "Picture.wolf")), new)
+        self.assertNotEqual(APP.dxa_read(arc)["btn.png"], new["btn.png"])
+
+    def test_patch_sees_the_original_archive(self):
+        arc = self._game(Picture={"btn.png": self._png()})
+        before = APP.dxa_read(arc)
+        self._arabize()
+        self.assertTrue(APP.wolf_unpacked_drop(self.g))
+        self.assertEqual(APP.dxa_read(arc), before)
+        self.assertFalse(APP.wolf_unpacked_drop(self.g))
+
+    def test_loose_image_and_no_reader(self):
+        os.makedirs(os.path.join(self.g, "Data", "SystemFile"))
+        p = os.path.join(self.g, "Data", "SystemFile", "btn.png")
+        with open(p, "wb") as f:
+            f.write(self._png())
+        with mock.patch.object(APP, "screen_backend", lambda: (None, "لا قارئ")):
+            self.assertEqual(APP.wolf_image_files(self.g, log=lambda m: None), [])
+        self._arabize()
+        self.assertTrue(APP._has_arabic_file(p))
 
 
 class Wolf3Archives(unittest.TestCase):

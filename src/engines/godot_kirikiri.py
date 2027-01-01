@@ -374,6 +374,11 @@ def engine_pre_prepare(info, log=print):
             wolf2_unpack(root, log)
         except Exception as ex:  # noqa
             log("WOLF 2: %s" % friendly_error(ex))
+        try:
+            have = set(info["files"])
+            info["files"] = list(info["files"]) + [p for p in wolf_image_files(root, log) if p not in have]
+        except Exception as ex:  # noqa — الصور زيادة: تعذرها لا يوقف تعريب النصوص
+            log("WOLF: تعذر تعريب كتابة الصور (%s)" % friendly_error(ex))
     if info.get("artemis_src"):  # Artemis: نصوص القصة من أرشيفات root.pfs إلى مجلد عمل
         artemis_prepare(info, log)
     if info.get("kag_src"):  # Kirikiri: نستخرج النصوص بترميز UTF-8 إلى مجلد عمل
@@ -561,7 +566,7 @@ def prepare_in_place(info, log=print):
         b = os.path.join(bdir, rel)
         if not os.path.exists(b) or rel in skipped:
             continue
-        h = handler_for(b)
+        h = WolfImageHandler() if info.get("engine") == "wolf" and b.lower().endswith((".wolf", ".png")) else handler_for(b)
         if not h:
             continue
         try:
@@ -678,6 +683,11 @@ def _has_arabic_file_scan(path):
             return False
         if b[:6] == WOLF_MAGIC or b[10:16] == b"WOLFM\0" or low.endswith(".mps"):
             return s4_has_arabic(b) or bool(_AR_FILE_RE.search(b))
+    if low.endswith(".wolf"):
+        return wolf_archive_arabized(path)
+    if low.endswith(".png"):
+        with open(path, "rb") as fh:
+            return _wolf_img_marked(fh.read(4096))
     if low.endswith((".rgssad", ".rgss2a", ".rgss3a", ".png", ".jpg", ".ogg", ".m4a", ".mp3", ".wav", ".webm",
                      ".mp4", ".ttf", ".otf", ".dll", ".exe", ".pck", ".pak", ".ain", ".fnl", ".afa")):
         return False
