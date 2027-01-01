@@ -39,8 +39,10 @@ def lib_view_open(self):
 
 
 def lib_view_set(self, view=None, size=None):
-    """يبدّل الشكل أو حجمه فوراً، والألعاب التي أمام اللاعب تبقى أمامه."""
-    if lib_view_put(cfg, view, size):
+    """يبدّل الشكل أو حجمه فوراً، والألعاب التي أمام اللاعب تبقى أمامه، والتحديد على لعبته."""
+    if BIGMODE["on"]:
+        self.big_view_set(view, size)
+    elif lib_view_put(cfg, view, size):
         save_cfg(cfg)
         bar = self.lib_scroll.verticalScrollBar()
         spot, at = getattr(self, "_lib_spot", (None, -1))
@@ -123,6 +125,6 @@ def lib_recent_show(self, on):
 
 
 def lib_cards_of(self, key):
-    """بطاقات اللعبة المعروضة الآن: في المكتبة، وفي صف «آخر ما لعبت» إن كانت فيه."""
-    g = self.lib_recent.grid
-    return [c for c in (self.lib_cards.get(key), g.cards[g.rows[key]] if key in g.rows else None) if c is not None and c.grid is not None]
+    """بطاقات اللعبة المعروضة الآن: في المكتبة، وفي صف «آخر ما لعبت»، وفي صف أغلفة الشاشة الكبيرة."""
+    more = [g.cards[g.rows[key]] for g in (self.lib_recent.grid, self.shelf) if key in g.rows]
+    return [c for c in [self.lib_cards.get(key)] + more if c is not None and c.grid is not None]

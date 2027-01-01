@@ -74,16 +74,69 @@ def big_shelf_sync(self):
         if new:  # ظهر الصف بعد اختيار اليد لأول عنصر: التحديد على الغلاف لا على زر في الشريط العلوي
             QtCore.QTimer.singleShot(0, lambda: pad.on_shelf() and pad._set(pad._first()))
 
+def big_key(self):
+    """اللعبة التي عليها التحديد في مكتبة الشاشة الكبيرة."""
+    card = self.shelf.card() if self.shelf.isVisible() else self.pad._card() if getattr(self, "pad", None) is not None else None
+    return card.key if card is not None else None
+
 def big_grid_set(self, on):
-    self.big_grid = bool(on)
+    """on: الشبكة. وإلا فما اختاره اللاعب لمكتبته (الصف أو الشبكة)، بكل ما على الجهاز."""
+    key = self.big_key()
+    self.big_grid = bool(on) or lib_big_home(cfg) != "shelf"
     if not on:
         self.lib_search.clear()
         if self.lib_filter == "not":  # صف الأغلفة لما على الجهاز
             self.lib_filter_set("all")
     self.big_shelf_sync()
+    QtCore.QTimer.singleShot(120, lambda: self.big_focus(key))
+
+def big_view_set(self, view=None, size=None):
+    """شكل مكتبة الشاشة الكبيرة: صف الأغلفة، أو الشبكة بأحد أشكالها. التحديد يبقى على لعبته."""
+    key = self.big_key()
+    if lib_view_put(cfg, view, size, True):
+        save_cfg(cfg)
+    self.lib_view_apply()
+    if view == "shelf" and self.lib_filter == "not":
+        self.lib_filter_set("all")
+    if view:
+        self.big_grid = view != "shelf"
+        self.big_shelf_sync()
+    QtCore.QTimer.singleShot(120, lambda: self.big_focus(key))
+
+def big_view_menu(self, m):
+    """«شكل العرض» في قائمة «الترتيب والعرض» (Y): الأشكال ثم الحجم. قائمة فرعية: معاً أطول من شاشة Steam Deck."""
+    view, size = self.lib_view_now()
+    grid = not self.shelf.isVisible()
+    m = m.addMenu("شكل العرض: %s" % LIB_BIG[view if grid else "shelf"])
+    grp = QtGui.QActionGroup(m)
+    for k, t in LIB_BIG.items():
+        a = m.addAction(t, lambda k=k: self.lib_view_set(k))
+        a.setCheckable(True)
+        a.setChecked(k == (view if grid else "shelf"))
+        grp.addAction(a)
+    if grid:
+        m.addSeparator()
+        for t, d in (("أكبر", 1), ("أصغر", -1)):
+            a = m.addAction(t, lambda d=d: self.lib_view_set(size=size + d))
+            a.setEnabled(0 <= size + d < len(LIB_VIEWS[view]["sizes"]))
+
+def big_focus(self, key):
+    """التحديد على هذه اللعبة أينما صارت بعد تبديل العرض، وإلا على أول المكتبة."""
     pad = getattr(self, "pad", None)
-    if pad is not None:
-        QtCore.QTimer.singleShot(120, lambda: pad._set(pad._first()))
+    if pad is None or self.pages.currentIndex() != 0:
+        return
+    if pad.on_shelf():
+        self.shelf.select(self.shelf.rows.get(key, self.shelf.cur))
+        pad._set(pad._first())
+        return
+    here = pad._card()  # في صف «آخر ما لعبت»: يبقى فيه
+    g = here.grid if here is not None and here.key == key else self.lib_cards[key].grid if key in self.lib_cards else None
+    if g is None:
+        pad._set(pad._first())
+        return
+    pad._set(g)
+    g.setCurrentRow(g.rows[key])
+    g.scrollTo(g.currentIndex())
 
 def big_go_back(self):
     if self.pages.currentIndex() == 0:
@@ -117,7 +170,7 @@ def set_big(self, on, remember=False):
     if on == BIGMODE["on"]:
         return
     BIGMODE["on"] = on
-    self.big_grid = self.lib_filter == "not"  # «غير مثبتة» شبكة دائماً
+    self.big_grid = self.lib_filter == "not" or lib_big_home(cfg) != "shelf"  # «غير مثبتة» شبكة دائماً
     f = app.font()
     f.setPixelSize(19 if on else 15)
     app.setFont(f)

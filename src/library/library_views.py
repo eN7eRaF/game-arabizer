@@ -2,55 +2,64 @@
 # ================= أشكال عرض المكتبة ومقاساتها =================
 # الشكل واحد للمكتبة كلها، ولكل شكل حجمه المحفوظ. الرسم في ui/lib_grid.py.
 LIB_VIEWS = {
-    # sizes: أقل عرض للبطاقة من الصغير إلى الكبير. ratio: ارتفاع الصورة إلى عرضها. gap: الفراغ بين البطاقات
-    "cover": {"name": "أغلفة طولية", "icon": "viewCover", "sizes": (128, 168, 220, 280), "ratio": 1.5, "gap": 24,
-              "wide": False, "text": True},
-    "wide": {"name": "بطاقات عريضة", "icon": "viewWide", "sizes": (210, 280, 350, 450), "ratio": 215 / 460, "gap": 20,
-             "wide": True, "text": True},
+    # sizes: أقل عرض للبطاقة من الصغير إلى الكبير. big: مقاساته في الشاشة الكبيرة، تُرى من بعيد.
+    # ratio: ارتفاع الصورة إلى عرضها. gap: الفراغ بين البطاقات
+    "cover": {"name": "أغلفة طولية", "icon": "viewCover", "sizes": (128, 168, 220, 280),
+              "big": (160, 210, 275, 350), "ratio": 1.5, "gap": 24, "wide": False, "text": True},
+    "wide": {"name": "بطاقات عريضة", "icon": "viewWide", "sizes": (210, 280, 350, 450),
+             "big": (262, 350, 437, 562), "ratio": 215 / 460, "gap": 20, "wide": True, "text": True},
     # القائمة: sizes ارتفاع السطر
-    "list": {"name": "قائمة", "icon": "viewList", "sizes": (44, 56, 72, 88), "ratio": 0, "gap": 0, "wide": True, "text": True},
+    "list": {"name": "قائمة", "icon": "viewList", "sizes": (44, 56, 72, 88), "big": (72, 92, 112, 132),
+             "ratio": 0, "gap": 0, "wide": True, "text": True},
     "mini": {"name": "مضغوط", "icon": "viewMini", "sizes": (66, 88, 110, 130), "ratio": 1.5, "gap": 10,
              "wide": False, "text": False},
 }
 LIB_SIZE = 1  # الحجم المعتاد لكل شكل
+# الشاشة الكبيرة: صف الأغلفة (big_shelf.py) أولاً، ثم ما يُقرأ من بعيد. اختيارها محفوظ وحده ولا يغيّر اختيار النافذة
+LIB_BIG = {"shelf": "صف الأغلفة", **{k: v["name"] for k, v in LIB_VIEWS.items() if "big" in v}}
+
+
+def lib_big_home(c):
+    """ما تفتح عليه مكتبة الشاشة الكبيرة: مفتاح من LIB_BIG."""
+    return c.get("lib_view_big") if c.get("lib_view_big") in LIB_BIG else "shelf"
 
 
 def lib_view_get(c, big=False):
-    """(الشكل، رقم الحجم) من الإعدادات. الشاشة الكبيرة: أغلفة بحجمها المعتاد، ولا يتغير المحفوظ للنافذة."""
-    v = c.get("lib_view")
-    if big or v not in LIB_VIEWS:
-        v = "cover"
-    n = (c.get("lib_size") or {}).get(v, LIB_SIZE) if isinstance(c.get("lib_size"), dict) else LIB_SIZE
-    if big or not isinstance(n, int) or not 0 <= n < len(LIB_VIEWS[v]["sizes"]):
-        n = LIB_SIZE
-    return v, n
+    """(الشكل، رقم الحجم) من الإعدادات. وفي الشاشة الكبيرة شكل شبكتها: أغلفة إن كان المختار صف الأغلفة."""
+    v = lib_big_home(c) if big else c.get("lib_view")
+    v = v if v in LIB_VIEWS else "cover"
+    sizes = c.get("lib_size_big" if big else "lib_size")
+    n = sizes.get(v, LIB_SIZE) if isinstance(sizes, dict) else LIB_SIZE
+    return v, n if isinstance(n, int) and 0 <= n < len(LIB_VIEWS[v]["sizes"]) else LIB_SIZE
 
 
-def lib_view_put(c, view=None, size=None):
+def lib_view_put(c, view=None, size=None, big=False):
     """يحفظ الشكل أو حجم الشكل الحالي. يعيد True إن تغيّر شيء."""
-    was = lib_view_get(c)
-    v = view if view in LIB_VIEWS else was[0]
-    c["lib_view"] = v
+    was = lib_view_get(c, big), lib_big_home(c)
+    if view in (LIB_BIG if big else LIB_VIEWS):
+        c["lib_view_big" if big else "lib_view"] = view
+    v, k = lib_view_get(c, big)[0], "lib_size_big" if big else "lib_size"
     if size is not None:
-        sizes = c["lib_size"] if isinstance(c.get("lib_size"), dict) else {}
-        c["lib_size"] = dict(sizes, **{v: max(0, min(int(size), len(LIB_VIEWS[v]["sizes"]) - 1))})
-    return lib_view_get(c) != was
+        sizes = c[k] if isinstance(c.get(k), dict) else {}
+        c[k] = dict(sizes, **{v: max(0, min(int(size), len(LIB_VIEWS[v]["sizes"]) - 1))})
+    return (lib_view_get(c, big), lib_big_home(c)) != was
 
 
-def list_cols(w, h, wide_btn=False):
-    """{العمود: (x، العرض)} من اليمين لليسار، لسطر عرضه w وارتفاعه h. الضيق يترك وقت اللعب ثم المنصة وآخر مرة."""
+def list_cols(w, h, wide_btn=False, k=1.0):
+    """{العمود: (x، العرض)} من اليمين لليسار، لسطر عرضه w وارتفاعه h، وخطه أكبر k مرة. الضيق يترك وقت اللعب ثم المنصة وآخر مرة."""
+    w, h = w / k, h / k
     roomy = w >= 760
     want = [("img", 0), ("name", 0), ("state", 150 if roomy else 112)]
     if roomy:
-        want += [("side", 100)] + ([("time", 92)] if w >= 900 else []) + [("last", 108)]
+        want += [("side", 100)] + ([("time", 92)] if w >= 1000 else []) + [("last", 108)]
     want += [("btn", (128 if wide_btn else 96) if w >= 480 else 76), ("more", 30)]
     gap = 16 if roomy else 12
     left = w - 20 - gap * (len(want) - 1) - sum(x[1] for x in want)  # للصورة والاسم
     img = min(round((h - 14) * 460 / 215), max(40, left - 100))
     out, right = {}, w - 10
-    for k, cw in want:
-        cw = cw or (img if k == "img" else max(60, left - img))
-        out[k] = (right - cw, cw)
+    for c, cw in want:
+        cw = cw or (img if c == "img" else max(60, left - img))
+        out[c] = (round((right - cw) * k), round(cw * k))
         right -= cw + gap
     return out
 

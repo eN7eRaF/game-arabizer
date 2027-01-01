@@ -302,6 +302,9 @@ def build_lib_filter_menu(self):
 def build_lib_menu(self):
     m = QtWidgets.QMenu(self)
     m.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+    if BIGMODE["on"]:  # وفي النافذة زر الشكل بجانب الترتيب
+        self.big_view_menu(m)
+        m.addSeparator()
     grp = QtGui.QActionGroup(m)
     for i in self.LIB_SORT_MENU:
         a = m.addAction(self.LIB_SORTS[i], lambda i=i: self.lib_set_sort(i))
@@ -605,7 +608,8 @@ def _do_refresh_library(self):
     self.lib_any = bool(every)
     self.home_stack.setCurrentIndex(1 if every or self.stores_linked() else 0)
     if BIGMODE["on"]:
-        self.shelf.set_items([c.it for c in self.lib_sorted(cards, self.shelf_sort()) if isinstance(c, GameCard)])
+        self.shelf.fill([DlCard(self, j) for j in dls] + [
+            GameCard(self, c.it) for c in self.lib_sorted(cards, self.shelf_sort()) if isinstance(c, GameCard)])
     self.big_shelf_sync()
     if q:
         self.lib_count.setText("%s لهذا البحث" % ar_n(len(items), "لعبة واحدة", "لعبتان", "ألعاب", "لعبة") if items else

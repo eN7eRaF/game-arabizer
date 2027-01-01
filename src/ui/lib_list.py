@@ -13,7 +13,7 @@ class LibListDelegate(LibDelegate):
 
     def btn_geo(self, card, cell, active):
         b = card.row_button()
-        return (self.col(cell, "btn", min(36, cell.height() - 8)),) + b if b else None
+        return (self.col(cell, "btn", min(50 if BIGMODE["on"] else 36, cell.height() - 8)),) + b if b else None
 
     def hit(self, card, cell, pos, quick):
         if self.col(cell, "more").adjusted(-6, 0, 6, 0).contains(pos):
@@ -35,15 +35,15 @@ class LibListDelegate(LibDelegate):
         p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
         p.setRenderHint(QtGui.QPainter.RenderHint.SmoothPixmapTransform)
         if on or over:
-            p.setPen(QtGui.QPen(QtGui.QColor(colors["accent"]), 2) if on else Qt.PenStyle.NoPen)
+            p.setPen(QtGui.QPen(QtGui.QColor(colors["accent"]), 4 if BIGMODE["on"] else 2) if on else Qt.PenStyle.NoPen)
             p.setBrush(QtGui.QColor(colors["panel"]))
             p.drawRoundedRect(QtCore.QRectF(cell).adjusted(1, 1, -1, -1), 10, 10)
         self.paint_art(p, card, a, 0.0, time.time())
-        big = cell.height() >= 72
+        big, far = cell.height() >= 72, BIGMODE["on"]
         nf, sf = QtGui.QFont(g.font()), QtGui.QFont(g.font())
-        nf.setPixelSize(16 if big else 14)
+        nf.setPixelSize(22 if far else 16 if big else 14)
         nf.setWeight(QtGui.QFont.Weight.Medium)
-        sf.setPixelSize(14 if big else 13)
+        sf.setPixelSize(17 if far else 14 if big else 13)
         fm = QtGui.QFontMetrics(sf)
 
         def put(k, text, tone="muted", font=sf, room=0):
@@ -97,7 +97,7 @@ class LibListDelegate(LibDelegate):
                    QtGui.QColor(colors["panel"]))
         p.drawRoundedRect(QtCore.QRectF(r).adjusted(0.5, 0.5, -0.5, -0.5), 10, 10)
         f = QtGui.QFont(self.grid.font())
-        f.setPixelSize(13)
+        f.setPixelSize(17 if BIGMODE["on"] else 13)
         f.setWeight(QtGui.QFont.Weight.Medium)
         p.setFont(f)
         p.setPen(QtGui.QColor(fg))
@@ -129,19 +129,21 @@ class LibHead(QtWidgets.QWidget):
 
     def sync(self):
         g = self.main.grids[0] if self.main.grids else None
-        on = g is not None and g.view == "list" and self.parentWidget().width() >= 780
+        k = 1.3 if BIGMODE["on"] else 1.0
+        self.setFixedHeight(int(30 * k))
+        on = g is not None and g.view == "list" and self.parentWidget().width() >= 780 * k
         self.setVisible(on)  # قبل القياس: الظهور يغيّر العرض
-        cols = g.cols(self.width(), g.cell_h(0)) if on and self.width() >= 760 else {}
-        for k, (b, t, sort) in self.btns.items():
+        cols = g.cols(self.width(), g.cell_h(0)) if on and self.width() >= 760 * k else {}
+        for c, (b, t, sort) in self.btns.items():
             on = sort == self.main.lib_sort
             b.setText(t + ("  ▴" if self.main.lib_rev else "  ▾") if on else t)
             if b.property("on") != on:
                 b.setProperty("on", on)
                 repolish(b)
             b.setAccessibleName("رتّب حسب %s%s" % (t, "، الترتيب الحالي" if on else ""))
-            x, w = cols.get(k, (0, 0))
+            x, w = cols.get(c, (0, 0))
             bw = min(w, b.sizeHint().width())
-            b.setGeometry(x + w - bw, 0, bw, 30)
+            b.setGeometry(x + w - bw, 0, bw, self.height())
 
     def resizeEvent(self, ev):
         super().resizeEvent(ev)
