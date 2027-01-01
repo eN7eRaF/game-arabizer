@@ -18,9 +18,11 @@ engines/electron_js.py
 engines/pgmmv.py
 translation/translator.py
 translation/speech_sounds.py
+translation/google_lines.py
 engines/presets_detect.py
 engines/html_unreal_wolf.py
 engines/wolf_archive3.py
+engines/wolf_images.py
 engines/godot_kirikiri.py
 engines/artemis.py
 engines/libgdx_java.py

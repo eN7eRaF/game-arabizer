@@ -860,7 +860,7 @@ class Translator:
         m = masked.replace("\r\n", "\n").replace("\n", " ⟦L⟧ ")
         out = self._google(m)
         out = re.sub(r"\s*⟦\s*L\s*⟧\s*", "\n", out)
-        return restore_tokens(out, toks)
+        return out if toks is None else restore_tokens(out, toks)
 
     def _google_seg(self, masked, toks):
         """ترجمة مجزأة: نقسم النص عند الوسوم وفواصل الأسطر، نترجم القطع النصية فقط (على دفعات)
@@ -868,7 +868,7 @@ class Translator:
         parts = re.split(r"(⟦[^⟧]*⟧|\r?\n)", masked)
         idx = [i for i, p in enumerate(parts) if re.search(r"[^\W\d_]", p)]
         if not idx:
-            return restore_tokens(masked, toks)
+            return masked if toks is None else restore_tokens(masked, toks)
         out = list(parts)
         groups, cur, size = [], [], 0
         for i in idx:
@@ -898,10 +898,50 @@ class Translator:
                 lead = p[:len(p) - len(p.lstrip())]
                 trail = p[len(p.rstrip()):]
                 out[i] = lead + t.strip() + trail
-        return restore_tokens("".join(out), toks)
+        return "".join(out) if toks is None else restore_tokens("".join(out), toks)
+
+    def _google_names(self, names):
+        """{الاسم: ما يكتبه Google له وحده}. طلب واحد لكل الأسماء الجديدة، وفشله لا يوقف شيئاً."""
+        new = [n for n in dict.fromkeys(names) if (self.source_lang, n) not in _NAME_ALONE]
+        for i in range(0, len(new), 40):
+            part = new[i:i + 40]
+            try:
+                got = self._google("\n".join(part)).split("\n")
+            except Exception:  # noqa
+                break
+            if len(got) == len(part):
+                _NAME_ALONE.update({(self.source_lang, n): t.strip(" .،") for n, t in zip(part, got)})
+        return {n: _NAME_ALONE.get((self.source_lang, n)) for n in names}
 
     def _google_all(self, items, progress, stop):
-        """ترجمة Google على دفعات (عدة نصوص في طلب واحد) مع 4 خيوط متوازية."""
+        """ترجمة Google: الجملة كما تُقرأ (google_lines.py) أولاً، ثم ما لم يُعرف مكان أسمائه أو أسطره بالرموز."""
+        items = [(src, unstutter(m, self.glossary), toks) for src, m, toks in items]
+        asks = {} if self.quick else {src: a for src, a in ((src, GoogleAsk(m, toks, self.glossary)) for src, m, toks in items)
+                                      if a.changed}  # quick: شاشة تنتظر، فلا طلب ثانٍ
+        if not asks:
+            return self._google_run(items, progress, stop)
+        alone = self._google_names([en for a in asks.values() for en, _ in a.names])
+        redo = []
+
+        def back(src, tr):
+            tr = asks[src].back(tr, alone)
+            if tr is None:
+                redo.append(src)
+            return tr
+        total = len(items)
+        result, errors = self._google_run([(src, asks[src].text, None) if src in asks else (src, m, toks) for src, m, toks in items],
+                                          progress and (lambda d, _n: progress(d - len(redo), total)), stop, back)
+        if redo:
+            left, base = set(redo), total - len(redo)
+            res, errs = self._google_run([it for it in items if it[0] in left],
+                                         progress and (lambda d, _n: progress(base + d, total)), stop)
+            result.update(res)
+            errors += errs
+        return result, errors
+
+    def _google_run(self, items, progress, stop, back=None):
+        """ترجمة Google على دفعات (عدة نصوص في طلب واحد) مع خيطين متوازيين. نص بلا وسوم (None): back يعيدها إليه، أو يطلب
+        إعادته بأن يعيد None."""
         from concurrent.futures import ThreadPoolExecutor
         result, errors, lock = {}, [], threading.Lock()
         batches, cur, size = [], [], 0
@@ -944,13 +984,17 @@ class Translator:
                     if len(lines) == len(batch):
                         outs = []
                         for (src, _, toks), l in zip(batch, lines):
-                            tr = restore_tokens(re.sub(r"\s*⟦\s*L\s*⟧\s*", "\n", l.strip()), toks)
+                            tr = re.sub(r"\s*⟦\s*L\s*⟧\s*", "\n", l.strip())
+                            tr = tr if toks is None else restore_tokens(tr, toks)
                             outs.append((src, tr, None) if tr is not None else single(src, _m(batch, src), toks))
                 except Exception as e:  # noqa
                     outs = [(src, None, str(e)) for src, _, _ in batch] if self.quick else None
             if outs is None:
                 outs = [single(s, m, t) for s, m, t in batch]
+            raw = {s for s, _, t in batch if t is None}
             with lock:
+                outs = [(s, back(s, t) if t is not None and s in raw else t, e) for s, t, e in outs]
+                outs = [o for o in outs if o[1] is not None or o[2] is not None]
                 tr_recent_add(stop, [(src, self._unglos(tr)) for src, tr, _ in outs if tr is not None])
                 for src, tr, err in outs:
                     if tr is not None:
