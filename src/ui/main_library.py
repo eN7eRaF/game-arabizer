@@ -343,6 +343,7 @@ def build_lib_bar(self):
     tr.addWidget(self.lib_seg)
     for b in self.build_owned_tools(tail):
         tr.addWidget(b)
+    tr.addWidget(self.build_lib_view_btn())
     self.lib_more = button("", "pillIcon", None, "الترتيب، وألعاب Windows فقط، وتحديث التعريب لكل الألعاب")
     self.lib_more.setAccessibleName("ترتيب المكتبة وخياراتها")
     self.lib_more.setIcon(make_icon("dots", colors["muted"], 20))

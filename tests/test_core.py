@@ -9708,6 +9708,33 @@ class XUnityKeepsLines(unittest.TestCase):
         self.assertEqual(val[0].split()[-1], APP.arabize("عذراء", "reshape_reverse", 0))  # أول الجملة في أول سطر
 
 
+class LibraryViews(unittest.TestCase):
+    """شكل عرض المكتبة وحجمه: شكل واحد لكل المكتبة، ولكل شكل حجمه، والمحفوظ التالف لا يعطل الصفحة."""
+
+    def test_default_and_saved(self):
+        c = {}
+        self.assertEqual(APP.lib_view_get(c), ("cover", 1))
+        self.assertTrue(APP.lib_view_put(c, "wide"))
+        self.assertTrue(APP.lib_view_put(c, size=3))
+        self.assertTrue(APP.lib_view_put(c, "mini"))
+        self.assertEqual(APP.lib_view_get(c), ("mini", 1))
+        self.assertFalse(APP.lib_view_put(c, "mini"))
+        APP.lib_view_put(c, "wide")
+        self.assertEqual(APP.lib_view_get(json.loads(json.dumps(c))), ("wide", 3))
+
+    def test_bad_values(self):
+        for c in ({"lib_view": "x"}, {"lib_size": 7}, {"lib_size": {"cover": "كبير"}}, {"lib_size": {"cover": 9}}):
+            self.assertEqual(APP.lib_view_get(c), ("cover", 1), c)
+        c = {"lib_size": 7}
+        APP.lib_view_put(c, size=99)
+        self.assertEqual(APP.lib_view_get(c), ("cover", 3))
+
+    def test_big_screen_keeps_saved(self):
+        c = {"lib_view": "mini", "lib_size": {"mini": 0}}
+        self.assertEqual(APP.lib_view_get(c, big=True), ("cover", 1))
+        self.assertEqual(APP.lib_view_get(c), ("mini", 0))
+
+
 class LibraryTimes(unittest.TestCase):
     """أساس صف «آخر ما لعبت»: لا تسقط لعبة من المكتبة مهما كثرت، ووقتا التثبيت واكتمال التعريب محفوظان لكل لعبة."""
 

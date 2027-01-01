@@ -558,7 +558,12 @@ class SearchOverlay(QtWidgets.QWidget):
         if self.results:
             self.go_game(self.results[self.sel][1])
 
-def cover_image(path, w, h, name, r=12, wide=False):
+def art_radius(w):
+    """زوايا الصورة حسب عرضها على الشاشة: الصغيرة لا تصير بيضاوية."""
+    return 12 if w >= 120 else 8 if w >= 60 else 6
+
+
+def cover_image(path, w, h, name, r=12, wide=False, dpr=1.0):
     """غلاف بمقاسه النهائي وزواياه، QImage لأنه يُرسم في خيط خلفي. الصورة تملأ الإطار إن لم يُقصّ منها إلا القليل،
     وإلا تظهر كاملة في الوسط فوق نسخة ضبابية منها. وبلا صورة: لون هادئ من اسم اللعبة، واسمها عليه إن اتسع."""
     import hashlib
@@ -585,13 +590,15 @@ def cover_image(path, w, h, name, r=12, wide=False):
         gr.setColorAt(0, QtGui.QColor.fromHsv(hue, 95, 112))
         gr.setColorAt(1, QtGui.QColor.fromHsv(hue, 105, 62))
         p.fillRect(0, 0, w, h, gr)
-        if w >= 120:
+        k = w / dpr  # عرضها على الشاشة
+        if k >= 60:
             f = QtGui.QFont(QtWidgets.QApplication.font())
-            f.setPixelSize(max(13, min(w, h) // (6 if wide else 11)))
+            f.setPixelSize(max(round((13 if k >= 120 else 10) * dpr), min(w, h) // (6 if wide else 11)))
             f.setWeight(QtGui.QFont.Weight.Medium)
             p.setFont(f)
             p.setPen(QtGui.QColor(255, 255, 255, 215))
-            p.drawText(QtCore.QRectF(14, 0, w - 28, h if wide else h * 0.8),
+            m = round((14 if k >= 120 else 4) * dpr)
+            p.drawText(QtCore.QRectF(m, 0, w - 2 * m, h if wide else h * 0.8),
                        int(Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap), name or "")
         p.end()
         return out

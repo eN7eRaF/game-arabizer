@@ -1,7 +1,22 @@
 # @arabizer-part indent=4
 # ================= شبكة ألعاب المكتبة: ترسم LibCard من أي نوع =================
+def two_lines(text, fm, w):
+    """الاسم في سطرين على الأكثر، والباقي «…»."""
+    out, line = [], ""
+    for x in text.split():
+        if line and fm.horizontalAdvance(line + " " + x) > w:
+            out.append(line)
+            line = x
+        else:
+            line = (line + " " + x).strip()
+    out.append(line)
+    out = out[:1] + ([" ".join(out[1:])] if out[1:] else [])
+    return "\n".join(fm.elidedText(x, Qt.TextElideMode.ElideRight, int(w)) for x in out)
+
+
 class LibDelegate(StoreDelegate):
-    """غلاف طولي 2:3، ثم الاسم وخط التقدّم والحالة والمصدر. ما ينتظر أو توقف رمادي، وما يتنزّل يتلوّن غلافه من أسفله."""
+    """صورة اللعبة (طولية أو عريضة)، ثم الاسم وخط التقدّم والحالة والمصدر. ما ينتظر أو توقف رمادي، وما يتنزّل يتلوّن
+    غلافه من أسفله. وشكل بلا نص: الخط على الصورة نفسها، والاسم فوقها تحت المؤشر أو التحديد."""
     def __init__(self, grid):
         super().__init__(grid)
         self.grey = {}  # نسخة رمادية من أغلفة ما يتنزّل
@@ -21,7 +36,14 @@ class LibDelegate(StoreDelegate):
         return out
 
     def text_h(self):
-        return sum(QtGui.QFontMetrics(f).height() for f in self.fonts()) + 30
+        """ما تحت الصورة في الخانة: النص والفراغ قبل السطر التالي."""
+        if not self.grid.text:
+            return self.grid.GAP - 2
+        return sum(QtGui.QFontMetrics(f).height() for f in self.fonts()) + 56
+
+    def tiny(self, a):
+        """صورة لا تتسع لزر بحجمه المعتاد."""
+        return a.width() < 120
 
     def btn_geo(self, card, cell, active):
         """(مكان زر الغلاف، نصه، شكله) أو None."""
@@ -29,6 +51,8 @@ class LibDelegate(StoreDelegate):
         if not b:
             return None
         a = self.art_rect(cell)
+        if self.tiny(a):
+            return (QtCore.QRect(a.x() + 5, a.bottom() - 31, a.width() - 10, 26),) + b
         if b[1] == "accent":
             f = QtGui.QFont(self.grid.font())
             f.setWeight(QtGui.QFont.Weight.DemiBold)
@@ -37,8 +61,13 @@ class LibDelegate(StoreDelegate):
             return (QtCore.QRect(a.center().x() - w // 2, a.bottom() - h - 11, w, h),) + b
         return (self.btn_rect(cell),) + b
 
-    def play_d(self, a):
-        return max(28, min(64, a.height() // 3))
+    def play_geo(self, card, cell):
+        """(مركز علامة التشغيل، قطرها). تعلو فوق زر الصورة إن زاحمها."""
+        a, b = self.art_rect(cell), self.btn_geo(card, cell, True)
+        d, c = max(28, min(64, a.height() // 3)), QtCore.QPointF(a.center())
+        if b and b[0].top() < c.y() + d / 2 + 6:
+            c.setY((a.top() + b[0].top()) / 2)
+        return c, d
 
     def paint(self, p, opt, idx):
         g = self.grid
@@ -48,46 +77,51 @@ class LibDelegate(StoreDelegate):
         a, big = self.art_rect(opt.rect), BIGMODE["on"]
         now, on, over = time.time(), g.is_current(idx), g.hover == idx.row()
         z = g.zoom_of(card.key)
-        r = QtCore.QRectF(a)
+        r, rad, b = QtCore.QRectF(a), art_radius(a.width()), self.btn_geo(card, opt.rect, on or over)
         p.save()
         p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
         p.setRenderHint(QtGui.QPainter.RenderHint.SmoothPixmapTransform)
         self.paint_art(p, card, a, z, now)
         quick = (on or over) and g.quick(card)
         if quick:
-            self.paint_play(p, r)
+            self.paint_play(p, r, *self.play_geo(card, opt.rect))
+        if not g.text:
+            self.paint_over(p, card, r, (on or over) and not card.running(), b)
         if z > 0.01 and not on:
             p.setPen(QtGui.QPen(QtGui.QColor(255, 255, 255, int(170 * z)), 1.6))
             p.setBrush(Qt.BrushStyle.NoBrush)
-            p.drawRoundedRect(r.adjusted(0.8, 0.8, -0.8, -0.8), 12, 12)
+            p.drawRoundedRect(r.adjusted(0.8, 0.8, -0.8, -0.8), rad, rad)
         if on:
             p.setPen(QtGui.QPen(QtGui.QColor(colors["accent"]), 4 if big else 2))
             p.setBrush(Qt.BrushStyle.NoBrush)
             k = 2 if big else 1  # داخل حدود الغلاف: خارجها يُقص عند حافة الصفحة
-            p.drawRoundedRect(r.adjusted(k, k, -k, -k), 12, 12)
+            p.drawRoundedRect(r.adjusted(k, k, -k, -k), rad, rad)
         nf, sf = self.fonts()
-        if card.running():
+        if self.tiny(a):
+            self.paint_dots(p, card, a)
+        elif card.running():
             self.paint_pill(p, "●  قيد التشغيل", a.x() + 12, a.y() + 12, sf, colors["accent"], colors["on_accent"])
-        if card.badge():
+        if card.badge() and not self.tiny(a):
             self.paint_pill(p, card.badge(), None, a.y() + 10, sf, colors["okbg"], colors["ok"], a.right() - 9)
-        b = self.btn_geo(card, opt.rect, on or over)
         if b:
             self.paint_btn(p, *b)
-        self.paint_text(p, card, a, nf, sf)
+        if g.text:
+            self.paint_text(p, card, a, nf, sf)
         p.restore()
 
     def paint_art(self, p, card, a, z, now):
         """الصورة أو بديلها، وما فوقها أثناء التنزيل."""
-        pm, real = self.grid.main.covers.get(card, a.width(), a.height(), self.grid.devicePixelRatioF())
-        r = QtCore.QRectF(a)
+        pm, real = self.grid.art(card, a)
+        r, rad = QtCore.QRectF(a), art_radius(a.width())
         waiting = not real and now < card.wait
-        soft = pm is None or waiting or z > 0.01 or card.line_h > 2 or self.grid.film_key == card.key
+        soft = pm is None or waiting or z > 0.01 or card.line_h > 2 or self.grid.film_key == card.key or \
+            pm.deviceIndependentSize().toSize() != a.size()
         if not soft:
             p.drawPixmap(a.topLeft(), pm)
             return
         p.save()
         clip = QtGui.QPainterPath()
-        clip.addRoundedRect(r, 12, 12)
+        clip.addRoundedRect(r, rad, rad)
         p.setClipPath(clip)
         if pm is None or waiting:  # هيكل هادئ حتى تصل الصورة، ويتلألأ ما دامت تُجلب من الإنترنت
             p.fillRect(r, _qc("panel2", "#242527"))
@@ -145,12 +179,53 @@ class LibDelegate(StoreDelegate):
             p.fillRect(QtCore.QRectF(r.x(), top.bottom() - 2, r.width(), 2),
                        _qc("wait", "#3A3E47") if frozen else _qc("accent", "#E0BC72"))
 
-    def paint_play(self, p, r):
-        """علامة التشغيل السريع وسط الغلاف."""
+    def paint_over(self, p, card, r, named, b):
+        """شكل بلا نص: خط الحال على أسفل الصورة، والاسم فوقه تحت المؤشر أو التحديد."""
+        _t, _tone, ratio, grey = card.state()
+        p.save()
         clip = QtGui.QPainterPath()
-        clip.addRoundedRect(r, 12, 12)
+        clip.addRoundedRect(r, art_radius(r.width()), art_radius(r.width()))
+        p.setClipPath(clip)
+        if named:
+            f = QtGui.QFont(self.grid.font())
+            f.setPixelSize(11 if r.width() < 100 else 13)
+            f.setWeight(QtGui.QFont.Weight.Medium)
+            fm = QtGui.QFontMetrics(f)
+            h = fm.height() * 2 + 8
+            foot = b[0].top() - 2 if b else r.bottom() - 6
+            box = QtCore.QRectF(r.x() + 5, foot - h, r.width() - 10, h)
+            gr = QtGui.QLinearGradient(0, box.top() - 24, 0, box.top() + 10)
+            gr.setColorAt(0, QtGui.QColor(0, 0, 0, 0))
+            gr.setColorAt(1, QtGui.QColor(0, 0, 0, 205))
+            p.fillRect(QtCore.QRectF(r.x(), box.top() - 24, r.width(), r.bottom() - box.top() + 25), gr)
+            p.setFont(f)
+            p.setPen(QtGui.QColor(255, 255, 255))
+            p.drawText(box, int(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignBottom | Qt.TextFlag.TextWordWrap),
+                       two_lines(card.name, fm, box.width()))
+        if ratio is not None and (ratio > 0 or card.moving):
+            self.paint_line(p, card, QtCore.QRectF(r.x(), r.bottom() - 3, r.width(), 3), (ratio, grey))
+        p.restore()
+
+    def paint_dots(self, p, card, a):
+        """على صورة صغيرة: نقطة ذهبية للعبة قيد التشغيل، وخضراء بسهم لنسخة جديدة."""
+        for on, x, bg, fg, t in ((card.running(), a.x() + 7, "accent", "on_accent", ""),
+                                 (bool(card.badge()), a.right() - 23, "okbg", "ok", "⬆")):
+            if on:
+                r = QtCore.QRectF(x, a.y() + 7, 16 if t else 12, 16 if t else 12)
+                p.setPen(QtGui.QPen(QtGui.QColor(0, 0, 0, 120), 1.5))
+                p.setBrush(QtGui.QColor(colors[bg]))
+                p.drawEllipse(r)
+                f = QtGui.QFont(self.grid.font())
+                f.setPixelSize(10)
+                p.setFont(f)
+                p.setPen(QtGui.QColor(colors[fg]))
+                p.drawText(r, int(Qt.AlignmentFlag.AlignCenter), t)
+
+    def paint_play(self, p, r, c, d):
+        """علامة التشغيل السريع على الصورة."""
+        clip = QtGui.QPainterPath()
+        clip.addRoundedRect(r, art_radius(r.width()), art_radius(r.width()))
         p.fillPath(clip, QtGui.QColor(0, 0, 0, 55))
-        d, c = self.play_d(r), r.center()
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(QtGui.QColor(0, 0, 0, 150))
         p.drawEllipse(c, d / 2, d / 2)
@@ -177,14 +252,15 @@ class LibDelegate(StoreDelegate):
             kind, ("#EBEBEB", "#141414"))
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(QtGui.QColor(bg))
-        p.drawRoundedRect(QtCore.QRectF(r), 12, 12)
+        small = r.height() < 30
+        p.drawRoundedRect(QtCore.QRectF(r), 8 if small else 12, 8 if small else 12)
         f = QtGui.QFont(self.grid.font())
-        f.setPixelSize(17 if BIGMODE["on"] else 14)
+        f.setPixelSize(11 if small else 17 if BIGMODE["on"] else 14)
         f.setWeight(QtGui.QFont.Weight.DemiBold)
         p.setFont(f)
         p.setPen(QtGui.QColor(fg))
         p.drawText(r, int(Qt.AlignmentFlag.AlignCenter),
-                   QtGui.QFontMetrics(f).elidedText(text, Qt.TextElideMode.ElideRight, r.width() - 16))
+                   QtGui.QFontMetrics(f).elidedText(text, Qt.TextElideMode.ElideRight, r.width() - (6 if small else 16)))
 
     def paint_line(self, p, card, r, tone_ratio):
         """خط التقدّم الرفيع: يمتلئ من اليمين. ذهبي أثناء التعريب، أخضر عند الاكتمال، رمادي في الانتظار."""
@@ -225,6 +301,8 @@ class LibDelegate(StoreDelegate):
         fm = QtGui.QFontMetrics(sf)
         p.setFont(sf)
         side = card.side()
+        if a.width() < 150 and fm.horizontalAdvance(txt + side) + 8 > a.width():
+            side = ""  # غلاف ضيق: الحال أهم من المصدر، والمصدر في التلميح
         sw = fm.horizontalAdvance(side)
         p.setPen(QtGui.QColor(colors["faint"]))
         p.drawText(QtCore.QRect(a.x(), y, sw + 2, fm.height()), int(al | Qt.AlignmentFlag.AlignLeft), side)
@@ -236,8 +314,6 @@ class LibDelegate(StoreDelegate):
 
 class LibGrid(StoreGrid):
     """ألعاب قسم من المكتبة. ضغطة تفتح صفحة اللعبة، والزر الأيمن قائمتها، وعلامة التشغيل تشغّلها، والأسهم وEnter للوحة المفاتيح."""
-    GAP, RATIO, MINW = 24, 1.5, 168
-
     def __init__(self, main):
         super().__init__(main)
         self.cards, self.rows = [], {}
@@ -248,6 +324,7 @@ class LibGrid(StoreGrid):
         self.down = None        # اللعبة التي بدأت عليها الضغطة
         self._quick = (None, False)
         self.zoom, self.live = {}, set()
+        self.set_view(*lib_view_get(cfg, BIGMODE["on"]))
         self.film, self.film_key = None, None  # غلاف متحرك يعمل الآن (QMovie)
         self.anim = QtCore.QTimer(self)
         self.anim.setInterval(16)
@@ -260,11 +337,22 @@ class LibGrid(StoreGrid):
     def area(self):
         return self.main.lib_scroll
 
+    def set_view(self, view, size):
+        """شكل العرض وحجمه (LIB_VIEWS). الألعاب نفسها لا تُملأ من جديد."""
+        v = LIB_VIEWS[view]
+        self.view, self.MINW = view, v["sizes"][size]
+        self.GAP, self.RATIO, self.wide, self.text = v["gap"], v["ratio"], v["wide"], v["text"]
+        self.zoom.clear()
+
     def minw(self):
-        return 210 if BIGMODE["on"] else self.MINW  # الشاشة الكبيرة: أغلفة تُرى من بعيد
+        return self.MINW * 5 // 4 if BIGMODE["on"] else self.MINW  # الشاشة الكبيرة: أغلفة تُرى من بعيد
 
     def cell_h(self, w):
-        return int(w * self.RATIO) + self.dele.text_h() + 28
+        return int(w * self.RATIO) + self.dele.text_h() + 2
+
+    def art(self, card, a):
+        """صورة اللعبة بمقاس مكانها: (الصورة أو None، هل هي صورتها)."""
+        return self.main.covers.get(card, a.width(), a.height(), self.devicePixelRatioF(), self.wide)
 
     # ---------------- الألعاب ----------------
     def card(self, idx):
@@ -349,7 +437,7 @@ class LibGrid(StoreGrid):
     def _over(self, pos):
         idx = self.indexAt(pos)
         gap = self.GAP // 2
-        return idx if idx.isValid() and self.visualRect(idx).adjusted(gap, 0, -gap, -28).contains(pos) else None
+        return idx if idx.isValid() and self.visualRect(idx).adjusted(gap, 0, -gap, -min(28, self.GAP)).contains(pos) else None
 
     def mouseMoveEvent(self, ev):
         was = self.hover
@@ -378,7 +466,7 @@ class LibGrid(StoreGrid):
             self.film.stop()
             self.film.deleteLater()
         old, self.film, self.film_key = self.film_key, None, None
-        path = self.main.covers.path(key)
+        path = self.main.covers.path(key, self.wide)
         if path and _is_animated(path):
             self.film, self.film_key = QtGui.QMovie(path, parent=self), key
             self.film.frameChanged.connect(lambda *_: self.touch(key))
@@ -394,7 +482,7 @@ class LibGrid(StoreGrid):
             QtCore.QTimer.singleShot(250, lambda: self.hover < 0 and self.main.ambient(None))
             return
         a = self.dele.art_rect(self.visualRect(self.model().index(self.hover, 0)))
-        pm, real = self.main.covers.get(card, a.width(), a.height(), self.devicePixelRatioF())
+        pm, real = self.art(card, a)
         if real:
             self.main.ambient(pm)
 
@@ -411,8 +499,8 @@ class LibGrid(StoreGrid):
         if card is None or down is None or down.key != card.key or ev.button() != Qt.MouseButton.LeftButton:
             return
         cell = self.visualRect(idx)
-        b, a = self.dele.btn_geo(card, cell, True), self.dele.art_rect(cell)
-        c, d = a.center(), self.dele.play_d(a) / 2 + 6
+        b, (c, d) = self.dele.btn_geo(card, cell, True), self.dele.play_geo(card, cell)
+        d = d / 2 + 6
         if b and b[0].contains(pos):
             go = card.press
         # التشغيل السريع فقط بعد ظهور علامته بوضوح (لا ضغطة عابرة تمر على منتصف الغلاف فتشغّل اللعبة)
@@ -440,7 +528,10 @@ class LibGrid(StoreGrid):
     def viewportEvent(self, ev):
         if ev.type() == QtCore.QEvent.Type.ToolTip:
             card = self.card(self._over(ev.pos()))
-            QtWidgets.QToolTip.showText(ev.globalPos(), card.tip() if card else "", self)
+            tip = card.tip() if card else ""
+            if card and (not self.text or self.MINW < 150):  # ما لا يتسع له الشكل
+                tip += "\n" + "، ".join(x for x in (card.state()[0], card.side()) if x)
+            QtWidgets.QToolTip.showText(ev.globalPos(), tip, self)
             return True
         return super().viewportEvent(ev)
 
@@ -492,6 +583,11 @@ class LibSection(QtWidgets.QWidget):
         self.grid = LibGrid(main)
         self.host = StoreGridHost(self.grid)
         v.addWidget(self.host)
+
+    def set_view(self, view, size):
+        self.grid.set_view(view, size)
+        self.host.fit()
+        self.grid.viewport().update()
 
     def fill(self, title, cards):
         self.head.setVisible(bool(title))

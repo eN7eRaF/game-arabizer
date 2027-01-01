@@ -34,7 +34,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.203.0"
+VERSION = "5.204.0"
 
 PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل عند الفتح، ويُغلق البرنامج بعد انتهائها (اختصار Steam)
 # ---------------- ملاحظات التحديث (قسم «ملاحظات التحديث» في الإعدادات) ----------------
@@ -43,6 +43,12 @@ PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل ع
 # النوع من رقم الإصدار: آخر رقم 0 ← «تحديث كبير»، وغيره ← «إصلاح سريع» (يُغيَّر بـ "kind" عند الحاجة).
 
 PATCH_NOTES = [
+    {"v": "5.204.0", "date": "2027-01-01", "items": [
+        "المكتبة بثلاثة أشكال تختارها من زر جديد بجانب ⋮ فوق ألعابك: أغلفة طولية كما كانت، وبطاقات عريضة، ومضغوط بلا نص "
+        "لرؤية أكبر عدد من الألعاب.",
+        "حجم البطاقات من صغير إلى كبير لكل شكل، من الزر نفسه",
+        "التبديل فوري، والألعاب التي أمامك تبقى أمامك، والشكل والحجم يُحفظان. ومن لوحة المفاتيح: Ctrl+1 إلى Ctrl+3، وعلى Mac مع ⌘",
+        "في «مضغوط» يظهر اسم اللعبة وزر تشغيلها حين تقف عليها، وخط التعريب أو التنزيل على أسفل غلافها"]},
     {"v": "5.203.0", "date": "2026-12-31", "items": [
         "المكتبة سريعة مهما كثرت ألعابك: التبويبات والبحث والترتيب بلا توقف، والأغلفة تُقرأ في الخلفية، "
         "والذاكرة التي تأخذها المكتبة الكبيرة نزلت إلى نحو السدس",
@@ -25875,6 +25881,40 @@ def lib_collapse_groups(items):
         if x.get("_parts", 1) > 1 and x.get("group_name"):
             x["_display"] = x["group_name"]
     return out
+# ================= أشكال عرض المكتبة ومقاساتها =================
+# الشكل واحد للمكتبة كلها، ولكل شكل حجمه المحفوظ. الرسم في ui/lib_grid.py.
+LIB_VIEWS = {
+    # sizes: أقل عرض للبطاقة من الصغير إلى الكبير. ratio: ارتفاع الصورة إلى عرضها. gap: الفراغ بين البطاقات
+    "cover": {"name": "أغلفة طولية", "icon": "viewCover", "sizes": (128, 168, 220, 280), "ratio": 1.5, "gap": 24,
+              "wide": False, "text": True},
+    "wide": {"name": "بطاقات عريضة", "icon": "viewWide", "sizes": (210, 280, 350, 450), "ratio": 215 / 460, "gap": 20,
+             "wide": True, "text": True},
+    "mini": {"name": "مضغوط", "icon": "viewMini", "sizes": (66, 88, 110, 130), "ratio": 1.5, "gap": 10,
+             "wide": False, "text": False},
+}
+LIB_SIZE = 1  # الحجم المعتاد لكل شكل
+
+
+def lib_view_get(c, big=False):
+    """(الشكل، رقم الحجم) من الإعدادات. الشاشة الكبيرة: أغلفة بحجمها المعتاد، ولا يتغير المحفوظ للنافذة."""
+    v = c.get("lib_view")
+    if big or v not in LIB_VIEWS:
+        v = "cover"
+    n = (c.get("lib_size") or {}).get(v, LIB_SIZE) if isinstance(c.get("lib_size"), dict) else LIB_SIZE
+    if big or not isinstance(n, int) or not 0 <= n < len(LIB_VIEWS[v]["sizes"]):
+        n = LIB_SIZE
+    return v, n
+
+
+def lib_view_put(c, view=None, size=None):
+    """يحفظ الشكل أو حجم الشكل الحالي. يعيد True إن تغيّر شيء."""
+    was = lib_view_get(c)
+    v = view if view in LIB_VIEWS else was[0]
+    c["lib_view"] = v
+    if size is not None:
+        sizes = c["lib_size"] if isinstance(c.get("lib_size"), dict) else {}
+        c["lib_size"] = dict(sizes, **{v: max(0, min(int(size), len(LIB_VIEWS[v]["sizes"]) - 1))})
+    return lib_view_get(c) != was
 # ---------------- SteamGridDB: أغلفة وأيقونات لكل الألعاب ----------------
 SGDB_API = "https://www.steamgriddb.com/api/v2"
 SGDB_KEY_URL = "https://www.steamgriddb.com/profile/preferences/api"
@@ -50955,6 +50995,16 @@ def qss(theme, accent=None):
     QLabel#qOk { color: %(ok)s; font-size: 13px; padding: 2px 4px; }
     QLabel#glassTitle { font-size: 16px; font-weight: 600; background: transparent; }
     QLabel#glassH { font-size: 13px; font-weight: 600; color: %(muted)s; background: transparent; padding-top: 4px; }
+    QPushButton#viewOpt { background: transparent; border: 1px solid transparent; border-radius: 12px; padding: 0 10px;
+        min-height: 40px; font-size: 14px; text-align: left; color: %(text)s; }
+    QPushButton#viewOpt:hover { background: %(panel2)s; }
+    QPushButton#viewOpt:focus { border-color: %(border2)s; }
+    QPushButton#viewOpt:checked { background: %(panel3)s; font-weight: 600; }
+    QSlider#sizeSlider { min-height: 28px; background: transparent; }
+    QSlider#sizeSlider::groove:horizontal { height: 6px; border-radius: 3px; background: %(border2)s; }
+    QSlider#sizeSlider::add-page:horizontal { height: 6px; border-radius: 3px; background: %(accent)s; }
+    QSlider#sizeSlider::handle:horizontal { width: 16px; height: 16px; margin: -5px 0; border-radius: 8px; background: %(text)s; }
+    QSlider#sizeSlider::handle:horizontal:focus { background: %(accent)s; }
     QPushButton#pillBtn[active="true"] { border-color: %(accent)s; color: %(accent)s; }
     QPushButton#fChip { background: rgba(255,255,255,0.06); border: 1px solid %(border2)s; border-radius: 12px;
         padding: 5px 14px; font-size: 12px; min-height: 20px; }
@@ -51669,6 +51719,11 @@ def qt_gui():
         "play": '<path d="M8 5.5v13l10.5-6.5z" fill="{c}"/>',
         "stop": '<rect x="7" y="7" width="10" height="10" rx="2" fill="{c}"/>',
         "trash": '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>',
+        "viewCover": '<rect x="3" y="4" width="5" height="16" rx="1.2"/><rect x="9.5" y="4" width="5" height="16" rx="1.2"/>'
+                     '<rect x="16" y="4" width="5" height="16" rx="1.2"/>',
+        "viewWide": '<rect x="3" y="4" width="18" height="7" rx="1.5"/><rect x="3" y="13.5" width="18" height="7" rx="1.5"/>',
+        "viewMini": "".join('<rect x="%s" y="%s" width="4.4" height="4.4" rx="1"/>' % (x_, y_)
+                            for x_ in (3, 9.8, 16.6) for y_ in (3, 9.8, 16.6)),
         "dots": '<circle cx="12" cy="5" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="12" cy="19" r="1.4"/>',
         "plus": '<path d="M12 5v14M5 12h14"/>',
         "panel_open": '<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M15 4v16M9 10l-2 2 2 2"/>',
@@ -52625,6 +52680,8 @@ def qt_gui():
     class GlassFilters(QtWidgets.QFrame):
         """لوحة فلاتر زجاجية (مثل Filter في GameHub): ما خلفها يظهر ضبابياً، وكل مجموعة شرائح تختار عنصراً من
     قائمة منسدلة مخفية (فتبقى منطق الفلترة كما هو)، وزر «إعادة ضبط». تُغلق بالنقر خارجها أو Esc."""
+        GLASS = True  # ما خلفها يظهر ضبابياً. لوحة يتغير ما خلفها وهي مفتوحة: لون صلب
+
         def __init__(self, host, anchor, groups, on_change=None):
             super().__init__(host)
             self.setObjectName("glassPanel")
@@ -52675,7 +52732,7 @@ def qt_gui():
             y = min(a.y(), max(8, self.host.height() - self.height() - 8))
             rect = QtCore.QRect(x, y, self.width(), self.height())
             try:  # لقطة لما خلف اللوحة، مصغّرة ثم مكبّرة = ضباب
-                self.bg = blur_pixmap(self.host.grab(rect), rect.width(), rect.height())
+                self.bg = blur_pixmap(self.host.grab(rect), rect.width(), rect.height()) if self.GLASS else None
             except Exception:  # noqa
                 self.bg = None
             self.setGeometry(rect)
@@ -52727,7 +52784,7 @@ def qt_gui():
             if self.bg is not None:
                 p.drawPixmap(0, 0, self.bg)
             c = QtGui.QColor(colors.get("panel", "#1C1D1F"))
-            c.setAlpha(165)
+            c.setAlpha(165 if self.GLASS else 255)
             p.fillPath(path, c)
             p.setClipping(False)
             pen = QtGui.QPen(QtGui.QColor(255, 255, 255, 34))
@@ -54003,7 +54060,12 @@ def qt_gui():
             if self.results:
                 self.go_game(self.results[self.sel][1])
 
-    def cover_image(path, w, h, name, r=12, wide=False):
+    def art_radius(w):
+        """زوايا الصورة حسب عرضها على الشاشة: الصغيرة لا تصير بيضاوية."""
+        return 12 if w >= 120 else 8 if w >= 60 else 6
+
+
+    def cover_image(path, w, h, name, r=12, wide=False, dpr=1.0):
         """غلاف بمقاسه النهائي وزواياه، QImage لأنه يُرسم في خيط خلفي. الصورة تملأ الإطار إن لم يُقصّ منها إلا القليل،
     وإلا تظهر كاملة في الوسط فوق نسخة ضبابية منها. وبلا صورة: لون هادئ من اسم اللعبة، واسمها عليه إن اتسع."""
         import hashlib
@@ -54030,13 +54092,15 @@ def qt_gui():
             gr.setColorAt(0, QtGui.QColor.fromHsv(hue, 95, 112))
             gr.setColorAt(1, QtGui.QColor.fromHsv(hue, 105, 62))
             p.fillRect(0, 0, w, h, gr)
-            if w >= 120:
+            k = w / dpr  # عرضها على الشاشة
+            if k >= 60:
                 f = QtGui.QFont(QtWidgets.QApplication.font())
-                f.setPixelSize(max(13, min(w, h) // (6 if wide else 11)))
+                f.setPixelSize(max(round((13 if k >= 120 else 10) * dpr), min(w, h) // (6 if wide else 11)))
                 f.setWeight(QtGui.QFont.Weight.Medium)
                 p.setFont(f)
                 p.setPen(QtGui.QColor(255, 255, 255, 215))
-                p.drawText(QtCore.QRectF(14, 0, w - 28, h if wide else h * 0.8),
+                m = round((14 if k >= 120 else 4) * dpr)
+                p.drawText(QtCore.QRectF(m, 0, w - 2 * m, h if wide else h * 0.8),
                            int(Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap), name or "")
             p.end()
             return out
@@ -55521,18 +55585,19 @@ def qt_gui():
             """قائمة خياراتها (QMenu)."""
 
         # الثلاثة التالية تُستدعى في خيط خلفي: لا واجهة فيها
-        def find_art(self):
+        # wide: الصورة العريضة، وإلا الغلاف الطولي
+        def find_art(self, wide):
             """صورتها المحفوظة على الجهاز، أو None."""
 
-        def wants_art(self, path):
-            """هل تُطلب صورتها من الإنترنت؟ path: ما وُجد على الجهاز."""
+        def wants_art(self, wide):
+            """هل تُطلب صورتها من الإنترنت؟"""
             return False
 
-        def fetch_art(self):
+        def fetch_art(self, wide):
             """يجلب صورتها. يعيد True إن وصل جديد."""
             return False
 
-        def art_id(self):
+        def art_id(self, wide):
             """رقم طلب الصورة: لا يتكرر الطلب نفسه في التشغيلة الواحدة."""
             return self.key
 
@@ -55582,13 +55647,14 @@ def qt_gui():
         def menu(self):
             return self.main.build_game_menu(self.path, self.it)
 
-        def find_art(self):
-            return find_cover(self.it, allow_net=False) or find_wide(self.it, allow_net=False)
+        def find_art(self, wide):
+            a = (find_wide, find_cover) if wide else (find_cover, find_wide)
+            return a[0](self.it, allow_net=False) or a[1](self.it, allow_net=False)
 
         def _due(self, k):
             return time.time() - (self.it.get(k) or 0) > 86400  # مرة في اليوم على الأكثر
 
-        def wants_art(self, path):
+        def wants_art(self, wide):
             return self._wants_cover() or self._wants_wide()
 
         def _wants_cover(self):
@@ -55598,7 +55664,7 @@ def qt_gui():
         def _wants_wide(self):
             return self._due("wide_tried2") and not os.path.exists(_art_path(self.path, "_wide.jpg"))
 
-        def fetch_art(self):
+        def fetch_art(self, wide):
             got = False
             if self._wants_cover():
                 lib_set(self.path, cover_tried=time.time())
@@ -55614,17 +55680,20 @@ def qt_gui():
         def art(self):
             """اللعبة بصيغة المنصة (store_cover_fetch)."""
 
-        def find_art(self):
-            return store_cover_cached(self.art())[0]
+        def find_art(self, wide):
+            p = store_art_path(self.art()) if wide else None
+            return p if p and os.path.exists(p) else store_cover_cached(self.art())[0]
 
-        def wants_art(self, path):
+        def wants_art(self, wide):
+            if wide:
+                return bool(self.art().get("image")) and not os.path.exists(store_art_path(self.art()))
             return not store_cover_cached(self.art())[1]
 
-        def fetch_art(self):
-            return bool(store_cover_fetch(self.art()))
+        def fetch_art(self, wide):
+            return bool((store_art_fetch if wide else store_cover_fetch)(self.art()))
 
-        def art_id(self):
-            return self.key, self.art().get("image")
+        def art_id(self, wide):
+            return self.key, self.art().get("image"), wide
 
 
     class DlCard(StoreArtCard):
@@ -55739,40 +55808,42 @@ def qt_gui():
             self.main = main
             self.pms, self.size = collections.OrderedDict(), 0  # المقاس ← (الصورة، بصمة الملف)
             self.pending, self.net_done = set(), set()
-            self.disk = LifoPool(3, 240, self.pending.discard)
+            self.disk = LifoPool(3, 600, self.pending.discard)  # أكثر مما تعرضه شاشة كبيرة من أصغر الأغلفة
             self.net = LifoPool(6)
 
-        def get(self, card, w, h, dpr):
-            """(الصورة أو None، هل هي صورة اللعبة لا بديلها)."""
-            slot = (card.key, w, h, dpr)
+        def get(self, card, w, h, dpr, wide=False):
+            """(الصورة أو None، هل هي صورة اللعبة لا بديلها). مقاس جديد لم يجهز: يُعرض السابق مكبّراً حتى يجهز."""
+            slot = (card.key, w, h, dpr, wide)
             hit = self.pms.get(slot)
             if slot not in self.pending and (hit is None or slot not in card.asked):
                 card.asked.add(slot)
                 self.pending.add(slot)
-                self.disk.put(slot, lambda: self._read(card, slot, hit and hit[1]))
+                have = hit and hit[1]  # الآن لا داخل lambda: hit تتبدل بعد أسطر، فيظن الخيط أن المقاس الجديد جاهز ويعاد طلبه بلا نهاية
+                self.disk.put(slot, lambda: self._read(card, slot, have))
             if hit is None:
-                return None, False
+                hit = next((v for s, v in reversed(self.pms.items()) if s[0] == card.key and s[4] == wide), None)
+                return (hit[0], hit[1][0] is not None) if hit else (None, False)
             self.pms.move_to_end(slot)
             return hit[0], hit[1][0] is not None
 
-        def path(self, key):
-            """ملف الغلاف المعروض للعبة، أو None."""
-            return next((sig[0] for slot, (_pm, sig) in self.pms.items() if slot[0] == key), None)
+        def path(self, key, wide=False):
+            """ملف الصورة المعروضة للعبة، أو None."""
+            return next((sig[0] for slot, (_pm, sig) in self.pms.items() if slot[0] == key and slot[4] == wide), None)
 
         def _read(self, card, slot, have):
-            _key, w, h, dpr = slot
-            size = round(w * dpr), round(h * dpr)
+            _key, w, h, dpr, wide = slot
+            size, how = (round(w * dpr), round(h * dpr)), (round(art_radius(w) * dpr), wide, dpr)
             im, net = None, False
             try:
-                path = card.find_art()
+                path = card.find_art(wide)
                 sig = (path, os.stat(path).st_mtime_ns if path else 0, "" if path else card.name)
-                net = card.wants_art(path)
+                net = card.wants_art(wide)
                 if sig != have:
-                    im = cover_image(path, *size, card.name, round(12 * dpr))
+                    im = cover_image(path, *size, card.name, *how)
             except Exception as ex:  # noqa — ملف حُذف أو تالف: اسمها على لون هادئ، ويُعاد مع تحديث المكتبة
                 _diag("cover: %r" % ex)
                 sig = (None, 0, card.name)
-                im = cover_image(None, *size, card.name, round(12 * dpr))
+                im = cover_image(None, *size, card.name, *how)
             self.main.bridge.ui.emit(lambda: self._ready(card, slot, im, sig, net))
 
         def _ready(self, card, slot, im, sig, net):
@@ -55785,10 +55856,11 @@ def qt_gui():
                 self.size += im.sizeInBytes()
                 while self.size > self.BUDGET and len(self.pms) > 1:
                     self._drop(next(iter(self.pms)))
-            if net and card.art_id() not in self.net_done:
-                self.net_done.add(card.art_id())
+            rid = card.art_id(slot[4])
+            if net and rid not in self.net_done:
+                self.net_done.add(rid)
                 card.wait = time.time() + 6
-                self.net.put(card.key, lambda: card.fetch_art() and self.main.bridge.ui.emit(lambda: self.renew(card.key)))
+                self.net.put(card.key, lambda: card.fetch_art(slot[4]) and self.main.bridge.ui.emit(lambda: self.renew(card.key)))
             if im is not None or slot not in self.pms or net:
                 self.main.lib_touch(card.key)
 
@@ -55805,8 +55877,23 @@ def qt_gui():
                 card.wait = 0.0
                 self.main.lib_touch(key)
     # ================= شبكة ألعاب المكتبة: ترسم LibCard من أي نوع =================
+    def two_lines(text, fm, w):
+        """الاسم في سطرين على الأكثر، والباقي «…»."""
+        out, line = [], ""
+        for x in text.split():
+            if line and fm.horizontalAdvance(line + " " + x) > w:
+                out.append(line)
+                line = x
+            else:
+                line = (line + " " + x).strip()
+        out.append(line)
+        out = out[:1] + ([" ".join(out[1:])] if out[1:] else [])
+        return "\n".join(fm.elidedText(x, Qt.TextElideMode.ElideRight, int(w)) for x in out)
+
+
     class LibDelegate(StoreDelegate):
-        """غلاف طولي 2:3، ثم الاسم وخط التقدّم والحالة والمصدر. ما ينتظر أو توقف رمادي، وما يتنزّل يتلوّن غلافه من أسفله."""
+        """صورة اللعبة (طولية أو عريضة)، ثم الاسم وخط التقدّم والحالة والمصدر. ما ينتظر أو توقف رمادي، وما يتنزّل يتلوّن
+    غلافه من أسفله. وشكل بلا نص: الخط على الصورة نفسها، والاسم فوقها تحت المؤشر أو التحديد."""
         def __init__(self, grid):
             super().__init__(grid)
             self.grey = {}  # نسخة رمادية من أغلفة ما يتنزّل
@@ -55826,7 +55913,14 @@ def qt_gui():
             return out
 
         def text_h(self):
-            return sum(QtGui.QFontMetrics(f).height() for f in self.fonts()) + 30
+            """ما تحت الصورة في الخانة: النص والفراغ قبل السطر التالي."""
+            if not self.grid.text:
+                return self.grid.GAP - 2
+            return sum(QtGui.QFontMetrics(f).height() for f in self.fonts()) + 56
+
+        def tiny(self, a):
+            """صورة لا تتسع لزر بحجمه المعتاد."""
+            return a.width() < 120
 
         def btn_geo(self, card, cell, active):
             """(مكان زر الغلاف، نصه، شكله) أو None."""
@@ -55834,6 +55928,8 @@ def qt_gui():
             if not b:
                 return None
             a = self.art_rect(cell)
+            if self.tiny(a):
+                return (QtCore.QRect(a.x() + 5, a.bottom() - 31, a.width() - 10, 26),) + b
             if b[1] == "accent":
                 f = QtGui.QFont(self.grid.font())
                 f.setWeight(QtGui.QFont.Weight.DemiBold)
@@ -55842,8 +55938,13 @@ def qt_gui():
                 return (QtCore.QRect(a.center().x() - w // 2, a.bottom() - h - 11, w, h),) + b
             return (self.btn_rect(cell),) + b
 
-        def play_d(self, a):
-            return max(28, min(64, a.height() // 3))
+        def play_geo(self, card, cell):
+            """(مركز علامة التشغيل، قطرها). تعلو فوق زر الصورة إن زاحمها."""
+            a, b = self.art_rect(cell), self.btn_geo(card, cell, True)
+            d, c = max(28, min(64, a.height() // 3)), QtCore.QPointF(a.center())
+            if b and b[0].top() < c.y() + d / 2 + 6:
+                c.setY((a.top() + b[0].top()) / 2)
+            return c, d
 
         def paint(self, p, opt, idx):
             g = self.grid
@@ -55853,46 +55954,51 @@ def qt_gui():
             a, big = self.art_rect(opt.rect), BIGMODE["on"]
             now, on, over = time.time(), g.is_current(idx), g.hover == idx.row()
             z = g.zoom_of(card.key)
-            r = QtCore.QRectF(a)
+            r, rad, b = QtCore.QRectF(a), art_radius(a.width()), self.btn_geo(card, opt.rect, on or over)
             p.save()
             p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
             p.setRenderHint(QtGui.QPainter.RenderHint.SmoothPixmapTransform)
             self.paint_art(p, card, a, z, now)
             quick = (on or over) and g.quick(card)
             if quick:
-                self.paint_play(p, r)
+                self.paint_play(p, r, *self.play_geo(card, opt.rect))
+            if not g.text:
+                self.paint_over(p, card, r, (on or over) and not card.running(), b)
             if z > 0.01 and not on:
                 p.setPen(QtGui.QPen(QtGui.QColor(255, 255, 255, int(170 * z)), 1.6))
                 p.setBrush(Qt.BrushStyle.NoBrush)
-                p.drawRoundedRect(r.adjusted(0.8, 0.8, -0.8, -0.8), 12, 12)
+                p.drawRoundedRect(r.adjusted(0.8, 0.8, -0.8, -0.8), rad, rad)
             if on:
                 p.setPen(QtGui.QPen(QtGui.QColor(colors["accent"]), 4 if big else 2))
                 p.setBrush(Qt.BrushStyle.NoBrush)
                 k = 2 if big else 1  # داخل حدود الغلاف: خارجها يُقص عند حافة الصفحة
-                p.drawRoundedRect(r.adjusted(k, k, -k, -k), 12, 12)
+                p.drawRoundedRect(r.adjusted(k, k, -k, -k), rad, rad)
             nf, sf = self.fonts()
-            if card.running():
+            if self.tiny(a):
+                self.paint_dots(p, card, a)
+            elif card.running():
                 self.paint_pill(p, "●  قيد التشغيل", a.x() + 12, a.y() + 12, sf, colors["accent"], colors["on_accent"])
-            if card.badge():
+            if card.badge() and not self.tiny(a):
                 self.paint_pill(p, card.badge(), None, a.y() + 10, sf, colors["okbg"], colors["ok"], a.right() - 9)
-            b = self.btn_geo(card, opt.rect, on or over)
             if b:
                 self.paint_btn(p, *b)
-            self.paint_text(p, card, a, nf, sf)
+            if g.text:
+                self.paint_text(p, card, a, nf, sf)
             p.restore()
 
         def paint_art(self, p, card, a, z, now):
             """الصورة أو بديلها، وما فوقها أثناء التنزيل."""
-            pm, real = self.grid.main.covers.get(card, a.width(), a.height(), self.grid.devicePixelRatioF())
-            r = QtCore.QRectF(a)
+            pm, real = self.grid.art(card, a)
+            r, rad = QtCore.QRectF(a), art_radius(a.width())
             waiting = not real and now < card.wait
-            soft = pm is None or waiting or z > 0.01 or card.line_h > 2 or self.grid.film_key == card.key
+            soft = pm is None or waiting or z > 0.01 or card.line_h > 2 or self.grid.film_key == card.key or \
+                pm.deviceIndependentSize().toSize() != a.size()
             if not soft:
                 p.drawPixmap(a.topLeft(), pm)
                 return
             p.save()
             clip = QtGui.QPainterPath()
-            clip.addRoundedRect(r, 12, 12)
+            clip.addRoundedRect(r, rad, rad)
             p.setClipPath(clip)
             if pm is None or waiting:  # هيكل هادئ حتى تصل الصورة، ويتلألأ ما دامت تُجلب من الإنترنت
                 p.fillRect(r, _qc("panel2", "#242527"))
@@ -55950,12 +56056,53 @@ def qt_gui():
                 p.fillRect(QtCore.QRectF(r.x(), top.bottom() - 2, r.width(), 2),
                            _qc("wait", "#3A3E47") if frozen else _qc("accent", "#E0BC72"))
 
-        def paint_play(self, p, r):
-            """علامة التشغيل السريع وسط الغلاف."""
+        def paint_over(self, p, card, r, named, b):
+            """شكل بلا نص: خط الحال على أسفل الصورة، والاسم فوقه تحت المؤشر أو التحديد."""
+            _t, _tone, ratio, grey = card.state()
+            p.save()
             clip = QtGui.QPainterPath()
-            clip.addRoundedRect(r, 12, 12)
+            clip.addRoundedRect(r, art_radius(r.width()), art_radius(r.width()))
+            p.setClipPath(clip)
+            if named:
+                f = QtGui.QFont(self.grid.font())
+                f.setPixelSize(11 if r.width() < 100 else 13)
+                f.setWeight(QtGui.QFont.Weight.Medium)
+                fm = QtGui.QFontMetrics(f)
+                h = fm.height() * 2 + 8
+                foot = b[0].top() - 2 if b else r.bottom() - 6
+                box = QtCore.QRectF(r.x() + 5, foot - h, r.width() - 10, h)
+                gr = QtGui.QLinearGradient(0, box.top() - 24, 0, box.top() + 10)
+                gr.setColorAt(0, QtGui.QColor(0, 0, 0, 0))
+                gr.setColorAt(1, QtGui.QColor(0, 0, 0, 205))
+                p.fillRect(QtCore.QRectF(r.x(), box.top() - 24, r.width(), r.bottom() - box.top() + 25), gr)
+                p.setFont(f)
+                p.setPen(QtGui.QColor(255, 255, 255))
+                p.drawText(box, int(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignBottom | Qt.TextFlag.TextWordWrap),
+                           two_lines(card.name, fm, box.width()))
+            if ratio is not None and (ratio > 0 or card.moving):
+                self.paint_line(p, card, QtCore.QRectF(r.x(), r.bottom() - 3, r.width(), 3), (ratio, grey))
+            p.restore()
+
+        def paint_dots(self, p, card, a):
+            """على صورة صغيرة: نقطة ذهبية للعبة قيد التشغيل، وخضراء بسهم لنسخة جديدة."""
+            for on, x, bg, fg, t in ((card.running(), a.x() + 7, "accent", "on_accent", ""),
+                                     (bool(card.badge()), a.right() - 23, "okbg", "ok", "⬆")):
+                if on:
+                    r = QtCore.QRectF(x, a.y() + 7, 16 if t else 12, 16 if t else 12)
+                    p.setPen(QtGui.QPen(QtGui.QColor(0, 0, 0, 120), 1.5))
+                    p.setBrush(QtGui.QColor(colors[bg]))
+                    p.drawEllipse(r)
+                    f = QtGui.QFont(self.grid.font())
+                    f.setPixelSize(10)
+                    p.setFont(f)
+                    p.setPen(QtGui.QColor(colors[fg]))
+                    p.drawText(r, int(Qt.AlignmentFlag.AlignCenter), t)
+
+        def paint_play(self, p, r, c, d):
+            """علامة التشغيل السريع على الصورة."""
+            clip = QtGui.QPainterPath()
+            clip.addRoundedRect(r, art_radius(r.width()), art_radius(r.width()))
             p.fillPath(clip, QtGui.QColor(0, 0, 0, 55))
-            d, c = self.play_d(r), r.center()
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(QtGui.QColor(0, 0, 0, 150))
             p.drawEllipse(c, d / 2, d / 2)
@@ -55982,14 +56129,15 @@ def qt_gui():
                 kind, ("#EBEBEB", "#141414"))
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(QtGui.QColor(bg))
-            p.drawRoundedRect(QtCore.QRectF(r), 12, 12)
+            small = r.height() < 30
+            p.drawRoundedRect(QtCore.QRectF(r), 8 if small else 12, 8 if small else 12)
             f = QtGui.QFont(self.grid.font())
-            f.setPixelSize(17 if BIGMODE["on"] else 14)
+            f.setPixelSize(11 if small else 17 if BIGMODE["on"] else 14)
             f.setWeight(QtGui.QFont.Weight.DemiBold)
             p.setFont(f)
             p.setPen(QtGui.QColor(fg))
             p.drawText(r, int(Qt.AlignmentFlag.AlignCenter),
-                       QtGui.QFontMetrics(f).elidedText(text, Qt.TextElideMode.ElideRight, r.width() - 16))
+                       QtGui.QFontMetrics(f).elidedText(text, Qt.TextElideMode.ElideRight, r.width() - (6 if small else 16)))
 
         def paint_line(self, p, card, r, tone_ratio):
             """خط التقدّم الرفيع: يمتلئ من اليمين. ذهبي أثناء التعريب، أخضر عند الاكتمال، رمادي في الانتظار."""
@@ -56030,6 +56178,8 @@ def qt_gui():
             fm = QtGui.QFontMetrics(sf)
             p.setFont(sf)
             side = card.side()
+            if a.width() < 150 and fm.horizontalAdvance(txt + side) + 8 > a.width():
+                side = ""  # غلاف ضيق: الحال أهم من المصدر، والمصدر في التلميح
             sw = fm.horizontalAdvance(side)
             p.setPen(QtGui.QColor(colors["faint"]))
             p.drawText(QtCore.QRect(a.x(), y, sw + 2, fm.height()), int(al | Qt.AlignmentFlag.AlignLeft), side)
@@ -56041,8 +56191,6 @@ def qt_gui():
 
     class LibGrid(StoreGrid):
         """ألعاب قسم من المكتبة. ضغطة تفتح صفحة اللعبة، والزر الأيمن قائمتها، وعلامة التشغيل تشغّلها، والأسهم وEnter للوحة المفاتيح."""
-        GAP, RATIO, MINW = 24, 1.5, 168
-
         def __init__(self, main):
             super().__init__(main)
             self.cards, self.rows = [], {}
@@ -56053,6 +56201,7 @@ def qt_gui():
             self.down = None        # اللعبة التي بدأت عليها الضغطة
             self._quick = (None, False)
             self.zoom, self.live = {}, set()
+            self.set_view(*lib_view_get(cfg, BIGMODE["on"]))
             self.film, self.film_key = None, None  # غلاف متحرك يعمل الآن (QMovie)
             self.anim = QtCore.QTimer(self)
             self.anim.setInterval(16)
@@ -56065,11 +56214,22 @@ def qt_gui():
         def area(self):
             return self.main.lib_scroll
 
+        def set_view(self, view, size):
+            """شكل العرض وحجمه (LIB_VIEWS). الألعاب نفسها لا تُملأ من جديد."""
+            v = LIB_VIEWS[view]
+            self.view, self.MINW = view, v["sizes"][size]
+            self.GAP, self.RATIO, self.wide, self.text = v["gap"], v["ratio"], v["wide"], v["text"]
+            self.zoom.clear()
+
         def minw(self):
-            return 210 if BIGMODE["on"] else self.MINW  # الشاشة الكبيرة: أغلفة تُرى من بعيد
+            return self.MINW * 5 // 4 if BIGMODE["on"] else self.MINW  # الشاشة الكبيرة: أغلفة تُرى من بعيد
 
         def cell_h(self, w):
-            return int(w * self.RATIO) + self.dele.text_h() + 28
+            return int(w * self.RATIO) + self.dele.text_h() + 2
+
+        def art(self, card, a):
+            """صورة اللعبة بمقاس مكانها: (الصورة أو None، هل هي صورتها)."""
+            return self.main.covers.get(card, a.width(), a.height(), self.devicePixelRatioF(), self.wide)
 
         # ---------------- الألعاب ----------------
         def card(self, idx):
@@ -56154,7 +56314,7 @@ def qt_gui():
         def _over(self, pos):
             idx = self.indexAt(pos)
             gap = self.GAP // 2
-            return idx if idx.isValid() and self.visualRect(idx).adjusted(gap, 0, -gap, -28).contains(pos) else None
+            return idx if idx.isValid() and self.visualRect(idx).adjusted(gap, 0, -gap, -min(28, self.GAP)).contains(pos) else None
 
         def mouseMoveEvent(self, ev):
             was = self.hover
@@ -56183,7 +56343,7 @@ def qt_gui():
                 self.film.stop()
                 self.film.deleteLater()
             old, self.film, self.film_key = self.film_key, None, None
-            path = self.main.covers.path(key)
+            path = self.main.covers.path(key, self.wide)
             if path and _is_animated(path):
                 self.film, self.film_key = QtGui.QMovie(path, parent=self), key
                 self.film.frameChanged.connect(lambda *_: self.touch(key))
@@ -56199,7 +56359,7 @@ def qt_gui():
                 QtCore.QTimer.singleShot(250, lambda: self.hover < 0 and self.main.ambient(None))
                 return
             a = self.dele.art_rect(self.visualRect(self.model().index(self.hover, 0)))
-            pm, real = self.main.covers.get(card, a.width(), a.height(), self.devicePixelRatioF())
+            pm, real = self.art(card, a)
             if real:
                 self.main.ambient(pm)
 
@@ -56216,8 +56376,8 @@ def qt_gui():
             if card is None or down is None or down.key != card.key or ev.button() != Qt.MouseButton.LeftButton:
                 return
             cell = self.visualRect(idx)
-            b, a = self.dele.btn_geo(card, cell, True), self.dele.art_rect(cell)
-            c, d = a.center(), self.dele.play_d(a) / 2 + 6
+            b, (c, d) = self.dele.btn_geo(card, cell, True), self.dele.play_geo(card, cell)
+            d = d / 2 + 6
             if b and b[0].contains(pos):
                 go = card.press
             # التشغيل السريع فقط بعد ظهور علامته بوضوح (لا ضغطة عابرة تمر على منتصف الغلاف فتشغّل اللعبة)
@@ -56245,7 +56405,10 @@ def qt_gui():
         def viewportEvent(self, ev):
             if ev.type() == QtCore.QEvent.Type.ToolTip:
                 card = self.card(self._over(ev.pos()))
-                QtWidgets.QToolTip.showText(ev.globalPos(), card.tip() if card else "", self)
+                tip = card.tip() if card else ""
+                if card and (not self.text or self.MINW < 150):  # ما لا يتسع له الشكل
+                    tip += "\n" + "، ".join(x for x in (card.state()[0], card.side()) if x)
+                QtWidgets.QToolTip.showText(ev.globalPos(), tip, self)
                 return True
             return super().viewportEvent(ev)
 
@@ -56298,12 +56461,84 @@ def qt_gui():
             self.host = StoreGridHost(self.grid)
             v.addWidget(self.host)
 
+        def set_view(self, view, size):
+            self.grid.set_view(view, size)
+            self.host.fit()
+            self.grid.viewport().update()
+
         def fill(self, title, cards):
             self.head.setVisible(bool(title))
             self.title.setText(title)
             self.count_.setText(str(len(cards)))
             self.grid.fill(cards)
             self.host.fit()
+    class LibViewPanel(GlassFilters):
+        """لوحة «شكل العرض» في المكتبة: الأشكال، ثم حجم الشكل المختار. كل اختيار يظهر في الصفحة فوراً واللوحة مفتوحة."""
+        GLASS = False
+
+        def __init__(self, host, anchor, main):
+            QtWidgets.QFrame.__init__(self, host)
+            self.setObjectName("glassPanel")
+            self.host, self.anchor, self.main, self.bg = host, anchor, main, None
+            v = QtWidgets.QVBoxLayout(self)
+            v.setContentsMargins(12, 14, 12, 16)
+            v.setSpacing(2)
+            t = label("شكل العرض", "glassTitle")
+            t.setContentsMargins(8, 0, 8, 6)
+            v.addWidget(t)
+            self.opts = {}
+            for i, (k, x) in enumerate(LIB_VIEWS.items()):
+                b = QtWidgets.QPushButton("  " + x["name"])
+                b.setObjectName("viewOpt")
+                b.setCheckable(True)
+                b.setAutoExclusive(True)
+                b.setCursor(Qt.CursorShape.PointingHandCursor)
+                b.setIcon(make_icon(x["icon"], colors["text"], 20))
+                b.setIconSize(QtCore.QSize(20, 20))
+                b.setToolTip(lib_view_keys(i))
+                b.toggled.connect(lambda on, k=k: on and self.main.lib_view_set(k))  # لا clicked: الأسهم وVoiceOver تختار بلا ضغطة
+                v.addWidget(b)
+                self.opts[k] = b
+            row = QtWidgets.QHBoxLayout()
+            row.setContentsMargins(8, 12, 8, 0)
+            row.setSpacing(12)
+            row.addWidget(label("الحجم", "glassH"))
+            self.size_ = QtWidgets.QSlider(Qt.Orientation.Horizontal)
+            self.size_.setObjectName("sizeSlider")
+            self.size_.setPageStep(1)
+            self.size_.setAccessibleName("حجم البطاقات")
+            self.size_.valueChanged.connect(lambda n: self.main.lib_view_set(size=n))
+            row.addWidget(self.size_, 1)
+            v.addLayout(row)
+            self.sync()
+            self.setFixedWidth(260)
+            self.adjustSize()
+            self.place()
+            QtWidgets.QApplication.instance().installEventFilter(self)
+            self.show()
+            self.raise_()
+            self.opts[self.main.lib_view_now()[0]].setFocus(Qt.FocusReason.PopupFocusReason)
+
+        def sync(self):
+            """ما اختير الآن، من اللوحة أو من لوحة المفاتيح."""
+            view, size = self.main.lib_view_now()
+            for w in list(self.opts.values()) + [self.size_]:
+                w.blockSignals(True)
+            self.opts[view].setChecked(True)
+            self.size_.setRange(0, len(LIB_VIEWS[view]["sizes"]) - 1)
+            self.size_.setValue(size)
+            for w in list(self.opts.values()) + [self.size_]:
+                w.blockSignals(False)
+
+        def close_panel(self):
+            back = self.isAncestorOf(QtWidgets.QApplication.focusWidget() or self.anchor)
+            super().close_panel()
+            if back:
+                self.anchor.setFocus()
+
+
+    def lib_view_keys(i):
+        return QtGui.QKeySequence("Ctrl+%d" % (i + 1)).toString(QtGui.QKeySequence.SequenceFormat.NativeText)
     # ================= عناصر مرسومة لبطاقة حساب المنصة: خلفيتها، الصورة وحولها حالتك، ووجوه الأصدقاء =================
     def round_pixmap(pm, size, dpr, circle=True, radius=0):
         """الصورة مقصوصة من وسطها بمقاس size وبحواف دائرية، بدقة الشاشة."""
@@ -58855,6 +59090,7 @@ def qt_gui():
             self.big_bar.setVisible(on)
             self.lib_kbd_sync()
             self.cont_card.setMinimumHeight(290 if on else 220)
+            self.lib_view_apply()
             self.refresh_library()  # التبويبات والأغلفة بمقاس الوضع الجديد
             self.stores_populate()
             self.side_wrap.setVisible(not on)
@@ -59216,6 +59452,7 @@ def qt_gui():
             tr.addWidget(self.lib_seg)
             for b in self.build_owned_tools(tail):
                 tr.addWidget(b)
+            tr.addWidget(self.build_lib_view_btn())
             self.lib_more = button("", "pillIcon", None, "الترتيب، وألعاب Windows فقط، وتحديث التعريب لكل الألعاب")
             self.lib_more.setAccessibleName("ترتيب المكتبة وخياراتها")
             self.lib_more.setIcon(make_icon("dots", colors["muted"], 20))
@@ -59799,6 +60036,104 @@ def qt_gui():
                 self.lib_count.setText(self.lib_count.text() + "، ولم تتحدّث قائمة " + " و".join(e.split(":")[0] for e in self.stores_errs))
                 self.lib_count.setToolTip("\n".join(self.stores_errs))
             return [OwnedCard(self, g) for g in games]
+        # ================= شكل عرض المكتبة: زره، وتبديله، والبقاء في المكان نفسه =================
+        def build_lib_view_btn(self):
+            self.lib_view_btn = button("", "pillIcon", self.lib_view_open)
+            for i, k in enumerate(LIB_VIEWS):
+                QtGui.QShortcut(QtGui.QKeySequence("Ctrl+%d" % (i + 1)), self).activated.connect(
+                    lambda k=k: self.pages.currentIndex() == 0 and not BIGMODE["on"] and self.lib_view_set(k))
+            self.lib_view_btn_sync()
+            return self.lib_view_btn
+
+
+        def lib_view_now(self):
+            return lib_view_get(cfg, BIGMODE["on"])
+
+
+        def lib_view_btn_sync(self):
+            """أيقونة الزر هي الشكل الحالي."""
+            x = LIB_VIEWS[self.lib_view_now()[0]]
+            b = self.lib_view_btn
+            b.setIcon(make_icon(x["icon"], colors["text"], 20))
+            b.setIconSize(QtCore.QSize(20, 20))
+            b.setToolTip("شكل العرض وحجمه: %s" % x["name"])
+            b.setAccessibleName("شكل العرض: %s" % x["name"])
+            b.setVisible(not BIGMODE["on"])
+
+
+        def lib_view_open(self):
+            old = getattr(self, "_glass", None)
+            self._glass = None
+            if old is not None:
+                try:
+                    same = old.isVisible() and old.anchor is self.lib_view_btn
+                    old.close_panel()
+                    if same:  # ضغطة ثانية على الزر تغلقها
+                        return
+                except RuntimeError:
+                    pass
+            self._glass = LibViewPanel(self.centralWidget(), self.lib_view_btn, self)
+
+
+        def lib_view_set(self, view=None, size=None):
+            """يبدّل الشكل أو حجمه فوراً، والألعاب التي أمام اللاعب تبقى أمامه."""
+            if lib_view_put(cfg, view, size):
+                save_cfg(cfg)
+                bar = self.lib_scroll.verticalScrollBar()
+                spot, at = getattr(self, "_lib_spot", (None, -1))
+                if at != bar.value():  # تحرّكت الصفحة بعد آخر تبديل. وإلا فاللعبة نفسها: لا ينزلق المكان مع تبديل بعد تبديل
+                    spot = self.lib_spot()
+                self.lib_view_apply()
+                self.lib_spot_back(spot)
+                self._lib_spot = spot, bar.value()
+            gl = getattr(self, "_glass", None)
+            if isinstance(gl, LibViewPanel):
+                try:
+                    gl.sync()
+                except RuntimeError:  # أُغلقت
+                    self._glass = None
+
+
+        def lib_view_apply(self):
+            """الشكل المحفوظ على كل أقسام المكتبة، بلا إعادة بنائها."""
+            v = self.lib_view_now()
+            for s in self.sections:
+                s.set_view(*v)
+            self.lib_view_btn_sync()
+
+
+        def lib_spot(self):
+            """(اللعبة، بُعدها عن أعلى الشاشة): التي عليها التحديد إن كانت ظاهرة، وإلا أول لعبة كاملة. None: أول المكتبة ظاهر."""
+            top, h = self.lib_scroll.verticalScrollBar().value(), self.lib_scroll.viewport().height()
+            body = self.lib_scroll.widget()
+            first = None
+            for g in self.grids:
+                if first is None and g.mapTo(body, QtCore.QPoint(0, 0)).y() >= top:
+                    return None
+                first = first or g
+                y0 = g.mapTo(body, QtCore.QPoint(0, 0)).y() - top
+                cells = [(y0 + g.visualRect(g.model().index(i, 0)).y(), i) for i in range(g.count())]
+                seen = [(y, i) for y, i in cells if 0 <= y < h]
+                if not seen:
+                    continue
+                y, i = next((x for x in seen if x[1] == g.currentRow() and g.is_current(g.currentIndex())), min(seen))
+                return g.cards[i].key, y
+            return None
+
+
+        def lib_spot_back(self, spot):
+            body, bar = self.lib_scroll.widget(), self.lib_scroll.verticalScrollBar()
+            for x in [s.layout() for s in self.sections] + [self.sections_box]:  # طول كل قسم أولاً ثم طول الصفحة
+                x.activate()
+            h = self.lib_scroll.viewport().height()  # طول الصفحة ومدى التمرير الآن، لا بعد أول رسمة: وإلا قفزت الصفحة أمام اللاعب
+            body.resize(body.width(), max(h, self.sections_box.totalMinimumSize().height()))
+            bar.setRange(0, body.height() - h)
+            card = self.lib_cards.get(spot[0]) if spot else None
+            if card is None:
+                return
+            g = card.grid
+            y = g.mapTo(body, QtCore.QPoint(0, 0)).y() + g.visualRect(g.model().index(g.rows[card.key], 0)).y()
+            bar.setValue(y - spot[1])
         # ================= صفحة اللعبة (بأسلوب منصات الألعاب) =================
         def build_game_page(self):
             self.game_scroll = QtWidgets.QScrollArea()
@@ -73401,6 +73736,7 @@ def qt_gui():
                 b.setIcon(make_icon(b.icon_name, colors["text"], 26))
             self.screen_btn_sync()
             self.main_btn.setIcon(make_icon("plus", colors["bg"], 20))
+            self.lib_view_btn_sync()
             self.hero_play.setIcon(make_icon("play", colors["on_accent"], 18))
             self.ops_pause_btn.setIcon(make_icon("pause", colors["text"], 18))
             self.ops_sig = self.dl_sig = None  # رموز صفوف «الترجمة» و«التنزيلات» تُرسم من جديد
@@ -79135,7 +79471,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 40), ('core/startup_guard.py', 902), ('core/telemetry.py', 1185), ('core/safe_archive.py', 1470), ('core/arabic_text.py', 1617), ('engines/formats_basic.py', 2103), ('engines/renpy_qsp_formats.py', 2734), ('engines/rgss_formats.py', 3474), ('engines/twine_tyrano_godot_formats.py', 4689), ('engines/more_engines.py', 5078), ('engines/web_story.py', 5883), ('engines/gamemaker.py', 6108), ('engines/system4.py', 6688), ('engines/electron_js.py', 7127), ('engines/pgmmv.py', 7613), ('translation/translator.py', 7953), ('engines/presets_detect.py', 9189), ('engines/html_unreal_wolf.py', 9714), ('engines/wolf_archive3.py', 11476), ('engines/godot_kirikiri.py', 11616), ('engines/artemis.py', 12474), ('engines/libgdx_java.py', 12800), ('platform/install_patches.py', 13487), ('engines/unity_infile.py', 14865), ('engines/fonts_live_hooks.py', 16856), ('engines/ue4ss_vtable_427.py', 19484), ('engines/ue4ss_compat.py', 20126), ('engines/ue_live_fonts.py', 20374), ('engines/ue_live_edit.py', 20632), ('engines/renpy_runtime.py', 20891), ('engines/renpy_web.py', 22481), ('translation/original_mode.py', 22585), ('translation/names_live_server.py', 22764), ('translation/controller.py', 23592), ('library/library.py', 24792), ('library/covers_sgdb.py', 25878), ('library/youtube.py', 27039), ('library/versions_discovery.py', 27181), ('library/store_secret.py', 27787), ('library/stores.py', 27868), ('library/settings_map.py', 29339), ('library/steam_agent.py', 29377), ('library/storage.py', 29607), ('library/downloads.py', 29799), ('library/steam_app.py', 30474), ('library/steamcmd.py', 30515), ('library/dl_engine.py', 30835), ('library/gog_files.py', 31270), ('library/epic_files.py', 32063), ('library/amazon_api.py', 32582), ('library/amazon_files.py', 32723), ('library/cloud_sync.py', 33056), ('library/gog_cloud.py', 33476), ('library/epic_cloud.py', 33662), ('library/gog_play.py', 33876), ('library/game_versions.py', 33954), ('library/shops.py', 34132), ('library/shop_front.py', 34713), ('runners/wine_nwjs.py', 34829), ('runners/rpgm_plugin_names.py', 35844), ('runners/wine_packages.py', 35951), ('runners/graphics.py', 36439), ('runners/wine_base.py', 36614), ('runners/steam_windows.py', 36732), ('runners/steam_library.py', 37587), ('runners/steam_verify.py', 37702), ('runners/steam_session.py', 37778), ('runners/steam_quiet.py', 38060), ('runners/steam_exit.py', 38105), ('runners/steam_offline.py', 38187), ('runners/steam_cloud.py', 38263), ('runners/steam_settings.py', 38357), ('library/steam_profile.py', 38585), ('library/store_card.py', 38766), ('library/itch_oauth.py', 38848), ('library/steam_local.py', 38927), ('library/install_options.py', 39083), ('library/game_facts.py', 39303), ('library/steam_uninstall.py', 39430), ('runners/qsp_mkxp.py', 39522), ('runners/godot_runner.py', 40869), ('runners/love_nw_runner.py', 41011), ('runners/electron_runner.py', 41192), ('support/report_clean.py', 41358), ('support/report_digest.py', 41681), ('support/reports.py', 41828), ('support/fd_watch.py', 42636), ('launch/plan.py', 42724), ('launch/needs.py', 42953), ('launch/session.py', 43011), ('launch/profile.py', 43085), ('launch/fallback.py', 43198), ('engines/renpy_sdk_xunity.py', 43236), ('translation/arabize_game.py', 43688), ('translation/chat_refine.py', 44338), ('translation/faithful_lines.py', 44496), ('translation/game_card.py', 44732), ('translation/game_world.py', 44810), ('translation/game_glossary.py', 44892), ('screen/screen_core.py', 45387), ('screen/screen_lang.py', 48979), ('screen/anti_cheat.py', 49187), ('screen/screen_translate.py', 49247), ('screen/screen_context.py', 49426), ('screen/screen_scroll.py', 49699), ('ui/cli.py', 49853), ('ui/tk_gui.py', 49923), ('ui/design_tokens.py', 50488), ('ui/nav_map.py', 50537), ('ui/qt_config.py', 50567), ('ui/qt_start.py', 51126), ('ui/widgets_basic.py', 51312), ('ui/widgets_pages.py', 53447), ('ui/widgets_shop.py', 55065), ('ui/lib_cards.py', 55474), ('ui/lib_grid.py', 55807), ('ui/widgets_platform.py', 56307), ('bigscreen/big_shelf.py', 56466), ('ui/screen_overlay.py', 56771), ('ui/web_portal.py', 58307), ('ui/main_window.py', 58359), ('bigscreen/main_bigscreen.py', 58732), ('ui/main_library.py', 58875), ('ui/main_lib_owned.py', 59656), ('ui/main_game_page.py', 59802), ('ui/main_game_sections.py', 60495), ('ui/main_game_layouts.py', 60761), ('ui/main_game_settings.py', 60976), ('ui/main_game_quality.py', 61087), ('ui/main_operations.py', 61254), ('ui/main_downloads.py', 62688), ('ui/main_dl_library.py', 63418), ('ui/main_dl_app.py', 63583), ('ui/main_game_update.py', 63670), ('ui/main_play.py', 63923), ('ui/main_steam.py', 64915), ('ui/main_platform.py', 65065), ('ui/main_steam_settings.py', 65409), ('ui/main_steam_card.py', 65590), ('ui/main_store_card.py', 65820), ('ui/main_store_game.py', 65961), ('ui/main_store_cloud.py', 66128), ('ui/main_epic.py', 66356), ('ui/main_amazon.py', 66406), ('ui/main_store_play.py', 66435), ('ui/main_platform_settings.py', 66464), ('ui/main_store_settings.py', 66567), ('ui/main_steam_chat.py', 66630), ('ui/main_steam_exit.py', 66715), ('ui/main_steam_game.py', 66752), ('ui/main_game_addons.py', 67032), ('ui/launch_panel.py', 67227), ('ui/main_screen.py', 67318), ('update/main_update.py', 68023), ('ui/main_accounts_media.py', 68151), ('ui/main_stores.py', 68852), ('ui/main_shops.py', 69747), ('ui/main_shop_front.py', 70279), ('ui/main_shop_game.py', 70413), ('ui/install_dialog.py', 70594), ('ui/main_web.py', 70867), ('ui/main_store_login.py', 71102), ('ui/main_pages.py', 71378), ('ui/main_settings.py', 71894), ('ui/main_dialogs.py', 72559), ('ui/main_settings_extra.py', 72605), ('ui/main_nav.py', 73158), ('ui/main_jobs.py', 73444), ('ui/main_chat_refine.py', 74273), ('ui/main_glossary.py', 74446), ('ui/main_editor.py', 74736), ('ui/main_shared.py', 75132), ('bigscreen/gamepad.py', 75447), ('ui/qt_run.py', 76680), ('update/runtime_update.py', 76855), ('update/web_login_head.py', 77186), ('update/web_helper.py', 77298), ('update/steam_chat.py', 77843), ('update/sync.py', 78031), ('library/shared_library.py', 78261), ('update/icons.py', 78677), ('update/launch.py', 79139)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 40), ('core/startup_guard.py', 908), ('core/telemetry.py', 1191), ('core/safe_archive.py', 1476), ('core/arabic_text.py', 1623), ('engines/formats_basic.py', 2109), ('engines/renpy_qsp_formats.py', 2740), ('engines/rgss_formats.py', 3480), ('engines/twine_tyrano_godot_formats.py', 4695), ('engines/more_engines.py', 5084), ('engines/web_story.py', 5889), ('engines/gamemaker.py', 6114), ('engines/system4.py', 6694), ('engines/electron_js.py', 7133), ('engines/pgmmv.py', 7619), ('translation/translator.py', 7959), ('engines/presets_detect.py', 9195), ('engines/html_unreal_wolf.py', 9720), ('engines/wolf_archive3.py', 11482), ('engines/godot_kirikiri.py', 11622), ('engines/artemis.py', 12480), ('engines/libgdx_java.py', 12806), ('platform/install_patches.py', 13493), ('engines/unity_infile.py', 14871), ('engines/fonts_live_hooks.py', 16862), ('engines/ue4ss_vtable_427.py', 19490), ('engines/ue4ss_compat.py', 20132), ('engines/ue_live_fonts.py', 20380), ('engines/ue_live_edit.py', 20638), ('engines/renpy_runtime.py', 20897), ('engines/renpy_web.py', 22487), ('translation/original_mode.py', 22591), ('translation/names_live_server.py', 22770), ('translation/controller.py', 23598), ('library/library.py', 24798), ('library/library_views.py', 25884), ('library/covers_sgdb.py', 25918), ('library/youtube.py', 27079), ('library/versions_discovery.py', 27221), ('library/store_secret.py', 27827), ('library/stores.py', 27908), ('library/settings_map.py', 29379), ('library/steam_agent.py', 29417), ('library/storage.py', 29647), ('library/downloads.py', 29839), ('library/steam_app.py', 30514), ('library/steamcmd.py', 30555), ('library/dl_engine.py', 30875), ('library/gog_files.py', 31310), ('library/epic_files.py', 32103), ('library/amazon_api.py', 32622), ('library/amazon_files.py', 32763), ('library/cloud_sync.py', 33096), ('library/gog_cloud.py', 33516), ('library/epic_cloud.py', 33702), ('library/gog_play.py', 33916), ('library/game_versions.py', 33994), ('library/shops.py', 34172), ('library/shop_front.py', 34753), ('runners/wine_nwjs.py', 34869), ('runners/rpgm_plugin_names.py', 35884), ('runners/wine_packages.py', 35991), ('runners/graphics.py', 36479), ('runners/wine_base.py', 36654), ('runners/steam_windows.py', 36772), ('runners/steam_library.py', 37627), ('runners/steam_verify.py', 37742), ('runners/steam_session.py', 37818), ('runners/steam_quiet.py', 38100), ('runners/steam_exit.py', 38145), ('runners/steam_offline.py', 38227), ('runners/steam_cloud.py', 38303), ('runners/steam_settings.py', 38397), ('library/steam_profile.py', 38625), ('library/store_card.py', 38806), ('library/itch_oauth.py', 38888), ('library/steam_local.py', 38967), ('library/install_options.py', 39123), ('library/game_facts.py', 39343), ('library/steam_uninstall.py', 39470), ('runners/qsp_mkxp.py', 39562), ('runners/godot_runner.py', 40909), ('runners/love_nw_runner.py', 41051), ('runners/electron_runner.py', 41232), ('support/report_clean.py', 41398), ('support/report_digest.py', 41721), ('support/reports.py', 41868), ('support/fd_watch.py', 42676), ('launch/plan.py', 42764), ('launch/needs.py', 42993), ('launch/session.py', 43051), ('launch/profile.py', 43125), ('launch/fallback.py', 43238), ('engines/renpy_sdk_xunity.py', 43276), ('translation/arabize_game.py', 43728), ('translation/chat_refine.py', 44378), ('translation/faithful_lines.py', 44536), ('translation/game_card.py', 44772), ('translation/game_world.py', 44850), ('translation/game_glossary.py', 44932), ('screen/screen_core.py', 45427), ('screen/screen_lang.py', 49019), ('screen/anti_cheat.py', 49227), ('screen/screen_translate.py', 49287), ('screen/screen_context.py', 49466), ('screen/screen_scroll.py', 49739), ('ui/cli.py', 49893), ('ui/tk_gui.py', 49963), ('ui/design_tokens.py', 50528), ('ui/nav_map.py', 50577), ('ui/qt_config.py', 50607), ('ui/qt_start.py', 51176), ('ui/widgets_basic.py', 51362), ('ui/widgets_pages.py', 53504), ('ui/widgets_shop.py', 55129), ('ui/lib_cards.py', 55538), ('ui/lib_grid.py', 55879), ('ui/lib_view_panel.py', 56475), ('ui/widgets_platform.py', 56542), ('bigscreen/big_shelf.py', 56701), ('ui/screen_overlay.py', 57006), ('ui/web_portal.py', 58542), ('ui/main_window.py', 58594), ('bigscreen/main_bigscreen.py', 58967), ('ui/main_library.py', 59111), ('ui/main_lib_owned.py', 59893), ('ui/main_lib_views.py', 60039), ('ui/main_game_page.py', 60137), ('ui/main_game_sections.py', 60830), ('ui/main_game_layouts.py', 61096), ('ui/main_game_settings.py', 61311), ('ui/main_game_quality.py', 61422), ('ui/main_operations.py', 61589), ('ui/main_downloads.py', 63023), ('ui/main_dl_library.py', 63753), ('ui/main_dl_app.py', 63918), ('ui/main_game_update.py', 64005), ('ui/main_play.py', 64258), ('ui/main_steam.py', 65250), ('ui/main_platform.py', 65400), ('ui/main_steam_settings.py', 65744), ('ui/main_steam_card.py', 65925), ('ui/main_store_card.py', 66155), ('ui/main_store_game.py', 66296), ('ui/main_store_cloud.py', 66463), ('ui/main_epic.py', 66691), ('ui/main_amazon.py', 66741), ('ui/main_store_play.py', 66770), ('ui/main_platform_settings.py', 66799), ('ui/main_store_settings.py', 66902), ('ui/main_steam_chat.py', 66965), ('ui/main_steam_exit.py', 67050), ('ui/main_steam_game.py', 67087), ('ui/main_game_addons.py', 67367), ('ui/launch_panel.py', 67562), ('ui/main_screen.py', 67653), ('update/main_update.py', 68358), ('ui/main_accounts_media.py', 68486), ('ui/main_stores.py', 69187), ('ui/main_shops.py', 70082), ('ui/main_shop_front.py', 70614), ('ui/main_shop_game.py', 70748), ('ui/install_dialog.py', 70929), ('ui/main_web.py', 71202), ('ui/main_store_login.py', 71437), ('ui/main_pages.py', 71713), ('ui/main_settings.py', 72229), ('ui/main_dialogs.py', 72894), ('ui/main_settings_extra.py', 72940), ('ui/main_nav.py', 73493), ('ui/main_jobs.py', 73780), ('ui/main_chat_refine.py', 74609), ('ui/main_glossary.py', 74782), ('ui/main_editor.py', 75072), ('ui/main_shared.py', 75468), ('bigscreen/gamepad.py', 75783), ('ui/qt_run.py', 77016), ('update/runtime_update.py', 77191), ('update/web_login_head.py', 77522), ('update/web_helper.py', 77634), ('update/steam_chat.py', 78179), ('update/sync.py', 78367), ('library/shared_library.py', 78597), ('update/icons.py', 79013), ('update/launch.py', 79475)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)

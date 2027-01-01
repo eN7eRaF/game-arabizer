@@ -931,6 +931,16 @@ def drive():
         w.lib_set_sort(0)
         yield from until(lambda: w.covers.pms and not w.covers.pending)
         assert w.covers.pms and not w.covers.pending and w.covers.size <= w.covers.BUDGET, "الأغلفة لم تصل من الخلفية"
+        # مقاس جديد والسابق معروض: يُقرأ مرة ولو تأخر الخيط (كان يُطلب بلا نهاية)
+        _cs, _jobs = w.covers, []
+        _slot, _put = (renpy, 91, 137, 1.0, False), _cs.disk.put
+        _cs.disk.put = lambda _k, fn_: _jobs.append(fn_)
+        _cs.get(w.lib_cards[renpy], *_slot[1:])
+        _cs.disk.put = _put
+        for fn_ in _jobs:
+            fn_()
+        yield 100
+        assert len(_jobs) == 1 and _slot in _cs.pms, "المقاس الجديد لم يُقرأ"
         # الفأرة: ضغطة تفتح الصفحة، والزر الأيمن القائمة، وعلامة التشغيل تشغّل بعد أن تظهر بوضوح
         from PySide6.QtTest import QTest
         _calls, _saved = [], (w.open_game, w.play, w.build_game_menu)
@@ -955,6 +965,60 @@ def drive():
             w.open_game, w.play, w.build_game_menu = _saved
             QTest.mouseMove(w, QtCore.QPoint(1, 1))  # لا يبقى المؤشر فوق ما يُفتح بعدها
         ok("✔ المكتبة: تبويبات المصدر، واختيار الحالة، والترتيب، وأغلفة 2:3")
+        # أشكال العرض: من الزر الذي في الصفحة، بلا إعادة ملء، وتُحفظ، وتبقى اللعبة التي أمامك مكانها
+        _LV, _many = app_mod.LIB_VIEWS, [type(w.lib_cards[renpy])(w, {"path": "/x/%03d" % i_, "name": "Game %03d" % i_})
+                                         for i_ in range(150)]
+        w.lib_sections_fill([("", _many)])
+        yield 200
+        g_ = w.grids[0]
+        _cols = {}
+        w.lib_view_btn.click()
+        yield 100
+        _pn = w._glass
+        assert _pn.isVisible() and _pn.opts["cover"].isChecked() and _pn.size_.value() == 1, "لوحة شكل العرض"
+        for k_ in _LV:
+            _pn.opts[k_].click()
+            yield 120
+            a_ = g_.dele.art_rect(g_.visualRect(g_.model().index(0, 0)))
+            assert g_.view == k_ and _pn.isVisible() and app_mod.load_cfg().get("lib_view", "cover") == k_, k_
+            assert abs(a_.height() - a_.width() * _LV[k_]["ratio"]) <= 1 and a_.width() >= _LV[k_]["sizes"][1], (k_, a_)
+            assert _LV[k_]["name"] in w.lib_view_btn.accessibleName()
+            _w = []
+            for n_ in range(4):
+                _pn.size_.setValue(n_)
+                yield 40
+                _w.append(g_.gridSize().width())
+            assert _w == sorted(_w) and len(set(_w)) >= 3, "الحجم لا يكبر: %s %s" % (k_, _w)  # نافذة ضيقة: قد يتساوى أكبر حجمين
+            _pn.size_.setValue(1)
+            _cols[k_] = _w[1]
+            yield from until(lambda: not w.covers.pending)
+            shot(w, "library_%s" % k_)
+        assert _cols["mini"] < _cols["cover"] < _cols["wide"], _cols
+        _pn.size_.setValue(3)
+        w.lib_view_set("cover")  # لكل شكل حجمه
+        assert w.lib_view_now() == ("cover", 1) and _pn.opts["cover"].isChecked() and _pn.size_.value() == 1
+        w.lib_view_set("mini")
+        assert w.lib_view_now() == ("mini", 3)
+        w.lib_view_set(size=1)
+        w.lib_view_btn.click()
+        yield 100
+        assert w._glass is None, "ضغطة ثانية لم تغلق اللوحة"
+        w.lib_view_set("cover")
+        yield 60
+        _sb.setValue(_sb.maximum() // 2)
+        yield 60
+        _at = w.lib_spot()
+        for k_ in ("wide", "mini", "cover"):
+            w.lib_view_set(k_)
+            c_ = w.lib_cards[_at[0]]
+            y_ = g_.viewport().mapTo(w.lib_scroll.viewport(), g_.visualRect(g_.model().index(g_.rows[c_.key], 0)).topLeft()).y()
+            assert abs(y_ - _at[1]) <= 1 or _sb.value() in (0, _sb.maximum()), "ضاع المكان في %s: %s بدل %s" % (k_, y_, _at)
+            yield 60
+        assert w.lib_spot() == _at, (w.lib_spot(), _at)
+        _sb.setValue(0)
+        w.refresh_library()
+        yield 300
+        ok("✔ أشكال العرض: التبديل من الصفحة، والحجم لكل شكل، والحفظ، والبقاء في المكان نفسه")
         # الحالات الفارغة: بحث بلا نتائج ← «اعرض كل الألعاب»
         w.lib_search.setText("zzzz-لا-توجد")
         yield 700

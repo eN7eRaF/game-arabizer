@@ -390,6 +390,16 @@ def qss(theme, accent=None):
     QLabel#qOk { color: %(ok)s; font-size: 13px; padding: 2px 4px; }
     QLabel#glassTitle { font-size: 16px; font-weight: 600; background: transparent; }
     QLabel#glassH { font-size: 13px; font-weight: 600; color: %(muted)s; background: transparent; padding-top: 4px; }
+    QPushButton#viewOpt { background: transparent; border: 1px solid transparent; border-radius: 12px; padding: 0 10px;
+        min-height: 40px; font-size: 14px; text-align: left; color: %(text)s; }
+    QPushButton#viewOpt:hover { background: %(panel2)s; }
+    QPushButton#viewOpt:focus { border-color: %(border2)s; }
+    QPushButton#viewOpt:checked { background: %(panel3)s; font-weight: 600; }
+    QSlider#sizeSlider { min-height: 28px; background: transparent; }
+    QSlider#sizeSlider::groove:horizontal { height: 6px; border-radius: 3px; background: %(border2)s; }
+    QSlider#sizeSlider::add-page:horizontal { height: 6px; border-radius: 3px; background: %(accent)s; }
+    QSlider#sizeSlider::handle:horizontal { width: 16px; height: 16px; margin: -5px 0; border-radius: 8px; background: %(text)s; }
+    QSlider#sizeSlider::handle:horizontal:focus { background: %(accent)s; }
     QPushButton#pillBtn[active="true"] { border-color: %(accent)s; color: %(accent)s; }
     QPushButton#fChip { background: rgba(255,255,255,0.06); border: 1px solid %(border2)s; border-radius: 12px;
         padding: 5px 14px; font-size: 12px; min-height: 20px; }

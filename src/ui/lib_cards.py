@@ -49,18 +49,19 @@ class LibCard:
         """قائمة خياراتها (QMenu)."""
 
     # الثلاثة التالية تُستدعى في خيط خلفي: لا واجهة فيها
-    def find_art(self):
+    # wide: الصورة العريضة، وإلا الغلاف الطولي
+    def find_art(self, wide):
         """صورتها المحفوظة على الجهاز، أو None."""
 
-    def wants_art(self, path):
-        """هل تُطلب صورتها من الإنترنت؟ path: ما وُجد على الجهاز."""
+    def wants_art(self, wide):
+        """هل تُطلب صورتها من الإنترنت؟"""
         return False
 
-    def fetch_art(self):
+    def fetch_art(self, wide):
         """يجلب صورتها. يعيد True إن وصل جديد."""
         return False
 
-    def art_id(self):
+    def art_id(self, wide):
         """رقم طلب الصورة: لا يتكرر الطلب نفسه في التشغيلة الواحدة."""
         return self.key
 
@@ -110,13 +111,14 @@ class GameCard(LibCard):
     def menu(self):
         return self.main.build_game_menu(self.path, self.it)
 
-    def find_art(self):
-        return find_cover(self.it, allow_net=False) or find_wide(self.it, allow_net=False)
+    def find_art(self, wide):
+        a = (find_wide, find_cover) if wide else (find_cover, find_wide)
+        return a[0](self.it, allow_net=False) or a[1](self.it, allow_net=False)
 
     def _due(self, k):
         return time.time() - (self.it.get(k) or 0) > 86400  # مرة في اليوم على الأكثر
 
-    def wants_art(self, path):
+    def wants_art(self, wide):
         return self._wants_cover() or self._wants_wide()
 
     def _wants_cover(self):
@@ -126,7 +128,7 @@ class GameCard(LibCard):
     def _wants_wide(self):
         return self._due("wide_tried2") and not os.path.exists(_art_path(self.path, "_wide.jpg"))
 
-    def fetch_art(self):
+    def fetch_art(self, wide):
         got = False
         if self._wants_cover():
             lib_set(self.path, cover_tried=time.time())
@@ -142,17 +144,20 @@ class StoreArtCard(LibCard):
     def art(self):
         """اللعبة بصيغة المنصة (store_cover_fetch)."""
 
-    def find_art(self):
-        return store_cover_cached(self.art())[0]
+    def find_art(self, wide):
+        p = store_art_path(self.art()) if wide else None
+        return p if p and os.path.exists(p) else store_cover_cached(self.art())[0]
 
-    def wants_art(self, path):
+    def wants_art(self, wide):
+        if wide:
+            return bool(self.art().get("image")) and not os.path.exists(store_art_path(self.art()))
         return not store_cover_cached(self.art())[1]
 
-    def fetch_art(self):
-        return bool(store_cover_fetch(self.art()))
+    def fetch_art(self, wide):
+        return bool((store_art_fetch if wide else store_cover_fetch)(self.art()))
 
-    def art_id(self):
-        return self.key, self.art().get("image")
+    def art_id(self, wide):
+        return self.key, self.art().get("image"), wide
 
 
 class DlCard(StoreArtCard):
@@ -267,40 +272,42 @@ class CoverStore:
         self.main = main
         self.pms, self.size = collections.OrderedDict(), 0  # المقاس ← (الصورة، بصمة الملف)
         self.pending, self.net_done = set(), set()
-        self.disk = LifoPool(3, 240, self.pending.discard)
+        self.disk = LifoPool(3, 600, self.pending.discard)  # أكثر مما تعرضه شاشة كبيرة من أصغر الأغلفة
         self.net = LifoPool(6)
 
-    def get(self, card, w, h, dpr):
-        """(الصورة أو None، هل هي صورة اللعبة لا بديلها)."""
-        slot = (card.key, w, h, dpr)
+    def get(self, card, w, h, dpr, wide=False):
+        """(الصورة أو None، هل هي صورة اللعبة لا بديلها). مقاس جديد لم يجهز: يُعرض السابق مكبّراً حتى يجهز."""
+        slot = (card.key, w, h, dpr, wide)
         hit = self.pms.get(slot)
         if slot not in self.pending and (hit is None or slot not in card.asked):
             card.asked.add(slot)
             self.pending.add(slot)
-            self.disk.put(slot, lambda: self._read(card, slot, hit and hit[1]))
+            have = hit and hit[1]  # الآن لا داخل lambda: hit تتبدل بعد أسطر، فيظن الخيط أن المقاس الجديد جاهز ويعاد طلبه بلا نهاية
+            self.disk.put(slot, lambda: self._read(card, slot, have))
         if hit is None:
-            return None, False
+            hit = next((v for s, v in reversed(self.pms.items()) if s[0] == card.key and s[4] == wide), None)
+            return (hit[0], hit[1][0] is not None) if hit else (None, False)
         self.pms.move_to_end(slot)
         return hit[0], hit[1][0] is not None
 
-    def path(self, key):
-        """ملف الغلاف المعروض للعبة، أو None."""
-        return next((sig[0] for slot, (_pm, sig) in self.pms.items() if slot[0] == key), None)
+    def path(self, key, wide=False):
+        """ملف الصورة المعروضة للعبة، أو None."""
+        return next((sig[0] for slot, (_pm, sig) in self.pms.items() if slot[0] == key and slot[4] == wide), None)
 
     def _read(self, card, slot, have):
-        _key, w, h, dpr = slot
-        size = round(w * dpr), round(h * dpr)
+        _key, w, h, dpr, wide = slot
+        size, how = (round(w * dpr), round(h * dpr)), (round(art_radius(w) * dpr), wide, dpr)
         im, net = None, False
         try:
-            path = card.find_art()
+            path = card.find_art(wide)
             sig = (path, os.stat(path).st_mtime_ns if path else 0, "" if path else card.name)
-            net = card.wants_art(path)
+            net = card.wants_art(wide)
             if sig != have:
-                im = cover_image(path, *size, card.name, round(12 * dpr))
+                im = cover_image(path, *size, card.name, *how)
         except Exception as ex:  # noqa — ملف حُذف أو تالف: اسمها على لون هادئ، ويُعاد مع تحديث المكتبة
             _diag("cover: %r" % ex)
             sig = (None, 0, card.name)
-            im = cover_image(None, *size, card.name, round(12 * dpr))
+            im = cover_image(None, *size, card.name, *how)
         self.main.bridge.ui.emit(lambda: self._ready(card, slot, im, sig, net))
 
     def _ready(self, card, slot, im, sig, net):
@@ -313,10 +320,11 @@ class CoverStore:
             self.size += im.sizeInBytes()
             while self.size > self.BUDGET and len(self.pms) > 1:
                 self._drop(next(iter(self.pms)))
-        if net and card.art_id() not in self.net_done:
-            self.net_done.add(card.art_id())
+        rid = card.art_id(slot[4])
+        if net and rid not in self.net_done:
+            self.net_done.add(rid)
             card.wait = time.time() + 6
-            self.net.put(card.key, lambda: card.fetch_art() and self.main.bridge.ui.emit(lambda: self.renew(card.key)))
+            self.net.put(card.key, lambda: card.fetch_art(slot[4]) and self.main.bridge.ui.emit(lambda: self.renew(card.key)))
         if im is not None or slot not in self.pms or net:
             self.main.lib_touch(card.key)
 
