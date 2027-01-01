@@ -365,9 +365,12 @@
   - المرحلة 5، تم (5.206.0): صف «آخر ما لعبت»: ما يدخله وترتيبه ونصه في `lib_recent_list` و`lib_recent_text` (`library_views.py`)،
     ورسمه `RecentRow` و`RecentGrid` و`RecentDelegate` (`src/ui/lib_recent.py`) فوق `LibGrid` و`GameCard` نفسيهما. حلّ محل بطاقة اللعبة
     الواحدة، ومزاياها انتقلت إلى أول لعبة فيه. الأبجدي لمن لا `lib_sort` في إعداداته.
-  - بقي: 6 الشاشة الكبيرة وSteam Deck.
+  - المرحلة 6، تم (5.207.0): الشاشة الكبيرة: «شكل العرض» في قائمة Y (`big_view_menu` و`big_view_set` و`big_focus` في
+    `main_bigscreen.py`)، ومقاساتها `big` في `LIB_VIEWS`، ومفاتيحها `lib_view_big` و`lib_size_big`. وصف الأغلفة (`big_shelf.py`) صار
+    فوق `LibCard` و`CoverStore` كبقية الأشكال، فظهر فيه ما يُنزَّل.
+  - بقي: تجربة مؤيد على Mac وSteam Deck.
 - تجمّد 8 ثوانٍ على Steam Deck مرتين (Sentry APP-V، 5.197.4، 2026-12-31): الخيط الرئيسي داخل حلقة Qt بلا كود من البرنامج. السبب غير معروف.
-- بقي: بطاقات التنزيل في الشاشة الكبيرة، وقسم «المودات» (صار في «الإضافات والباتشات» أدناه).
+- بقي: قسم «المودات» (صار في «الإضافات والباتشات» أدناه).
 
 ## الإضافات والباتشات
 الخطة والنماذج المعتمدة: https://claude.ai/artifact/7scKcRWGDNUoWVyhmAdHMH

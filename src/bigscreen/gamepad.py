@@ -584,12 +584,12 @@ class PadNav(QtCore.QObject):
         if not BIGMODE["on"]:
             it = (("A", "فتح"), ("B", "رجوع"), ("X", "القائمة"), ("Y", "بحث"), ("☰", "تشغيل"), ("LB RB", "تمرير"))
         elif self.on_shelf():
-            it = [("A", "صفحة اللعبة"), ("☰", "الخيارات"), ("X", "الفلاتر"), ("Y", "الترتيب"),
+            it = [("A", "صفحة اللعبة"), ("☰", "الخيارات"), ("X", "الفلاتر"), ("Y", "الترتيب والعرض"),
                   ("L1 R1", "الأقسام"), ("⧉", "بحث")]
         elif self.main.pages.currentIndex() == 4:
             it = (("A", "اختيار"), ("B", "رجوع"), ("☰", "الخيارات"), ("⧉", "بحث"), ("L1 R1", "الأقسام"))
         elif self.main.pages.currentIndex() == 0:
-            it = (("A", "اختيار"), ("B", "رجوع"), ("☰", "الخيارات"), ("X", "الفلاتر"), ("Y", "الترتيب"),
+            it = (("A", "اختيار"), ("B", "رجوع"), ("☰", "الخيارات"), ("X", "الفلاتر"), ("Y", "الترتيب والعرض"),
                   ("⧉", "بحث"), ("L1 R1", "الأقسام"))
         else:
             it = (("A", "اختيار"), ("B", "رجوع"), ("X", "القائمة"), ("⧉", "بحث"), ("L1 R1", "الأقسام"))
@@ -598,23 +598,22 @@ class PadNav(QtCore.QObject):
     def shelf_button(self, num):
         """أزرار صف الأغلفة كمكتبة ستيم دك: A صفحة اللعبة، ☰ قائمة خياراتها، X الفلاتر، Y الترتيب، و⧉ (View) البحث."""
         m = self.main
-        e = m.shelf.item()
+        card = m.shelf.card()
         if num == self.BACK:
             m.open_spot()
             sp = getattr(m, "spot", None)
             if sp is not None and sp.isVisible():
                 QtCore.QTimer.singleShot(120, lambda: self.keyboard(sp.ed))
             return True
-        if e is None or num not in (self.A, self.X, self.Y, self.START) or not isinstance(self.cur, BigCover):
+        if card is None or num not in (self.A, self.X, self.Y, self.START) or not isinstance(self.cur, BigCover):
             return False
-        p = e.get("path") or ""
-        if num == self.A or not os.path.exists(p):
+        if num == self.A or isinstance(card, GameCard) and not os.path.exists(card.path):
             snd("open")
-            m.open_game(p)
+            card.open()
             QtCore.QTimer.singleShot(250, lambda: self._set(self._first_on_page()))
         elif num == self.START:
             snd("open")
-            self.game_menu(p, e, self.cur.mapToGlobal(self.cur.rect().center()))
+            self.menu()
             return True
         else:  # كمكتبة ستيم دك: X الفلاتر، Y الترتيب (لغة اللعبة وترجمة الشاشة في أعلى قائمة ☰)
             snd("open")
@@ -818,8 +817,10 @@ class PadNav(QtCore.QObject):
             return self.main.shop_list
         if self.main.pages.currentIndex() == 8 and self._alive(self.main.shop_go):
             return self.main.shop_go
-        if self.main.pages.currentIndex() == 0 and self.main.grids and self._alive(self.main.grids[0]):
-            return self.main.grids[0]
+        if self.main.pages.currentIndex() == 0:  # اللعبة التي كان عليها التحديد (رجوع من صفحتها)، وإلا أول المكتبة
+            gs = [g for g in [self.main.lib_recent.grid] + self.main.grids if g.count() and self._alive(g)]
+            if gs:
+                return next((g for g in gs if g.currentRow() >= 0), gs[0])
         # المحتوى العربي يبدأ من اليمين: أعلى عنصر ثم أقصى اليمين
         return min(c, key=lambda w: (self._rect(w).top() // 20, -self._rect(w).right()))
 
@@ -1019,8 +1020,8 @@ class PadNav(QtCore.QObject):
             self.keyboard(w)
             return
         card = self._card()
-        if card is not None or isinstance(w, BigCover):
-            card.open() if card is not None else self.main.open_game(w.path)
+        if card is not None:
+            card.open()
             QtCore.QTimer.singleShot(250, lambda: self._set(self._first_on_page()))
         elif isinstance(w, QtWidgets.QComboBox):
             w.showPopup()
@@ -1038,7 +1039,9 @@ class PadNav(QtCore.QObject):
             w.setFocus()
 
     def _card(self):
-        """اللعبة المختارة في شبكة المكتبة، أو None."""
+        """اللعبة المختارة في المكتبة، أو None."""
+        if isinstance(self.cur, BigCover) and self._alive(self.cur):
+            return self.cur.card
         return self.cur.card(self.cur.currentIndex()) if isinstance(self.cur, LibGrid) and self._alive(self.cur) else None
 
     def _first_on_page(self):
@@ -1085,15 +1088,13 @@ class PadNav(QtCore.QObject):
     def menu(self):
         p, card = None, self._card()
         if card is not None:
-            self._popup(card.menu(), self.cur.viewport().mapToGlobal(self.cur.visualRect(self.cur.currentIndex()).center()))
+            r = self._rect(self.cur)
+            self._popup(card.menu(), self.main.mapToGlobal(r.center()))
             return
         if isinstance(self.cur, StoreGrid) and self.cur.currentItem() is not None:
             self.cur.menu(self.cur.visualRect(self.cur.currentIndex()).center())
             return
-        if isinstance(self.cur, BigCover) and self._alive(self.cur):
-            p, it = self.cur.path, self.cur.it
-            at = self.cur.mapToGlobal(self.cur.rect().center())
-        elif self.main.pages.currentIndex() == 4 and getattr(self.main, "game_path", None):
+        if self.main.pages.currentIndex() == 4 and getattr(self.main, "game_path", None):
             p = self.main.game_path
             it = lib_get(p) or {"path": p}
             at = self.main.mapToGlobal(self.main.rect().center())

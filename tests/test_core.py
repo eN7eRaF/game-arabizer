@@ -9736,6 +9736,10 @@ class LibraryViews(unittest.TestCase):
                 self.assertEqual("last" in cols, w >= 760)
                 x = list(cols.values())
                 self.assertTrue(all(a[0] >= b[0] + b[1] for a, b in zip(x, x[1:])) and x[-1][0] >= 0, (w, h, cols))
+        for w in (560, 1180, 1820):  # الشاشة الكبيرة: خط أكبر
+            for h in APP.LIB_VIEWS["list"]["big"]:
+                x = list(APP.list_cols(w, h, True, 1.3).values())
+                self.assertTrue(all(a[0] >= b[0] + b[1] - 1 for a, b in zip(x, x[1:])) and x[-1][0] >= 0 and x[1][1] >= 78, (w, h, x))
 
     def test_recent_row(self):
         now, d = time.time(), tempfile.mkdtemp(dir=HOME)
@@ -9763,9 +9767,18 @@ class LibraryViews(unittest.TestCase):
         self.assertEqual(t("play", -5), "لعبتها اليوم")
 
     def test_big_screen_keeps_saved(self):
+        """للشاشة الكبيرة اختيارها وأحجامها، ولا تمس اختيار النافذة."""
         c = {"lib_view": "mini", "lib_size": {"mini": 0}}
-        self.assertEqual(APP.lib_view_get(c, big=True), ("cover", 1))
+        self.assertEqual((APP.lib_big_home(c), APP.lib_view_get(c, big=True)), ("shelf", ("cover", 1)))
+        self.assertTrue(APP.lib_view_put(c, "list", big=True))
+        self.assertTrue(APP.lib_view_put(c, size=3, big=True))
+        self.assertFalse(APP.lib_view_put(c, "mini", big=True))  # مضغوط لا يُقرأ من بعيد
+        self.assertEqual((APP.lib_big_home(c), APP.lib_view_get(c, big=True)), ("list", ("list", 3)))
+        self.assertTrue(APP.lib_view_put(c, "shelf", big=True))
+        self.assertEqual((APP.lib_big_home(c), APP.lib_view_get(c, big=True)), ("shelf", ("cover", 1)))
         self.assertEqual(APP.lib_view_get(c), ("mini", 0))
+        self.assertEqual(APP.lib_big_home({"lib_view_big": "mini"}), "shelf")
+        self.assertTrue(all(len(v["big"]) == len(v["sizes"]) for v in APP.LIB_VIEWS.values() if "big" in v))
 
 
 class LibraryTimes(unittest.TestCase):

@@ -296,48 +296,6 @@ def set_tone(w, tone=None):
 # ---------------------------------------------------------------
 # ---------------------------------------------------------------
 
-def make_cover(path, w, h, name, engine):
-    import hashlib
-    canvas = QtGui.QPixmap(w, h)
-    canvas.fill(Qt.GlobalColor.transparent)
-    p = QtGui.QPainter(canvas)
-    p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
-    p.setRenderHint(QtGui.QPainter.RenderHint.SmoothPixmapTransform)
-    clip = QtGui.QPainterPath()
-    clip.addRoundedRect(QtCore.QRectF(0, 0, w, h), 12, 12)
-    p.setClipPath(clip)
-    pm = QtGui.QPixmap(path) if path else QtGui.QPixmap()
-    hue = int(hashlib.md5((name or "?").encode("utf-8")).hexdigest()[:4], 16) % 360
-    icon_mode = (not pm.isNull()) and pm.width() < w * 0.8 and pm.height() < h * 0.55
-    if not pm.isNull() and not icon_mode:
-        s = pm.scaled(w, h, Qt.AspectRatioMode.KeepAspectRatioByExpanding, Qt.TransformationMode.SmoothTransformation)
-        p.drawPixmap((w - s.width()) // 2, (h - s.height()) // 2, s)
-    else:
-        g = QtGui.QLinearGradient(0, 0, w, h)
-        g.setColorAt(0, QtGui.QColor.fromHsv(hue, 150, 210))
-        g.setColorAt(1, QtGui.QColor.fromHsv((hue + 50) % 360, 200, 70))
-        p.fillRect(0, 0, w, h, g)
-        p.setPen(QtGui.QColor("white"))
-        f = p.font()
-        if icon_mode:
-            s = pm.scaled(int(w * 0.55), int(w * 0.55), Qt.AspectRatioMode.KeepAspectRatio,
-                          Qt.TransformationMode.SmoothTransformation)
-            p.drawPixmap((w - s.width()) // 2, 46, s)
-            top = 60 + s.height()
-        else:
-            top = int(h * 0.42)
-        f.setPixelSize(max(13, w // 11))
-        f.setWeight(QtGui.QFont.Weight.DemiBold)
-        p.setFont(f)
-        p.drawText(QtCore.QRectF(14, top, w - 28, h - top - 10),
-                   int(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop | Qt.TextFlag.TextWordWrap), name or "")
-    # تدرّج سفلي خفيف لشارة المحرك
-    g2 = QtGui.QLinearGradient(0, h - 60, 0, h)
-    g2.setColorAt(0, QtGui.QColor(0, 0, 0, 0))
-    g2.setColorAt(1, QtGui.QColor(0, 0, 0, 150))
-    p.fillRect(0, h - 60, w, 60, g2)
-    p.end()
-    return canvas
 
 # ---- أيقونات خطية بسيطة (SVG) ----
 ICON_SVG = {

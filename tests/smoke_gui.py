@@ -5657,7 +5657,7 @@ def drive():
         shot(w, "big_shelf")
         # كمكتبة ستيم دك: ☰ قائمة خيارات اللعبة، وA صفحتها
         pad._active = lambda: True
-        p0_ = sh_.item()["path"]
+        p0_ = sh_.card().path
         pad.on_button("start", True)
         yield 300
         mn_ = QtWidgets.QApplication.activePopupWidget()
@@ -5695,6 +5695,62 @@ def drive():
         w.big_grid_set(True)
         yield 300
         assert w.home_page.isVisible() and w.main_btn.isVisible(), "الشبكة لم تظهر في الشاشة الكبيرة"
+        assert pad._card() is not None and pad._card().key == p0_, "التحديد ضاع عند فتح الشبكة: %s" % pad.cur
+        # شكل العرض من Y ← «شكل العرض»: كل شكل بحجمه، والتحديد على لعبته، والمحفوظ للنافذة لا يتغير
+        _win = app_mod.load_cfg().get("lib_view", "cover")
+        pad.on_button("y", True)
+        yield 300
+        pad.on_button("a", True)  # أول ما فيها قائمة الأشكال
+        yield 300
+        mn_ = QtWidgets.QApplication.activePopupWidget()
+        assert [a_.text() for a_ in mn_.actions() if a_.text()] == list(app_mod.LIB_BIG.values()) + ["أكبر", "أصغر"], mn_
+        assert [a_.text() for a_ in mn_.actions() if a_.isChecked()] == ["أغلفة طولية"]
+        pad.on_button("b", True)
+        yield 100
+        while QtWidgets.QApplication.activePopupWidget():
+            QtWidgets.QApplication.activePopupWidget().close()
+            yield 50
+        for k_ in ("wide", "list", "cover"):
+            w.lib_view_set(k_)
+            yield 400
+            assert w.grids[0].view == k_ and pad._card() and pad._card().key == p0_, "التحديد ضاع مع %s: %s" % (k_, pad.cur)
+            assert app_mod.load_cfg()["lib_view_big"] == k_ and app_mod.load_cfg().get("lib_view", "cover") == _win
+            shot(w, "big_" + k_)
+        _mw = w.grids[0].MINW
+        w.lib_view_set(size=2)
+        yield 300
+        assert w.grids[0].MINW > _mw and pad._card().key == p0_
+        w.lib_view_set(size=1)
+        pad.on_button("a", True)  # صفحتها ثم B: إليها نفسها
+        yield 600
+        assert w.pages.currentIndex() == 4 and w.game_path == p0_
+        pad.back()
+        yield 600
+        assert w.home_page.isVisible() and pad._card() and pad._card().key == p0_, "الرجوع من صفحة اللعبة: %s" % pad.cur
+        # صف «آخر ما لعبت» بيد التحكم: من الألعاب إليه، ويساراً، وتحت يرجع إلى الألعاب
+        _rg = w.lib_recent.grid
+        assert w.lib_recent.isVisible() and _rg.count() >= 1 and _rg.height() > 270
+        for _ in range(6):
+            if pad.cur is _rg:
+                break
+            pad.direction(0, -1)
+            yield 250
+        assert pad.cur is _rg and _rg.currentRow() >= 0, "اليد لا تصل إلى صف «آخر ما لعبت»: %s" % pad.cur
+        w.lib_view_set("shelf")
+        yield 400
+        assert sh_.isVisible() and type(pad.cur).__name__ == "BigCover"
+        _dls = app_mod.dl_load()
+        app_mod.dl_save(dict(_dls, **{"itch:big1": {"key": "itch:big1", "store": "itch", "id": "9", "title": "Big Download",
+                                                    "status": "paused", "got": 30, "size": 100, "t": time.time()}}))
+        w.refresh_library()
+        yield 300
+        assert sh_.cards[0].key == "dl:itch:big1" and sh_.cards[0].state()[2] == 0.3, "ما يُنزَّل ليس في صف الأغلفة"
+        app_mod.dl_save(_dls)
+        w.refresh_library()
+        yield 300
+        sh_.select(sh_.rows[p0_])
+        w.big_grid_set(True)
+        yield 300
         # لوحة المفاتيح: ترتيب العربية 101 وأزرار لوحة ستيم دك (X حذف، Y مسافة، B إغلاق)
         _fld = w.lib_search
         _fld.setText("")

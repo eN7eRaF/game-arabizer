@@ -347,7 +347,7 @@ class LibGrid(StoreGrid):
     def set_view(self, view, size):
         """شكل العرض وحجمه (LIB_VIEWS). الألعاب نفسها لا تُملأ من جديد."""
         v = LIB_VIEWS[view]
-        self.view, self.MINW = view, v["sizes"][size]
+        self.view, self.MINW = view, v["big" if BIGMODE["on"] and "big" in v else "sizes"][size]
         self.GAP, self.RATIO, self.wide, self.text = v["gap"], v["ratio"], v["wide"], v["text"]
         self.dele = self.deles[view == "list"]
         self.setItemDelegate(self.dele)
@@ -355,7 +355,7 @@ class LibGrid(StoreGrid):
 
     def cols(self, w, h):
         """أعمدة القائمة، بمكان يتسع لأزرار ما فيها («تنزيل وتثبيت» أعرض من «العب»)."""
-        return list_cols(w, h, bool(self.cards) and isinstance(self.cards[0], OwnedCard))
+        return list_cols(w, h, bool(self.cards) and isinstance(self.cards[0], OwnedCard), 1.3 if BIGMODE["on"] else 1.0)
 
     def relayout(self, avail):
         if self.view != "list":
@@ -366,7 +366,7 @@ class LibGrid(StoreGrid):
         return self.count() * self.MINW + 4
 
     def minw(self):
-        return self.MINW * 5 // 4 if BIGMODE["on"] else self.MINW  # الشاشة الكبيرة: أغلفة تُرى من بعيد
+        return self.MINW
 
     def cell_h(self, w):
         if self.view == "list":

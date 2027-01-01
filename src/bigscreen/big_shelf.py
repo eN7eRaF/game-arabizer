@@ -40,13 +40,12 @@ class PadHints(QtWidgets.QWidget):
 
 
 class BigCover(QtWidgets.QFrame):
-    """غلاف في صف الشاشة الكبيرة."""
-    def __init__(self, shelf, it, i):
+    """غلاف في صف الشاشة الكبيرة، وبياناته وأوامره من بطاقته (LibCard)."""
+    def __init__(self, shelf, card, i):
         super().__init__(shelf)
-        self.main, self.it, self.path, self.shelf, self.i = shelf.main, it, it.get("path", ""), shelf, i
+        self.main, self.card, self.shelf, self.i = shelf.main, card, shelf, i
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setAccessibleName(it.get("name", ""))
-        self.pm, self._key = None, None
+        self.setAccessibleName(card.name)
 
     def sizeHint(self):
         return QtCore.QSize(190, 285)
@@ -54,7 +53,7 @@ class BigCover(QtWidgets.QFrame):
     def mousePressEvent(self, e):
         if e.button() == Qt.MouseButton.LeftButton:
             if self.shelf.cur == self.i:
-                self.main.open_game(self.path)
+                self.card.open()
             else:
                 self.shelf.select(self.i)
 
@@ -62,16 +61,14 @@ class BigCover(QtWidgets.QFrame):
         pass
 
     def contextMenuEvent(self, e):
-        self.main.build_game_menu(self.path, self.it).popup(e.globalPos())
+        self.card.menu().popup(e.globalPos())
 
     def paintEvent(self, e):
         p = QtGui.QPainter(self)
         p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
         p.setRenderHint(QtGui.QPainter.RenderHint.SmoothPixmapTransform)
         r = QtCore.QRectF(self.rect()).adjusted(8, 8, -8, -8)  # مكان الإطار حول الغلاف المختار
-        if self.pm is None:  # مرة واحدة بالمقاس الأكبر: التكبير والتصغير مع الحركة لا يعيد القراءة
-            c = find_cover(self.it, allow_net=False) or find_wide(self.it, allow_net=False)
-            self.pm = make_cover(c, 260, 390, self.it.get("name", ""), "")
+        pm = self.main.covers.get(self.card, 260, 390, self.devicePixelRatioF())[0]  # بأكبر مقاس: الحركة لا تعيد القراءة
         t = self.shelf.weight(self.i)
         clip = QtGui.QPainterPath()
         clip.addRoundedRect(r, 16, 16)
@@ -79,7 +76,8 @@ class BigCover(QtWidgets.QFrame):
         p.setClipPath(clip)
         p.fillRect(r, _qc("bg", "#141414"))
         p.setOpacity(0.7 + 0.3 * t)
-        p.drawPixmap(r, self.pm, QtCore.QRectF(self.pm.rect()))
+        if pm is not None:
+            p.drawPixmap(r, pm, QtCore.QRectF(pm.rect()))
         p.restore()
         if t > 0.5:
             p.setPen(QtGui.QPen(_qc("text", "#EBEBEB"), 3))
@@ -91,12 +89,12 @@ class BigCover(QtWidgets.QFrame):
 class BigShelf(QtWidgets.QWidget):
     """صفحة المكتبة في الشاشة الكبيرة: اسم اللعبة المختارة وخط تعريبها، وصف الأغلفة، والمختار أكبر بإطار أبيض."""
     GAP = 6  # مع هامش 8 حول كل غلاف = 22 بين الغلافين
+    view = "shelf"
 
     def __init__(self, main):
         super().__init__()
-        self.main, self.items, self.covers, self.cur, self.pos = main, [], [], 0, 0.0
+        self.main, self.cards, self.rows, self.covers, self.cur, self.pos = main, [], {}, [], 0, 0.0
         self.hero = None  # (المسار، المقاس، الصورة)
-        self.sig = None
         self.hero_old, self.hero_t = None, 1.0  # صورة اللعبة السابقة تذوب في الجديدة
         self.hero_an = QtCore.QVariantAnimation(self)
         self.hero_an.setDuration(DS_MOTION["dialog"])
@@ -131,36 +129,49 @@ class BigShelf(QtWidgets.QWidget):
         self.tm.timeout.connect(lambda: self.isVisible() and getattr(main, "busy", False) and self.update())
         self.tm.start()
 
-    def item(self):
-        return self.items[self.cur] if 0 <= self.cur < len(self.items) else None
+    def card(self):
+        return self.cards[self.cur] if 0 <= self.cur < len(self.cards) else None
 
-    def set_items(self, items):
+    def fill(self, cards):
+        """[LibCard]: ما يتنزّل الآن ثم الألعاب. القائمة نفسها: تتبدل البيانات فقط، وإلا يبقى التحديد على لعبته."""
         for k, b in self.tabs.items():
             b.setChecked(k == self.main.lib_filter)
-        sig = [(x.get("path"), x.get("name"), x.get("cover")) for x in items]
-        old = self.item()
-        self.items = items
-        if sig == self.sig:
-            for c, it in zip(self.covers, items):
-                c.it = it
+        old, same = self.card(), [(c.key, c.name) for c in cards] == [(c.key, c.name) for c in self.cards]
+        self.cards, self.rows = cards, {c.key: i for i, c in enumerate(cards)}
+        for c in cards:
+            c.grid = self
+        if same:
+            for w, c in zip(self.covers, cards):
+                w.card = c
+                w.update()
             self.update()
             return
-        self.sig = sig
         for c in self.covers:
             c.hide()
             c.deleteLater()
-        self.covers = [BigCover(self, it, i) for i, it in enumerate(items)]
-        i = next((i for i, x in enumerate(items) if old and x.get("path") == old.get("path")), 0)
-        self.cur, self.pos = i, float(i)
+        self.covers = [BigCover(self, c, i) for i, c in enumerate(cards)]
+        self.cur = self.rows.get(old.key, 0) if old else 0
+        self.pos = float(self.cur)
         self.place()
         self.update_all()
+
+    def touch(self, key):
+        """تغيّر شيء في لعبة واحدة (غلافها، نسبة تنزيلها)."""
+        i = self.rows.get(key)
+        if i is None:
+            return
+        self.covers[i].update()
+        if i == self.cur:
+            if self.hero is not None and self.hero[1].isNull():  # وصلت صورتها
+                self.hero = None
+            self.update_all()
 
     def weight(self, i):
         return max(0.0, 1.0 - abs(i - self.pos))
 
     def select(self, i):
-        i = max(0, min(i, len(self.items) - 1))
-        if i == self.cur or not self.items:
+        i = max(0, min(i, len(self.cards) - 1))
+        if i == self.cur or not self.cards:
             return
         self.cur = i
         self.an.stop()
@@ -216,12 +227,12 @@ class BigShelf(QtWidgets.QWidget):
 
     def paint_bg(self, p, rect):
         """خلفية الشاشة كلها (تحت الشريط العلوي أيضاً): صورة اللعبة المختارة يغمرها السواد نحو الأسفل."""
-        it, bg = self.item(), _qc("bg", "#141414")
-        if it is None:
+        card, bg = self.card(), _qc("bg", "#141414")
+        if card is None:
             return
-        key = (it.get("path"), rect.width(), rect.height())
+        key = (card.key, rect.width(), rect.height())
         if self.hero is None or self.hero[0] != key:
-            f = find_hero(it, allow_net=False) or find_wide(it, allow_net=False) or find_cover(it, allow_net=False)
+            f = card.find_art("hero")
             pm = QtGui.QPixmap(f) if f else QtGui.QPixmap()
             if not pm.isNull():
                 pm = pm.scaled(rect.size(), Qt.AspectRatioMode.KeepAspectRatioByExpanding,
@@ -251,11 +262,11 @@ class BigShelf(QtWidgets.QWidget):
     def paintEvent(self, e):
         p = QtGui.QPainter(self)
         p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
-        it, k, w = self.item(), self.scale(), self.width()
+        card, k, w = self.card(), self.scale(), self.width()
         m = 72 if w >= 1200 else 40
         al = int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignAbsolute)
         f = QtGui.QFont(self.font())
-        if it is None:
+        if card is None:
             f.setPixelSize(22)
             p.setFont(f)
             p.setPen(_qc("muted", "#A6A6A6"))
@@ -263,7 +274,7 @@ class BigShelf(QtWidgets.QWidget):
             return
         cover_top = self.height() - 8 - int(260 * k * 1.5) - 16
         y = cover_top - int(40 * k)
-        txt, tone, ratio, grey = tile_state(self.main, it)
+        txt, tone, ratio, grey = card.state()
         if tone == "ok":
             txt = "معرّبة"
         f.setPixelSize(max(15, int(18 * k)))
@@ -275,12 +286,12 @@ class BigShelf(QtWidgets.QWidget):
         p.setBrush(QtGui.QColor(255, 255, 255, 40))
         p.drawRoundedRect(track, 1.5, 1.5)
         p.setBrush(_qc("wait", "#3A3E47") if grey else tcol)
-        fw = lw * max(0.0, min(1.0, ratio))
+        fw = lw * max(0.0, min(1.0, ratio or 0.0))
         p.drawRoundedRect(QtCore.QRectF(track.right() - fw, y, fw, 3), 1.5, 1.5)
         p.setPen(tcol)
         p.drawText(QtCore.QRectF(m, y - 16, w - 2 * m - lw - 16, 34), al, txt)
         f.setWeight(QtGui.QFont.Weight.Light)
-        name = it.get("_display") or it.get("name", "")
+        name = card.name
         size = int(72 * k)
         while size > 34:  # الاسم الطويل يصغر حتى يتسع في سطر، ثم يُختصر
             f.setPixelSize(size)
