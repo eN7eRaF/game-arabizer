@@ -5530,6 +5530,10 @@ def drive():
         os.makedirs(os.path.join(rpgm, "www", "save"), exist_ok=True)
         with open(os.path.join(rpgm, "www", "save", "file1.rpgsave"), "w") as f:
             f.write("save")
+        env_ = app_mod.builtin_game_prefix(rpgm)  # حفظ داخل بيئة Windows للعبة ينتقل أيضاً
+        os.makedirs(os.path.join(env_, "drive_c"), exist_ok=True)
+        with open(os.path.join(env_, "drive_c", "save.dat"), "w") as f:
+            f.write("save")
         n_box = len(boxes)
         w.game_update_installed(rpgm, upd_dl, "2.0")
         t_end = time.time() + 240
@@ -5544,6 +5548,10 @@ def drive():
         en = app_mod.lib_get(new_root) or {}
         assert en.get("group_kind") == "versions" and en.get("ver_current"), en
         assert os.path.isfile(os.path.join(new_root, "www", "save", "file1.rpgsave")), "الحفظ لم ينتقل للنسخة الجديدة"
+        assert os.path.isfile(os.path.join(app_mod.builtin_game_prefix(new_root), "drive_c", "save.dat")), "حفظ بيئة Windows لم ينتقل"
+        _sh0 = __import__("shutil")
+        for p_ in (rpgm, new_root):
+            _sh0.rmtree(app_mod.builtin_game_prefix(p_), ignore_errors=True)
         w.open_game(new_root)
         yield 600
         pcs = [c for c in w.findChildren(QtWidgets.QComboBox) if c.objectName() == "partCombo" and c.isVisible()]

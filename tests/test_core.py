@@ -9064,6 +9064,7 @@ class StorageSafety(unittest.TestCase):
                 if APP.storage_entry(n) is None:
                     bad.append("%s:%d «%s» غير مسجّل في STORAGE_DIRS (src/library/storage.py)" % (f.name, ln, n))
         self.assertEqual(bad + [n for n in APP.GAME_KEYED_DIRS if n not in APP.STORAGE_DIRS], [])
+        self.assertEqual([n for n in APP.GAME_SAVE_KEYED if n not in APP.GAME_KEYED_DIRS], [])
         self.assertGreater(len(seen), 70)  # القارئ نفسه يعمل
         for k, e in APP.STORAGE_DIRS.items():
             self.assertEqual(len(e), 5, k)
@@ -14966,6 +14967,90 @@ class GameVersionsUpdate(unittest.TestCase):
         self.assertEqual([APP.lib_part_label(x) for x in APP.lib_group_members(APP.lib_get(newer))], ["v0.67", "v0.66", "v0.65"])
         for q in (old, new, newer):
             APP.lib_remove(q)
+
+
+class GameUpdateKeepsEnvSave(unittest.TestCase):
+    """جهاز المستخدم (Imouto Life، 5.212.1): تحديث اللعبة لا ينقل حفظاً تكتبه داخل بيئة Windows الخاصة بها (AppData والسجل)."""
+    SAVE = ("drive_c", "users", "me", "AppData", "LocalLow", "Dev", "Game", "save.dat")
+
+    def put(self, path, text):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        _write(path, text)
+
+    def setUp(self):
+        self.d = tempfile.mkdtemp(dir=HOME)
+        self.old, self.new = os.path.join(self.d, "Env v1"), os.path.join(self.d, "Env v2")
+        for p in (self.old, self.new):
+            os.makedirs(os.path.join(p, "game"))
+            _write(os.path.join(p, "Game.exe"), "MZ")
+        APP.lib_save([{"path": self.old, "name": "Env [v1]", "total": 1, "done": 1}, {"path": self.new, "name": "Env"}] + APP.lib_load())
+
+    def tearDown(self):
+        for p in (self.old, self.new):
+            APP.lib_remove(p)
+            for q in (p, os.path.join(p, "game")):
+                for f in (APP.builtin_game_prefix, APP.proton_game_prefix):
+                    shutil.rmtree(f(q), ignore_errors=True)
+        shutil.rmtree(self.d, ignore_errors=True)
+
+    def env(self, pfx, text="progress"):
+        self.put(os.path.join(pfx, *self.SAVE), text)
+        _write(os.path.join(pfx, "system.reg"), "WINE REGISTRY")
+        _write(os.path.join(pfx, "user.reg"), "[Software] " + text)
+        return pfx
+
+    def save(self, pfx):
+        return _read(os.path.join(pfx, *self.SAVE))
+
+    def test_wine_env_follows_and_old_stays(self):
+        a, b = self.env(APP.builtin_game_prefix(self.old)), APP.builtin_game_prefix(self.new)
+        if os.name != "nt":  # اختصار إلى مستنداته الحقيقية: يبقى اختصاراً ولا تُنسخ ملفاتها
+            self.put(os.path.join(self.d, "RealDocuments", "mine.txt"), "x")
+            os.symlink(os.path.join(self.d, "RealDocuments"), os.path.join(a, "drive_c", "users", "me", "Documents"))
+        bad = []
+        n, got = APP.game_version_adopt(self.old, self.new, "2", failed=bad)
+        self.assertEqual((n, got, bad), (1, self.new, []))
+        self.assertEqual((self.save(b), self.save(a)), ("progress", "progress"))
+        self.assertIn("progress", _read(os.path.join(b, "user.reg")))
+        if os.name != "nt":
+            self.assertTrue(os.path.islink(os.path.join(b, "drive_c", "users", "me", "Documents")))
+        _write(os.path.join(b, *self.SAVE), "later")  # نسختان مستقلتان: اللعب في الجديدة لا يغيّر القديمة
+        self.assertEqual(self.save(a), "progress")
+
+    def test_proton_env_and_empty_target(self):
+        a, b = APP.proton_game_prefix(self.old), APP.proton_game_prefix(self.new)  # الدالة تنشئ المجلد فارغاً
+        self.env(os.path.join(a, "pfx"))
+        APP.game_version_adopt(self.old, self.new, "2")
+        self.assertEqual(self.save(os.path.join(b, "pfx")), "progress")
+
+    def test_env_named_by_subfolder(self):
+        self.env(APP.builtin_game_prefix(os.path.join(self.old, "game")))
+        APP.game_version_adopt(self.old, self.new, "2")
+        self.assertEqual(self.save(APP.builtin_game_prefix(os.path.join(self.new, "game"))), "progress")
+
+    def test_used_new_env_is_never_replaced(self):
+        self.env(APP.builtin_game_prefix(self.old), "old")
+        b, bad = self.env(APP.builtin_game_prefix(self.new), "new"), []
+        n, _p = APP.game_version_adopt(self.old, self.new, "2", failed=bad)
+        self.assertEqual((n, self.save(b), len(bad)), (0, "new", 1))
+
+    def test_failed_copy_leaves_nothing_half(self):
+        a, b, bad = self.env(APP.builtin_game_prefix(self.old)), APP.builtin_game_prefix(self.new), []
+
+        def half(_src, dst):
+            self.put(os.path.join(dst, "system.reg"), "half")
+            raise OSError(28, "No space left on device")
+        with mock.patch.object(APP, "tree_clone", half):
+            n, got = APP.game_version_adopt(self.old, self.new, "2", failed=bad)
+        self.assertEqual((n, got, len(bad)), (0, self.new, 1))  # التحديث نفسه يكتمل، والفشل يُقال
+        self.assertEqual(self.save(a), "progress")
+        self.assertEqual([x for x in os.listdir(os.path.dirname(b)) if x.startswith(os.path.basename(b))], [])
+
+    def test_no_room_is_known_before_copying(self):
+        a, bad = self.env(APP.builtin_game_prefix(self.old)), []
+        with mock.patch.object(APP.sys, "platform", "linux"), mock.patch.object(APP, "disk_free", lambda p: 1):
+            APP.game_version_adopt(self.old, self.new, "2", failed=bad)
+        self.assertEqual((len(bad), self.save(a), os.path.exists(APP.builtin_game_prefix(self.new))), (1, "progress", False))
 
 
 class _RangeServer:

@@ -68,10 +68,28 @@ def wine_base_build(wine, progress=None, step=print):
     return {"ok": ok, "failed": failed}
 
 
+def tree_clone(src, dst):
+    """نسخة من مجلد بيئة إلى dst (يُستبدل إن وُجد). الاختصارات تبقى اختصارات: تشير إلى مستندات اللاعب الحقيقية.
+    على ماك نسخة فورية تشارك الكتل مع الأصل حتى تتغير (clonefile)، وعلى غيره تُفحص المساحة قبل البدء."""
+    import shutil
+    import subprocess
+    shutil.rmtree(dst, True)
+    if sys.platform == "darwin":
+        try:
+            if subprocess.run(["/bin/cp", "-cR", src, dst], capture_output=True, timeout=300).returncode == 0:
+                return
+        except (OSError, subprocess.SubprocessError):
+            pass
+        shutil.rmtree(dst, True)
+    free, need = disk_free(os.path.dirname(dst)), dir_size(src)
+    if free is not None and free < need:
+        raise OSError(28, "لا توجد مساحة كافية (تحتاج %s، المتاح %s)" % (fmt_size(need), fmt_size(free)))
+    shutil.copytree(src, dst, symlinks=True)
+
+
 def wine_seed_prefix(prefix, wine):
     """بيئة لعبة جديدة تبدأ بنسخة من البيئة الأساسية. True إن نُسخت؛ بيئة موجودة لا تُمس أبداً (حفظ اللعبة فيها)."""
     import shutil
-    import subprocess
     if os.path.exists(os.path.join(prefix, "system.reg")):
         return False
     base = wine_base_ready(wine)
@@ -79,16 +97,7 @@ def wine_seed_prefix(prefix, wine):
         return False
     os.makedirs(os.path.dirname(prefix), exist_ok=True)
     tmp = prefix + ".seed"
-    shutil.rmtree(tmp, True)
-    done = False
-    if sys.platform == "darwin":  # clonefile: نسخة فورية تشارك الكتل مع الأصل حتى تتغير
-        try:
-            done = subprocess.run(["/bin/cp", "-cR", base, tmp], capture_output=True, timeout=300).returncode == 0
-        except (OSError, subprocess.SubprocessError):
-            done = False
-    if not done:
-        shutil.rmtree(tmp, True)
-        shutil.copytree(base, tmp, symlinks=True)
+    tree_clone(base, tmp)
     try:
         os.remove(os.path.join(tmp, "base.json"))
     except OSError:

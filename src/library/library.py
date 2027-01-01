@@ -216,9 +216,8 @@ GAME_KEYED_DIRS = ("memories", "drafts", "flags", "refused", "names", "manual", 
                    "wine-games", "proton", "renpyweb", "love_games", "nw_apps")
 
 
-def move_game_data(old, new):
-    """يعيد تسمية بيانات اللعبة في مجلد البرنامج بعد نقلها: الترجمات، وبيئة Windows وحفظها، وملف المتصفح، وأصول الباتش.
-    ما كان للمكان الجديد من قبل لا يُستبدل. يعيد عدد ما انتقل."""
+def _keyed_renamer(old, new):
+    """دالة: اسم بيانات اللعبة في مجلد البرنامج وهي في old ← اسمها وهي في new، أو None لما ليس لها."""
     import hashlib
     md5, sha = {}, {}
     for a, b, isd in _moved_pairs(old, new):
@@ -226,7 +225,20 @@ def move_game_data(old, new):
         base = os.path.basename((b if isd else os.path.dirname(b)).rstrip("/"))
         sha[hashlib.sha1(a.encode("utf-8")).hexdigest()[:8]] = "%s-%s" % (
             re.sub(r"[^\w.-]+", "_", base)[:40] or "game", hashlib.sha1(b.encode("utf-8")).hexdigest()[:8])
-    moved = 0
+
+    def to(n):
+        m = re.match(r"(?s)(qnav_)?([0-9a-f]{12})(.*)$", n)
+        s = re.match(r"(?s).+-([0-9a-f]{8})(\.\w+)?$", n)
+        if m and m.group(2) in md5:
+            return (m.group(1) or "") + md5[m.group(2)] + m.group(3)
+        return sha[s.group(1)] + (s.group(2) or "") if s and s.group(1) in sha else None
+    return to
+
+
+def move_game_data(old, new):
+    """يعيد تسمية بيانات اللعبة في مجلد البرنامج بعد نقلها: الترجمات، وبيئة Windows وحفظها، وملف المتصفح، وأصول الباتش.
+    ما كان للمكان الجديد من قبل لا يُستبدل. يعيد عدد ما انتقل."""
+    name, moved = _keyed_renamer(old, new), 0
     for sub in GAME_KEYED_DIRS:
         d = os.path.join(CACHE_DIR, sub)
         try:
@@ -234,22 +246,50 @@ def move_game_data(old, new):
         except OSError:
             continue
         for n in names:
-            m = re.match(r"(?s)(qnav_)?([0-9a-f]{12})(.*)$", n)
-            s = re.match(r"(?s).+-([0-9a-f]{8})(\.\w+)?$", n)
-            if m and m.group(2) in md5:
-                to = (m.group(1) or "") + md5[m.group(2)] + m.group(3)
-            elif s and s.group(1) in sha:
-                to = sha[s.group(1)] + (s.group(2) or "")
-            else:
-                continue
-            dst = os.path.join(d, to)
-            if to != n and not os.path.exists(dst):
+            to = name(n)
+            if to and to != n and not os.path.exists(os.path.join(d, to)):
                 try:
-                    os.replace(os.path.join(d, n), dst)
+                    os.replace(os.path.join(d, n), os.path.join(d, to))
                     moved += 1
                 except OSError:
                     pass
     return moved
+
+
+# بيانات في مجلد البرنامج قد يكون فيها حفظ اللعبة: تُنسخ للنسخة الجديدة، وتبقى للقديمة ما دامت موجودة
+GAME_SAVE_KEYED = ("wine-games", "proton", "qnav_saves", "nwjs_profiles")
+
+
+def copy_game_envs(old, new, log=print):
+    """ينسخ بيئة Windows وملف المتصفح للنسخة الجديدة: كثير من الألعاب تحفظ فيها (AppData والسجل) لا في مجلدها.
+    بيئة للنسخة الجديدة فيها شيء لا تُمس. يعيد (كم نُسخ، أسباب ما تعذر)."""
+    import shutil
+    name, n, bad = _keyed_renamer(os.path.abspath(old), os.path.abspath(new)), 0, []
+    for sub in GAME_SAVE_KEYED:
+        d = os.path.join(CACHE_DIR, sub)
+        try:
+            names = os.listdir(d)
+        except OSError:
+            continue
+        for x in names:
+            src, to = os.path.join(d, x), name(x)
+            if not to or to == x or x.endswith((".copy", ".seed")) or not os.path.isdir(src) or not os.listdir(src):  # الأخيران بقايا نسخ انقطع
+                continue
+            dst = os.path.join(d, to)
+            tmp = dst + ".copy"
+            try:
+                if os.path.isdir(dst) and os.listdir(dst):
+                    raise OSError(17, "للنسخة الجديدة بيئة مستعملة من قبل")
+                tree_clone(src, tmp)
+                if os.path.isdir(dst):  # مجلد فارغ
+                    os.rmdir(dst)
+                os.replace(tmp, dst)
+                n += 1
+            except (OSError, shutil.Error) as ex:
+                shutil.rmtree(tmp, True)
+                bad.append(str(ex.strerror or ex)[:200])
+                log("تعذر نسخ بيئة اللعبة %s: %s" % (x, ex))
+    return n, bad
 
 
 @_lib_step
