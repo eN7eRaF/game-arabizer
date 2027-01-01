@@ -8933,14 +8933,14 @@ class StorageSafety(unittest.TestCase):
         f = self._put(os.path.join(d, "a.zip"))
         jobs = [{"store": "itch", "title": "Stor Twin", "status": "done"}, {"store": "itch", "title": "Stor Twin", "status": "paused"}]
         with mock.patch.object(APP, "dl_jobs", lambda: jobs):
-            self.assertEqual(APP.storage_clean("archives"), 0)
+            self.assertEqual(APP.storage_clean("archives", only=[d]), 0)
             self.assertTrue(os.path.isfile(f))
             del jobs[1]
             with mock.patch.object(APP, "move_to_trash", return_value="لا سلة"):  # لا تُحذف نهائياً أبداً
-                self.assertEqual(APP.storage_clean("archives"), 0)
+                self.assertEqual(APP.storage_clean("archives", only=[d]), 0)
             self.assertTrue(os.path.isfile(f))
             with mock.patch.object(APP, "move_to_trash", side_effect=shutil.rmtree):
-                self.assertGreater(APP.storage_clean("archives"), 0)
+                self.assertGreater(APP.storage_clean("archives", only=[d]), 0)
         self.assertFalse(os.path.isdir(d))
 
     def test_moved_game_keeps_env_saves_and_patch_originals(self):
@@ -9150,6 +9150,95 @@ class StorageSafety(unittest.TestCase):
         self.assertTrue(t[-1][0] == "2 GB" and "سلة المحذوفات" in t[-1][1] and "حُذف" not in str(t), t)
         n = APP.storage_note({"free": g, "estimated": True, "unknown": [("backup-old", 90 << 20), ("tiny", 5)]})
         self.assertTrue("تقديرية" in n and "backup-old" in n and "tiny" not in n, n)
+
+    def _items(self, kind):
+        return [x for x in APP.storage_items() if x["kind"] == kind]
+
+    def test_copy_of_an_installed_patch_is_offered_and_comes_back(self):
+        g = self._game("Patched Game")
+        self._put(os.path.join(g, "data", "patched.bin"), 321)
+        d = APP.patch_copy_dir(g)
+        self._made.append(d)
+        for pid, size in (("on", 321), ("off", 999)):  # الثاني مسحه تحديث اللعبة: نسخته تلزم لإعادة تركيبه
+            self._put(os.path.join(d, pid + ".zip"), 50000)
+            _write(os.path.join(d, pid + ".json"), json.dumps({"pid": pid, "name": "باتش " + pid, "zip": pid + ".zip",
+                                                               "sample": [["data/patched.bin", size, False]]}))
+        got = self._items("patches")
+        self.assertEqual([x["paths"] for x in got], [[os.path.join(d, "on.zip")]])
+        self.assertFalse(got[0]["safe"])
+        bin_ = os.path.join(HOME, "trash-on.zip")
+        with mock.patch.object(APP, "move_to_trash", side_effect=lambda p: os.replace(p, bin_)):
+            self.assertEqual(APP.storage_clean_items(got, wait=0)["trash"], got[0]["size"])
+        self.assertEqual([m["pid"] for m, _on in APP.patch_copies(g)], ["off"])
+        os.replace(bin_, os.path.join(d, "on.zip"))  # استرجعه اللاعب من السلة
+        self.assertEqual(sorted(m["pid"] for m, _on in APP.patch_copies(g)), ["off", "on"])
+
+    def test_left_archive_without_a_download_is_offered(self):
+        root = os.path.join(APP.store_games_dir("f95"), "_archives")
+        left, part = os.path.join(root, "Left Behind"), os.path.join(root, "Half Done")
+        self._made += [left, part]
+        self._put(os.path.join(left, "g.zip"), 50000)
+        self._put(os.path.join(part, "g.zip.part"), 50000)
+        with mock.patch.object(APP, "dl_jobs", lambda: []):
+            got = {x["paths"][0]: x for x in self._items("archives")}
+        self.assertIn(left, got)
+        self.assertIn("متروك", got[left]["why"])
+        self.assertNotIn(part, got)
+
+    def test_second_copy_in_the_env_goes_and_its_save_stays(self):
+        g = self._game("Dup Game")
+        for n, size in (("Game.exe", 3 << 20), ("data/a.pak", 4 << 20), ("data/b.pak", 2 << 20), ("data/c.pak", 2 << 20)):
+            self._put(os.path.join(g, *n.split("/")), size)
+        env = APP.builtin_game_prefix(g)
+        self._made.append(env)
+        d = os.path.join(env, "drive_c", "Games", "Dup")
+        shutil.copytree(g, d)
+        sav = self._put(os.path.join(d, "save", "1.sav"))
+        self._put(os.path.join(d, "data", "b.pak"), 2 << 20)  # الحجم نفسه ومحتوى مختلف
+        self._put(os.path.join(d, "data", "c.pak"), 2 << 20 | 1)  # حجم مختلف
+        other = self._put(os.path.join(env, "drive_c", "users", "me", "x.sav"))
+        with mock.patch.object(APP, "DUP_LEAST", 1 << 20):
+            got = self._items("dupes")
+            self.assertEqual([x["paths"] for x in got], [[d]])
+            with mock.patch.object(APP, "move_to_trash", side_effect=lambda p: shutil.rmtree(p) if os.path.isdir(p) else os.remove(p)):
+                r = APP.storage_clean_items(got, busy=[self._cache("wine-games")], wait=0)  # لعبة تعمل الآن
+                self.assertIn("قيد الاستعمال", r["items"][0]["left"])
+                r = APP.storage_clean_items(got, wait=0)
+            self.assertGreaterEqual(r["trash"], 7 << 20)
+            left = sorted(os.path.relpath(f, d).replace(os.sep, "/") for f in APP._disk_files(d))
+            self.assertEqual(left, ["data/b.pak", "data/c.pak", "game.txt", "save/1.sav"])
+            self.assertTrue(os.path.isfile(sav) and os.path.isfile(other) and os.path.isfile(os.path.join(g, "data", "a.pak")))
+            self._put(os.path.join(d, "Game.exe"), 1)
+            shutil.copy2(os.path.join(g, "Game.exe"), os.path.join(d, "Game.exe"))
+            APP.lib_set(g, exe=os.path.join(d, "Game.exe"))  # اللعبة تُشغَّل من داخل بيئتها: ليست نسخة زائدة
+            self.assertEqual(self._items("dupes"), [])
+
+    def test_card_without_trash_keeps_it_on_the_card_for_30_days(self):
+        card = os.path.join(HOME, "card")
+        self._made += [card, APP.KEPT_LIST]
+        d = os.path.join(card, "Games", "_archives", "Carded")
+        self._put(os.path.join(d, "g.zip"), 50000)
+        with mock.patch.object(APP, "move_to_trash", return_value="لا سلة"):
+            self.assertIsNone(APP.storage_put_away(d, "Carded"))  # قرص الجهاز نفسه: يبقى مكانه
+            self.assertTrue(os.path.isdir(d))
+            with mock.patch.object(APP, "volume_top", lambda p: card if p.startswith(card) else "/"):
+                to = APP.storage_put_away(d, "Carded")
+        self.assertTrue(to.startswith(os.path.join(card, APP.KEPT_DIR)))
+        now = os.path.join(to, "Carded", "g.zip")
+        self.assertTrue(os.path.isfile(now) and not os.path.isdir(d))
+        self.assertEqual(self._items("kept"), [])  # لم تمضِ 30 يوماً
+        APP.kept_save([dict(x, t=time.time() - 31 * 86400) for x in APP.kept_load()])
+        got = self._items("kept")
+        self.assertTrue(len(got) == 1 and not got[0]["safe"] and "نهائي" in got[0]["why"], got)
+        r = APP.storage_clean_items(got, wait=0)
+        self.assertEqual([r["direct"], r["trash"]], [got[0]["size"], 0])
+        self.assertEqual([os.path.exists(now), APP.kept_load()], [False, []])
+
+    def test_kept_list_waits_for_an_unplugged_card(self):
+        self._made.append(APP.KEPT_LIST)
+        x = {"path": os.path.join(HOME, "no-card", APP.KEPT_DIR, "1", "G"), "name": "G", "t": 1}
+        APP.kept_save([x])
+        self.assertEqual((APP.kept_old(), APP.kept_load()), ([], [x]))
 
     def _tools(self, *names):
         """أدوات تشغيل مصنوعة، نزلت قبل أسبوع."""

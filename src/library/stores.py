@@ -1417,7 +1417,7 @@ def uninstall_target(entry):
 
 
 def move_to_trash(path):
-    """ينقل المجلد إلى سلة المهملات (يمكن استرجاعه). يعيد None أو رسالة الخطأ. لا يحذف نهائياً أبداً."""
+    """ينقل المجلد أو الملف إلى سلة المهملات (يمكن استرجاعه). يعيد None أو رسالة الخطأ. لا يحذف نهائياً أبداً."""
     import subprocess
     try:
         if sys.platform == "darwin":
@@ -1426,7 +1426,7 @@ def move_to_trash(path):
                                capture_output=True, text=True, timeout=600)
         elif os.name == "nt":
             ps = ("Add-Type -AssemblyName Microsoft.VisualBasic; "
-                  "[Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory($env:ARABIZER_TRASH, 'OnlyErrorDialogs', 'SendToRecycleBin')")
+                  "[Microsoft.VisualBasic.FileIO.FileSystem]::%s($env:ARABIZER_TRASH, 'OnlyErrorDialogs', 'SendToRecycleBin')") % ("DeleteDirectory" if os.path.isdir(path) else "DeleteFile")
             r = subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, text=True, timeout=600,
                                env=dict(os.environ, ARABIZER_TRASH=path))
         else:
