@@ -15113,6 +15113,11 @@ class WolfV2Archive(unittest.TestCase):
     """WOLF RPG Editor 2.x (Sister Travel و Leanna's Slice of Life من ستيم دك): أرشيفات DXLib الإصدار 6 تُفك،
     والنصوص Shift-JIS تُكتب بالرموز المحجوزة (كـ System 4)، وخط اللعبة يرسمها حروفاً عربية."""
 
+    def setUp(self):
+        off = mock.patch.object(APP, "_cached", side_effect=OSError("offline"))  # لا تنزيل للخط الياباني في الفحوص
+        off.start()
+        self.addCleanup(off.stop)
+
     @staticmethod
     def _dxa(files, press=(), key=None):
         """أرشيف DXLib إصدار 6 بمفتاح WOLF 2.20 (كما يكتبه المحرك)، أو بمفتاح خاص باللعبة."""
@@ -15436,6 +15441,58 @@ class WolfV2Archive(unittest.TestCase):
         self.assertEqual(files["pic.txt"], b"ABCDEFGHABCDEFGH")  # المضغوط يُنسخ كما هو
         self.assertEqual(APP.wolf_unshadow(g, log=lambda m: None), 0)  # Data.wolf الواحد لا يُنقل بعد الآن
         self.assertTrue(os.path.isfile(os.path.join(g, "Data.wolf")))
+
+    def test_japanese_left_in_the_game_is_not_boxes(self):
+        """Leanna's Slice of Life (مربعات): الخط العربي بلا حروف يابانية، فما بقي منها في اللعبة (أيام الأسبوع، أسماء تبحث عنها)
+        ظهر مربعات. حروفها تُضاف من خط ياباني بمقاس الخط العربي، والرموز المحجوزة تبقى عربية."""
+        if not APP._ensure_module("fontTools", "fonttools", lambda m: None):
+            self.skipTest("لا fontTools")
+        from fontTools.fontBuilder import FontBuilder
+        from fontTools.pens.ttGlyphPen import TTGlyphPen
+        from fontTools.ttLib import TTFont
+        kanji = next(iter(APP.s4_unicode_map()))
+
+        def font(path, upem, chars, size):
+            names = [".notdef"] + ["g%04X" % c for c in chars] + ["part"]
+            fb = FontBuilder(upem, isTTF=True)
+            fb.setupGlyphOrder(names)
+            fb.setupCharacterMap({c: "g%04X" % c for c in chars})
+            pen = TTGlyphPen(None)
+            pen.moveTo((0, 0)), pen.lineTo((size, 0)), pen.lineTo((size, size)), pen.closePath()
+            box = pen.glyph()
+            pen = TTGlyphPen({"part": box})
+            pen.addComponent("part", (1, 0, 0, 1, 0, 0))
+            comp = pen.glyph()
+            fb.setupGlyf({n: comp if n.startswith("g") else box for n in names})
+            fb.setupHorizontalMetrics({n: (upem, 0) for n in names})
+            fb.setupHorizontalHeader(ascent=upem, descent=0)
+            fb.setupNameTable({"familyName": "T", "styleName": "Regular"})
+            fb.setupOS2()
+            fb.setupPost()
+            fb.save(path)
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        ar, ja = os.path.join(d, "ar.ttf"), os.path.join(d, "ja.ttf")
+        font(ar, 2048, [0x41, 0xFE8D], 500)
+        font(ja, 1000, [0x41, 0x6708, 0x30A2, kanji], 1000)
+        with open(ar, "rb") as f:
+            base = APP.font_alias_cps(f.read(), {kanji: 0xFE8D})
+        out = TTFont(io.BytesIO(APP.font_add_missing(base, ja)))
+        cm, gl = out.getBestCmap(), out["glyf"]
+        self.assertEqual(sorted(cm), sorted([0x41, 0xFE8D, kanji, 0x6708, 0x30A2]))
+        self.assertEqual(cm[kanji], cm[0xFE8D])
+        for c, size, adv in ((0x41, 500, 2048), (0x6708, 2048, 2048), (0x30A2, 2048, 2048)):
+            xs = [x for x, _ in gl[cm[c]].getCoordinates(gl)[0]]
+            self.assertEqual((max(xs), out["hmtx"][cm[c]][0]), (size, adv))
+        g = os.path.join(d, "game")
+        os.makedirs(os.path.join(g, "Data", "BasicData"))
+        gd = os.path.join(g, "Data", "BasicData", "Game.dat")
+        for cached, want in ((lambda *a: ja, True), (mock.Mock(side_effect=OSError("offline")), False)):  # بلا إنترنت: الخط كما كان
+            with open(gd, "wb") as f:
+                f.write(self._gamedat())
+            with mock.patch.object(APP, "_rgss_font", lambda log=print: (ar, "T")), mock.patch.object(APP, "_cached", cached):
+                self.assertTrue(APP.install_wolf_font({"root": g}, log=lambda m: None))
+            self.assertEqual(0x6708 in TTFont(os.path.join(g, "Data", "ArabizerSans.ttf")).getBestCmap(), want)
 
     def test_font_keeps_gamedat_size_field(self):
         """Imouto! Life (تقرير 5.128.1): «Basic info data Game.dat is corrupted» بعد التعريب. بعد نصوص Game.dat خانة

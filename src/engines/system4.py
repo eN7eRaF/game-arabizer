@@ -108,6 +108,42 @@ def font_alias_cps(data, alias):
     return out.getvalue()
 
 
+def font_add_missing(data, src):
+    """خط TTF ‎data‎ وفيه كل حرف ينقصه من خط TTF آخر ‎src‎ (بمقاسه). ما فيه من حروف لا يتغير."""
+    from fontTools.ttLib import TTFont
+    from fontTools.ttLib.scaleUpem import scale_upem
+    f, s = TTFont(io.BytesIO(data)), TTFont(src)
+    cm, new = f.getBestCmap() or {}, {}
+    if s["head"].unitsPerEm != f["head"].unitsPerEm:
+        scale_upem(s, f["head"].unitsPerEm)
+    gs, gd, names = s["glyf"], f["glyf"], {}
+
+    def take(g):  # الحرف وأجزاؤه المركبة، بأسماء لا تختلط بأسماء الخط الأول
+        if g not in names:
+            names[g] = "ja." + g
+            x = gs[g]
+            x.removeHinting()  # تعليمات الرسم تخص خطها
+            if x.isComposite():
+                for c in x.components:
+                    c.glyphName = take(c.glyphName)
+            gd[names[g]] = x
+            f["hmtx"][names[g]] = s["hmtx"][g]
+        return names[g]
+    room = 0xFFFF - len(f.getGlyphOrder()) - 1000  # حد عدد الأشكال في الخط، مع هامش للأجزاء
+    for c, g in sorted((s.getBestCmap() or {}).items()):
+        if c not in cm and c <= 0xFFFF and len(names) < room:
+            new[c] = take(g)
+    for t in f["cmap"].tables:
+        if t.isUnicode():
+            t.cmap.update(new)
+    for t in ("hdmx", "LTSH", "VDMX", "DSIG"):  # جداول بعدد الأشكال القديم، وتوقيع لم يعد صحيحاً
+        if t in f:
+            del f[t]
+    out = io.BytesIO()
+    f.save(out)
+    return out.getvalue()
+
+
 def s4_glyph_index(code):
     """رمز Shift-JIS ← رقم الحرف في ‎.fnl‎: 0x20-0x7E، ثم 0xA1-0xDF، ثم جدول JIS (94×94)."""
     if code < 0x100:
