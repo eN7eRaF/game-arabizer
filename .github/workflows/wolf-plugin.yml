@@ -1,0 +1,110 @@
+# يبني إضافة الترجمة المباشرة لألعاب WOLF (wolf-plugin/) ويفحصها على لعبة وهمية عبر Wine وعلى Windows حقيقي.
+# بعد الدمج في main يحفظ الناتج نفسه الذي فُحص في wolf-plugin/build/winmm.dll. لا ملفات لعبة هنا ولا إنترنت أثناء الفحص.
+name: WOLF live plugin
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "wolf-plugin/**"
+      - "!wolf-plugin/build/**"
+      - "src/engines/system4.py"      # جدول الرموز المحجوزة للعربية
+      - ".github/workflows/wolf-plugin.yml"
+  pull_request:
+    paths:
+      - "wolf-plugin/**"
+      - "!wolf-plugin/build/**"
+      - "src/engines/system4.py"      # جدول الرموز المحجوزة للعربية
+      - ".github/workflows/wolf-plugin.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wolf-plugin-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHONUTF8: "1"
+
+jobs:
+  build:
+    name: بناء الإضافة وفحصها عبر Wine
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: mingw و Wine
+        run: |
+          sudo dpkg --add-architecture i386
+          for i in 1 2 3 4 5; do
+            sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends \
+              gcc-mingw-w64-i686 wine wine32:i386 >/dev/null && break
+            [ $i = 5 ] && exit 1; sleep $((i * 20))
+          done
+          python3 -m venv /tmp/py && /tmp/py/bin/pip install -q fonttools
+      - name: البناء مرتين (الناتج نفسه في كل مرة)
+        run: |
+          ./wolf-plugin/build.sh "$PWD/out"
+          ./wolf-plugin/build.sh /tmp/again >/dev/null
+          cmp out/winmm.dll /tmp/again/winmm.dll
+          sha256sum out/winmm.dll
+      - name: الفحص عبر Wine
+        env:
+          WINEARCH: win32
+          WINEPREFIX: /tmp/wineprefix
+        run: /tmp/py/bin/python wolf-plugin/test/run.py out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wolf-plugin
+          path: out/*.*
+
+  windows:
+    name: فحص الإضافة على Windows
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v4
+        with:
+          name: wolf-plugin
+          path: out
+      - run: python -m pip install -q fonttools
+      - run: python wolf-plugin/test/run.py out
+
+  save:
+    name: حفظ الإضافة المفحوصة
+    if: github.ref == 'refs/heads/main'
+    needs: [build, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: wolf-plugin
+          path: out
+      - name: رفع winmm.dll إن تغيّر
+        run: |
+          mkdir -p wolf-plugin/build
+          cp out/winmm.dll wolf-plugin/build/winmm.dll
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add wolf-plugin/build/winmm.dll
+          git diff --cached --quiet && { echo "بلا تغيير"; exit 0; }
+          git commit -m "build: wolf-plugin winmm.dll (${GITHUB_SHA::7})"
+          for i in 1 2 3; do
+            git pull --rebase origin main && git push origin HEAD:main && exit 0
+            sleep 5
+          done
+          exit 1

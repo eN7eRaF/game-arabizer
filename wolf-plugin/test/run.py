@@ -1,0 +1,268 @@
+#!/usr/bin/env python3
+"""فحص الإضافة على لعبة وهمية: ‎`python run.py <مجلد البناء>`‎. على ويندوز مباشرة، وعلى غيره عبر Wine. يحتاج fonttools.
+
+الخادم هنا يمثّل البرنامج: يرد بعربي مرموز بـ S4_MAP. لا إنترنت ولا ملفات لعبة.
+"""
+import concurrent.futures
+import http.server
+import os
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, "..", "tools"))
+import gen  # noqa: E402
+
+BUILD = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "..", "out"))
+ROWS = gen.table()
+AR = {chr(form): struct.pack(">H", code) for _key, code, form in ROWS}
+FACE, ADVANCE = "ArabizerTest", 777
+RED, END = b"\x01\x06\x02\xff\x00\x00\x05", b"\x01\x02\x03"     # كودان بشكل أكواد WOLF: الطول ثم القيم
+SIZE, RIGHT = b"\x01\x05\x03\x10\x00\x00", b"\x01\x02\x15"
+
+
+def arabic(n):
+    """كلمة من n شكل عربي برموزها المحجوزة."""
+    return b"".join(AR[c] for c in sorted(AR)[20:20 + n])
+
+
+def make_font(path):
+    from fontTools.fontBuilder import FontBuilder
+    from fontTools.pens.ttGlyphPen import TTGlyphPen
+    names = {form: "u%04X" % form for _k, _c, form in ROWS}
+    pen = TTGlyphPen(None)
+    pen.moveTo((50, 0)); pen.lineTo((50, 600)); pen.lineTo((650, 600)); pen.lineTo((650, 0)); pen.closePath()  # noqa: E702
+    box = pen.glyph()
+    order = [".notdef"] + sorted(names.values())
+    fb = FontBuilder(1000, isTTF=True)
+    fb.setupGlyphOrder(order)
+    fb.setupCharacterMap(names)
+    fb.setupGlyf({n: box for n in order})
+    fb.setupHorizontalMetrics({n: (ADVANCE, 50) for n in order})
+    fb.setupHorizontalHeader(ascent=800, descent=-200)
+    fb.setupNameTable({"familyName": FACE, "styleName": "Regular"})
+    fb.setupOS2(sTypoAscender=800, sTypoDescender=-200, usWinAscent=800, usWinDescent=200)
+    fb.setupPost()
+    fb.save(path)
+
+
+class Server:
+    def __init__(self, answer):
+        self.asked = []
+        outer = self
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_POST(self):
+                body = self.rfile.read(int(self.headers["Content-Length"]))
+                outer.asked.append(body)
+                code, out = answer(body, outer.asked.count(body))
+                self.send_response(code)
+                self.send_header("Content-Length", str(len(out)))
+                self.end_headers()
+                self.wfile.write(out)
+        self.http = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+        self.port = self.http.server_address[1]
+        threading.Thread(target=self.http.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.http.shutdown()
+        self.http.server_close()
+
+
+def wine_env(dlls=""):
+    """بيئة صغيرة لـ Wine: متغيرات جهاز البناء قد توقفه."""
+    if os.name == "nt":
+        return None
+    keep = {k: os.environ[k] for k in ("HOME", "PATH", "USER", "WINEPREFIX", "WINEARCH", "DISPLAY") if k in os.environ}
+    return dict(keep, LC_ALL="C.UTF-8", WINEDEBUG="-all", WINEDLLOVERRIDES=dlls + ";mscoree,mshtml=")
+
+
+def play(game, scene, answer=None, on=1, ini=True, dat=None):
+    """يشغّل اللعبة الوهمية بمشهد، ويعيد (سطورها، ما طُلب من الخادم، سجل الإضافة)."""
+    srv = Server(answer) if answer else None
+    d = tempfile.mkdtemp(prefix="wolf لعبة ")      # اسم مجلد عربي كما عند اللاعب
+    try:
+        shutil.copy(os.path.join(BUILD, game), os.path.join(d, "Game.exe"))
+        shutil.copy(os.path.join(BUILD, "winmm.dll"), d)
+        make_font(os.path.join(d, "arabizer_live.ttf"))
+        with open(os.path.join(d, "scene.txt"), "w", newline="\n") as f:
+            f.write("".join(s + "\n" for s in scene))
+        if ini:
+            with open(os.path.join(d, "arabizer_live.ini"), "w") as f:
+                f.write("[live]\non=%d\nport=%d\nface=%s\n" % (on, srv.port if srv else 9, FACE))
+        if dat is not None:
+            with open(os.path.join(d, "arabizer_live.dat"), "wb") as f:
+                f.write(dat)
+        cmd = [os.path.join(d, "Game.exe")]
+        r = subprocess.run(cmd if os.name == "nt" else ["wine"] + cmd, cwd=d, env=wine_env("winmm=n,b"), stdout=subprocess.PIPE,
+                           stderr=subprocess.DEVNULL, timeout=90)
+        lines = r.stdout.decode("ascii", "replace").split("\r\n" if b"\r\n" in r.stdout else "\n")
+        lines = [x.strip() for x in lines if x.strip()]
+        log = os.path.join(d, "arabizer_live.log")
+        log = open(log, encoding="utf-8", errors="replace").read() if os.path.exists(log) else None
+        assert r.returncode == 0 and lines and lines[-1] == "end", (game, r.returncode, lines[-3:], log)
+        return [x.split(" ") for x in lines[:-1]], srv.asked if srv else [], log
+    finally:
+        if srv:
+            srv.close()
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def text(o, b):
+    return "T %d %s" % (o, b.hex())
+
+
+def shown(line):
+    """(النص المرسوم، عرضه، أبطأ إطار بالملي ثانية)"""
+    return bytes.fromhex(line[4]), int(line[2]), int(line[3])
+
+
+HELLO = b"Mira: Welcome to the " + RED + b"old lighthouse" + END + b"."
+HELLO_AR = RIGHT + arabic(5) + b" " + RED + arabic(6) + END + b"."
+
+
+def t_first_then_arabic(game):
+    """الأصل أولاً، ثم العربي بعرض المربع الأول، ثم العربي فوراً عند التكرار وبلا طلب ثانٍ."""
+    def answer(b, _n):
+        time.sleep(0.3)
+        return 200, HELLO_AR
+    out, asked, log = play(game, [text(0, SIZE + HELLO), "D 0", "W 0 20000", "D 0",
+                                  text(1, RIGHT + b"\n" + HELLO), "D 1", text(0, b"250"), "D 0"], answer)
+    first, width, _ = shown(out[0])
+    assert first == SIZE + HELLO, first
+    for line in out[1:3]:
+        b, w, _ = shown(line)
+        assert b == SIZE + HELLO_AR, b
+        assert w == width, ("box width", w, width)
+    b, w, _ = shown(out[3])
+    assert b == RIGHT + b"\n" + HELLO_AR and w < width, (b, w)
+    assert shown(out[4])[0] == b"250", "رقم وحده يبقى"
+    assert asked == [HELLO], asked
+    assert "on" in log.split("\n"), log
+
+
+def t_moved_object(game):
+    """المحرك ينقل كائن النص بعد تجهيزه، قبل وصول الترجمة وبعدها: يتبدل في مكانه الجديد وبعرض مربعه."""
+    def answer(b, _n):
+        time.sleep(0.3)
+        return 200, HELLO_AR
+    out, asked, _ = play(game, [text(0, HELLO), "D 0", "M 0 3", "W 3 20000", "M 3 5", "D 5"], answer)
+    width = shown(out[0])[1]
+    assert [shown(x)[:2] for x in out] == [(HELLO, width), (HELLO_AR, width), (HELLO_AR, width)], out
+    assert asked == [HELLO], asked
+
+
+def t_never_waits(game):
+    """خادم بطيء لا يوقف إطاراً، وثلاثة نصوص تُطلب معاً."""
+    def answer(b, _n):
+        time.sleep(1.5)
+        return 200, arabic(7)
+    t = [b"First sentence here", b"Second sentence here", b"Third sentence here"]
+    out, asked, _ = play(game, [text(i, x) for i, x in enumerate(t)] + ["D 0", "D 1", "D 2", "W 0 20000", "W 1 3000", "W 2 3000"],
+                         answer)
+    assert [shown(x)[0] for x in out[3:]] == [arabic(7)] * 3, out
+    assert sorted(asked) == sorted(t), asked
+    assert max(shown(x)[2] for x in out) < 250, [shown(x)[2] for x in out]
+
+
+def t_program_closed(game):
+    """البرنامج مغلق: اللعبة بأصلها، والمحفوظ عربي."""
+    dat = b"ARWL1" + struct.pack("<ii", len(HELLO), len(HELLO_AR)) + HELLO + HELLO_AR
+    out, _, log = play(game, [text(0, HELLO), "D 0", text(1, b"Another sentence"), "W 1 1500"], dat=dat)
+    assert shown(out[0])[0] == HELLO_AR and shown(out[1])[0] == b"Another sentence", out
+    assert "saved 1" in log, log
+
+
+def t_bad_saved_file(game):
+    """ملف محفوظ مقطوع أو تالف: يُقرأ السليم منه ولا تتوقف اللعبة."""
+    good = b"ARWL1" + struct.pack("<ii", len(HELLO), len(HELLO_AR)) + HELLO + HELLO_AR
+    for bad, want in ((good + struct.pack("<ii", 50, 90) + b"cut", HELLO_AR), (good + b"\xff" * 64, HELLO_AR),
+                      (good[:40], HELLO), (b"", HELLO), (b"\xff" * 999, HELLO)):
+        out, _, _ = play(game, [text(0, HELLO), "D 0"], dat=bad)
+        assert shown(out[0])[0] == want, (bad[:12], out)
+
+
+def t_server_errors(game):
+    """خطأ ثم نجاح: يُعاد الطلب. لا ترجمة (204): يبقى الأصل ولا يُسأل ثانية."""
+    def answer(b, n):
+        if b == b"No translation":
+            return 204, b""
+        if b == b"Not arabic":
+            return 200, b"Still English"
+        return (500, b"busy") if n == 1 else (200, arabic(9))
+    out, asked, _ = play(game, [text(0, b"Please retry"), text(1, b"No translation"), "D 0", "D 1", "W 0 20000", "D 1",
+                                text(2, b"Not arabic"), "W 2 1000", "D 2"], answer)
+    assert shown(out[2])[0] == arabic(9) and shown(out[3])[0] == b"No translation", out
+    assert shown(out[4])[0] == shown(out[5])[0] == b"Not arabic", out
+    assert asked.count(b"Please retry") == 2 and asked.count(b"No translation") == 1, asked
+
+
+def t_left_alone(game):
+    """لا يُطلب: ما عرّبته الملفات، والأرقام والرموز، والحرف الواحد، وصورة بلا كلام."""
+    done = RIGHT + arabic(6) + b" OK 12"
+    alone = [done, b"12/50", b"A", b"<<>> !?", arabic(2), RED + END]
+    scene = [s for i, x in enumerate(alone) for s in (text(i, x), "D %d" % i)]
+    out, asked, _ = play(game, scene, lambda b, n: (200, b"XX"))
+    assert [shown(x)[0] for x in out] == alone, out
+    assert not asked, asked
+    ja = "古い灯台へようこそ".encode("cp932")
+    out, asked, _ = play(game, [text(0, ja), "D 0", "W 0 20000"], lambda b, n: (200, arabic(5)))
+    assert asked == [ja] and shown(out[1])[0] == arabic(5), (asked, out)
+
+
+def t_font(game):
+    """الرمز المحجوز يُرسم من خطنا (عرضه المعروف)، وحرف اللعبة من خطها."""
+    key = ROWS[30][0]
+    out, _, _ = play(game, ["G %x" % key, "G 41"])
+    want = round(ADVANCE / 1000 * 100)
+    assert abs(int(out[0][2]) - want) <= 1 and abs(int(out[0][3]) - want) <= 1, out
+    assert int(out[1][3]) > 0, out
+    off, _, _ = play(game, ["G %x" % key, "G 41"], on=0)
+    assert off[1] == out[1], (off, out)
+
+
+def t_off(game):
+    """بلا ملف إعداد، أو on=0: تمرير فقط ولا طلب."""
+    for kw in ({"ini": False}, {"on": 0}):
+        out, asked, log = play(game, [text(0, HELLO), "W 0 700"], lambda b, n: (200, HELLO_AR), **kw)
+        assert shown(out[0])[0] == HELLO and not asked and log is None, (out, asked, log)
+
+
+def t_unknown_engine(_game):
+    """محرك لا نعرف بصمته: تبقى اللعبة كما هي."""
+    out, asked, log = play("fakeold.exe", [text(0, HELLO), "W 0 700"], lambda b, n: (200, HELLO_AR))
+    assert shown(out[0])[0] == HELLO and not asked and "unknown engine" in log, (out, asked, log)
+
+
+def main():
+    if os.name != "nt":
+        subprocess.run(["wineboot", "-i"], env=wine_env(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=300)
+    tests = [(game, v) for game in ("fake224.exe", "fake220.exe") for k, v in globals().items() if k.startswith("t_")]
+
+    def one(job):
+        game, t = job
+        try:
+            t(game)
+            return True, "✔ %s %s" % (game, t.__name__)
+        except Exception as ex:  # noqa: BLE001
+            return False, "✘ %s %s %s %s" % (game, t.__name__, type(ex).__name__, str(ex)[:600])
+    good = 0
+    with concurrent.futures.ThreadPoolExecutor(4) as pool:
+        for ok, line in pool.map(one, tests):
+            good += ok
+            print(line, flush=True)
+    print("%d/%d" % (good, len(tests)))
+    return 0 if good == len(tests) else 1
+
+
+if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8")
+    sys.exit(main())
