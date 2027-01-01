@@ -15581,6 +15581,66 @@ class WolfV2Archive(unittest.TestCase):
                 self.assertTrue(APP.install_wolf_font({"root": g}, log=lambda m: None))
             self.assertEqual(0x6708 in TTFont(os.path.join(g, "Data", "ArabizerSans.ttf")).getBestCmap(), want)
 
+    def test_text_passed_to_an_event_is_translated(self):
+        """Leanna's Slice of Life: أغلب الحوار نص يُمرَّر لحدث يعرضه (الأمر 300 باسمه، و210 برقمه)، فبقي بالإنجليزي.
+        يُترجم المعروض وحده: لا اسم الحدث، ولا ما يستعمله الحدث اسماً في قاعدة البيانات أو ملفاً أو يقارن به."""
+        import struct
+
+        def s(t):
+            t = t.encode("cp932")
+            return struct.pack("<I", len(t) + 1) + t + b"\0"
+
+        def cmd(cid, strs=(), args=()):
+            return bytes([1 + len(args)]) + struct.pack("<I", cid) + struct.pack("<%di" % len(args), *args) + \
+                bytes([0, len(strs)]) + b"".join(map(s, strs)) + b"\0"
+
+        def common(*events):
+            b = b"\x00W\x00\x00OL\x00FC\x00\x00" + struct.pack("<I", len(events))
+            for i, (name, cmds) in enumerate(events):
+                b += b"\x8e" + struct.pack("<I", i) + b"\0" * 11 + s(name) + struct.pack("<I", len(cmds) + 1) + b"".join(cmds) + cmd(0)
+            return b
+        show = cmd(150, ["\\cself[5]"], [0x20])
+        find = cmd(250, ["", "Items", "\\cself[6]", ""])
+        call = lambda name, *t: cmd(300, [name, *t], [0, 4113])  # noqa: E731
+        talk = ["Leanna:\nHello.", "Where are you going today?", "Leanna", "", "Leanna:\nGood morning to you."]
+        game = common(("Pmessage", [cmd(112, ["", "", "", ""]), show]), ("show item", [show, find]),
+                      ("play", [cmd(140, ["SE/\\cself[5].ogg"])]), ("branch", [cmd(112, ["Go to the inn"], [1, 1600005])]),
+                      ("log", [cmd(103, ["\\cself[5]"])]), ("who", [cmd(112, ["Kain", ""], [2, 0x10000000 + 1600005, 7]), show]),
+                      ("window", [cmd(300, ["Pmessage", "\\cself[6]"], [0, 1]), cmd(300, ["play", "\\cself[5]"], [0, 1])]),
+                      ("story", [call("Pmessage", t) for t in talk] + [
+                          call("show item", "You found a new sword!", "Old Iron Sword"), call("play", "Big Door Open"),
+                          call("branch", "Go to the inn"), call("log", "Chapter one of the log"), call("gone", "Some words of text"),
+                          call("log", "Dark\nDoor"), call("who", "Good evening, Kain"),
+                          call("window", "Rain Sound Long", "Lina:\nNo!"), cmd(250, ["", "Maps", "Old Town Gate", ""]), call("Pmessage", "Old Town Gate"),
+                          cmd(210, ["", "Stop!"], [500000, 1])]))
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        p = os.path.join(d, "Data", "BasicData", "CommonEvent.dat")
+        os.makedirs(os.path.dirname(p))
+        with open(p, "wb") as f:
+            f.write(game)
+        h = APP.WolfHandler()
+        want = ["Leanna:\nHello.", "Where are you going today?", "Leanna:\nGood morning to you.", "You found a new sword!", "Lina:\nNo!", "Stop!"]
+        got = h.extract(p)
+        self.assertEqual([t for _, t in got if t != "Go to the inn"], want)
+        self.assertEqual([t for _, t in got].count("Go to the inn"), 2)  # جملة يقارنها الحدث: تُترجم في الطرفين معاً
+        mp = os.path.join(d, "Data", "MapData", "Map001.mps")  # خريطة تستدعي حدثاً مشتركاً
+        os.makedirs(os.path.dirname(mp))
+        with open(mp, "wb") as f:
+            f.write(self._map(b"Hi there, my friend").replace(struct.pack("<I", 2) + b"\x01" + struct.pack("<I", 101),
+                    struct.pack("<I", 3) + call("show item", "It is a shiny thing.", "Old Iron Sword") + b"\x01" + struct.pack("<I", 101)))
+        self.assertEqual([t for _, t in h.extract(mp)], ["It is a shiny thing.", "Hi there, my friend"])
+        out = os.path.join(d, "out.dat")
+        h.write(p, out, {k: "مرحبا" for k, _ in got})
+        with open(out, "rb") as f:
+            new = f.read()
+        self.assertEqual(len(APP._wolf_common_lists(new)), 8)
+        for keep in (b"Old Iron Sword\0", b"Big Door Open\0", b"Pmessage\0", b"Dark\nDoor\0", b"Old Town Gate\0",
+                     b"Good evening, Kain\0", b"Rain Sound Long\0", b"Chapter one of the log\0", b"Some words of text\0"):
+            self.assertEqual(new.count(keep), game.count(keep), keep)
+        for gone in want:
+            self.assertNotIn(gone.encode("cp932"), new)
+
     def test_text_language_setting_draws_two_byte_letters(self):
         """Leanna's Slice of Life: «طيبة» ظهرت «xvルィ». إعداد لغة النص في Game.dat (5، لنسخة إنجليزية) يرسم البايت الثاني من كل
         رمز وحده. جُرّب على محرك WOLF نفسه: 5 و6 و8 و9 و10 مكسورة، و0 و1 سليمتان."""
