@@ -48,6 +48,7 @@ library/storage.py
 library/storage_items.py
 library/storage_tools.py
 library/storage_copies.py
+library/storage_prevent.py
 library/downloads.py
 library/steam_app.py
 library/steamcmd.py

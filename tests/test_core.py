@@ -9339,6 +9339,37 @@ class StorageSafety(unittest.TestCase):
         kinds = {k for _n, by, _v in APP.STORAGE_TOOLS.values() for k in by or ()} - {"wine-alt"}
         self.assertEqual(kinds - set(APP.LAUNCH_KINDS), set())
 
+    def test_leftovers_of_a_removed_game(self):
+        g = self._game("Goner")
+        other = self._game("Stays")
+        APP.lib_save([e for e in APP.lib_load() if "stor" in e["path"]])
+        self._tools("renpy_sdk/8.5.0", "renpy_sdk/8.3.4", "godot/4.5.1")
+        arc, arc2 = (APP.dl_archive_dir("itch", t) for t in ("Goner", "Stays"))
+        self._made += [arc, arc2, APP.patch_copy_dir(g)]
+        for d in (arc, arc2, APP.patch_copy_dir(g)):
+            self._put(os.path.join(d, "g.zip"), 50000)
+        jobs = [{"store": "itch", "title": t, "status": "done", "dest": d} for t, d in (("Goner", g), ("Stays", other))]
+        ren = {"kind": "renpy_sdk", "ver": "8.5.0"}
+        with mock.patch.object(APP, "dl_jobs", lambda: jobs), self._launch({"Goner": ren, "Stays": ren}):
+            places = APP.storage_of_game(APP.lib_get(g))
+            self.assertEqual(APP.storage_leftovers({os.path.join(APP.CACHE_DIR, "renpy_sdk", "8.5.0")}), [])
+            shutil.rmtree(g)
+            APP.lib_remove(g)
+            got = {p for x in APP.storage_leftovers(places) for p in x["paths"]}
+            self.assertEqual(got, {arc, APP.patch_copy_dir(g)})  # Ren'Py 8.5.0 تحتاجه الأخرى، و8.3.4 ليس من هذه اللعبة
+        with mock.patch.object(APP, "dl_jobs", lambda: jobs), self._launch({}):
+            got = {p for x in APP.storage_leftovers(places) for p in x["paths"]}
+            self.assertEqual(got, {arc, APP.patch_copy_dir(g), self._cache("renpy_sdk", "8.5.0")})
+        self.assertTrue(os.path.isdir(arc))  # لا يُحذف شيء وحده
+
+    def test_low_disk_tells_once_until_it_recovers(self):
+        g, told, said = 1 << 30, False, []
+        for free in (20 * g, 9 * g, 8 * g, 10 * g + 5, 9 * g, 12 * g, 9 * g, 9 * g):
+            tell, told = APP.low_disk_step(free, told)
+            said.append(tell)
+        self.assertEqual(said, [False, True, False, False, False, False, True, False])
+        self.assertEqual(APP.low_disk_step(None, True), (False, True))
+
     def test_bar_merges_small_kinds(self):
         b = APP.storage_bar({"media": 100 << 20, "envs": 900 << 20, "logs": 1 << 20, "web": 2 << 20})
         self.assertEqual([x[2] for x in b], [900 << 20, 100 << 20, 3 << 20])

@@ -844,7 +844,7 @@ def uninstall_ui(self, p):
     if not keep_:
         self.toast("جارٍ إلغاء تثبيت «%s»" % name, "تُنقل ملفاتها إلى سلة المهملات.")
 
-    def done(st, msg):
+    def done(st, msg, places=()):
         if st == "error":
             QtWidgets.QMessageBox.warning(self, "إلغاء التثبيت", msg)
         elif st == "steam":
@@ -852,17 +852,20 @@ def uninstall_ui(self, p):
             self.toast("أُزيلت «%s» من المكتبة" % name, "أكمل إلغاء التثبيت في نافذة Steam.")
         elif st == "trashed":
             self.toast("🗑 أُلغي تثبيت «%s»" % name, "نُقلت ملفاتها إلى سلة المهملات.")
+            self.storage_after_remove(name, places)
         else:
             self.toast("أُزيلت «%s» من المكتبة" % name, "ملفات اللعبة باقية في مكانها.")
         self.refresh_library()
         self.stores_populate()
 
     def job():  # إغلاق ستيم ونقل لعبة كبيرة إلى قرص آخر قد يطولان: لا تتجمد النافذة
+        places = ()
         try:
+            places = storage_of_game(e)
             r = uninstall_game(e, keep_files=keep_)
         except Exception as ex:  # noqa
             r = "error", friendly_error(ex)
-        self.bridge.ui.emit(lambda: done(*r))
+        self.bridge.ui.emit(lambda: done(*r, places))
     threading.Thread(target=job, daemon=True).start()
 
 def tmp_font_cycle_ui(self, p):

@@ -5071,7 +5071,7 @@ def drive():
         wc_, art_ = put_(os.path.join(ga_, "web", "cache", "x.bin"), 2 << 20), put_(os.path.join(ga_, "store_art", "s.jpg"), 3 << 20)
         arcs_ = [os.path.dirname(put_(os.path.join(app_mod.dl_archive_dir("itch", "Smoke %s" % t_), "g.zip"), 1 << 20)) for t_ in ("One", "Two")]
         jobs_, open_, trash_ = app_mod.dl_jobs, w.web_open, app_mod.move_to_trash
-        app_mod.dl_jobs = lambda: [{"store": "itch", "title": "Smoke %s" % t_, "status": "done"} for t_ in ("One", "Two")]
+        app_mod.dl_jobs = lambda: [{"key": "itch:" + t_, "store": "itch", "title": "Smoke %s" % t_, "status": "done"} for t_ in ("One", "Two")]
         app_mod.move_to_trash = lambda p_: shutil.rmtree(p_)
 
         def until_(what, cond):
@@ -5143,6 +5143,32 @@ def drive():
             assert os.path.isfile(art_) and os.path.isdir(arcs_[1])
             su_["ok"].click()
             yield from until_("الفحص الأخير", lambda: not su_["scan"])
+            # لعبة أُزيلت وبقي ملفها المضغوط: إشعار يفتح مراجعة بنودها وحدها. والمساحة القليلة: تنبيه واحد
+            w.go(0)
+            w.storage_after_remove("Smoke Two", {arcs_[1]})
+            toast_ = lambda t_: [x_ for x_ in getattr(w, "_toasts", []) if not x_.closing and t_ in (x_.property("titleText") or "")]  # noqa: E731
+            yield from until_("إشعار البقايا لم يظهر", lambda: toast_("بقي من"))
+            shot(w, "storage-leftovers")
+            next(b_ for b_ in toast_("بقي من")[0].findChildren(QtWidgets.QPushButton) if b_.text() == "مراجعة").click()
+            yield 500
+            assert su_["review"].isVisible() and len(switches_()) == 1 and not su_["clean"].isEnabled(), list(switches_())
+            free_ = app_mod.disk_free
+            app_mod.disk_free = lambda p_: 8 << 30
+            try:
+                w.low_disk_check()
+                yield 200
+                assert len(toast_("المساحة الحرة قليلة")) == 1
+                shot(w, "storage-low")
+                toast_("المساحة الحرة قليلة")[0].dismiss()
+                yield 500
+                w.low_disk_check()
+                yield 200
+                assert not toast_("المساحة الحرة قليلة"), "التنبيه تكرر"
+            finally:
+                app_mod.disk_free = free_
+            w.show_settings("storage")
+            yield 300
+            assert su_["home"].isVisible(), "فتح القسم من جديد لا يرجع إلى صفحته"
         finally:
             w.sessions.pop("smoke-playing", None)
             app_mod.dl_jobs, w.web_open, app_mod.move_to_trash = jobs_, open_, trash_
