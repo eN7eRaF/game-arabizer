@@ -1,0 +1,155 @@
+/* لعبة وهمية كتبناها للفحص: فيها كائن نص ودالتا التجهيز والرسم بشكل محرك WOLF 2.x، ولا شيء من ملفات أي لعبة.
+   تعرض ما يطلبه ملف scene.txt وتطبع ما رسمته. الأوامر، سطر لكل أمر:
+   T <رقم الكائن> <نص بالست عشري>   ضع هذا النص الأصلي في الكائن
+   D <رقم الكائن>                  ارسم إطاراً واطبع ما ظهر
+   W <رقم الكائن> <ملي ثانية>      ارسم كل 5 ملي ثانية حتى يتغير المعروض أو ينتهي الوقت
+   M <رقم الكائن> <رقم آخر>        انقل الكائن إلى مكان آخر في الذاكرة كما يفعل محرك 2.20
+   G <رمز الحرف بالست عشري>        عرض الحرف كما ترسمه GDI */
+#include <windows.h>
+#include <mmsystem.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#ifndef ARGS
+#define ARGS 0x1c
+#endif
+#define STR_(x) #x
+#define STR(x) STR_(x)
+#define THISCALL __attribute__((thiscall))
+
+typedef struct { DWORD proxy; union { char in[16]; char *out; } u; DWORD n, cap; } Str;
+typedef struct { Str shown, source, drawn; char gap[0xf4 - 3 * 28]; int width; } Text;
+typedef char offsets[sizeof(Str) == 28 && sizeof(Text) == 0xf8 ? 1 : -1];
+#define CHARS(s) ((s)->cap >= 16 ? (s)->u.out : (s)->u.in)
+
+static void set(Str *s, const char *t, DWORD n) {
+    if (n > s->cap) {
+        char *b = malloc(n + 1);
+        if (s->cap >= 16) free(s->u.out);
+        s->u.out = b;
+        s->cap = n;
+    }
+    memcpy(CHARS(s), t, n);
+    CHARS(s)[n] = 0;
+    s->n = n;
+}
+void *THISCALL copy_str(Str *to, const Str *from) __asm__("_copy_str_");
+void *THISCALL copy_str(Str *to, const Str *from) { set(to, CHARS(from), from->n); return to; }
+
+void prepare_body(Text *o) {
+    DWORD i;
+    set(&o->shown, CHARS(&o->source), o->source.n);
+    o->width = 0;
+    for (i = 0; i < o->shown.n; i++) if (CHARS(&o->shown)[i] == 1) i += (BYTE)CHARS(&o->shown)[i + 1]; else o->width += 10;
+}
+int differs(Text *o) { return o->source.n != o->drawn.n || memcmp(CHARS(&o->source), CHARS(&o->drawn), o->source.n); }
+static char frame[20000];
+static int frame_width;
+int draw_body(Text *o, const DWORD *a) {
+    DWORD i;
+    double x = *(const double *)(a + 1);
+    if (x != 1.0) { printf("bad args\n"); exit(3); }
+    if (!(a[0] & 255)) return 7;
+    for (i = 0; i < o->shown.n; i++) sprintf(frame + 2 * i, "%02x", (BYTE)CHARS(&o->shown)[i]);
+    frame[2 * i] = 0;
+    frame_width = o->width;
+    return 7;
+}
+
+/* بداية كل دالة بالبايتات التي يولّدها مترجم المحرك نفسه */
+__asm__(".intel_syntax noprefix\n.text\n"
+        "_prepare_:\n"
+#ifdef UNKNOWN
+        "nop\n"
+        ".byte 0x55,0x8b,0xec,0x83,0xec,0x08,0x89,0x4d,0xfc,0x8b,0x45,0xfc,0x83,0xc0,0x1c,0x50,0x90,0x8b,0x4d,0xfc,0x83,0xc1,0x38\n"
+#else
+        ".byte 0x55,0x8b,0xec,0x83,0xec,0x08,0x89,0x4d,0xfc,0x8b,0x45,0xfc,0x83,0xc0,0x1c,0x50,0x8b,0x4d,0xfc,0x83,0xc1,0x38\n"
+#endif
+        "call _copy_\n"
+        "push dword ptr [ebp-4]\ncall _prepare_body\nadd esp,4\n"
+        ".byte 0x8b,0xe5,0x5d,0xc3\n"
+        "_copy_: jmp _copy_str_\n"
+        "_draw_:\n"
+        ".byte 0x55,0x8b,0xec,0x6a,0xff,0x68,0,0,0,0\n"
+        "sub esp,8\nmov [ebp-16],ecx\n"
+        "push ecx\ncall _differs\nadd esp,4\ntest eax,eax\njz 1f\n"
+        "mov ecx,[ebp-16]\ncall _prepare_\n"
+        "1: lea eax,[ebp+8]\npush eax\npush dword ptr [ebp-16]\ncall _draw_body\nadd esp,8\n"
+        ".byte 0x8b,0xe5,0x5d\nret " STR(ARGS) "\n"
+        ".att_syntax\n");
+extern char draw_[] __asm__("_draw_");
+
+static int paint(Text *o, DWORD on) {
+#if ARGS == 0x1c
+    return ((int(THISCALL *)(Text *, DWORD, double, double, double))draw_)(o, on, 1.0, 2.0, 1.0);
+#else
+    return ((int(THISCALL *)(Text *, DWORD, double, double))draw_)(o, on, 1.0, 2.0);
+#endif
+}
+
+int main(void) {
+    static Text text[8];
+    static char line[40000], was[20000];
+    Text *o;
+    FILE *f = fopen("scene.txt", "r");
+    int i, k, ms;
+    HDC d = CreateCompatibleDC(0);
+    HFONT font = CreateFontW(-100, 0, 0, 0, 400, 0, 0, 0, SHIFTJIS_CHARSET, 0, 0, 0, 0, L"MS Gothic");
+    SelectObject(d, font);
+    setvbuf(stdout, 0, _IONBF, 0);
+    for (i = 0; i < 8; i++) text[i].shown.cap = text[i].source.cap = text[i].drawn.cap = 15;
+    if (!f || !timeGetTime()) return 2;
+    timeBeginPeriod(1);
+    while (fgets(line, sizeof line, f)) {
+        char *hex = line + 4;
+        if (line[0] == 'G') {
+            WCHAR w = (WCHAR)strtol(line + 2, 0, 16);
+            static const MAT2 m = {{0, 1}, {0, 0}, {0, 0}, {0, 1}};
+            GLYPHMETRICS g = {0};
+            SIZE z = {0};
+            GetGlyphOutlineW(d, w, GGO_METRICS, &g, 0, 0, &m);
+            GetTextExtentPoint32W(d, &w, 1, &z);
+            if (!TextOutW(d, 0, 0, &w, 1)) z.cx = -1;
+            printf("glyph %x %d %ld\n", w, g.gmCellIncX, z.cx);
+            continue;
+        }
+        o = &text[(line[2] - '0') & 7];
+        if (line[0] == 'M') {
+            text[(line[4] - '0') & 7] = *o;
+            memset(o, 0, sizeof *o);
+            o->shown.cap = o->source.cap = o->drawn.cap = 15;
+        } else if (line[0] == 'T') {
+            static char raw[20000];
+            for (k = 0; hex[2 * k] > ' '; k++) { unsigned v; sscanf(hex + 2 * k, "%2x", &v); raw[k] = (char)v; }
+            set(&o->source, raw, k);
+        } else if (line[0] == 'D' || line[0] == 'W') {
+            DWORD t0 = timeGetTime(), slow = 0;
+            char *src = CHARS(&o->source);
+            static char copy[20000];
+            k = o->source.n;
+            memcpy(copy, src, k + 1);
+            ms = line[0] == 'W' ? atoi(hex) : 0;
+            strcpy(was, "");
+            /* كالمحرك: القياس مرة حين يوضع النص (منه يُحسب المربع)، ثم الرسم وحده كل إطار */
+            if (differs(o) && paint(o, 0) != 7) return 3;
+            for (;;) {
+                DWORD t1 = timeGetTime();
+                if (paint(o, 1) != 7) { printf("bad return\n"); return 3; }
+                t1 = timeGetTime() - t1;
+                if (t1 > slow) slow = t1;
+                /* منطق اللعبة يرى أصله دائماً، وبالمكان نفسه في الذاكرة */
+                if (src != CHARS(&o->source) || (int)o->source.n != k || memcmp(src, copy, k + 1) || differs(o)) {
+                    printf("source changed\n");
+                    return 4;
+                }
+                if (!*was) strcpy(was, frame);
+                if (!ms || strcmp(was, frame) || timeGetTime() - t0 > (DWORD)ms) break;
+                Sleep(5);
+            }
+            printf("%c %ld %d %lu %s\n", line[0], (long)(o - text), frame_width, slow, frame);
+        }
+    }
+    timeEndPeriod(1);
+    printf("end\n");
+    return 0;
+}
