@@ -37,6 +37,8 @@ def install_sheet(self, g, go, mac=None):
     d.data = None
     steam = g["store"] == "steam"
     via_steam = steam and steamwin_installed() and bool(steamwin_logged_in())  # الفرع والإضافات يقرأها ستيم لويندوز
+    read = (lambda: steam_install_info(g["id"])) if via_steam else (lambda: gog_install_info(g)) if g["store"] == "gog" and \
+        os.name != "nt" and store_account("gog") else None
 
     def field(title, *ws):
         w = QtWidgets.QWidget()
@@ -117,7 +119,7 @@ def install_sheet(self, g, go, mac=None):
     d.free_lbl = ar_label("", "muted", True)
     loc_w = field("مكان التثبيت", lr, d.free_lbl)
 
-    # ---- الفرع والإضافات (تُملأ بعد قراءة بيانات ستيم) ----
+    # ---- الفرع والإضافات (تُملأ بعد قراءة بيانات المتجر) ----
     d.branch = QtWidgets.QComboBox()
     d.branch.setObjectName("pillCombo")
     d.branch.setAccessibleName("إصدار اللعبة")
@@ -182,7 +184,7 @@ def install_sheet(self, g, go, mac=None):
             return
         down, disk = steam_install_size(d.data, d.branch.currentData(), off()) if d.data else (0, 0)
         d.size_lbl.setText("\u200f" + ("تنزّل %s، وتشغل %s بعد التثبيت" % (fmt_size(down), fmt_size(disk)) if disk else
-                                       "جارٍ قراءة حجمها من Steam…" if d.busy else "يظهر حجمها عند بدء التنزيل"))
+                                       "جارٍ قراءة حجمها من %s…" % STORE_NAMES[g["store"]] if d.busy else "يظهر حجمها عند بدء التنزيل"))
         d.size_lbl.show()
         root = d.loc.currentData()
         free, short_by, where = disk_free(root), 0, ""
@@ -223,9 +225,9 @@ def install_sheet(self, g, go, mac=None):
     def job():
         data = None
         try:
-            data = steam_install_info(g["id"])
+            data = read()
         except Exception as ex:  # noqa — بلا بيانات: تبقى النافذة بالمكان وحده
-            _diag("steam install info: %r" % ex)
+            _diag("install info: %r" % ex)
 
         def done():
             try:
@@ -233,11 +235,11 @@ def install_sheet(self, g, go, mac=None):
             except RuntimeError:  # أُغلقت النافذة
                 pass
         self.bridge.ui.emit(done)
-    d.busy = via_steam
+    d.busy = bool(read)
     d.loc.currentIndexChanged.connect(sync)
     d.branch.currentIndexChanged.connect(sync)
     sync()
-    if via_steam:
+    if read:
         threading.Thread(target=job, daemon=True).start()
     self.inst_dlg = d
     d.setWindowModality(Qt.WindowModality.WindowModal)

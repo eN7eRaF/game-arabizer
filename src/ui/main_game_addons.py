@@ -5,7 +5,7 @@ ADDONS_FIRST = 5  # صفوف كل مجموعة قبل «عرض الكل»: لب�
 ADDONS_EXTRA = {"music": "موسيقى، لا تغيّر اللعبة", "art": "ملفات مرافقة، لا تغيّر اللعبة"}
 
 
-def game_addons(self, p, e, v):
+def game_addons(self, p, v):
     """مكان البطاقة في آخر الصفحة. يبقى مخفياً حتى يصل محتواها."""
     host = QtWidgets.QWidget()
     hl = QtWidgets.QVBoxLayout(host)
@@ -15,7 +15,7 @@ def game_addons(self, p, e, v):
     host.ready = True
     v.addWidget(host)
     old, self.addons_host = getattr(self, "addons_host", None), host
-    if e.get("appid") and os.path.isdir(p):
+    if os.path.isdir(p):
         host.root = p
         if old is not None and old.root == p and old.data:  # الصفحة نفسها تُبنى من جديد: بطاقتها كما كانت، بلا قفزة
             self.addons_fill(host, old.data, False)
@@ -39,15 +39,15 @@ def addons_load(self, host):
         facts = store = None
         try:
             facts = game_dlc_facts(p, e)
-            store = steam_dlc_saved(facts["id"]) if facts else None
-            if facts and steam_dlc_old(store):
-                put(steam_dlc_card(facts, store), False)
-                store = steam_dlc_fetch(facts["id"], [x["id"] for x in facts["local"]])
-                steam_dlc_save(facts["id"], store)
+            store = dlc_saved(facts["store"], facts["id"]) if facts else None
+            if facts and dlc_old(store):
+                put(dlc_card(facts, store), False)
+                store = dlc_fetch(facts)
+                dlc_save(facts["store"], facts["id"], store)
         except Exception as ex:  # noqa — بلا إنترنت: يبقى ما على الجهاز وآخر قائمة محفوظة
             _diag("addons %s: %r" % (os.path.basename(p), ex))
-        data = steam_dlc_card(facts, store) if facts else None
-        if data and steam_dlc_old(store):
+        data = dlc_card(facts, store) if facts else None
+        if data and dlc_old(store):
             data["old"] = True
         put(data, True)
     threading.Thread(target=job, daemon=True).start()
@@ -82,15 +82,19 @@ def addons_card(self, p, data):
     if data["mine"] is not None and data["all"]:
         top.addWidget(ar_label("تملك %d من %d" % (data["mine"], data["all"]), "muted"))
     gl.addLayout(top)
-    rows, by = data["rows"], data["by"]
+    rows, by, store = data["rows"], data["by"], STORE_NAMES[data["store"]]
     notes = []
-    if data["mine"] is None:
+    if data["busy"]:
+        notes.append("اللعبة في التنزيلات الآن، وتتغير إضافاتها بعد اكتمالها.")
+    if data["mine"] is None and data["store"] != "steam" and not by:
+        notes.append("ادخل بحسابك من «%s» ليظهر ما تملكه منها." % settings_path(data["store"]))
+    elif data["mine"] is None:
         notes.append("تعذر معرفة ما تملكه منها على هذا الجهاز.")
     if by == "app" and any(x["own"] for x in rows):
         notes.append("تطبيق Steam يثبّت إضافات هذه اللعبة ويزيلها، من خصائص اللعبة فيه.")
     if data.get("old"):
-        notes.append("تعذر الوصول إلى متجر Steam الآن، فقد تكون الأسعار قديمة." if data["all"] else
-                     "تعذر الوصول إلى متجر Steam الآن، فهذه إضافاتك وحدها.")
+        notes.append("تعذر الوصول إلى متجر %s الآن، فقد تكون الأسعار قديمة." % store if data["all"] else
+                     "تعذر الوصول إلى متجر %s الآن، فهذه إضافاتك وحدها." % store)
     if notes:
         gl.addWidget(ar_label(" ".join(notes), "muted", True))
     play = [x for x in rows if x["kind"] == "play"]
@@ -99,7 +103,7 @@ def addons_card(self, p, data):
         if not some:
             continue
         gl.addWidget(ar_label(title, "setDesc"))
-        made = [self.addons_row(p, x, by) for x in some]
+        made = [self.addons_row(p, x, data["store"]) for x in some]
         gl.addWidget(self.set_card(made))
         if len(made) > self.ADDONS_FIRST + 1:
             for r in made[self.ADDONS_FIRST:]:
@@ -110,18 +114,18 @@ def addons_card(self, p, data):
     return w
 
 
-def addons_row(self, p, x, by):
+def addons_row(self, p, x, store):
     """صف إضافة: اسمها وحالتها، ثم سعرها وزرها."""
     size = fmt_size(x["disk"]) if x["disk"] else ""
     bits, ctl = [], []
     if x["own"]:
         if x["on"]:
-            bits.append("مثبتة" if x["disk"] else "مفعّلة، وملفاتها ضمن اللعبة")
+            bits.append("مثبتة" if x["disk"] or x["can"] else "مفعّلة، وملفاتها ضمن اللعبة")
         else:
             bits.append("تملكها" if x["on"] is None else "تملكها، وغير مثبتة")
         if size:
             bits.append("\u2068%s\u2069" % (size if x["on"] or not x["down"] else fmt_size(x["down"])))
-        if by == "win" and x["disk"]:
+        if x["can"]:
             ctl.append(button("إزالة", "dangerPill", lambda: self.addons_set(p, x, False)) if x["on"] else
                        button("تثبيت", "accentPill", lambda: self.addons_set(p, x, True)))
     else:
@@ -138,13 +142,22 @@ def addons_row(self, p, x, by):
         if cost:
             ctl.append(ar_label(cost, "setTitle"))
         else:
-            bits.append("لا سعر لها في المتجر الآن")
-        ctl.append(button("فتح صفحتها في Steam", "pillBtn", lambda: self.open_url(x["url"])))
+            bits.append("لا سعر لها في المتجر الآن" if store == "steam" else "سعرها في صفحتها")
+        ctl.append(button("فتح صفحتها في " + STORE_NAMES[store], "pillBtn", lambda: self.addons_page(p, x["url"])))
     if x["kind"] != "play":
         bits.append(self.ADDONS_EXTRA[x["kind"]])
     r = self.set_row("\u2068%s\u2069" % x["name"], " · ".join(bits), self.set_ctl(*ctl) if ctl else None)
     r.addon = x["id"]
     return r
+
+
+def addons_page(self, p, url):
+    """صفحة الإضافة الرسمية. قد يشتريها اللاعب منها، فتُقرأ القائمة من جديد حين يعود إلى صفحة اللعبة."""
+    facts = game_dlc_facts(p, lib_get(p) or {})
+    saved = dlc_saved(facts["store"], facts["id"]) if facts else None
+    if saved:
+        dlc_save(facts["store"], facts["id"], dict(saved, t=0))
+    self.open_url(url)
 
 
 def addons_show(self, p):
@@ -159,7 +172,7 @@ def addons_show(self, p):
         return
     self.addons_go = None
     if not host.data:
-        self.toast("لا إضافات لهذه اللعبة", "لم نجد لها إضافات عندك ولا في متجر Steam.", "info")
+        self.toast("لا إضافات لهذه اللعبة", "لم نجد لها إضافات عندك ولا في متجرها.", "info")
         return
 
     def scroll():
@@ -172,8 +185,11 @@ def addons_show(self, p):
 
 
 def addons_set(self, p, x, on):
-    """يثبّت إضافة تملكها أو يزيلها، عبر Steam المخفي. بقية الإضافات تبقى كما هي."""
-    e = lib_get(p) or {}
+    """يثبّت إضافة تملكها أو يزيلها: عبر Steam المخفي، أو من ملفات المتجر. بقية الإضافات تبقى كما هي."""
+    e, j = lib_get(p) or {}, files_job_for(p, ("gog",))
+    if j:
+        self.addons_set_files(p, j, x, on)
+        return
     title, name = "إضافات اللعبة", "\u2068%s\u2069" % x["name"]
     if self.steam_busy_for(p, title):
         return
@@ -194,3 +210,29 @@ def addons_set(self, p, x, on):
         if self.game_path == p:
             self.addons_load(self.addons_host)
     self.install_runtime_ui(work, title, "⏳ أجهّز Steam…", then, title=title)
+
+
+def addons_set_files(self, p, j, x, on):
+    """إضافة لعبة ينزّل البرنامج ملفاتها: التغيير تنزيل كغيره، فيه تقدّمه وإيقافه، ولا تُمس اللعبة حتى يكتمل."""
+    title, name = "إضافات اللعبة", "\u2068%s\u2069" % x["name"]
+    why = self.store_game_busy(j["dest"])
+    if why:
+        QtWidgets.QMessageBox.information(self, title, why)
+        return
+    text = ("تثبيت %s؟" if on else "إزالة %s من جهازك؟ تبقى ملكك وتعيدها متى شئت.") % name
+    more = []
+    if j.get("update_ver"):
+        more.append("وللعبة نسخة أحدث، فتُحدَّث معها.")
+    if not j.get(j["store"] + "_files"):  # ثبّتها مثبّت المتجر: أول مرة تُقارن كل ملفاتها
+        more.append("يقارن البرنامج ملفات اللعبة كلها أولاً. إعداداتك التي تحفظها اللعبة داخل مجلدها قد ترجع لأصلها.")
+    if (not on or more) and QtWidgets.QMessageBox.question(self, title, "\n\n".join([text] + more)) \
+            != QtWidgets.QMessageBox.StandardButton.Yes:
+        return
+    was = j.get("dlc_off") or []
+    off = {y["id"] for y in gog_dlc_local(j, dlc_saved(j["store"], j["id"])) if not y["on"]} | set(was)
+    dl_update(j["key"], dlc_off=sorted(off - {x["id"]} if on else off | {x["id"]}), dlc_was=was,
+              verify=None if j.get(j["store"] + "_files") else True)
+    self.dl_resume(j["key"])
+    self.toast(("تثبيت " if on else "إزالة ") + name, "لا تفتح اللعبة حتى يكتمل.",
+               actions=(("عرض التنزيلات", lambda: self.open_downloads()),))
+    self.open_game(p)

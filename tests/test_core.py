@@ -15357,8 +15357,9 @@ class GogFiles(unittest.TestCase):
             if box:
                 half = len(box) // 2
                 d["smallFilesContainer"] = {"chunks": [self._chunk(box[:half], pid), self._chunk(box[half:], pid)]}
-            ds.append({"productId": pid, "languages": langs, "manifest": self._meta({"depot": d})})
-        m = self._meta(dict({"depots": ds, "installDirectory": "Hero", "products": [{"productId": "1"}, {"productId": "2"}]}, **extra))
+            n = sum(sum(c["size"] for c in i.get("chunks") or []) for i in items)
+            ds.append({"productId": pid, "size": n, "compressedSize": n // 2, "languages": langs, "manifest": self._meta({"depot": d})})
+        m = self._meta(dict({"depots": ds, "installDirectory": "Hero", "products": [{"productId": "1", "name": "Hero"}, {"productId": "2", "name": "Hero: North"}]}, **extra))
         items = [{"build_id": build, "generation": 2, "public": True, "branch": None, "date_published": "2026-0%s" % build,
                   "version_name": "v" + build, "link": "https://cdn.test/v2/meta/" + APP.gog_hash_path(m)},
                  {"build_id": "99", "generation": 2, "public": True, "branch": "beta", "date_published": "2027", "link": "x"}]
@@ -15500,6 +15501,90 @@ class GogFiles(unittest.TestCase):
         self.assertEqual((self.job["err"], os.path.exists(os.path.join(self.dest, "x.txt"))), ("تعمل الآن", False))
         self._run()
         self.assertEqual((self.hits, self._read("x.txt")), ([], b"xx"))
+
+    def test_dlc_removed_and_back(self):
+        """إزالة إضافة تحذف ملفاتها وتعيد ما استبدلته من ملفات اللعبة، ولا تظهر بعدها «نسخة أحدث». وإعادتها تنزّلها وحدها."""
+        self.owned = ["1", "2"]
+        self._publish("1", [("1", ["*"], {"Hero.exe": b"MZ", "map.txt": b"base"}, [], {}),
+                            ("2", ["*"], {"dlc.txt": b"DLC", "map.txt": b"bigger"}, [], {})])
+        self._run()
+        self.assertEqual((self.job["installed_ver"], self._read("map.txt")), ("build:1|2", b"bigger"))
+        b = os.path.join(self.dest, APP.BACKUP_DIR)
+        os.makedirs(b)
+        shutil.move(os.path.join(self.dest, "dlc.txt"), b)
+        with open(os.path.join(self.dest, "dlc.txt"), "wb") as f:
+            f.write("عربي".encode())
+        _p, msg = self._run(dlc_off=["2"], dlc_was=[])
+        self.assertIn("للإضافات", msg)
+        self.assertEqual((self.job["installed_ver"], self.job["dlc_was"], self._read("map.txt")), ("build:1|", None, b"base"))
+        self.assertFalse(os.path.exists(os.path.join(self.dest, "dlc.txt")) or os.path.exists(os.path.join(b, "dlc.txt")))
+        self.assertEqual(APP.dl_check_updates(["gog:1"]), [])
+        self._run(dlc_off=[], dlc_was=["2"])
+        self.assertEqual((self._read("dlc.txt"), self._read("map.txt"), len(self.hits)), (b"DLC", b"bigger", 2))
+
+    def test_dlc_choice_cancelled(self):
+        self.owned = ["1", "2"]
+        self._v1()
+        self._run(dlc_off=["2"])
+        self.assertFalse(os.path.exists(os.path.join(self.dest, "dlc.txt")))  # لم يخترها عند التثبيت
+        self.assertEqual(self._run(lambda: True, dlc_off=[], dlc_was=["2"]), (None, None))
+        APP.dl_cancel("gog:1")
+        j = APP.dl_load()["gog:1"]
+        self.assertEqual((j["status"], j["dlc_off"], j["dlc_was"]), ("done", ["2"], None))
+
+    def test_dlc_from_gog_installer(self):
+        """لعبة ثبّتها مثبّت GOG: لا قائمة ملفات محفوظة، فملفات الإضافة المزالة تُعرف من قائمة GOG."""
+        self.owned = ["1", "2"]
+        self._v1()
+        self._run()
+        os.remove(APP._gog_record_path(self.job))
+        for g, n in (("1", "goggame-1.info"), ("2", "goggame-2.info")):
+            with open(os.path.join(self.dest, n), "w") as f:
+                json.dump({"gameId": g, "rootGameId": "1"}, f)
+        APP.dl_update("gog:1", gog_files=None, installed_ver="1.0|5")
+        self.assertEqual([(x["id"], x["on"]) for x in APP.gog_dlc_local(APP.dl_load()["gog:1"], None)], [("2", True)])
+        self._run(dlc_off=["2"], dlc_was=[], verify=True)
+        self.assertFalse(os.path.exists(os.path.join(self.dest, "dlc.txt")))
+        self.assertTrue(os.path.exists(os.path.join(self.dest, "Hero.exe")))
+        self.assertEqual(self.job["did"], "verify")
+
+    def test_dlc_card(self):
+        """بطاقة إضافات لعبة GOG: المملوك والمثبت وحجمه، وسعر ما ليس عنده."""
+        self.owned = ["1", "2"]
+        self._v1()
+        self._run()
+        page = {"title": "Hero", "expanded_dlcs": [
+            {"id": 2, "title": "Hero - North", "links": {"product_card": "https://www.gog.com/game/hero_north"}},
+            {"id": 3, "title": "Hero - South", "links": {"product_card": "https://www.gog.com/game/hero_south"}},
+            {"id": 4, "title": "Other Soundtrack", "links": {"product_card": "https://www.gog.com/game/ost"}},
+            {"id": 5, "title": "Secret", "is_secret": True}]}
+        price = lambda f, b, d: {"final": "SAR\xa0" + f, "base": "SAR\xa0" + b, "discount": d, "finalMoney": {"amount": f}}  # noqa: E731
+        asked = []
+
+        def web(url, timeout=20):
+            if "api.gog.com/products/1?" in url:
+                return json.dumps(page)
+            asked.append(APP.urllib.parse.parse_qs(url.split("?", 1)[1])["query"][0])
+            return json.dumps({"products": [{"id": "3", "price": price("65.65", "109.45", "-40%")}] if len(asked) == 1 else
+                               [{"id": "4", "price": price("0.00", "0.00", None)}]})
+        self._patch("_http_text", web)
+        self._patch("store_account", lambda k: {"id": "me"})
+        facts = APP.game_dlc_facts(self.dest, {})
+        self.assertEqual((facts["store"], facts["id"], facts["by"]), ("gog", "1", "files"))
+        self.assertEqual([(r["name"], r["on"]) for r in APP.dlc_card(facts, None)["rows"]] if APP.dlc_card(facts, None) else [], [])
+        store = APP.dlc_fetch(facts)
+        self.assertEqual(asked[0], "like:Hero")
+        c = APP.dlc_card(facts, store)
+        r = {x["id"]: x for x in c["rows"]}
+        self.assertEqual({k: (x["name"], x["own"], x["on"], x["price"], x["was"], x["off"], x["free"], x["kind"]) for k, x in r.items()}, {
+            "2": ("North", True, True, "", "", 0, False, "play"), "3": ("South", False, None, "65.65 SAR", "109.45 SAR", 40, False, "play"),
+            "4": ("Other Soundtrack", False, None, "", "", 0, True, "music")})
+        self.assertEqual((r["2"]["can"], r["2"]["down"], r["2"]["disk"], r["3"]["can"]), (True, 1, 3, False))
+        self.assertFalse(APP.dlc_card(dict(facts, busy=True), store)["rows"][0]["can"])
+        d = APP.gog_install_info({"id": "1", "works": ["windows"]})
+        self.assertEqual((d["dlc"], d["more"], APP.steam_install_size(d)[1] - APP.steam_install_size(d, off=["2"])[1]),
+                         ([{"id": "2", "name": "North", "down": 1, "disk": 3}], 0, 3))
+        self.assertEqual((c["mine"], c["all"], c["store"], r["3"]["url"]), (1, 3, "gog", "https://www.gog.com/game/hero_south"))
 
     def test_dosbox_comes_from_gog_tools(self):
         """ألعاب DOS في GOG بلا DOSBox: يأتي من مستودع أدواته، ولا يحل محل ملف في اللعبة. مثبّتات ويندوز لا تنزل."""
@@ -17345,13 +17430,13 @@ class SteamDlcCard(unittest.TestCase):
         with mock.patch.object(APP, "_sreq", lambda *a, **k: {"55": {"success": True, "data": {"name": "Echoes"}}}):
             store = APP.steam_dlc_fetch("55")
         self.assertEqual(store["items"], [])
-        self.assertIsNone(APP.steam_dlc_card({"by": "win", "owned": {55}, "local": []}, store))
+        self.assertIsNone(APP.dlc_card({"store": "steam", "by": "win", "owned": {55}, "local": []}, store))
 
     def test_owned_and_not(self):
         store, _ = self._fetch(["25"])
         local = [{"id": "21", "name": "Ashes", "down": 5, "disk": 7, "on": True},
                  {"id": "25", "name": "Hidden", "down": 1, "disk": 2, "on": False}]
-        c = APP.steam_dlc_card({"by": "win", "owned": {55, 21, 25, 22}, "local": local}, store)
+        c = APP.dlc_card({"store": "steam", "by": "win", "owned": {55, 21, 25, 22}, "local": local}, store)
         self.assertEqual((c["mine"], c["all"]), (3, 5))
         r = {x["id"]: x for x in c["rows"]}
         self.assertEqual({k: (x["own"], x["on"]) for k, x in r.items()}, {
@@ -17360,19 +17445,19 @@ class SteamDlcCard(unittest.TestCase):
 
     def test_hidden_and_not_owned_stays_out(self):
         store, _ = self._fetch(["25"])
-        c = APP.steam_dlc_card({"by": "win", "owned": {55}, "local": []}, store)
+        c = APP.dlc_card({"store": "steam", "by": "win", "owned": {55}, "local": []}, store)
         self.assertNotIn("25", [x["id"] for x in c["rows"]])
         self.assertEqual((c["mine"], c["all"]), (0, 4))
 
     def test_unknown_ownership_is_said(self):
         store, _ = self._fetch()
-        c = APP.steam_dlc_card({"by": None, "owned": None, "local": []}, store)
+        c = APP.dlc_card({"store": "steam", "by": None, "owned": None, "local": []}, store)
         self.assertIsNone(c["mine"])
         self.assertEqual({x["own"] for x in c["rows"]}, {None})
 
     def test_offline_shows_what_is_owned(self):
         local = [{"id": "21", "name": "Ashes", "down": 5, "disk": 7, "on": True}]
-        c = APP.steam_dlc_card({"by": "win", "owned": {55, 21}, "local": local}, None)
+        c = APP.dlc_card({"store": "steam", "by": "win", "owned": {55, 21}, "local": local}, None)
         self.assertEqual([(x["name"], x["own"], x["on"], x["price"]) for x in c["rows"]], [("Ashes", True, True, "")])
         self.assertIsNone(c["all"])  # لا نعرف كم في المتجر
 
@@ -17407,13 +17492,13 @@ class SteamDlcCard(unittest.TestCase):
 
     def test_saved_result(self):
         with tempfile.TemporaryDirectory() as d, mock.patch.object(APP, "CACHE_DIR", d):
-            self.assertIsNone(APP.steam_dlc_saved("55"))
+            self.assertIsNone(APP.dlc_saved("steam", "55"))
             store, _ = self._fetch()
-            APP.steam_dlc_save("55", store)
-            self.assertEqual(APP.steam_dlc_saved("55"), store)
-            self.assertFalse(APP.steam_dlc_old(store))
-            self.assertTrue(APP.steam_dlc_old(dict(store, t=store["t"] - 86400)))
-            self.assertTrue(APP.steam_dlc_old(None))
+            APP.dlc_save("steam", "55", store)
+            self.assertEqual(APP.dlc_saved("steam", "55"), store)
+            self.assertFalse(APP.dlc_old(store))
+            self.assertTrue(APP.dlc_old(dict(store, t=store["t"] - 86400)))
+            self.assertTrue(APP.dlc_old(None))
 
 
 class InstallOptions(unittest.TestCase):

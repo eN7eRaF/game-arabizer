@@ -3594,7 +3594,7 @@ def drive():
         ok("✔ التحقق من ملفات لعبة Steam وإعادة تعريبها")
 
         state["step"] = "steam dlc"  # بطاقة «إضافات اللعبة (DLC)»: ما تملكه وما في المتجر، والتثبيت والإزالة، وزر «إدارة الإضافات»
-        _names = ("game_dlc_facts", "steam_dlc_saved", "steam_dlc_save", "steam_dlc_fetch", "steam_dlc_state", "steamwin_dlc_set")
+        _names = ("game_dlc_facts", "dlc_saved", "dlc_save", "steam_dlc_fetch", "steam_dlc_state", "steamwin_dlc_set")
         _keep = {k: getattr(app_mod, k) for k in _names}
         _e0 = app_mod.lib_get(renpy) or {}
         _set, _said, _urls, _asked, _toast0, _open0 = [], [], [], [], w.toast, w.open_url
@@ -3608,9 +3608,9 @@ def drive():
                  _it("31", "Harbor Story", price="22.49 SAR", was="74.95 SAR", off=70), _it("32", "Free Costume Pack", free=True),
                  _it("33", "Chapter V"), _it("40", "Digital Artbook", price="7.18 SAR")]
         _shop += [_it(str(60 + i_), "Costume %d" % i_, price="3.75 SAR") for i_ in range(6)]
-        app_mod.game_dlc_facts = lambda p_, e_: {"id": "55", "by": "win", "owned": {55, 21, 22, 23}, "local": _mine()}
-        app_mod.steam_dlc_saved = lambda a_: None
-        app_mod.steam_dlc_save = lambda a_, s_: None
+        app_mod.game_dlc_facts = lambda p_, e_: {"store": "steam", "id": "55", "by": "win", "owned": {55, 21, 22, 23}, "local": _mine()}
+        app_mod.dlc_saved = lambda *a_: None
+        app_mod.dlc_save = lambda *a_: None
         app_mod.steam_dlc_fetch = lambda a_, m_=(): (_asked.append(list(m_)), {"t": time.time(), "items": _shop})[1]
         app_mod.steam_dlc_state = lambda a_: {"more": 0, "dlc": _mine()}
         app_mod.steamwin_dlc_set = lambda p_, a_, off_, pr, st: (_set.append(off_), _on.update({k: k not in off_ for k in _on}))
@@ -3667,6 +3667,43 @@ def drive():
                 setattr(app_mod, k, v)
             app_mod.lib_set(renpy, appid=_e0.get("appid"))
         ok("✔ بطاقة إضافات لعبة Steam: المملوك والمتجر، والتثبيت والإزالة")
+
+        state["step"] = "gog dlc"  # لعبة GOG: التغيير تنزيل كغيره، والبطاقة تقول ذلك حتى يكتمل
+        _names = ("gog_dlc_fetch", "store_account")
+        _keep = {k: getattr(app_mod, k) for k in _names}
+        _went, _toast0, _resume0, _e0 = [], w.toast, w.dl_resume, app_mod.lib_get(renpy) or {}
+        app_mod.store_account = lambda k_: {"name": "me"} if k_ == "gog" else _keep["store_account"](k_)
+        app_mod.gog_dlc_fetch = lambda j_: {"t": time.time(), "owned": ["77", "78", "79"], "base": [1, 2],
+                                            "parts": {"78": [5 << 20, 9 << 20], "79": [3 << 20, 4 << 20]}, "items": [
+            _it("78", "North", url="https://www.gog.com/game/north"), _it("79", "East"),
+            _it("80", "South", price="65.65 SAR", was="109.45 SAR", off=40, url="https://www.gog.com/game/south")]}
+        w.toast = lambda *a_, **k_: None
+        w.dl_resume = lambda k_: (_went.append(k_), app_mod.dl_update(k_, status="queued"))
+        app_mod.dl_save(dict(app_mod.dl_load(), **{"gog:77": {
+            "key": "gog:77", "base_key": "gog:77", "store": "gog", "id": "77", "title": "Hero", "dest": renpy, "status": "done",
+            "gog_files": True, "installed_ver": "build:1|78", "files": [], "t": 1}}))
+        try:
+            w.open_game(renpy)
+            yield from until(lambda: w.addons_host.ready)
+            assert _btn("78").text() == "إزالة" and _btn("79").text() == "تثبيت" and "GOG" in _btn("80").text(), _txt(w.addons_host)
+            assert "تملك 2 من 3" in _txt(w.addons_host) and "65.65 SAR" in _txt(_rows()["80"])
+            _btn("79").click()
+            yield from until(lambda: w.addons_host.ready and "التنزيلات الآن" in _txt(w.addons_host))
+            _j = app_mod.dl_load()["gog:77"]
+            assert _went == ["gog:77"] and _j["dlc_off"] == [] and _j["dlc_was"] == [], _j
+            assert not _rows()["79"].findChildren(QtWidgets.QPushButton)
+            app_mod.dl_update("gog:77", status="done", dlc_was=None)
+            w.open_game(renpy)
+            yield from until(lambda: w.addons_host.ready and _rows()["78"].findChildren(QtWidgets.QPushButton))
+            _btn("78").click()
+            assert app_mod.dl_load()["gog:77"]["dlc_off"] == ["78", "79"], app_mod.dl_load()["gog:77"]
+        finally:
+            w.toast, w.dl_resume = _toast0, _resume0
+            for k, v in _keep.items():
+                setattr(app_mod, k, v)
+            app_mod.dl_save({k_: v_ for k_, v_ in app_mod.dl_load().items() if k_ != "gog:77"})
+            w.open_game(renpy)
+        ok("✔ بطاقة إضافات لعبة GOG: التثبيت والإزالة من التنزيلات")
 
         state["step"] = "steam cloud conflict"  # «أي حفظ يبقى؟»: الوقتان، والاختيار يُطبَّق ثم تُشغَّل اللعبة، و«لاحقاً» لا يغيّر شيئاً
         _keep = {k: getattr(app_mod, k) for k in ("steam_cloud_conflicts", "steam_cloud_resolve")}

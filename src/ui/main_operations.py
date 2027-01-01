@@ -723,6 +723,8 @@ def build_game_menu(self, p, it):
             tl.addAction("📦  إضافات اللعبة…", lambda *_: main.addons_show(p))
     if os.path.isdir(p) and main.store_game_job(p):
         tl.addAction("🩺  التحقق من ملفات اللعبة وإصلاحها…", lambda *_: main.store_verify_ui(p))
+        if files_job_for(p, ("gog",)):
+            tl.addAction("📦  إضافات اللعبة…", lambda *_: main.addons_show(p))
     tl.addAction("📤  الإبلاغ عن مشكلة", lambda *_: main.report_ui(p))
     if it.get("engine") == "unity" and os.path.isdir(os.path.join(p, "BepInEx")):
         tl.addAction("🔤  مربعات بدل الحروف؟ اختر الخط…", lambda *_: main.tmp_font_cycle_ui(p))
