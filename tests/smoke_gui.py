@@ -2067,7 +2067,7 @@ def drive():
             assert _ap[-1][0] == "amazon" and _ap[-1][2].startswith("https://www.amazon.com/ap/signin?"), _ap
             _ap[-1][1]({"kind": "amazon", "url": "https://www.amazon.com/?openid.oa2.authorization_code=ONE"})
             yield from until(lambda: w._store_login["phase"] in ("done", "fail"))
-            assert w._store_login["phase"] == "done", [x_.text() for x_ in w._store_login["dlg"].findChildren(QtWidgets.QLabel)]
+            assert w._store_login["phase"] == "done", open(os.path.join(app_mod.CACHE_DIR, "logs", "accounts.log"), encoding="utf-8").read()[-600:]
             shot(w._store_login["dlg"], "login-amazon")
             w._store_login["dlg"].reject()
             assert app_mod.store_account("amazon")["name"] == "Mo"

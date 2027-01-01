@@ -4824,6 +4824,10 @@ class SettingsSaveWhileRead(unittest.TestCase):
         with mock.patch.object(os, "replace", busy):
             APP.save_cfg({"lib_view": "wide"}, fp)
         self.assertEqual(json.loads(_read(fp)), {"lib_view": "wide"})
+        left[0], acc = 3, os.path.join(tmp, "stores.json")  # والدخول إلى حساب: كان ينتهي بـ«انقطع الاتصال» (5.221.5، فحص ويندوز)
+        with mock.patch.object(os, "replace", busy), mock.patch.object(APP, "STORES_FILE", acc):
+            APP.stores_save({"amazon": {"name": "a"}})
+        self.assertEqual(json.loads(_read(acc)), {"amazon": {"name": "a"}})
 
 
 class DlStatusInMemory(unittest.TestCase):
