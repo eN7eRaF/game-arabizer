@@ -362,6 +362,8 @@ ICON_SVG = {
     "viewCover": '<rect x="3" y="4" width="5" height="16" rx="1.2"/><rect x="9.5" y="4" width="5" height="16" rx="1.2"/>'
                  '<rect x="16" y="4" width="5" height="16" rx="1.2"/>',
     "viewWide": '<rect x="3" y="4" width="18" height="7" rx="1.5"/><rect x="3" y="13.5" width="18" height="7" rx="1.5"/>',
+    "viewList": '<path d="M3 6h11M3 12h11M3 18h11"/><rect x="17" y="4" width="4" height="4" rx="1"/>'
+                '<rect x="17" y="10" width="4" height="4" rx="1"/><rect x="17" y="16" width="4" height="4" rx="1"/>',
     "viewMini": "".join('<rect x="%s" y="%s" width="4.4" height="4.4" rx="1"/>' % (x_, y_)
                         for x_ in (3, 9.8, 16.6) for y_ in (3, 9.8, 16.6)),
     "dots": '<circle cx="12" cy="5" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="12" cy="19" r="1.4"/>',

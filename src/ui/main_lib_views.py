@@ -62,6 +62,8 @@ def lib_view_apply(self):
     v = self.lib_view_now()
     for s in self.sections:
         s.set_view(*v)
+    self.sections_box.setSpacing(12 if v[0] == "list" else 26)  # العناوين قريبة من سطورها
+    self.lib_head.sync()
     self.lib_view_btn_sync()
 
 

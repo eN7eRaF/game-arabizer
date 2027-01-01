@@ -591,7 +591,7 @@ def cover_image(path, w, h, name, r=12, wide=False, dpr=1.0):
         gr.setColorAt(1, QtGui.QColor.fromHsv(hue, 105, 62))
         p.fillRect(0, 0, w, h, gr)
         k = w / dpr  # عرضها على الشاشة
-        if k >= 60:
+        if k >= 60 and h / dpr >= 60:  # في القائمة الاسم بجانب الصورة
             f = QtGui.QFont(QtWidgets.QApplication.font())
             f.setPixelSize(max(round((13 if k >= 120 else 10) * dpr), min(w, h) // (6 if wide else 11)))
             f.setWeight(QtGui.QFont.Weight.Medium)

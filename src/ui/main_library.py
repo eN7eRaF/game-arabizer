@@ -1,6 +1,8 @@
 # @arabizer-part indent=8
 # ================= الصفحة الرئيسية: مكتبة الألعاب («السهل الممتنع») =================
-LIB_SORTS = ("آخر نشاط", "الاسم (أ - ي)", "وقت اللعب", "تجميع حسب المحرك", "تجميع حسب المصدر")
+LIB_SORTS = ("آخر نشاط", "الاسم (أ - ي)", "وقت اللعب", "تجميع حسب المحرك", "تجميع حسب المصدر", "اكتمال التعريب",
+             "آخر مرة لعبتها")  # الرقم محفوظ في الإعدادات: الجديد في الآخر
+LIB_SORT_MENU = (0, 6, 1, 2, 5, 3, 4)
 
 def build_home(self):
     main_ = self
@@ -31,6 +33,7 @@ def build_home(self):
             main_.lib_kbd_sync()
             main_.steam_card_sync()
             main_.store_cards_sync()
+            QtCore.QTimer.singleShot(0, main_.lib_head.sync)  # بعد أن تأخذ الأقسام عرضها الجديد
     page = HomePage()
     self.home_page = page
     outer = QtWidgets.QVBoxLayout(page)
@@ -89,6 +92,7 @@ def build_home(self):
     self.lib_filter = {"part": "wait", "none": "wait"}.get(f0, f0 if f0 in ("all", "done", "wait") else "all")
     self.lib_source = "all"
     self.lib_sort = max(0, min(int(cfg.get("lib_sort", 0) or 0), len(self.LIB_SORTS) - 1))
+    self.lib_rev = bool(cfg.get("lib_rev"))
 
     # حالة فارغة: منطقة إفلات كبيرة
     self.home_stack = QtWidgets.QStackedWidget()
@@ -130,6 +134,9 @@ def build_home(self):
     self.sections_box.insertWidget(0, self.build_lib_hero())
     self.sections_box.insertWidget(1, self.build_lib_bar())
     self.sections_box.insertWidget(2, self.build_lib_new())
+    self.lib_head = LibHead(self)
+    self.lib_head.hide()
+    self.sections_box.insertWidget(3, self.lib_head)
     scroll.setWidget(body)
     self.home_stack.addWidget(scroll)
     mid = QtWidgets.QHBoxLayout()
@@ -379,8 +386,8 @@ def build_lib_menu(self):
     m = QtWidgets.QMenu(self)
     m.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
     grp = QtGui.QActionGroup(m)
-    for i, t in enumerate(self.LIB_SORTS):
-        a = m.addAction(t, lambda i=i: self.lib_set_sort(i))
+    for i in self.LIB_SORT_MENU:
+        a = m.addAction(self.LIB_SORTS[i], lambda i=i: self.lib_set_sort(i))
         a.setCheckable(True)
         a.setChecked(i == self.lib_sort)
         grp.addAction(a)
@@ -394,8 +401,14 @@ def build_lib_menu(self):
     return m
 
 
-def lib_set_sort(self, i):
+def lib_col_sort(self, i):
+    """عنوان عمود في القائمة: يرتّب به، وإن كان الترتيب به يعكسه."""
+    self.lib_set_sort(i, i == self.lib_sort and not self.lib_rev)
+
+
+def lib_set_sort(self, i, rev=False):
     self.lib_sort = cfg["lib_sort"] = i
+    self.lib_rev = cfg["lib_rev"] = bool(rev)
     save_cfg(cfg)
     self.refresh_library()
 
@@ -695,34 +708,28 @@ def _do_refresh_library(self):
         items = [x for x in items if os.path.exists(x.get("path", "")) and
                  (find_launch(x) or {}).get("kind") in ("win", "nwjs", "renpy_sdk", "mkxpz", "qspider", "qnav", "love")]
     mode = self.lib_sort
-    if mode == 1:
-        items.sort(key=lambda x: x.get("name", "").lower())
-    elif mode == 2:
-        items.sort(key=lambda x: -(x.get("playtime") or 0))
-    else:
-        items.sort(key=lambda x: -max(x.get("last_played") or 0, x.get("updated") or 0, x.get("added") or 0))
+    self.update_home_hero(every)  # قبل owned_cards: «غير مثبتة» تكتب عددها مكانه
+    cards = self.lib_sorted(self.owned_cards(q) if owned else [GameCard(self, x) for x in items])
     self.lib_any = bool(every)
     self.home_stack.setCurrentIndex(1 if every or self.stores_linked() else 0)
     if BIGMODE["on"]:
-        self.shelf.set_items(items)
+        self.shelf.set_items([c.it for c in cards if isinstance(c, GameCard)])
     self.big_shelf_sync()
-    self.update_home_hero(every)
     if q:
         self.lib_count.setText("%s لهذا البحث" % ar_n(len(items), "لعبة واحدة", "لعبتان", "ألعاب", "لعبة") if items else
                                "لا نتائج لهذا البحث")
         one = next(iter(hits.values()), "") if len(hits) == 1 else ""
         if one:
             self.lib_count.setText("«%s» في %s" % (one[:60], (lib_get(next(iter(hits))) or {}).get("name", "")))
-    cards = self.owned_cards(q) if owned else [GameCard(self, x) for x in items]
     if q or f != "all" or self.lib_source != "all" or cfg.get("lib_recent", True) is False:
         self.cont_card.hide()
     parts = [("", cards)]
     if mode == 4 or mode == 3 and not owned:  # تجميع حسب المصدر أو المحرك (الأكثر ألعاباً أولاً)
         bucket = {}
         for c in cards:
-            k_ = c.side() if mode == 4 else lib_engine_name(c.it)
+            k_ = c.side() if mode == 4 else c.engine()
             bucket.setdefault(k_, []).append(c)
-        parts = sorted(bucket.items(), key=lambda kv: (-len(kv[1]), kv[0]))
+        parts = sorted(bucket.items(), key=lambda kv: (-len(kv[1]), kv[0]), reverse=self.lib_rev)
         if dls:
             parts.insert(0, ("تتنزّل الآن", []))
     if dls:
@@ -746,13 +753,25 @@ def _do_refresh_library(self):
     if self.pages.currentIndex() == 4 and getattr(self, "game_path", None) and lib_get(self.game_path):
         self.open_game(self.game_path)
 
+def lib_sorted(self, cards):
+    """بالترتيب المختار. المتساوية بالاسم. التجميع: داخل كل قسم الأحدث نشاطاً، و«غير مثبتة» بلا محرك فبالاسم."""
+    mode, rev = self.lib_sort, self.lib_rev
+    by = {1: None, 2: lambda c: c.played(), 5: lambda c: c.state()[2] or 0, 6: lambda c: c.last()}.get(mode, lambda c: c.recent())
+    if mode == 3 and self.lib_filter == "not":
+        by = None
+    cards = sorted(cards, key=lambda c: c.name.lower(), reverse=rev and mode == 1)
+    if by:
+        cards.sort(key=by if rev and mode not in (3, 4) else lambda c: -by(c))
+    return cards
+
+
 def lib_sections_fill(self, parts):
     """يوزع الألعاب [(العنوان، [LibCard])] على أقسام المكتبة: القسم الموجود يبقى مكانه وتتبدل ألعابه، فلا تُبنى الصفحة
     من جديد ولا يتحرك التمرير، والتحديد يبقى على لعبته ولو انتقلت إلى قسم آخر."""
     pad = getattr(self, "pad", None)
     was = next((g for g in self.grids if g.currentRow() >= 0), None)
     sel = was.card(was.currentIndex()).key if was else None
-    pos = self.sections_box.indexOf(self.lib_new_box) + 1
+    pos = self.sections_box.indexOf(self.lib_head) + 1
     while len(self.sections) < len(parts):
         s = LibSection(self)
         self.sections_box.insertWidget(pos + len(self.sections), s)
@@ -766,6 +785,7 @@ def lib_sections_fill(self, parts):
     for s, (title, cards) in zip(self.sections, parts):
         s.fill(title, cards)
     self.grids = [s.grid for s in self.sections]
+    self.lib_head.sync()
     now = self.lib_cards.get(sel)
     if now is not None and now.grid is not was:
         now.grid.setCurrentRow(now.grid.rows[sel])

@@ -36,6 +36,29 @@ class LibCard:
     def press(self):
         """ضغطة الزر الذي على الغلاف."""
 
+    def row_button(self):
+        """زر سطرها في القائمة: (نصه، شكله) أو None. الشكل off: خبر لا يُضغط."""
+        return None
+
+    def row_press(self):
+        """ضغطة زر السطر."""
+
+    def played(self):
+        """وقت اللعب بالثواني."""
+        return 0
+
+    def last(self):
+        """آخر مرة لُعبت."""
+        return 0
+
+    def recent(self):
+        """آخر نشاط لها: لعب أو تعريب أو تثبيت."""
+        return self.last()
+
+    def engine(self):
+        """محركها، للتجميع."""
+        return ""
+
     def can_play(self):
         return False
 
@@ -98,6 +121,26 @@ class GameCard(LibCard):
 
     def press(self):
         self.main.arabize_fresh(self.path)
+
+    def row_button(self):
+        if self.running():
+            return "تعمل الآن", "off"
+        return self.button(True) or (("العب", "play") if self.can_play() else None)
+
+    def row_press(self):
+        (self.press if self.button(True) else self.play)()
+
+    def played(self):
+        return self.it.get("playtime") or 0
+
+    def last(self):
+        return self.it.get("last_played") or 0
+
+    def recent(self):
+        return max(self.last(), self.it.get("updated") or 0, self.it.get("added") or 0)
+
+    def engine(self):
+        return lib_engine_name(self.it)
 
     def can_play(self):
         return not self.running() and os.path.exists(self.path)
@@ -182,6 +225,18 @@ class DlCard(StoreArtCard):
     def tip(self):
         return "\n".join(x for x in (self.name, self.j.get("err") if self.j.get("status") == "error" else "") if x)
 
+    def side(self):
+        return STORE_NAMES.get(self.j.get("store"), "") if self.grid is not None and self.grid.view == "list" else ""
+
+    def row_button(self):
+        act = self.main.dl_actions(self.dl_key)
+        return (act[0][0], "light") if act else None
+
+    def row_press(self):
+        act = self.main.dl_actions(self.dl_key)
+        if act:
+            act[0][1]()
+
     def open(self):
         self.main.dl_open_game(self.dl_key)
 
@@ -220,6 +275,18 @@ class OwnedCard(StoreArtCard):
 
     def press(self):
         self.main.store_action(self.g)
+
+    def row_button(self):
+        return self.main.stores_action_text(self.g), "off" if self.key in self.main.stores_busy else "light"
+
+    def row_press(self):
+        self.press()
+
+    def played(self):
+        return self.g.get("playtime") or 0
+
+    def last(self):
+        return self.g.get("last_played") or 0
 
     def open(self):
         self.main.owned_open(self.g)
@@ -291,8 +358,8 @@ class CoverStore:
         return hit[0], hit[1][0] is not None
 
     def path(self, key, wide=False):
-        """ملف الصورة المعروضة للعبة، أو None."""
-        return next((sig[0] for slot, (_pm, sig) in self.pms.items() if slot[0] == key and slot[4] == wide), None)
+        """ملف الصورة المعروضة للعبة (آخر ما رُسم)، أو None."""
+        return next((sig[0] for slot, (_pm, sig) in reversed(self.pms.items()) if slot[0] == key and slot[4] == wide), None)
 
     def _read(self, card, slot, have):
         _key, w, h, dpr, wide = slot

@@ -131,12 +131,6 @@ def owned_cards(self, q):
     self.lib_tabs_sync([{"source": STORE_NAMES[g["store"]]} for g in games])
     if self.lib_source != "all":
         games = [g for g in games if STORE_NAMES[g["store"]] == self.lib_source]
-    if self.lib_sort == 2:
-        games.sort(key=lambda g: (-(g.get("playtime") or 0), g["title"].lower()))
-    elif self.lib_sort == 0:
-        games.sort(key=lambda g: (-(g.get("last_played") or 0), g["title"].lower()))
-    else:
-        games.sort(key=lambda g: g["title"].lower())
     n = ar_n(len(games), "لعبة واحدة", "لعبتان", "ألعاب", "لعبة")
     self.lib_count.setText("جارٍ جلب ألعابك…" if self._stores_loading else
                            ("%s لهذا البحث" % n if q else "%s في حساباتك ليست على جهازك" % n) if games else

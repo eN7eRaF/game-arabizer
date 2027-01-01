@@ -981,16 +981,19 @@ def drive():
             yield 120
             a_ = g_.dele.art_rect(g_.visualRect(g_.model().index(0, 0)))
             assert g_.view == k_ and _pn.isVisible() and app_mod.load_cfg().get("lib_view", "cover") == k_, k_
-            assert abs(a_.height() - a_.width() * _LV[k_]["ratio"]) <= 1 and a_.width() >= _LV[k_]["sizes"][1], (k_, a_)
+            if k_ == "list":
+                assert g_.gridSize().height() == _LV[k_]["sizes"][1] and a_.height() < g_.gridSize().height() < 60, a_
+            else:
+                assert abs(a_.height() - a_.width() * _LV[k_]["ratio"]) <= 1 and a_.width() >= _LV[k_]["sizes"][1], (k_, a_)
             assert _LV[k_]["name"] in w.lib_view_btn.accessibleName()
             _w = []
             for n_ in range(4):
                 _pn.size_.setValue(n_)
                 yield 40
-                _w.append(g_.gridSize().width())
+                _w.append(g_.gridSize().height())
             assert _w == sorted(_w) and len(set(_w)) >= 3, "الحجم لا يكبر: %s %s" % (k_, _w)  # نافذة ضيقة: قد يتساوى أكبر حجمين
             _pn.size_.setValue(1)
-            _cols[k_] = _w[1]
+            _cols[k_] = g_.gridSize().width()
             yield from until(lambda: not w.covers.pending)
             shot(w, "library_%s" % k_)
         assert _cols["mini"] < _cols["cover"] < _cols["wide"], _cols
@@ -1008,7 +1011,7 @@ def drive():
         _sb.setValue(_sb.maximum() // 2)
         yield 60
         _at = w.lib_spot()
-        for k_ in ("wide", "mini", "cover"):
+        for k_ in ("wide", "list", "mini", "cover"):
             w.lib_view_set(k_)
             c_ = w.lib_cards[_at[0]]
             y_ = g_.viewport().mapTo(w.lib_scroll.viewport(), g_.visualRect(g_.model().index(g_.rows[c_.key], 0)).topLeft()).y()
@@ -1019,6 +1022,41 @@ def drive():
         w.refresh_library()
         yield 300
         ok("✔ أشكال العرض: التبديل من الصفحة، والحجم لكل شكل، والحفظ، والبقاء في المكان نفسه")
+        # القائمة: عنوان العمود يرتّب ثم يعكس، وزر السطر يشغّل، و⋮ القائمة، والسطر يفتح الصفحة
+        w.lib_view_set("list")
+        yield 60
+        _hd, g_ = w.lib_head, w.grids[0]
+        assert _hd.isVisible() == (_hd.parentWidget().width() >= 780) and "side" in g_.cols(900, 56) and "side" not in g_.cols(700, 56)
+        _nm = lambda: [c_.name for c_ in w.grids[0].cards]  # noqa: E731
+        _hd.btns["name"][0].click()
+        yield from until(lambda: _nm() == sorted(_nm(), key=str.lower) and w.lib_sort == 1)
+        assert _nm() == sorted(_nm(), key=str.lower) and not w.lib_rev and "▾" in _hd.btns["name"][0].text(), _nm()
+        _hd.btns["name"][0].click()
+        yield from until(lambda: w.lib_rev and _nm() == sorted(_nm(), key=str.lower, reverse=True))
+        assert _nm() == sorted(_nm(), key=str.lower, reverse=True) and app_mod.load_cfg().get("lib_rev") is True, _nm()
+        _hd.btns["state"][0].click()
+        yield 200
+        _rt = [c_.state()[2] or 0 for c_ in g_.cards]
+        assert _rt == sorted(_rt, reverse=True) and not w.lib_rev, _rt
+        w.open_game, w.play = (lambda p_: _calls.append(("open", p_))), (lambda p_: _calls.append(("play", p_)))
+        w.build_game_menu = lambda p_, it_: _calls.append(("menu", p_))
+        _calls.clear()
+        try:
+            _cell = g_.visualRect(g_.model().index(g_.rows[renpy], 0))
+            assert w.lib_cards[renpy].row_button() == ("العب", "play"), w.lib_cards[renpy].row_button()
+            for r_ in (g_.dele.col(_cell, "btn"), g_.dele.col(_cell, "more"), g_.dele.col(_cell, "name")):
+                QTest.mouseClick(g_.viewport(), QtCore.Qt.MouseButton.LeftButton, pos=r_.center())
+                yield 60
+            assert _calls == [("play", renpy), ("menu", renpy), ("open", renpy)], _calls
+        finally:
+            w.open_game, w.play, w.build_game_menu = _saved
+            QTest.mouseMove(w, QtCore.QPoint(1, 1))
+        shot(w, "library_table")
+        w.lib_view_set("cover")
+        w.lib_set_sort(0)
+        yield 300
+        assert _hd.isHidden() and not w.lib_rev
+        ok("✔ القائمة: ترتيب من عناوين الأعمدة وعكسه، وزر السطر، و⋮")
         # الحالات الفارغة: بحث بلا نتائج ← «اعرض كل الألعاب»
         w.lib_search.setText("zzzz-لا-توجد")
         yield 700
