@@ -17,6 +17,7 @@ engines/system4.py
 engines/electron_js.py
 engines/pgmmv.py
 translation/translator.py
+translation/speech_sounds.py
 engines/presets_detect.py
 engines/html_unreal_wolf.py
 engines/wolf_archive3.py

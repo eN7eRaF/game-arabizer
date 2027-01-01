@@ -1043,7 +1043,7 @@ class Translator:
         masked, toks = protect(text)
         for i, rx in enumerate(self._gre):
             masked = rx.sub("⟦G%d⟧" % i, masked)
-        return masked, toks
+        return sound_mask(masked, toks, self._user_terms), toks
 
     def _unglos(self, s):
         def rep(m):
@@ -1059,6 +1059,26 @@ class Translator:
 
     def translate(self, texts, progress=None, stop=None):
         """يعيد dict: source -> translation (للناجح فقط) وقائمة الأخطاء."""
+        # أصوات الكلام (speech_sounds.py): ما كله صوت يُكتب من الجدول، وما أوله أو آخره صوت تُترجم بقيته وحدها
+        parts = {t: p for t, p in ((t, sound_split(t, self._user_terms)) for t in texts if known_ui(t) is None) if p}
+        if not parts:
+            return self._translate_texts(texts, progress, stop)
+        rest = list(dict.fromkeys(parts[t][1] if t in parts else t for t in texts))
+        rest = [t for t in rest if t]
+        res, errs = self._translate_texts(rest, progress, stop) if rest else ({}, [])
+        why = dict(errs)
+        out, bad = {}, []
+        for t in dict.fromkeys(texts):
+            a, mid, b = parts.get(t) or ("", t, "")
+            if not mid:
+                out[t] = a
+            elif res.get(mid):  # بقية لم تُترجم (رجعت كما هي) تُترك كذلك: الصوت وحده لا يجعلها «مترجمة»
+                out[t] = a + res[mid].strip() + b if t in parts and has_arabic(res[mid]) else (t if t in parts else res[mid])
+            elif mid in why:
+                bad.append((t, why[mid]))
+        return out, bad
+
+    def _translate_texts(self, texts, progress=None, stop=None):
         exact = {}
         for t in texts:  # مصطلحات قوائم الألعاب ثابتة قبل أي مترجم (Party «الفريق» لا «حفلة»، MP يبقى MP)
             k = known_ui(t) if t.strip().lower() not in self._user_terms else None

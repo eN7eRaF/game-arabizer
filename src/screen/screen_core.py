@@ -2700,7 +2700,7 @@ def game_translations(root):
     def add(k, v):
         if not isinstance(v, str) or not has_arabic(v):
             return
-        k, v = (" ".join(_STYLE_TAGS.sub("", x).split()) for x in (clean_ocr(k), v))
+        k, v = (" ".join(_STYLE_TAGS.sub("", x).split()) for x in (clean_ocr(k), sound_fix(k, v)))
         n = screen_norm(k)
         if n and n not in _WORD_NAMES and not re.search(r"[\[\]{}\\<>%\uFB50-\uFDFF\uFE70-\uFEFC]", k + v):
             out.setdefault(n, {})[k] = v
@@ -2739,7 +2739,8 @@ class ScreenMemory:
             pass
         rev = self.mem.pop(self.REV, None)
         # ترجمات أُعطيت لجملة أخرى: تُطلب من جديد، وتبقى في الملف حتى تصل ترجمتها
-        self.redo = set(rev.split("\n")[1:]) & set(self.mem) if rev else self._borrowed()
+        self.redo = (set(rev.split("\n")[1:]) & set(self.mem) if rev else self._borrowed()) | {
+            k for k, v in self.mem.items() if sound_misread(k, v)}
         self.folds = {}
         for k in self.mem:
             if len(k) >= 12 and k not in self.redo:

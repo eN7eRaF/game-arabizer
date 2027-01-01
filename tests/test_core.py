@@ -7001,6 +7001,7 @@ class UnityMemoryKept(unittest.TestCase):
     """Chained Echoes (تقرير 5.113.1): عُرّبت كاملة، وبعد اللعب اختفت 29 ألف ترجمة وطُلب تعريبها من جديد."""
 
     def setUp(self):
+        os.makedirs(APP.CACHE_DIR, exist_ok=True)
         self.p = os.path.join(APP.CACHE_DIR, "live_memory.json")
         self.old = _read(self.p) if os.path.isfile(self.p) else None
 
@@ -7972,6 +7973,141 @@ class FaithfulLines(unittest.TestCase):
         self.assertEqual(APP.unclear_lines([["Shut up, boy, you bastard!", "Ok."]]), {"Shut up, boy, you bastard!"})
         self.assertIn("You bitch!", APP.unclear_lines([["The students are here.", "You bitch!"]]))
         self.assertEqual(APP.unclear_lines([["I don't fucking know.", "Fuck you!", "What the fuck?"]]), set())
+
+
+class SpeechSounds(unittest.TestCase):
+    """طلب مؤيد (2027-01-01): «Hm?» ← «جلالة الملك؟» في 20 ملفاً من ترجماته، وMmm ← «ط ط ط»."""
+    GOOGLE = {"What is it?": "ما هذا؟", "Что это?": "ما هذا؟", "No chips": "لا رقائق", "Yes.": "نعم."}
+
+    def setUp(self):
+        self.asked = []
+
+        def google(_t, s):
+            self.asked.append(s)
+            return "\n".join(self.GOOGLE.get(x) or "ترجمة " + " ".join(re.findall("⟦[^⟧]*⟧|[.!?]", x)) for x in s.split("\n"))
+        p = mock.patch.object(APP.Translator, "_google", google)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def tr(self, text, **k):
+        res, errs = APP.Translator("google", **k).translate([text])
+        self.assertEqual(errs, [])
+        return res[text]
+
+    def test_whole_sound_never_sent(self):
+        for src, ar in (("Hm?", "همم؟"), ("Hmmmm...!", "هممممم...!"), ("Хм?", "همم؟"), ("Mmm...", "مممم..."), ("Um", "أمم"), ("Um...", "أمم..."),
+                        ("Ngh!", "نغه!"), ("Hmm?", "هممم؟"), ("Ugh!", "أفف!"), ("Haha!", "هاها!"), ("Ha-ha-ha!", "هاهاها!"), ("Hehe~", "هيهي~"),
+                        ("Uh-huh.", "أها."), ("Nuh-uh!", "تؤ تؤ!"), ("O-oh!", "أ-أوه!"), ("Ahh... ahh...", "آآه... آآه..."), ("Psst!", "بسست!"),
+                        ("*sigh*", "*تنهد*"), ("Sigh...", "تنهد..."), ("*gulp* *gulp*", "*بلع ريق* *بلع ريق*"), ("Тсс!", "ششش!"), ("Хаха!", "هاها!"),
+                        ("А?", "هاه؟"), ("えっ？", "إيه؟"), ("ふふふ…", "هيهيهي…"), ("うーん…", "هممم…"), ("「はぁ…」", "«هاه…»"), ("{i}Hm?{/i}", "{i}همم؟{/i}"),
+                        ("HMM?!", "هممم؟!"), ("Whoa!", "أووه!"), ("Err...", "آآآ..."), ("Mm-hm.", "أها.")):
+            self.assertEqual(self.tr(src), ar, src)
+        self.assertEqual(self.asked, [])
+
+    def test_rest_of_the_sentence_alone(self):
+        for src, ar in (("Hm? What is it?", "همم؟ ما هذا؟"), ("Хм? Что это?", "همم؟ ما هذا؟"), ("No chips, hm?", "لا رقائق، همم؟"),
+                        ('"Hm? What is it?"', '"همم؟ ما هذا؟"'), ("{i}Hm?{/i} What is it?", "{i}همم؟{/i} ما هذا؟"),
+                        ("*sigh* What is it?", "*تنهد* ما هذا؟"), ("Ugh... hmm. What is it?", "أفف... هممم. ما هذا؟")):
+            self.assertEqual(self.tr(src), ar, src)
+        self.assertFalse([s for s in self.asked if re.search("h+m|хм|ugh|sigh", s, re.I)], self.asked)
+
+    def test_sound_between_sentences_keeps_its_place(self):
+        self.assertIn("همم", self.tr("You came. Hm? You are late."))
+        self.assertFalse([s for s in self.asked if "Hm" in s])
+
+    def test_not_a_sound(self):
+        for src in ("HM", "HM, the King", "MM", "mm", "5 mm", "It is 5 mm.", "HMS Herald", "Who is HM?", "Oh my god", "Ah: hello", "Ohio", "He",
+                    "О нас", "А ты?", "え", "はい", "Press ER to run", "Hey!", "Sigh", "Oh-so-good thing"):
+            self.assertIsNone(APP.sound_split(src), src)
+
+    def test_dictionary_name_wins(self):
+        for src in ("Um", "Um, what is it?", "Look, Ah!"):
+            self.assertIsNotNone(APP.sound_split(src), src)
+            self.assertIsNone(APP.sound_split(src, {"um", "ah"}), src)
+        self.assertEqual(self.tr("Um!", glossary=[("Um", "أوم", True)]).count("أمم"), 0)
+
+    def test_every_service(self):
+        for p, call in (("ms_free", "_ms_call"), ("deepl", "_deepl_call"), ("openai", "_llm")):
+            sent = []
+            with mock.patch.object(APP.Translator, call, lambda _s, xs: sent.extend(xs) or ["ما هذا؟" for _ in xs]):
+                res, errs = APP.Translator(p, "k").translate(["Hm? What is it?", "Mmm..."])
+            self.assertEqual((res, errs), ({"Hm? What is it?": "همم؟ ما هذا؟", "Mmm...": "مممم..."}, []), p)
+            self.assertEqual(sent, ["What is it?"], p)
+
+    def test_failure_belongs_to_the_line(self):
+        with mock.patch.object(APP.Translator, "_translate_texts", lambda _s, xs, *a: ({}, [(x, APP.AI_MINOR) for x in xs])):
+            self.assertEqual(APP.Translator("google").translate(["Hm? What is it?"]), ({}, [("Hm? What is it?", APP.AI_MINOR)]))
+
+    def test_untranslated_rest_is_not_marked_done(self):
+        with mock.patch.object(APP.Translator, "_google", lambda _s, x: x):
+            self.assertFalse(APP.has_arabic(self.tr("Hm? What is it?")))
+
+    SAVED = {"Hm?": ("جلالة الملك؟", "همم؟"), "Hm? What is it?": ("جلالة الملك؟ ما هذا؟", "همم؟ ما هذا؟"),
+             "Хм? Войдите.": ("جلالة الملك؟ ادخل.", "همم؟ ادخل."), "Mmm...": ("ط ط ط ...", "مممم..."), "Ngh!": ("إن جي إتش!", "نغه!"),
+             "Hmm?": ("حسنًا؟", "هممم؟"), "Um": ("واحد", "أمم"), "*: Hm? That?": ("*: جلالة الملك؟ ذلك؟", "*: همم؟ ذلك؟"), "Whoa! Stop!": ("قف! توقف!", "أووه! توقف!"), "Aww, man.": ("واو يا رجل.", "أووو يا رجل."),
+             "No chips, hm? Bye!": ("لا رقائق، صاحبة الجلالة؟ الوداع!", "لا رقائق، همم؟ الوداع!"),
+             # صحيحة: لا تتغير
+             "Hmm, okay.": ("همم، حسنًا.", None), "Mhm.": ("نعم.", None), "Ugh...": ("اه...", None), "Hm, Your Majesty?": ("همم، جلالة الملك؟", None),
+             "HM": ("جلالة الملك", None), "There are none left, my Grace.": ("لم يبق أحد يا صاحبة الجلالة.", None),
+             "The HMS Herald was under attack.": ("تعرضت سفينة جلالة الملك هيرالد للهجوم.", None), "5 mm": ("5 ملم", None), "Okay.": ("حسنًا.", None)}
+
+    def test_saved_translations_fixed_in_place(self):
+        mem = {k: v[0] for k, v in self.SAVED.items()}
+        fixed = APP.sounds_repair(mem, {"Um": "واحد"})
+        want = {k: v[1] or v[0] for k, v in self.SAVED.items()}
+        want["Um"] = "واحد"  # عدّله اللاعب بيده
+        self.assertEqual(mem, want)
+        self.assertEqual(len(fixed), 10)
+        self.assertEqual(APP.sounds_repair(mem), {"Um": "أمم"})
+        self.assertEqual(self.asked, [])
+
+    def test_xunity_file_fixed_before_play(self):
+        root = tempfile.mkdtemp()
+        d = os.path.join(root, "BepInEx", "Translation", "ar", "Text")
+        os.makedirs(d)
+        p = os.path.join(d, "_ArabizerPrefill.txt")
+
+        def ar(t):
+            return APP.arabize(t, "reshape_reverse", 0)
+        _write(p, "Hm? What is it?=%s\nOkay.=%s\n" % (ar("جلالة الملك؟ ما هذا؟"), ar("حسنًا.")))
+        self.assertEqual(APP.unity_sounds(root), 1)
+        self.assertEqual(_read(p).lstrip("\ufeff"), "Hm? What is it?=%s\nOkay.=%s\n" % (ar("همم؟ ما هذا؟"), ar("حسنًا.")))
+        self.assertEqual(APP.unity_sounds(root), 0)
+
+    def test_shared_memory_fixed_once(self):
+        p = os.path.join(APP.CACHE_DIR, "live_memory.json")
+        old = _read(p) if os.path.isfile(p) else None
+        self.addCleanup(lambda: _write(p, old) if old is not None else os.remove(p))
+        os.makedirs(APP.CACHE_DIR, exist_ok=True)
+        _write(p, json.dumps({"Hm?": "جلالة الملك؟"}))
+        s = APP.LiveServer(lambda: None)
+        self.assertEqual(s.peek("Hm?", "none"), "همم؟")
+        s._keep_sounds()
+        self.assertEqual(json.loads(_read(p)), {"Hm?": "همم؟", APP.SOUNDS_DONE: "1"})
+        with mock.patch.object(APP, "sounds_repair", side_effect=AssertionError):
+            self.assertEqual(APP._live_memory()["Hm?"], "همم؟")
+
+    def test_renpy_game_fixed_by_the_update(self):
+        """renpy_upgrade_all يعيد كتابة ملف كل لعبة Ren'Py بعد التحديث من هذه الذاكرة: التصحيح يصل بلا إعادة تعريب."""
+        g = tempfile.mkdtemp()
+        _write(os.path.join(g, "arabizer_ar.json"), json.dumps({"Hm?": "جلالة الملك؟", "Whoa!": "قف!"}))
+        APP.manual_mark(g, {"Whoa!": "قف!"})
+        self.assertEqual(APP.renpy_load_memory({"game_dir": g, "root": g}), {"Hm?": "همم؟", "Whoa!": "قف!"})
+
+    def test_screen_memory_asks_again(self):
+        p = os.path.join(tempfile.mkdtemp(), "g.json")
+        _write(p, json.dumps({"hm what is it": "جلالة الملك؟ ما هذا؟", "okay": "حسنًا"}))
+        m = APP.ScreenMemory("g", p)
+        self.assertIsNone(m.get("Hm? What is it?"))
+        self.assertEqual(m.get("Okay"), "حسنًا")
+
+    def test_arabize_again_fixes_saved(self):
+        proj, root = APP.Project(), tempfile.mkdtemp()
+        proj.files = [{"path": root, "root": root, "handler": None, "entries": [("0", "Hm?"), ("1", "Ugh. Hmm?")]}]
+        proj.memory = {"Hm?": "جلالة الملك؟", "Ugh. Hmm?": "أوه. حسنًا؟"}
+        APP.manual_mark(root, {"Ugh. Hmm?": "أوه. حسنًا؟"})
+        APP.translate_project(proj, {"provider": "google"}, APP.Callbacks(log=lambda m: None, status=lambda m: None), draft_root=root)
+        self.assertEqual(proj.memory, {"Hm?": "همم؟", "Ugh. Hmm?": "أوه. حسنًا؟"})
 
 
 class FaithfulArabize(_RefineCase):
