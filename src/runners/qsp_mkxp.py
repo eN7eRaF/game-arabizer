@@ -957,6 +957,7 @@ def ensure_qnav_engine():
         os.remove(tgz)
     except OSError:
         pass
+    tool_updated("qnav")
     return d
 
 

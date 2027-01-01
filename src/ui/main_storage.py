@@ -325,6 +325,8 @@ def storage_busy(self):
         out.append(os.path.join(web, "steam-chat", "cache"))
     if self.busy:
         out.append(os.path.join(CACHE_DIR, "tmp_fonts"))
+    if self.sessions:  # لعبة تعمل: أداتها مفتوحة الآن
+        out += [tool_root(t) for t in STORAGE_TOOLS]
     return out
 
 

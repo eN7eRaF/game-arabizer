@@ -1,23 +1,26 @@
 # @arabizer-part indent=0
 # ================= التخزين: بنود الصفحة. ماذا يمكن حذفه ولماذا، وحذف ما اختاره اللاعب، ونتيجته =================
 def storage_items(stop=None):
-    """ما يمكن تنظيفه الآن: [{"id"، "kind"، "name"، "why"، "size": ما سيتحرر، "safe": يعود وحده فيُحدد مسبقاً، "path"}].
+    """ما يمكن تنظيفه الآن: [{"id"، "kind"، "name"، "why"، "size": ما سيتحرر، "safe": يعود وحده فيُحدد مسبقاً، "paths": مجلداته إن كان بعض النوع}].
     المؤقت بند لكل نوع، وما يحتاج قرار اللاعب بند لكل مجلد. الأكبر أولاً."""
     out = []
     for k, (title, why) in STORAGE_CLEAN.items():
         storage_breathe(stop)
         if stop is not None and stop():
             break
+        if k == "tools":
+            out += storage_tool_items(stop)
+            continue
         got = storage_clean_list(k)
         if k not in STORAGE_ASK:
             n = sum(x["size"] for x in got)
             if n:
-                out.append({"id": k, "kind": k, "name": title, "why": why, "size": n, "safe": True, "path": None})
+                out.append({"id": k, "kind": k, "name": title, "why": why, "size": n, "safe": True, "paths": None})
             continue
         for x in got:
             name = "\u2068%s\u2069: %s" % (x["name"], "ملف اللعبة المضغوط" if k == "archives" else "نسخة الباتش")
             out.append({"id": "%s:%s" % (k, x["path"]), "kind": k, "name": name, "why": why, "size": x["size"], "safe": False,
-                        "path": x["path"]})
+                        "paths": [x["path"]]})
     return sorted(out, key=lambda x: (not x["safe"], -x["size"]))
 
 
@@ -28,15 +31,16 @@ def storage_clean_items(items, busy=(), wait=4.0):
     res = []
     for x in items:
         try:
-            n, err = storage_clean(x["kind"], busy=busy, only=x["path"]), None
+            n, err = storage_clean(x["kind"], busy=busy, only=x["paths"]), None
         except Exception as ex:  # noqa
             n, err = 0, friendly_error(ex)
         left = None
         if not n:
             left = err or (
-                "تعذر النقل إلى سلة المحذوفات، فبقي في مكانه" if not x["safe"] and os.path.exists(x["path"]) else
+                "تعذر النقل إلى سلة المحذوفات، فبقي في مكانه" if not x["safe"] and os.path.exists(x["paths"][0]) else
                 "قيد الاستعمال الآن، فلم يُحذف. أغلق المتصفح المدمج ثم أعد التنظيف" if x["kind"] == "web" and busy else
                 "قيد الاستعمال الآن، فلم يُحذف. أعد التنظيف بعد انتهاء التعريب" if x["kind"] == "fonts" and busy else
+                "قيد الاستعمال الآن، فلم يُحذف. أعد التنظيف بعد إغلاق اللعبة" if x["kind"] == "tools" and busy else
                 "لم يبق منه ما يُحذف الآن")
         res.append(dict(x, done=n, left=left))
     direct, trash = (sum(x["done"] for x in res if x["safe"] == s) for s in (True, False))

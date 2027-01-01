@@ -137,6 +137,7 @@ def graphics_install(stack, progress=None, step=print):
         if graphics_ready(stack) is None:
             shutil.rmtree(out, ignore_errors=True)
             raise RuntimeError("لم أجد مكتبات %s بعد فك الضغط" % st["title"])
+        tool_updated("graphics")
         return out
     except Exception as e:
         _graphics_failed(stack, str(e))

@@ -6282,7 +6282,7 @@ def drive():
             assert time.time() < t_end, su_["intro"].text()
             yield 100
         w.storage_render(dict(su_["data"], items=[
-            {"id": "x%d" % n_, "kind": "web", "name": "بند %d" % n_, "why": "سبب قصير", "size": (n_ + 1) << 20, "safe": n_ < 2, "path": None}
+            {"id": "x%d" % n_, "kind": "web", "name": "بند %d" % n_, "why": "سبب قصير", "size": (n_ + 1) << 20, "safe": n_ < 2, "paths": None}
             for n_ in range(4)]))
         yield 300
         shot(w, "storage-big")

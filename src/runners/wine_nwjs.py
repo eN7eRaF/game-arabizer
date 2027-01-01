@@ -467,6 +467,7 @@ def install_dxvk(progress=None, step=print):
         pass
     if not all(os.path.isfile(os.path.join(dxvk_dir(), a, n + ".dll")) for a in ("x64", "x32") for n in DXVK_DLLS):
         raise RuntimeError("لم أجد ملفات DXVK بعد فك الضغط")
+    tool_updated("dxvk")
 
 
 def install_builtin(progress=None, step=print):
@@ -775,7 +776,8 @@ def find_nwjs():
     base = _nwjs_home()
     if not os.path.isdir(base):
         return None
-    for d in sorted(os.listdir(base), reverse=True):
+    for d in sorted((n for n in os.listdir(base) if not n.endswith(".tmp")),
+                    key=lambda n: [int(x) for x in re.findall(r"\d+", n)[:3]], reverse=True):  # 0.120 أحدث من 0.99
         for sub, _dirs, files in os.walk(os.path.join(base, d)):
             if sys.platform == "darwin":
                 if sub.endswith(os.path.join("nwjs.app", "Contents", "MacOS")) and "nwjs" in files:
@@ -830,6 +832,7 @@ def install_nwjs(progress=None, step=print):
                     os.chmod(b, os.stat(b).st_mode | 0o111)
                 except OSError:
                     pass
+                tool_updated("nwjs")
                 return b
             err = "لم أجد ملف التشغيل بعد فك الضغط"
         except Exception as e:  # noqa
