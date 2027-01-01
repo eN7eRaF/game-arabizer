@@ -971,6 +971,10 @@ def drive():
             QTest.mouseMove(w, QtCore.QPoint(1, 1))  # لا يبقى المؤشر فوق ما يُفتح بعدها
         ok("✔ المكتبة: تبويبات المصدر، واختيار الحالة، والترتيب، وأغلفة 2:3")
         # أشكال العرض: من الزر الذي في الصفحة، بلا إعادة ملء، وتُحفظ، وتبقى اللعبة التي أمامك مكانها
+        app_mod.lib_set(renpy, last_played=time.time())  # والصف ظاهر فوقها، وطوله يتغير مع الشكل
+        w.refresh_library()
+        yield from until(w.lib_recent.isVisible)
+        assert w.lib_recent.isVisible(), "صف «آخر ما لعبت» لم يظهر"
         _LV, _many = app_mod.LIB_VIEWS, [type(w.lib_cards[renpy])(w, {"path": "/x/%03d" % i_, "name": "Game %03d" % i_})
                                          for i_ in range(150)]
         w.lib_sections_fill([("", _many)])

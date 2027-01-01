@@ -89,7 +89,7 @@ def lib_spot(self):
 
 def lib_spot_back(self, spot):
     body, bar = self.lib_scroll.widget(), self.lib_scroll.verticalScrollBar()
-    for x in [s.layout() for s in self.sections] + [self.sections_box]:  # طول كل قسم أولاً ثم طول الصفحة
+    for x in [s.layout() for s in [self.lib_recent] + self.sections] + [self.sections_box]:  # طول كل قسم أولاً ثم طول الصفحة
         x.activate()
     h = self.lib_scroll.viewport().height()  # طول الصفحة ومدى التمرير الآن، لا بعد أول رسمة: وإلا قفزت الصفحة أمام اللاعب
     body.resize(body.width(), max(h, self.sections_box.totalMinimumSize().height()))
