@@ -1760,8 +1760,15 @@ def wolf_fix_misrooted(data):
 
 def wolf_wine_softmode(root):
     """ألعاب WOLF في Wine (الماك وستيم دك): وضع الرسم بالبطاقة يفشل عند الإقلاع، واللعبة نفسها تقترح
-    «SoftModeFlag=1» في Game.ini (تقرير Living With Sister). نضبطه قبل التشغيل (والأصل في النسخة الاحتياطية)."""
+    «SoftModeFlag=1» في Game.ini (تقرير Living With Sister)، أو يعمل ثقيلاً: خيط الرسم 95% من وقته في النظام، و5% بعد
+    الإعداد (Leanna على الماك). نضبطه قبل التشغيل (والأصل في النسخة الاحتياطية)."""
     ini = os.path.join(root or "", "Game.ini")
+    if root and not os.path.exists(ini) and os.path.isfile(os.path.join(root, "Game.exe")) and any(
+            os.path.isfile(os.path.join(root, *n)) for n in
+            (("Data.wolf",), ("Data", "BasicData.wolf"), ("Data", "BasicData", "Game.dat"))):
+        with open(ini, "wb") as o:  # لم تعمل بعد: تكتب اللعبة بقية الإعدادات عند خروجها وتبقي هذا
+            o.write(b"SoftModeFlag=1\n")
+        return True
     try:
         with open(ini, "rb") as fh:
             raw = fh.read()
