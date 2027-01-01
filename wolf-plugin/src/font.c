@@ -85,10 +85,11 @@ static BOOL WINAPI my_extent(HDC d, LPCWSTR s, int n, LPSIZE z) {
 int font_start(const WCHAR *file, const WCHAR *face) {
     WCHAR p[MAX_PATH];
     path_near_game(p, file);
-    if (!*face || !AddFontResourceExW(p, FR_PRIVATE, 0)) return 0;
+    if (!*face || !AddFontResourceExW(p, FR_PRIVATE, 0)) { logf_("font file %lu", GetLastError()); return 0; }
     lstrcpynW(our_face, face, LF_FACESIZE);
     real_outline = hook_import("GDI32.dll", "GetGlyphOutlineW", my_outline);
     real_text = hook_import("GDI32.dll", "TextOutW", my_text);
     real_extent = hook_import("GDI32.dll", "GetTextExtentPoint32W", my_extent);
+    logf_("gdi %d %d %d", real_outline != 0, real_text != 0, real_extent != 0);
     return real_outline && real_text && real_extent;
 }

@@ -21,7 +21,8 @@ import gen  # noqa: E402
 BUILD = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "..", "out"))
 ROWS = gen.table()
 AR = {chr(form): struct.pack(">H", code) for _key, code, form in ROWS}
-FACE, ADVANCE = "ArabizerTest", 777
+FONT = os.path.join(HERE, "..", "..", "unity-plugin", "fonts", "NotoSansArabic-Regular.ttf")
+FACE = "Noto Sans Arabic"
 RED, END = b"\x01\x06\x02\xff\x00\x00\x05", b"\x01\x02\x03"     # كودان بشكل أكواد WOLF: الطول ثم القيم
 SIZE, RIGHT = b"\x01\x05\x03\x10\x00\x00", b"\x01\x02\x15"
 
@@ -31,24 +32,11 @@ def arabic(n):
     return b"".join(AR[c] for c in sorted(AR)[20:20 + n])
 
 
-def make_font(path):
-    from fontTools.fontBuilder import FontBuilder
-    from fontTools.pens.ttGlyphPen import TTGlyphPen
-    names = {form: "u%04X" % form for _k, _c, form in ROWS}
-    pen = TTGlyphPen(None)
-    pen.moveTo((50, 0)); pen.lineTo((50, 600)); pen.lineTo((650, 600)); pen.lineTo((650, 0)); pen.closePath()  # noqa: E702
-    box = pen.glyph()
-    order = [".notdef"] + sorted(names.values())
-    fb = FontBuilder(1000, isTTF=True)
-    fb.setupGlyphOrder(order)
-    fb.setupCharacterMap(names)
-    fb.setupGlyf({n: box for n in order})
-    fb.setupHorizontalMetrics({n: (ADVANCE, 50) for n in order})
-    fb.setupHorizontalHeader(ascent=800, descent=-200)
-    fb.setupNameTable({"familyName": FACE, "styleName": "Regular"})
-    fb.setupOS2(sTypoAscender=800, sTypoDescender=-200, usWinAscent=800, usWinDescent=200)
-    fb.setupPost()
-    fb.save(path)
+def advance(form, size):
+    """عرض الحرف بحجم size كما في ملف الخط."""
+    from fontTools.ttLib import TTFont
+    f = TTFont(FONT)
+    return f["hmtx"][f.getBestCmap()[form]][0] * size / f["head"].unitsPerEm
 
 
 class Server:
@@ -92,7 +80,7 @@ def play(game, scene, answer=None, on=1, ini=True, dat=None):
     try:
         shutil.copy(os.path.join(BUILD, game), os.path.join(d, "Game.exe"))
         shutil.copy(os.path.join(BUILD, "winmm.dll"), d)
-        make_font(os.path.join(d, "arabizer_live.ttf"))
+        shutil.copy(FONT, os.path.join(d, "arabizer_live.ttf"))
         with open(os.path.join(d, "scene.txt"), "w", newline="\n") as f:
             f.write("".join(s + "\n" for s in scene))
         if ini:
@@ -110,6 +98,8 @@ def play(game, scene, answer=None, on=1, ini=True, dat=None):
         log = open(log, encoding="utf-8", errors="replace").read() if os.path.exists(log) else None
         assert r.returncode == 0 and lines and lines[-1] == "end", (game, r.returncode, lines[-3:], log,
                                                                      r.stderr.decode("utf-8", "replace")[-300:])
+        want_on = ini and on and game != "fakeold.exe"
+        assert not want_on or "on" in log.split("\n"), (game, log)
         return [x.split(" ") for x in lines[:-1]], srv.asked if srv else [], log
     finally:
         if srv:
@@ -221,10 +211,13 @@ def t_left_alone(game):
 
 def t_font(game):
     """الرمز المحجوز يُرسم من خطنا (عرضه المعروف)، وحرف اللعبة من خطها."""
-    key = ROWS[30][0]
+    from fontTools.ttLib import TTFont
+    has = TTFont(FONT).getBestCmap()
+    # حرف يختلف عرضه بوضوح عن عرض الكانجي (100) الذي يأخذ رمزه
+    key, _code, form = next(r for r in ROWS if r[2] in has and advance(r[2], 100) < 70)
     out, _, _ = play(game, ["G %x" % key, "G 41"])
-    want = round(ADVANCE / 1000 * 100)
-    assert abs(int(out[0][2]) - want) <= 1 and abs(int(out[0][3]) - want) <= 1, out
+    want = advance(form, 100)
+    assert abs(int(out[0][2]) - want) <= 2 and abs(int(out[0][3]) - want) <= 2, out
     assert int(out[1][3]) > 0, out
     off, _, _ = play(game, ["G %x" % key, "G 41"], on=0)
     assert off[1] == out[1], (off, out)
