@@ -34,7 +34,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.212.1"
+VERSION = "5.213.0"
 
 PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل عند الفتح، ويُغلق البرنامج بعد انتهائها (اختصار Steam)
 # ---------------- ملاحظات التحديث (قسم «ملاحظات التحديث» في الإعدادات) ----------------
@@ -43,6 +43,18 @@ PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل ع
 # النوع من رقم الإصدار: آخر رقم 0 ← «تحديث كبير»، وغيره ← «إصلاح سريع» (يُغيَّر بـ "kind" عند الحاجة).
 
 PATCH_NOTES = [
+    {"v": "5.213.0", "date": "2027-01-01", "items": [
+        "باتش لا ينزل ويبقى «بانتظار الإنترنت»: أُصلح. كان يحدث لأي ملف في اسمه مسافات، لعبة أو باتشاً",
+        "ملفات gofile وأمثالها، التي لا تُعطى إلا لمن فتح صفحتها، ينزّلها المتصفح المدمج نفسه بلا ضغطة ثانية",
+        "تنزيل الباتش يظهر في بطاقة «الباتشات والمودات» نفسها بتقدّمه وأزراره، ثم تُفتح نافذة تركيبه",
+        "مود في موضوع آخر من F95zone فتحته من بطاقة لعبتك يُركَّب لها، ولو لم يكن موضوعها",
+        "بطاقة «الباتشات والمودات» تظهر لكل ألعاب Steam: إن لم نعرف للعبة صفحة باتش ففيها «أضف من ملف»، وموقعها الرسمي إن وُجد",
+        "ست ألعاب أخرى من Kagura Games لها صفحة باتشها الرسمية",
+        "البرنامج لا يتوقف عند فتح صفحة لعبة طولها قريب من طول النافذة",
+        "الباتش الرسمي يقول لك قبل تنزيله: يناسب نسختك، أو لا يناسبها والسبب (المتجر أو النظام أو الإصدار أو إضافة)، أو «لم نتأكد» وما ينقص لمعرفته",
+        "تنبيه إن مسح تحديث اللعبة باتشاً ركّبته، ومعه زر يعيد تركيبه من نسخته المحفوظة",
+        "تنبيه إن حُدّثت اللعبة بعد تركيب باتش وبقي على إصدارها القديم",
+        "إعادة تركيب باتش لا تُخفيه من القائمة لحظةً، وانقطاع الجهاز أثناءها لا يُفسد سجله"]},
     {"v": "5.212.1", "date": "2027-01-01", "kind": "big", "items": [
         "«التخزين»: كل حجم هو ما سيتحرر فعلاً من القرص، وبجانب كل تنظيف كم سيحرر. وبعده يقيس البرنامج المساحة الحرة ويقول كم زادت",
         "«بيانات أخرى» صارت مفصّلة: بيئات ألعاب Windows، وحفظ الألعاب ومتصفحاتها، والمتصفح المدمج، والسجلات وغيرها. وما لم يصنعه "
@@ -13940,6 +13952,9 @@ _PATCH_TEXT_EXT = (".json", ".txt", ".rpy", ".rpyc", ".qsp", ".gam", ".js", ".cs
                    ".ini", ".cfg", ".yml", ".yaml", ".lua", ".rxdata", ".rvdata", ".rvdata2", ".tjs", ".html", ".css")
 
 
+_PATCH_LOCK = threading.RLock()  # سجلات الباتشات تتغير في الخلفية بينما تقرؤها البطاقة
+
+
 def patch_copy_dir(root):
     return os.path.join(CACHE_DIR, "patch_copies", tr_game_key(root))
 
@@ -13985,6 +14000,13 @@ def patch_save_exe_copy(root, man, exe, src_info=None):
     return _patch_copy_meta(root, man["id"], man["name"], to, size, [(f, f) for f in here], src_info)
 
 
+def _patch_record(path, data):
+    """يكتب سجل باتش دفعة واحدة: من يقرؤه الآن، أو انقطاع الكهرباء، لا يجد نصفه."""
+    with _PATCH_LOCK:
+        _write_text(path + ".tmp", json.dumps(data, ensure_ascii=False))
+        os.replace(path + ".tmp", path)
+
+
 def _patch_copy_meta(root, pid, name, path, total, pairs, src_info):
     sample = []
     files = sorted(pairs, key=lambda sd: sd[1].lower().endswith(_PATCH_TEXT_EXT))  # الصور والأصوات أولاً
@@ -13995,7 +14017,7 @@ def _patch_copy_meta(root, pid, name, path, total, pairs, src_info):
             pass
     meta = {"pid": pid, "name": name, "time": time.time(), "zip": os.path.basename(path), "size": total, "src": src_info,
             "game": (lib_get(root) or {}).get("name") or game_name(root), "sample": sample}
-    _write_text(os.path.join(patch_copy_dir(root), pid + ".json"), json.dumps(meta, ensure_ascii=False))
+    _patch_record(os.path.join(patch_copy_dir(root), pid + ".json"), meta)
     return meta
 
 
@@ -14003,20 +14025,21 @@ def patch_copy_set(root, pid, new_pid=None, **fields):
     """يغيّر سجل نسخة محفوظة: fields، أو رقم سجلها في اللعبة بعد إعادة تركيبها (new_pid)."""
     d = patch_copy_dir(root)
     p = os.path.join(d, pid + ".json")
-    try:
-        with open(p, encoding="utf-8") as f:
-            m = json.load(f)
-        m.update(fields)
-        new_pid = new_pid if new_pid != pid else None
-        if new_pid:
-            z = new_pid + os.path.splitext(m["zip"])[1]
-            os.replace(os.path.join(d, m["zip"]), os.path.join(d, z))
-            m.update(pid=new_pid, zip=z)
-        _write_text(os.path.join(d, m["pid"] + ".json"), json.dumps(m, ensure_ascii=False))
-        if new_pid:
-            os.remove(p)
-    except (OSError, ValueError, KeyError) as ex:
-        _diag("patch copy %s: %r" % (pid, ex))
+    with _PATCH_LOCK:
+        try:
+            with open(p, encoding="utf-8") as f:
+                m = json.load(f)
+            m.update(fields)
+            new_pid = new_pid if new_pid != pid else None
+            if new_pid:
+                z = new_pid + os.path.splitext(m["zip"])[1]
+                os.replace(os.path.join(d, m["zip"]), os.path.join(d, z))
+                m.update(pid=new_pid, zip=z)
+            _patch_record(os.path.join(d, m["pid"] + ".json"), m)
+            if new_pid:
+                os.remove(p)
+        except (OSError, ValueError, KeyError) as ex:
+            _diag("patch copy %s: %r" % (pid, ex))
 
 
 # ---------------- حالة الباتشات: المركّب، وما مسحه تحديث اللعبة، وما أزاله اللاعب ----------------
@@ -14038,9 +14061,10 @@ def _patch_alive(it, man, root, ours):
 
 
 def patches_state(root):
-    """كل باتشات اللعبة: [{id, name, time, files: عددها، src: مصدره، undo: تمكن إزالته، copy: نسخته المحفوظة أو None،
+    """كل باتشات اللعبة: [{id, name, time, files: عددها، src: مصدره، ver: إصدار اللعبة حين رُكّب، undo: تمكن إزالته، copy: نسخته المحفوظة أو None،
     state: "on" مركّب، "part" بقي بعضه، "gone" مسحه تحديث اللعبة أو إعادة تنزيلها، "off" أزاله اللاعب وبقيت نسخته}]."""
-    mans, copies = patch_list(root), {m.get("pid"): (m, ok) for m, ok in patch_copies(root)}
+    with _PATCH_LOCK:
+        mans, copies = patch_list(root), {m.get("pid"): (m, ok) for m, ok in patch_copies(root)}
     try:
         with open(os.path.join(root, BACKUP_DIR, FP_NAME), encoding="utf-8") as f:
             ours = json.load(f).get("files") or {}
@@ -14054,10 +14078,10 @@ def patches_state(root):
         its = sorted(its, key=lambda it: it["rel"].lower().endswith(_PATCH_TEXT_EXT))[:40]
         n = sum(_patch_alive(it, man, root, ours) for it in its)
         out.append({"id": man["id"], "name": man.get("name") or man["id"], "time": man.get("time") or 0, "files": len(man.get("files") or []),
-                    "src": man.get("src") or (copy or {}).get("src"), "undo": not man.get("no_undo"), "copy": copy,
+                    "src": man.get("src") or (copy or {}).get("src"), "undo": not man.get("no_undo"), "copy": copy, "ver": man.get("game_ver"),
                     "state": "on" if n >= 0.8 * len(its) else "part" if n else "gone"})
     for m, ok in copies.values():  # نسخ بلا سجل في اللعبة: أُعيد تنزيلها في مكان آخر، أو أزالها اللاعب
-        out.append({"id": m.get("pid"), "name": m.get("name"), "time": m.get("time") or 0, "files": 0, "src": m.get("src"), "undo": False,
+        out.append({"id": m.get("pid"), "name": m.get("name"), "time": m.get("time") or 0, "files": 0, "src": m.get("src"), "undo": False, "ver": None,
                     "copy": m, "state": "off" if m.get("off") else "on" if ok else "gone"})
     return sorted(out, key=lambda x: x["id"] or "")
 
@@ -14171,9 +14195,10 @@ def _patch_put(root, plan, name, log, src_info):
         shutil.copy2(src, dst)
         items.append(it)
     man = {"id": pid, "name": name, "time": time.time(), "files": items,
-           "new": plan["new"], "replace": plan["replace"], "src": src_info}
+           "new": plan["new"], "replace": plan["replace"], "src": src_info,
+           "game_ver": game_copy_facts(root, lib_get(root))["ver"]}
     os.makedirs(bak, exist_ok=True)
-    json.dump(man, open(os.path.join(bak, "manifest.json"), "w", encoding="utf-8"), ensure_ascii=False)
+    _patch_record(os.path.join(bak, "manifest.json"), man)
     log("ركّبت %d ملف (%d جديد، %d مستبدل)" % (len(items), plan["new"], plan["replace"]))
     return man
 
@@ -14231,10 +14256,10 @@ def patch_exe_finalize(root, before, name, full=None, log=print, src_info=None):
         items.append(it)
     items += [{"rel": rel, "had_game": False, "had_orig": False, "sum": _file_sum(os.path.join(root, rel))} for rel in added]
     man = {"id": pid, "name": name, "time": time.time(), "files": items, "new": len(added),
-           "replace": len(changed) + len(removed), "exe": True, "no_undo": not full, "src": src_info}
+           "replace": len(changed) + len(removed), "exe": True, "no_undo": not full, "src": src_info,
+           "game_ver": game_copy_facts(root, lib_get(root))["ver"]}
     os.makedirs(bak, exist_ok=True)
-    with open(os.path.join(bak, "manifest.json"), "w", encoding="utf-8") as f:
-        json.dump(man, f, ensure_ascii=False)
+    _patch_record(os.path.join(bak, "manifest.json"), man)
     if full:
         shutil.rmtree(full, ignore_errors=True)
     log("باتش برنامج: %d ملف تغيّر، %d جديد، %d حُذف" % (len(changed), len(added), len(removed)))
@@ -30965,10 +30990,11 @@ def dl_run(key, stop, progress=None, log=print):
             return None, str(e)
         if isinstance(e, DlHtmlInstead):  # موقع الاستضافة يحتاج المتصفح نفسه: التنزيلات القادمة منه تبقى فيه
             dl_web_host_add(urllib.parse.urlparse(j["direct"].get("url") or "").hostname or "")
+        early = not dl_dir_done(adir)  # رُفض من أوله: الملف مربوط بجلسة المتصفح، فينزّله المتصفح (dl_web_take)
         # رابط F95 الذي أُخذ من المتصفح انتهى (أو تغيّر عنوانك بإغلاق الـ VPN): تبدأ التنزيل من صفحة اللعبة
         # مرة أخرى، والملف نفسه يكمل من حيث توقف
         dl_update(key, status="browser", relink=True, err=None, net=None, browser_t=time.time())
-        return None, "RELINK"
+        return None, "TAKE" if early else "RELINK"
     except DlNeedsBrowser as e:
         # لا يُنزَّل مباشرة: يُفتح في المتصفح، ويُلتقط الملف من مجلد التنزيلات حين يكتمل
         dl_update(key, status="browser", ext_url=e.url, ext_host=e.host or j.get("ext_host"), browser_t=time.time(),
@@ -30981,8 +31007,8 @@ def dl_run(key, stop, progress=None, log=print):
 
 
 def dl_web_hosts():
-    """مواقع استضافة تنزيلاتها تبقى في المتصفح المدمج (تحقق داخل الصفحة، أو تشفير مثل Mega)."""
-    return sorted(set(load_cfg().get("dl_web_hosts") or []) | {"mega.nz", "mega.io", "mega.co.nz"})
+    """مواقع استضافة تنزيلاتها تبقى في المتصفح المدمج (تحقق داخل الصفحة، أو تشفير مثل Mega، أو ملف لا يُعطى إلا لمن فتح صفحته مثل gofile)."""
+    return sorted(set(load_cfg().get("dl_web_hosts") or []) | {"mega.nz", "mega.io", "mega.co.nz", "gofile.io"})
 
 
 def dl_web_host_add(host):
@@ -31540,6 +31566,11 @@ class _DlRetry(Exception):
         self.busy = busy  # 429 / 503: الخادم لا يريد اتصالات أكثر
 
 
+def dl_url_clean(url):
+    """الرابط كما يقبله الطلب: المسافات والعربي مرمّزة، وما رُمّز من قبل يبقى كما هو."""
+    return urllib.parse.quote(url, safe="%/:=&?~#+!$,;'@()*[]")
+
+
 def _dl_open(url, headers=None, start=None, end=None, timeout=DL_STALL):
     """طلب HTTP، مع Range إن طُلب جزء (end غير شامل). الأخطاء تُصنَّف: عابر / رابط منتهٍ / غير ذلك."""
     import socket
@@ -31549,7 +31580,9 @@ def _dl_open(url, headers=None, start=None, end=None, timeout=DL_STALL):
     if start is not None:
         hd["Range"] = "bytes=%d-%s" % (start, "" if end is None else end - 1)
     try:
-        return urllib.request.urlopen(urllib.request.Request(url, headers=hd), timeout=timeout)
+        return urllib.request.urlopen(urllib.request.Request(dl_url_clean(url), headers=hd), timeout=timeout)
+    except http.client.InvalidURL:  # ليس انقطاع إنترنت: لا ينفع معه الانتظار
+        raise StoreError("رابط التنزيل غير صالح. افتح الصفحة وابدأ التنزيل منها مرة أخرى.")
     except urllib.error.HTTPError as e:
         if e.code in (401, 403, 404, 410):
             raise DlLinkExpired("الخادم رفض الرابط (%d)" % e.code)
@@ -40331,6 +40364,98 @@ def dlc_card(facts, store):
         return None
     return {"mine": None if owned is None else sum(x["own"] is True for x in rows), "all": len(rows) if items else None,
             "store": facts["store"], "by": facts["by"], "busy": bool(facts.get("busy")), "rows": rows}
+# ================= هل يناسب الباتش نسخة اللاعب؟ وهل مسحه تحديث اللعبة أو صار لإصدار آخر؟ =================
+def _game_os(root):
+    """نظام النسخة المثبتة من ملفات تشغيلها: windows أو mac أو linux، أو None إن لم يتضح (أو فيه نسختان)."""
+    got = set()
+    for d in [root] + [x.path for x in os.scandir(root) if x.is_dir() and not x.name.endswith(".app")][:20]:
+        for n in os.listdir(d):
+            low = n.lower()
+            got |= {"windows"} if low.endswith(".exe") else {"mac"} if low.endswith(".app") else \
+                {"linux"} if low.endswith((".x86_64", ".x86", ".appimage")) else set()
+        if got:
+            break
+    return "mac" if root.endswith(".app") else got.pop() if len(got) == 1 else None
+
+
+def game_copy_facts(path, entry, dlc=False):
+    """نسخة اللعبة المثبتة: {store، ver: إصدارها (رقم البناء في Steam)، os، dlc: أرقام إضافاتها المثبتة، busy: تُحدَّث الآن}.
+    None = غير معروف. الإضافات تُقرأ حين يطلبها dlc وحده."""
+    e, j, st = entry or {}, files_job_for(path) or epic_job_for(path), {}
+    if j:
+        store, ver, busy = j["store"], j["installed_ver"], j.get("status") != "done"
+    elif steam_verify_kind(e, path) or e.get("steamcmd"):
+        mp = _steamwin_manifest_path(e["appid"]) if e.get("steamcmd") and e.get("appid") else steam_app_manifest(path, steam_info(path)[0])
+        try:
+            with open(mp or "", encoding="utf-8", errors="replace") as f:
+                st = vdf_load(f.read()).get("AppState") or {}
+        except OSError:
+            pass
+        store, ver, busy = "steam", st.get("buildid"), bool(st) and st.get("StateFlags") != "4"
+    else:
+        store = "gog" if gog_id(path) else "epic" if os.path.isdir(os.path.join(path, ".egstore")) else \
+            "f95" if upd_f95_thread(e.get("page_url")) else None
+        ver, busy = None, False
+    here = None
+    if dlc and store in ("steam", "gog", "epic"):
+        f = game_dlc_facts(path, e)
+        if f and f["store"] == store:
+            here = {x["id"] for x in (files_dlc_local(f["job"], dlc_saved(store, f["id"])) if f.get("job") else f["local"]) if x.get("on")}
+    try:
+        system = _game_os(path)
+    except OSError:
+        system = None
+    return {"store": store, "ver": str(ver or installed_version(e) or "") or None, "os": system, "dlc": here, "busy": busy}
+
+
+def patch_fit(x, g):
+    """هل يناسب باتش الفهرس x النسخة g؟ ("yes"، "") أو ("no"، السبب) أو ("unsure"، ما ينقصنا). الفهرس لنسخ Steam وحدها."""
+    no, miss = [], []
+    if g["store"] is None:
+        miss.append("لا نعرف من أي متجر نسختك")
+    elif g["store"] != "steam":
+        no.append("الباتش لنسخة Steam، ونسختك من %s" % STORE_NAMES[g["store"]])
+    if not x["os"]:
+        miss.append("الناشر لا يذكر النظام")
+    elif g["os"] is None:
+        miss.append("لا نعرف نظام نسختك")
+    elif g["os"] not in x["os"]:
+        no.append("الباتش لنسخة %s، ونسختك %s" % (" أو ".join(STORE_OS.get(o, o) for o in x["os"]), STORE_OS[g["os"]]))
+    if not x["ver"]:
+        miss.append("الناشر لا يذكر الإصدار")
+    elif g["ver"] is None:
+        miss.append("لا نعرف إصدار نسختك")
+    elif g["ver"] not in x["ver"]:
+        no.append("الباتش صدر على إصدار آخر من اللعبة")
+    for want, ids in ((True, x["dlc"]), (False, x["no_dlc"])):
+        for k, name in ids.items():
+            if g["dlc"] is None:
+                miss.append("لا نعرف هل إضافة \u2068%s\u2069 مثبتة" % name)
+            elif (k in g["dlc"]) != want:
+                no.append("الباتش %s إضافة \u2068%s\u2069، وهي %s" % (("يحتاج", name, "غير مثبتة") if want else ("للعبة بلا", name, "مثبتة عندك")))
+    return ("no", no[0]) if no else ("unsure", miss[0]) if miss else ("yes", "")
+
+
+def patch_why(x, now, index):
+    """ما يقال عن باتش من patches_state: gone أو part (مسحه التحديث)، stale (تغيّر إصدار اللعبة بعده)، unfit (صار لا يناسبها)، أو None."""
+    if x["state"] in ("gone", "part"):
+        return x["state"]
+    if x["state"] != "on":
+        return None
+    fits = [patch_fit(y, now)[0] for y in index if y["pub"] == (x["src"] or {}).get("pub")]
+    return "unfit" if fits and set(fits) == {"no"} else "stale" if x["ver"] and now["ver"] and x["ver"] != now["ver"] else None
+
+
+def patch_alerts(path, entry):
+    """ما يُنبَّه إليه اللاعب: [(الباتش، سببه)]. السبب نفسه لا يتكرر (entry["patch_told"])."""
+    if not (os.path.isdir(patch_store(path)) or os.path.isdir(patch_copy_dir(path))):
+        return []
+    now, told = game_copy_facts(path, entry, dlc=True), (entry or {}).get("patch_told") or {}
+    if now["busy"]:
+        return []
+    index = patch_index().get(str((entry or {}).get("appid") or ""), [])
+    got = [(x, patch_why(x, now, index)) for x in patches_state(path)]
+    return [(x, why) for x, why in got if why and told.get(x["id"]) != why]
 # ================= الباتشات الرسمية: فهرس صفحات الناشرين، وما تعرضه بطاقة «الباتشات والمودات» =================
 # الفهرس patches/publishers.json في المستودع: صفحة الناشر لكل لعبة، لا ملف ولا نسخة منه. شروط إضافة سطر في patches/README.md.
 PATCH_INDEX_AGE = 86400
@@ -40343,7 +40468,7 @@ def _host_in(host, sites):
 
 
 def patch_index_clean(d):
-    """ما يصح من الفهرس وحده: سطر صفحته ليست في موقع ناشره لا يُعرض. {رقم Steam: [{title، page، kind، pub، name، account، verify، hosts}]}."""
+    """ما يصح من الفهرس وحده: سطر صفحته ليست في موقع ناشره لا يُعرض. {رقم Steam: [{title، page، kind، pub، name، account، verify، hosts، وما يناسبه: os، ver، dlc، no_dlc}]}."""
     pubs, out = {k: p for k, p in (d.get("publishers") or {}).items() if p.get("name") and p.get("site")}, {}
     for x in d.get("patches") or []:
         p, u = pubs.get(x.get("by")), urllib.parse.urlparse(x.get("page") or "")
@@ -40351,7 +40476,9 @@ def patch_index_clean(d):
             continue
         out.setdefault(str(x["steam"]), []).append({
             "pub": x["by"], "name": p["name"], "page": x["page"], "kind": x.get("kind") or "", "title": x.get("title") or "",
-            "account": bool(p.get("account")), "verify": bool(p.get("verify")), "hosts": [p["site"]] + list(p.get("files") or [])})
+            "account": bool(p.get("account")), "verify": bool(p.get("verify")), "hosts": [p["site"]] + list(p.get("files") or []),
+            "os": list(x.get("os") or []), "ver": [str(v) for v in x.get("ver") or []],
+            "dlc": dict(x.get("dlc") or {}), "no_dlc": dict(x.get("no_dlc") or {})})
     return out
 
 
@@ -40381,16 +40508,41 @@ def patch_source(site, url, **k):
     return dict({"site": site, "url": url, "official": False}, **k)
 
 
+def steam_site(path, entry):
+    """موقع اللعبة الرسمي كما سجّله ناشرها في Steam، أو "". يُحفظ في سجلها شهراً."""
+    old = entry.get("site") or {}
+    if 0 <= time.time() - (old.get("t") or 0) < 30 * 86400:
+        return old.get("u") or ""
+    try:
+        d = _sreq("https://store.steampowered.com/api/appdetails?appids=%s&filters=basic&l=english" % entry["appid"])
+        u = (((d or {}).get(str(entry["appid"])) or {}).get("data") or {}).get("website") or ""
+    except Exception as ex:  # noqa
+        _diag("steam site %s: %r" % (entry["appid"], ex))
+        return old.get("u") or ""
+    u = u if urllib.parse.urlparse(u).scheme in ("http", "https") and urllib.parse.urlparse(u).hostname else ""
+    lib_set(path, site={"t": time.time(), "u": u})
+    return u
+
+
 def game_patch_facts(path, entry):
-    """ما تعرضه بطاقة الباتشات: {items: patches_state، official: [صفحات الناشر لما لم يُركَّب]، page: رابط صفحتها في F95zone، guard: اسم
-    حمايتها ضد الغش}، أو None إن لم يكن فيها شيء."""
+    """ما تعرضه بطاقة الباتشات: {items: patches_state، official: [صفحات الناشر لما لم يُركَّب، ومعها fit]، page: رابط صفحتها في F95zone، guard: اسم
+    حمايتها ضد الغش، site: موقعها الرسمي إن لم تُعرف لها صفحة باتش}، أو None إن لم يكن فيها شيء. ولعبة Steam لها بطاقة دائماً."""
     e = entry or {}
     items, guard = patches_state(path), anti_cheat(path)
     appid = str(e.get("appid") or "")
+    index = patch_index() if appid else {}
+    pages = index.get(appid) or []
+    now = game_copy_facts(path, e, dlc=True) if items or pages else None
+    for x in items:
+        x["why"] = patch_why(x, now, pages)
     have = {(x["src"] or {}).get("pub") for x in items if x["state"] != "off"}
-    official = [x for x in (patch_index().get(appid) or [] if appid else []) if x["pub"] not in have]
+    official = sorted((dict(x, fit=patch_fit(x, now)) for x in pages if x["pub"] not in have), key=lambda x: x["fit"][0] == "no")
     page = e.get("page_url") if upd_f95_thread(e.get("page_url")) and not guard else None
-    return {"items": items, "official": official, "page": page, "guard": guard} if items or official or page else None
+    site = steam_site(path, dict(e, appid=appid)) if appid and not pages and not guard else ""
+    if site and _host_in(urllib.parse.urlparse(site).hostname, [x["hosts"][0] for v in index.values() for x in v]):
+        site = ""  # ناشر باتشاته للبالغين، ولعبته هذه لم تُراجَع: لا تُحال إليه
+    return {"items": items, "official": official, "page": page, "guard": guard, "site": site} \
+        if items or official or page or appid and not guard else None
 # ---------------- إلغاء تثبيت ألعاب تطبيق ستيم (الماك وويندوز) من داخل البرنامج ----------------
 # ستيم يحفظ في ذاكرته ما هو مثبت ويكتبه عند إغلاقه، فيُغلق أولاً (إن كان مفتوحاً)، ثم يُنقل مجلد اللعبة إلى سلة المهملات
 # ويُزال سجلها (appmanifest)، ثم يُفتح ستيم من جديد كما كان: يراها غير مثبتة، ولا تظهر نافذة منه.
@@ -52091,6 +52243,7 @@ def qss(theme, accent=None):
     QScrollBar::handle { background: %(border2)s; border-radius: 3px; margin: 2px; }
     QScrollBar::handle:vertical { min-height: 40px; }
     QScrollBar::handle:horizontal { min-width: 40px; }
+    QScrollBar::handle:disabled { background: transparent; }
     QScrollBar::handle:hover { background: %(faint)s; }
     QScrollBar::add-line, QScrollBar::sub-line { width: 0; height: 0; }
     QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
@@ -55487,6 +55640,19 @@ def qt_gui():
             g.setColorAt(1.0, QtGui.QColor(0, 0, 0, 0))
             p.fillRect(QtCore.QRect(0, 0, w, min(h, int(max(w, 600) * 0.8))), QtGui.QBrush(g))
             p.end()
+
+
+    class PageScroll(QtWidgets.QScrollArea):
+        """صفحة لعبة بالتمرير، وعرضها لا يتغيّر بظهور الشريط: مكانه محجوز دائماً، ويُرى حين يوجد ما يُمرَّر.
+    ارتفاع المعرض يتبع عرض الصفحة، فصفحة بطول النافذة تقريباً كانت تُظهر الشريط ثم تخفيه ثم تُظهره بلا نهاية، ويتوقف البرنامج."""
+        def __init__(self):
+            super().__init__()
+            self.setWidgetResizable(True)
+            self.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
+            self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
+            bar = self.verticalScrollBar()
+            bar.setEnabled(False)
+            bar.rangeChanged.connect(lambda a, b: bar.setEnabled(b > a))
 
 
     class MediaStage(QtWidgets.QWidget):
@@ -61546,9 +61712,7 @@ def qt_gui():
             return [c for c in [self.lib_cards.get(key)] + more if c is not None and c.grid is not None]
         # ================= صفحة اللعبة (بأسلوب منصات الألعاب) =================
         def build_game_page(self):
-            self.game_scroll = QtWidgets.QScrollArea()
-            self.game_scroll.setWidgetResizable(True)
-            self.game_scroll.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
+            self.game_scroll = PageScroll()
             self.game_scroll.setWidget(QtWidgets.QWidget())
             self.game_path = None
             return self.game_scroll
@@ -62333,6 +62497,7 @@ def qt_gui():
             site = src.get("name") or ("ملف من جهازك" if src.get("site") == "file" else STORE_NAMES.get(src.get("site")))
             what = {"on": "مركّب", "part": "مسح تحديث اللعبة بعض ملفاته", "gone": "مسحه تحديث اللعبة أو إعادة تنزيلها",
                     "off": "أزلته، ونسخته محفوظة"}[x["state"]]
+            what = {"stale": "مركّب، وحُدّثت اللعبة بعده فقد لا يناسب إصدارها الجديد", "unfit": "مركّب، ولم يعد يناسب نسختك"}.get(x.get("why"), what)
             bits = [what, "%s %s" % ("بتاريخ", when)] + (["من \u2068%s\u2069" % site if src.get("site") != "file" else site] if site else [])
             ctl, m = [], x["copy"]
             if m and x["state"] != "on":
@@ -62342,6 +62507,8 @@ def qt_gui():
                 bits.append("لا نسخة محفوظة منه لكبر حجمه، فيُنزَّل من جديد")
                 if (src.get("url") or "").startswith("https://"):
                     ctl.append(button("فتح صفحته", "pillBtn", lambda: self.open_url(src["url"])))
+            elif x.get("why") in ("stale", "unfit") and (src.get("url") or "").startswith("https://"):
+                ctl.append(button("فتح صفحته", "pillBtn", lambda: self.open_url(src["url"])))
             if x["undo"]:
                 ctl.append(button("إزالة", "dangerPill", lambda: self.remove_patch_ui(p, x["id"], x["name"])))
             elif x["state"] == "on" and x["files"]:
@@ -64625,9 +64792,8 @@ def qt_gui():
                     self.steam_unified_login(lambda: self.dl_resume(key), pw_first=True)
             elif msg == "BROWSER":
                 self.dl_open_browser(key)
-            elif msg == "RELINK":
-                self.toast("انتهى رابط «%s»" % title, "افتح صفحة اللعبة وابدأ التنزيل مرة أخرى: يكمل الملف من حيث توقف.",
-                           tone="warn", actions=(("افتح صفحة اللعبة", lambda: self.dl_open_browser(key)),))
+            elif msg == "RELINK" or msg == "TAKE" and not self.web_dl_take(key):
+                self.dl_relink_told(key)
             elif j.get("status") == "error":
                 self.toast("تعذر تنزيل " + title, j.get("err") or msg or "", tone="warn",
                            actions=(("إعادة المحاولة", lambda: self.dl_resume(key)),))
@@ -64780,6 +64946,11 @@ def qt_gui():
             self.dl_page_refresh(True)
 
 
+        def dl_relink_told(self, key):
+            self.toast("انتهى رابط «%s»" % ((dl_load().get(key) or {}).get("title") or ""), "افتح صفحته وابدأ التنزيل مرة أخرى: يكمل الملف من حيث توقف.",
+                       tone="warn", actions=(("افتح صفحته", lambda: self.dl_open_browser(key)),))
+
+
         def dl_patch_ready(self, key, path):
             """باتش نُزّل من صفحة لعبة: تُفتح نافذة «تركيب باتش» للعبة في المكتبة، وإلا يُحفظ في مجلد التنزيلات."""
             import shutil
@@ -64864,7 +65035,7 @@ def qt_gui():
             return "، ".join(x for x in (t, store, "ملف التثبيت محفوظ %s" % _ltr(fmt_size(sz)) if ok else "") if x)
 
 
-        def dl_row(self, j):
+        def dl_row(self, j, thumb=True):
             """صف تنزيل رفيع مثل بقية صفوف العمليات: صورة صغيرة، والاسم وتحته حاله، وإجراء بالنص والباقي رموز."""
             row = QtWidgets.QFrame()
             row.setObjectName("opsRow")
@@ -64873,13 +65044,14 @@ def qt_gui():
             h.setSpacing(16)
             key, st = j["key"], j.get("status")
             # صورة مصغرة للعبة (غلاف المنصة، أو غلافها في المكتبة)، وأيقونة خافتة إن لم توجد
-            thumb = QtWidgets.QLabel()
-            thumb.setObjectName("dlThumb")
-            thumb.setFixedSize(DL_THUMB_W, DL_THUMB_H)
-            thumb.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            thumb.setPixmap(make_icon("image", colors["faint"], 18).pixmap(18, 18))
-            h.addWidget(thumb)
-            self.dl_thumb_load(thumb, j)
+            if thumb:
+                pic = QtWidgets.QLabel()
+                pic.setObjectName("dlThumb")
+                pic.setFixedSize(DL_THUMB_W, DL_THUMB_H)
+                pic.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                pic.setPixmap(make_icon("image", colors["faint"], 18).pixmap(18, 18))
+                h.addWidget(pic)
+                self.dl_thumb_load(pic, j)
             mid = QtWidgets.QVBoxLayout()
             mid.setSpacing(2)
             right = Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignAbsolute | Qt.AlignmentFlag.AlignVCenter
@@ -65086,7 +65258,8 @@ def qt_gui():
                 return
             if j.get("store") == "f95":  # صفحة اللعبة في المتجر المدمج: التنزيل منها يُلتقط مباشرة
                 dl_update(key, status="browser", browser_t=time.time())
-                self.open_f95_store(j.get("url") or j["ext_url"])
+                game = j.get("patch_for")
+                self.open_f95_store(j.get("url") or j["ext_url"], game=game if game and os.path.isdir(game) else None)
                 self.dl_page_refresh(True)
                 return
             if j.get("store") == "patch":  # صفحة ناشر: تُفتح من بطاقة لعبته بمواقع ملفاته، وإلا في متصفح الجهاز
@@ -65154,6 +65327,9 @@ def qt_gui():
                     "ملفات الألعاب (*.zip *.rar *.7z *.exe *.dmg *.pkg *.tar.gz *.tgz *.tar.xz *.001);;كل الملفات (*)")
                 if not path:
                     return
+            if j.get("patch_for"):  # باتش: يُركَّب للعبته، ولا يُثبَّت كلعبة
+                self.dl_patch_ready(key, path)
+                return
             self.dl_busy_ops.add(key)
             self.dl_page_refresh(True)
             title = j.get("title") or ""
@@ -65259,7 +65435,7 @@ def qt_gui():
         def dl_lib_tick(self):
             """كل ثانية: المكتبة تُعاد إن دخل تنزيل أو خرج، وإلا تتحرك أشرطتها. وصفحة اللعبة التي تتنزّل كذلك."""
             page = self.pages.currentIndex()
-            if page not in (0, 8) or not self.isVisible():
+            if page not in (0, 4, 8) or not self.isVisible():
                 return
             self.dl_boot()
             try:
@@ -65269,6 +65445,9 @@ def qt_gui():
             if stamp == self._dl_stamp and not self.dl_prog and not self.dl_busy_keys():
                 return
             self._dl_stamp = stamp
+            if page == 4:
+                self.patch_dl_tick()
+                return
             if page == 8:
                 self.dl_game_tick()
                 return
@@ -69102,26 +69281,69 @@ def qt_gui():
             gl.addLayout(top)
             if data["guard"]:
                 gl.addWidget(ar_label("في هذه اللعبة حماية ضد الغش (\u2068%s\u2069)، فلا يُركَّب عليها إلا باتش ناشرها." % data["guard"], "muted", True))
+            self.patch_dl = QtWidgets.QWidget()  # ما يتنزّل منها الآن
+            self.patch_dl._root, self.patch_dl._sig, self.patch_dl._rows = p, None, []
+            dv = QtWidgets.QVBoxLayout(self.patch_dl)
+            dv.setContentsMargins(0, 0, 0, 0)
+            dv.setSpacing(DS_SPACE[2])
+            gl.addWidget(self.patch_dl)
+            self.patch_dl_tick()
             if data["items"]:
                 gl.addWidget(ar_label("عندك", "setDesc"))
                 gl.addWidget(self.set_card([self.patch_row(p, x) for x in data["items"]]))
             rows = [self.patch_page_row(p, x) for x in data["official"]]
+            if data["site"]:
+                host = urllib.parse.urlparse(data["site"]).hostname.replace("www.", "")
+                x = {"pub": "site", "name": host, "page": data["site"], "hosts": []}  # مصدره لا يُعدّ رسمياً: لم يراجعه أحد
+                rows.append(self.card_row("موقع اللعبة الرسمي", "لا نعرف لها صفحة باتش. إن كان لها باتش فقد تجده في \u2068%s\u2069، وما تنزّله منه يُركَّب هنا." % host,
+                                          self.set_ctl(button("في متصفح جهازك", "pillBtn", lambda: self.open_url(x["page"])),
+                                                       button("افتح الموقع", "pillBtn", lambda: self.open_patch_page(p, x)))))
+            elif not rows and not data["page"] and not data["items"]:
+                gl.addWidget(ar_label("لا نعرف لها باتشاً بعد. إن كان عندك ملفه فأضفه من هنا.", "muted", True))
             if data["page"]:
                 rows.append(self.card_row("باتشات اللاعبين في F95zone", "في صفحة اللعبة: اضغط رابط الباتش ونزّله، ويسألك البرنامج قبل تركيبه. "
                                          "غير رسمية، فاقرأ وصف كل باتش وإصداره.",
-                                         self.set_ctl(button("افتح الصفحة", "pillBtn", lambda: self.open_f95_store(data["page"], pick=True)))))
+                                         self.set_ctl(button("افتح الصفحة", "pillBtn", lambda: self.open_f95_store(data["page"], pick=True, game=p)))))
             if rows:
                 gl.addWidget(ar_label("المتاح", "setDesc"))
                 gl.addWidget(self.set_card(rows))
             return w
 
 
+        def patch_dl_tick(self):
+            """باتشات هذه اللعبة التي تتنزّل: صف لكل منها في البطاقة بتقدّمه وأزراره. يُعاد الصف حين تتغير حاله، وإلا يتحرك شريطه."""
+            box = getattr(self, "patch_dl", None)
+            try:
+                if box is None:
+                    return
+                self.dl_boot()
+                jobs = [j for j in dl_jobs() if j.get("patch_for") == box._root and j.get("status") not in ("done", "cancelled")]
+                sig = [(j["key"], j.get("status")) for j in jobs]
+                if sig != box._sig:
+                    box._sig = sig
+                    while box.layout().count():
+                        old = box.layout().takeAt(0).widget()
+                        old.hide()
+                        old.deleteLater()
+                    box._rows = [self.dl_row(dict(j, title=(j.get("title") or "").rsplit(" — ", 1)[-1]), thumb=False) for j in jobs]
+                    if jobs:
+                        box.layout().addWidget(ar_label("يتنزّل الآن", "setDesc"))
+                        box.layout().addWidget(self.set_card(box._rows))
+                    box.setVisible(bool(jobs))
+                for r in box._rows:
+                    self.dl_row_tick(r)
+            except RuntimeError:  # أُعيد بناء الصفحة
+                self.patch_dl = None
+
+
         def patch_page_row(self, p, x):
             """سطر باتش رسمي في صفحة ناشره."""
-            bits = ["رسمي"] + (["محتوى للبالغين"] if x["kind"] == "adult" else []) + ["لنسخة Steam"]
+            bits = ["رسمي"] + (["محتوى للبالغين"] if x["kind"] == "adult" else []) + (["لنسخة Steam"] if x["fit"][0] != "no" else [])
             if x["account"]:
                 bits.append("يطلب حساباً في موقعه")
-            ctl = [button("افتح صفحته", "accentPill", lambda: self.open_patch_page(p, x))]
+            fit, why = x["fit"]
+            bits.insert(1, {"yes": "يناسب نسختك", "no": "لا يناسب نسختك: " + why, "unsure": "لم نتأكد أنه يناسب نسختك: " + why}[fit])
+            ctl = [button("افتح صفحته", "pillBtn" if fit == "no" else "accentPill", lambda: self.open_patch_page(p, x))]
             if x["verify"]:  # تحقق بشري قد يتكرر في المتصفح المدمج
                 bits.append("إن تكرر طلب التحقق فافتحها في متصفح جهازك، ثم «أضف من ملف»")
                 ctl.insert(0, button("في متصفح جهازك", "pillBtn", lambda: self.open_url(x["page"])))
@@ -69141,6 +69363,34 @@ def qt_gui():
                     "patch": {"id": x["pub"], "title": name, "url": x["page"], "game": p, "name": x["name"], "hosts": x["hosts"]},
                     "note": "نزّل الباتش من الصفحة، والبرنامج يكمل تركيبه"}
             self.web_dl_window("patch_proc", args, x["name"])
+
+        def patches_watch(self, ents):
+            """في خيط الخلفية، بعد فحص تحديثات الألعاب: باتش مسحه التحديث، أو صار لإصدار آخر أو لا يناسب النسخة. ينبَّه عنه مرة."""
+            for e in ents:
+                try:
+                    got = patch_alerts(e["path"], e)
+                except Exception as ex:  # noqa
+                    _diag("patch alerts: %r" % ex)
+                    continue
+                if got:
+                    self.bridge.ui.emit(lambda p=e["path"], g=got: self.patches_told(p, g))
+
+        def patches_told(self, p, got):
+            e = lib_get(p)
+            if not e or p in self.running or p in (getattr(self, "job_root", None), self.chat_root) or p in self.jq:
+                return
+            lib_set(p, patch_told=dict(e.get("patch_told") or {}, **{x["id"]: why for x, why in got}))
+            later = (e.get("done") or 0) > 0 and cfg.get("auto_rearabize", True) is not False  # يُعرض تركيبه بعد إعادة التعريب (patch_copy_offer)
+            got = [(x, why) for x, why in got if not (why == "gone" and x["copy"] and later)]
+            if not got:
+                return
+            x, why = got[-1]
+            text = {"gone": "مسح تحديث اللعبة الباتش «%s».", "part": "مسح تحديث اللعبة بعض ملفات الباتش «%s».",
+                    "stale": "حُدّثت اللعبة بعد تركيب الباتش «%s»، وقد لا يناسب إصدارها الجديد.", "unfit": "الباتش «%s» لم يعد يناسب نسختك."}[why]
+            again = why in ("gone", "part") and x["copy"]
+            act = ("أعد تركيبه", lambda: self.install_patch_ui(p, os.path.join(patch_copy_dir(p), x["copy"]["zip"]), saved=x["copy"])) if again \
+                else ("افتح اللعبة", lambda: self.open_game(p))
+            self.toast(e.get("name") or game_name(p), text % x["name"], "warn", (act,), 15000)
         # ================= «خصائص التشغيل» لألعاب ويندوز (الرسوميات والأداء) =================
         # كل خيار أوله «تلقائي»: البرنامج يختار ويجرّب البدائل وحده (src/launch/). ما يغيّره اللاعب هنا يُحفظ في
         # launch_props["user"] ويغلب التلقائي، و«رجوع للتلقائي» يمسحه.
@@ -72331,9 +72581,7 @@ def qt_gui():
         # الصفحة نفسها التي تراها بعد التثبيت (main_game_page): القطع نفسها في B، والترتيب نفسه من game_layout.
         # الفرق في المحتوى فقط: «نزّل وثبّت» مكان «العب»، وبطاقتا التنزيل وروابطه.
         def build_shop_game(self):
-            self.shop_game_scroll = QtWidgets.QScrollArea()
-            self.shop_game_scroll.setWidgetResizable(True)
-            self.shop_game_scroll.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
+            self.shop_game_scroll = PageScroll()
             self.shop_game_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
             self.shop_game_scroll.setWidget(QtWidgets.QWidget())
             self.shop_game = self.shop_gl = None
@@ -72931,14 +73179,16 @@ def qt_gui():
 
 
         # ---------- متجر F95zone ----------
-        def open_f95_store(self, url=None, pick=False):
+        def open_f95_store(self, url=None, pick=False, game=None):
             """صفحة «آخر التحديثات» الرسمية في F95zone بكل فلاترها في نافذة مستقلة: ما تنزّله من صفحة لعبة يُحفظ
-    ويظهر في التنزيلات ثم يُثبَّت ويُضاف لمكتبتك تلقائياً."""
+    ويظهر في التنزيلات ثم يُثبَّت ويُضاف لمكتبتك تلقائياً. game: لعبة فُتحت الصفحة من بطاقة باتشاتها، فما يُنزَّل باتشاً فهو لها."""
             if not self.web_ready():
                 return
+            e = lib_get(game) or {} if game else {}
+            fg = {"path": game, "name": e.get("name") or game_name(game), "tid": upd_f95_thread(e.get("page_url")) or ""} if game else None
             pr = getattr(self, "f95_proc", None)
             if pr is not None and pr.state() == QtCore.QProcess.ProcessState.Running:
-                self.web_send(pr, cmd="open", url=url or F95_STORE, pick=pick, owned=f95_lib_threads(), web_hosts=dl_web_hosts())
+                self.web_send(pr, cmd="open", url=url or F95_STORE, pick=pick, owned=f95_lib_threads(), web_hosts=dl_web_hosts(), for_game=fg)
                 return
             self.dl_boot()
             self.web_dls = getattr(self, "web_dls", {})
@@ -72955,7 +73205,8 @@ def qt_gui():
                             self.accounts_after_link()
             args = {"mode": "store", "url": url or F95_STORE, "home": F95_STORE, "title": "F95zone",
                     "owned": f95_lib_threads(), "web_hosts": dl_web_hosts(), "size": [1100, 760] if pick else [1280, 860],
-                    "pick": pick, "note": "اختر رابط التنزيل، والبرنامج يكمل التثبيت" if pick else
+                    "pick": pick, "for_game": fg, "note": "نزّل الباتش من الصفحة، والبرنامج يكمل تركيبه" if game else
+                    "اختر رابط التنزيل، والبرنامج يكمل التثبيت" if pick else
                     "⬇ ما تنزّله من صفحة لعبة يُثبَّت ويُضاف لمكتبتك تلقائياً"}
             self.web_dl_window("f95_proc", args, "F95zone", cookie)
 
@@ -73000,26 +73251,25 @@ def qt_gui():
                 dl_enqueue(g)
                 dl_update(key, status="downloading", ver=(upd or {}).get("ver") or ev.get("ver") or None, ext_url=ev["url"],
                           ext_host=host, web=True, direct=None, patch_for=game, patch_src=ev.get("src"))
+                if (dl_load().get(key) or {}).get("relink"):
+                    dl_update(key, relink=None)
                 # إيقاف/استئناف/إلغاء من صفحة التنزيلات يصل لعملية المتصفح كأمر (كان True فتعطّل «إلغاء»: Sentry APP-1)
                 self.web_dls[key] = _WebDl(self, ev["key"], attr)
-                self.toast("⬇ " + ev["title"], "يتنزّل الباتش، ثم تُفتح نافذة تركيبه." if ev.get("patch") else
-                           "يتنزّل الآن من F95zone — تابعه في «التنزيلات»، وسيُثبَّت تلقائياً.",
-                           actions=(("عرض التنزيلات", lambda: self.open_downloads()),))
+                self.web_dl_told(ev["title"], game, "يتنزّل الآن من F95zone — تابعه في «التنزيلات»، وسيُثبَّت تلقائياً.")
                 self.ops_refresh()
             elif d == "handoff":  # المتصفح وصل إلى الملف: محرك البرنامج ينزّله (أجزاء، استئناف، يصمد عند إغلاق الـ VPN)
                 f = ev["file"]
-                patch = bool(ev.get("patch"))
                 if upd:
                     kmap[ev["key"]] = key = upd["key"]
                 title = upd["title"] if upd else ev["title"]
                 dl_enqueue({"store": ev.get("store") or "f95", "id": ev["id"], "key": key, "title": title, "url": ev["url"]})
                 dl_update(key, ver=(upd or {}).get("ver") or ev.get("ver") or None, ext_url=ev["url"], ext_host=host,
-                          web=None, direct={"name": f["name"], "url": f["url"], "headers": f.get("headers") or {}},
+                          web=None, relink=None, direct={"name": f["name"], "url": f["url"], "headers": f.get("headers") or {}},
                           files=[{"name": f["name"], "size": 0}],
                           patch_for=game, patch_src=ev.get("src"))
-                self.toast("⬇ " + title, ("يتنزّل الباتش «%s»، ثم تُفتح نافذة تركيبه." % f["name"]) if patch else
-                           "يتنزّل الآن — تابعه في «التنزيلات»، وسيُثبَّت تلقائياً.",
-                           actions=(("عرض التنزيلات", lambda: self.open_downloads()),))
+                self.web_dls.pop(key, None)
+                self.web_given = dict(getattr(self, "web_given", {}), **{key: (ev["key"], attr)})
+                self.web_dl_told(title, game, "يتنزّل الآن — تابعه في «التنزيلات»، وسيُثبَّت تلقائياً.")
                 self.dl_kick()
                 self.ops_refresh()
             elif d == "img":
@@ -73042,6 +73292,32 @@ def qt_gui():
                 if (dl_load().get(key) or {}).get("status") != "cancelled":
                     dl_update(key, status="error", err="انقطع التنزيل — افتح الصفحة ونزّله من جديد")
                 self.ops_refresh()
+
+
+        def web_dl_told(self, title, game, text):
+            """إشعار بدء التنزيل. game: لعبة الباتش («?» = ليست معروفة)، وتقدّمه في بطاقة باتشاتها."""
+            known = game and game != "?"
+            if known and self.pages.currentIndex() == 4 and self.game_path == game:
+                return  # بطاقته أمامه وفيها التقدّم: الإشعار يغطيها
+            act = (("افتح بطاقته", lambda: self.open_game(game)),) if known else (("عرض التنزيلات", lambda: self.open_downloads()),)
+            self.toast("⬇ " + title, "يتنزّل الباتش في بطاقة «الباتشات والمودات»، ثم تُفتح نافذة تركيبه." if known else
+                       "يتنزّل الباتش، ثم تُفتح نافذة تركيبه." if game else text, actions=act)
+
+
+        def web_dl_take(self, key):
+            """رفض الموقع محرك البرنامج من أول الملف (ملفه مربوط بجلسة المتصفح): النافذة التي سلّمته تنزّله بنفسها. يعيد False إن أُغلقت."""
+            wkey, attr = getattr(self, "web_given", {}).get(key) or (None, None)
+            pr = getattr(self, attr, None) if attr else None
+            url = ((dl_load().get(key) or {}).get("direct") or {}).get("url")
+            if not url or not self.web_alive(pr):
+                return False
+            self.web_send(pr, cmd="take", key=wkey, url=dl_url_clean(url))
+
+            def check():  # لم يبدأ: يُطلب من اللاعب كما لو انتهى الرابط
+                if (dl_load().get(key) or {}).get("status") == "browser":
+                    self.dl_relink_told(key)
+            QtCore.QTimer.singleShot(15000, check)
+            return True
 
 
         def f95_game_title(self, thread):
@@ -75730,6 +76006,7 @@ def qt_gui():
             running = set(self.running) | set(getattr(self, "ext_running", {}) or {})
             ents = [e for e in lib_load() if e.get("path") and (only is None or e.get("path") in only)
                     and (e.get("done") or e.get("updated")) and not e.get("restored") and not e.get("original")]
+            every = [e for e in lib_load() if e.get("path") and (only is None or e["path"] in only) and e["path"] not in running]
 
             def job():
                 hits = []
@@ -75749,6 +76026,7 @@ def qt_gui():
                             hits.append((p, r))
                 finally:
                     self.bridge.ui.emit(lambda: self._game_updates_found(hits))
+                self.patches_watch([e for e in every if os.path.isdir(e["path"])])
             threading.Thread(target=job, daemon=True).start()
 
         def wine_base_bg(self):
@@ -79661,27 +79939,36 @@ def web_helper_main(argv):
     # ---------- التنزيلات (متجر F95zone) ----------
     state["owned"] = set(str(x) for x in args.get("owned") or [])
     state["web_hosts"] = list(args.get("web_hosts") or [])
+    state["for_game"] = args.get("for_game")
+    given = {}  # ما سُلّم لمحرك البرنامج: إن رفضه الموقع أعاده البرنامج إلى هنا (أمر take)
 
     def patch_link(link):
         """«تنزيل كباتش لهذه اللعبة»: أول تنزيل يبدأ من هذا الرابط يُعامل باتشاً بلا سؤال."""
         state["next_patch"] = time.time()
         view.load(link)
 
+    def card_game(tid):
+        """اللعبة التي فُتحت النافذة من بطاقة باتشاتها: مودها قد يكون في موضوع آخر. لا تُحسب لموضوع لعبة أخرى في المكتبة."""
+        fg = state.get("for_game")
+        return fg if fg and (str(tid) == str(fg["tid"]) or str(tid) not in state["owned"]) else None
+
     def web_is_patch(name, tid):
         """True باتش، False اللعبة نفسها، None ألغى. يُسأل حين تكون اللعبة في المكتبة أو يشبه الاسم باتشاً."""
         if time.time() - state.get("next_patch", 0) < 600:
             state["next_patch"] = 0
             return True
+        fg = card_game(tid)
         if _web_skip("askpatch"):
-            return False
-        looks = bool(WEB_PATCH_NAME.search(name or ""))
+            return bool(fg)
+        looks = bool(fg or WEB_PATCH_NAME.search(name or ""))
         if str(tid) not in state["owned"] and not looks:
             return False
         box = QtWidgets.QMessageBox(w)
         box.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
         box.setWindowTitle("تنزيل من صفحة اللعبة")
         box.setText("«%s»\n\nهذا الملف هو اللعبة نفسها، أم باتش لها؟" % name)
-        box.setInformativeText("الباتش يُنزَّل ثم تُفتح نافذة «تركيب باتش» للعبة في مكتبتك."
+        box.setInformativeText("الباتش يُنزَّل في بطاقة «الباتشات والمودات» للعبة «%s»، ثم تُفتح نافذة تركيبه." % fg["name"] if fg else
+                               "الباتش يُنزَّل ثم تُفتح نافذة «تركيب باتش» للعبة في مكتبتك."
                                if str(tid) in state["owned"] else "اللعبة ليست في مكتبتك بعد: الباتش يُحفظ في مجلد التنزيلات.")
         b_patch = box.addButton("باتش لها", QtWidgets.QMessageBox.ButtonRole.AcceptRole)
         b_game = box.addButton("اللعبة نفسها", QtWidgets.QMessageBox.ButtonRole.AcceptRole)
@@ -79694,6 +79981,13 @@ def web_helper_main(argv):
     pub = args.get("patch") if mode == "patch" else None  # صفحة ناشر: كل ما يُنزَّل منها باتش للعبة التي فُتحت من بطاقتها
 
     def on_download(req):
+        again, state["take"] = state.get("take"), None
+        if again:
+            if "html" in (req.mimeType() or ""):  # صفحة لا ملف: يلزم أن يفتحها اللاعب
+                req.cancel()
+                return
+            keep(req, again)
+            return
         th = pub or state["thread"]
         name = req.downloadFileName() or "download.bin"
         if not th:
@@ -79718,6 +80012,8 @@ def web_helper_main(argv):
         u = req.url()
         host = (u.host() or "").lower()
         more = {"src": patch_source("f95", th["url"])} if patch else {}
+        if patch and not pub and card_game(th["id"]):
+            more["game"] = card_game(th["id"])["path"]
         if pub:  # Mega وأمثاله: الملف يُبنى داخل الصفحة بلا عنوان، فموقعه موقع الصفحة التي بنته
             from_ = host or (QtCore.QUrl(u.path()).host() or view.url().host() or "").lower()
             more = {"store": "patch", "game": pub["game"], "src": patch_source(
@@ -79731,21 +80027,27 @@ def web_helper_main(argv):
             if ck:
                 hd["Cookie"] = ck
             req.cancel()
-            emit(dl="handoff", key=key, id=th["id"], title=title, ver=ver, url=th["url"], patch=patch, **more,
-                 file={"name": name, "url": u.toString(), "headers": hd})
+            ev = dict(more, key=key, id=th["id"], title=title, ver=ver, url=th["url"], patch=patch)
+            given[key] = dict(ev, name=name)
+            emit(dl="handoff", **ev, file={"name": name, "url": bytes(u.toEncoded()).decode("ascii"), "headers": hd})
             if state["pick"]:
                 state["pick"] = False
                 QtCore.QTimer.singleShot(1200, w.hide)
             return
-        adir = dl_archive_dir("patch" if pub else "f95", title)
+        if state["pick"]:
+            state["pick"] = False
+            QtCore.QTimer.singleShot(1200, w.hide)  # بدأ التنزيل: البقية في البرنامج
+        keep(req, dict(more, key=key, id=th["id"], title=title, ver=ver, url=th["url"], patch=patch, name=name))
+
+    def keep(req, ev):
+        """المتصفح نفسه ينزّل الملف، والبرنامج يعرض تقدمه."""
+        key, name = ev["key"], ev["name"]
+        adir = dl_archive_dir(ev.get("store") or "f95", ev["title"])
         os.makedirs(adir, exist_ok=True)
         req.setDownloadDirectory(adir)
         req.setDownloadFileName(name)
         reqs[key] = req
-        if state["pick"]:
-            state["pick"] = False
-            QtCore.QTimer.singleShot(1200, w.hide)  # بدأ التنزيل: البقية في البرنامج
-        emit(dl="start", key=key, id=th["id"], title=title, ver=ver, url=th["url"], patch=patch, **more)
+        emit(dl="start", **{k: x for k, x in ev.items() if k != "name"})
         # صورة اللعبة لصف التنزيل: og:image في صفحة الموضوع، وإلا أول صورة في أول مشاركة
         view.page().runJavaScript(
             "(function(){var m=document.querySelector('meta[property=\"og:image\"]');if(m&&m.content)return m.content;"
@@ -79799,8 +80101,12 @@ def web_helper_main(argv):
                 r.resume()
             elif c.get("cmd") == "cancel" and r:
                 r.cancel()
+            elif c.get("cmd") == "take" and k in given:
+                state["take"] = given[k]
+                view.page().download(QtCore.QUrl.fromEncoded(c["url"].encode("ascii", "ignore")), given[k]["name"])
             elif c.get("cmd") == "open" and c.get("url"):
                 state["pick"] = c.get("pick")
+                state["for_game"] = c.get("for_game")
                 if c.get("owned") is not None:
                     state["owned"] = set(str(x) for x in c["owned"])
                 if c.get("web_hosts") is not None:
@@ -81133,7 +81439,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 40), ('core/startup_guard.py', 958), ('core/telemetry.py', 1241), ('core/safe_archive.py', 1526), ('core/arabic_text.py', 1673), ('engines/formats_basic.py', 2159), ('engines/renpy_qsp_formats.py', 2790), ('engines/rgss_formats.py', 3530), ('engines/twine_tyrano_godot_formats.py', 4745), ('engines/more_engines.py', 5134), ('engines/web_story.py', 5939), ('engines/gamemaker.py', 6164), ('engines/system4.py', 6744), ('engines/electron_js.py', 7183), ('engines/pgmmv.py', 7669), ('translation/translator.py', 8009), ('engines/presets_detect.py', 9245), ('engines/html_unreal_wolf.py', 9770), ('engines/wolf_archive3.py', 11532), ('engines/godot_kirikiri.py', 11672), ('engines/artemis.py', 12530), ('engines/libgdx_java.py', 12856), ('platform/install_patches.py', 13543), ('engines/unity_infile.py', 15031), ('engines/fonts_live_hooks.py', 17022), ('engines/ue4ss_vtable_427.py', 19650), ('engines/ue4ss_compat.py', 20292), ('engines/ue_live_fonts.py', 20540), ('engines/ue_live_edit.py', 20798), ('engines/renpy_runtime.py', 21057), ('engines/renpy_web.py', 22647), ('translation/original_mode.py', 22751), ('translation/names_live_server.py', 22930), ('translation/controller.py', 23758), ('library/library.py', 24958), ('library/library_views.py', 26101), ('library/covers_sgdb.py', 26197), ('library/youtube.py', 27361), ('library/versions_discovery.py', 27503), ('library/store_secret.py', 28109), ('library/stores.py', 28190), ('library/settings_map.py', 29661), ('library/steam_agent.py', 29699), ('library/storage.py', 29929), ('library/downloads.py', 30474), ('library/steam_app.py', 31151), ('library/steamcmd.py', 31192), ('library/dl_engine.py', 31512), ('library/gog_files.py', 31947), ('library/epic_files.py', 32748), ('library/amazon_api.py', 33344), ('library/amazon_files.py', 33485), ('library/cloud_sync.py', 33818), ('library/gog_cloud.py', 34238), ('library/epic_cloud.py', 34424), ('library/gog_play.py', 34638), ('library/game_versions.py', 34716), ('library/shops.py', 34894), ('library/shop_front.py', 35475), ('runners/wine_nwjs.py', 35591), ('runners/rpgm_plugin_names.py', 36606), ('runners/wine_packages.py', 36713), ('runners/graphics.py', 37201), ('runners/wine_base.py', 37376), ('runners/steam_windows.py', 37494), ('runners/steam_library.py', 38349), ('runners/steam_verify.py', 38464), ('runners/steam_session.py', 38540), ('runners/steam_quiet.py', 38822), ('runners/steam_exit.py', 38867), ('runners/steam_offline.py', 38949), ('runners/steam_cloud.py', 39025), ('runners/steam_settings.py', 39119), ('library/steam_profile.py', 39347), ('library/store_card.py', 39528), ('library/itch_oauth.py', 39610), ('library/steam_local.py', 39689), ('library/install_options.py', 39845), ('library/game_facts.py', 40065), ('library/patch_index.py', 40334), ('library/steam_uninstall.py', 40394), ('runners/qsp_mkxp.py', 40486), ('runners/godot_runner.py', 41833), ('runners/love_nw_runner.py', 41975), ('runners/electron_runner.py', 42156), ('support/report_clean.py', 42322), ('support/report_digest.py', 42645), ('support/reports.py', 42792), ('support/fd_watch.py', 43600), ('launch/plan.py', 43688), ('launch/needs.py', 43917), ('launch/session.py', 43975), ('launch/profile.py', 44049), ('launch/fallback.py', 44162), ('engines/renpy_sdk_xunity.py', 44200), ('translation/arabize_game.py', 44652), ('translation/chat_refine.py', 45302), ('translation/faithful_lines.py', 45460), ('translation/game_card.py', 45696), ('translation/game_world.py', 45774), ('translation/game_glossary.py', 45856), ('screen/screen_core.py', 46351), ('screen/screen_lang.py', 49943), ('screen/anti_cheat.py', 50151), ('screen/screen_translate.py', 50211), ('screen/screen_context.py', 50390), ('screen/screen_scroll.py', 50663), ('ui/cli.py', 50817), ('ui/tk_gui.py', 50887), ('ui/design_tokens.py', 51452), ('ui/nav_map.py', 51501), ('ui/qt_config.py', 51531), ('ui/qt_start.py', 52100), ('ui/widgets_basic.py', 52286), ('ui/widgets_pages.py', 54390), ('ui/widgets_shop.py', 56016), ('ui/lib_cards.py', 56425), ('ui/lib_grid.py', 56850), ('ui/lib_list.py', 57467), ('ui/lib_recent.py', 57616), ('ui/lib_view_panel.py', 57877), ('ui/widgets_platform.py', 57944), ('bigscreen/big_shelf.py', 58103), ('ui/screen_overlay.py', 58419), ('ui/web_portal.py', 59955), ('ui/main_window.py', 60007), ('bigscreen/main_bigscreen.py', 60380), ('ui/main_library.py', 60576), ('ui/main_lib_owned.py', 61278), ('ui/main_lib_views.py', 61418), ('ui/main_game_page.py', 61547), ('ui/main_game_sections.py', 62240), ('ui/main_game_layouts.py', 62508), ('ui/main_game_settings.py', 62723), ('ui/main_game_quality.py', 62834), ('ui/main_operations.py', 63001), ('ui/main_downloads.py', 64453), ('ui/main_dl_library.py', 65190), ('ui/main_dl_app.py', 65355), ('ui/main_game_update.py', 65442), ('ui/main_play.py', 65695), ('ui/main_steam.py', 66687), ('ui/main_platform.py', 66837), ('ui/main_steam_settings.py', 67181), ('ui/main_steam_card.py', 67362), ('ui/main_store_card.py', 67592), ('ui/main_store_game.py', 67733), ('ui/main_store_cloud.py', 67902), ('ui/main_epic.py', 68130), ('ui/main_amazon.py', 68180), ('ui/main_store_play.py', 68209), ('ui/main_platform_settings.py', 68238), ('ui/main_store_settings.py', 68341), ('ui/main_steam_chat.py', 68404), ('ui/main_steam_exit.py', 68485), ('ui/main_steam_game.py', 68522), ('ui/main_game_addons.py', 68802), ('ui/main_game_patches.py', 69071), ('ui/launch_panel.py', 69144), ('ui/main_screen.py', 69235), ('update/main_update.py', 69940), ('ui/main_accounts_media.py', 70068), ('ui/main_stores.py', 70769), ('ui/main_shops.py', 71664), ('ui/main_shop_front.py', 72196), ('ui/main_shop_game.py', 72330), ('ui/install_dialog.py', 72511), ('ui/main_web.py', 72786), ('ui/main_store_login.py', 73049), ('ui/main_pages.py', 73325), ('ui/main_settings.py', 73841), ('ui/main_dialogs.py', 74506), ('ui/main_settings_extra.py', 74552), ('ui/main_nav.py', 75147), ('ui/main_jobs.py', 75434), ('ui/main_chat_refine.py', 76263), ('ui/main_glossary.py', 76436), ('ui/main_editor.py', 76726), ('ui/main_shared.py', 77122), ('bigscreen/gamepad.py', 77437), ('ui/qt_run.py', 78671), ('update/runtime_update.py', 78846), ('update/web_login_head.py', 79177), ('update/web_helper.py', 79289), ('update/steam_chat.py', 79841), ('update/sync.py', 80029), ('library/shared_library.py', 80259), ('update/icons.py', 80675), ('update/launch.py', 81137)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 40), ('core/startup_guard.py', 970), ('core/telemetry.py', 1253), ('core/safe_archive.py', 1538), ('core/arabic_text.py', 1685), ('engines/formats_basic.py', 2171), ('engines/renpy_qsp_formats.py', 2802), ('engines/rgss_formats.py', 3542), ('engines/twine_tyrano_godot_formats.py', 4757), ('engines/more_engines.py', 5146), ('engines/web_story.py', 5951), ('engines/gamemaker.py', 6176), ('engines/system4.py', 6756), ('engines/electron_js.py', 7195), ('engines/pgmmv.py', 7681), ('translation/translator.py', 8021), ('engines/presets_detect.py', 9257), ('engines/html_unreal_wolf.py', 9782), ('engines/wolf_archive3.py', 11544), ('engines/godot_kirikiri.py', 11684), ('engines/artemis.py', 12542), ('engines/libgdx_java.py', 12868), ('platform/install_patches.py', 13555), ('engines/unity_infile.py', 15056), ('engines/fonts_live_hooks.py', 17047), ('engines/ue4ss_vtable_427.py', 19675), ('engines/ue4ss_compat.py', 20317), ('engines/ue_live_fonts.py', 20565), ('engines/ue_live_edit.py', 20823), ('engines/renpy_runtime.py', 21082), ('engines/renpy_web.py', 22672), ('translation/original_mode.py', 22776), ('translation/names_live_server.py', 22955), ('translation/controller.py', 23783), ('library/library.py', 24983), ('library/library_views.py', 26126), ('library/covers_sgdb.py', 26222), ('library/youtube.py', 27386), ('library/versions_discovery.py', 27528), ('library/store_secret.py', 28134), ('library/stores.py', 28215), ('library/settings_map.py', 29686), ('library/steam_agent.py', 29724), ('library/storage.py', 29954), ('library/downloads.py', 30499), ('library/steam_app.py', 31177), ('library/steamcmd.py', 31218), ('library/dl_engine.py', 31538), ('library/gog_files.py', 31980), ('library/epic_files.py', 32781), ('library/amazon_api.py', 33377), ('library/amazon_files.py', 33518), ('library/cloud_sync.py', 33851), ('library/gog_cloud.py', 34271), ('library/epic_cloud.py', 34457), ('library/gog_play.py', 34671), ('library/game_versions.py', 34749), ('library/shops.py', 34927), ('library/shop_front.py', 35508), ('runners/wine_nwjs.py', 35624), ('runners/rpgm_plugin_names.py', 36639), ('runners/wine_packages.py', 36746), ('runners/graphics.py', 37234), ('runners/wine_base.py', 37409), ('runners/steam_windows.py', 37527), ('runners/steam_library.py', 38382), ('runners/steam_verify.py', 38497), ('runners/steam_session.py', 38573), ('runners/steam_quiet.py', 38855), ('runners/steam_exit.py', 38900), ('runners/steam_offline.py', 38982), ('runners/steam_cloud.py', 39058), ('runners/steam_settings.py', 39152), ('library/steam_profile.py', 39380), ('library/store_card.py', 39561), ('library/itch_oauth.py', 39643), ('library/steam_local.py', 39722), ('library/install_options.py', 39878), ('library/game_facts.py', 40098), ('library/patch_fit.py', 40367), ('library/patch_index.py', 40459), ('library/steam_uninstall.py', 40546), ('runners/qsp_mkxp.py', 40638), ('runners/godot_runner.py', 41985), ('runners/love_nw_runner.py', 42127), ('runners/electron_runner.py', 42308), ('support/report_clean.py', 42474), ('support/report_digest.py', 42797), ('support/reports.py', 42944), ('support/fd_watch.py', 43752), ('launch/plan.py', 43840), ('launch/needs.py', 44069), ('launch/session.py', 44127), ('launch/profile.py', 44201), ('launch/fallback.py', 44314), ('engines/renpy_sdk_xunity.py', 44352), ('translation/arabize_game.py', 44804), ('translation/chat_refine.py', 45454), ('translation/faithful_lines.py', 45612), ('translation/game_card.py', 45848), ('translation/game_world.py', 45926), ('translation/game_glossary.py', 46008), ('screen/screen_core.py', 46503), ('screen/screen_lang.py', 50095), ('screen/anti_cheat.py', 50303), ('screen/screen_translate.py', 50363), ('screen/screen_context.py', 50542), ('screen/screen_scroll.py', 50815), ('ui/cli.py', 50969), ('ui/tk_gui.py', 51039), ('ui/design_tokens.py', 51604), ('ui/nav_map.py', 51653), ('ui/qt_config.py', 51683), ('ui/qt_start.py', 52253), ('ui/widgets_basic.py', 52439), ('ui/widgets_pages.py', 54543), ('ui/widgets_shop.py', 56182), ('ui/lib_cards.py', 56591), ('ui/lib_grid.py', 57016), ('ui/lib_list.py', 57633), ('ui/lib_recent.py', 57782), ('ui/lib_view_panel.py', 58043), ('ui/widgets_platform.py', 58110), ('bigscreen/big_shelf.py', 58269), ('ui/screen_overlay.py', 58585), ('ui/web_portal.py', 60121), ('ui/main_window.py', 60173), ('bigscreen/main_bigscreen.py', 60546), ('ui/main_library.py', 60742), ('ui/main_lib_owned.py', 61444), ('ui/main_lib_views.py', 61584), ('ui/main_game_page.py', 61713), ('ui/main_game_sections.py', 62404), ('ui/main_game_layouts.py', 62675), ('ui/main_game_settings.py', 62890), ('ui/main_game_quality.py', 63001), ('ui/main_operations.py', 63168), ('ui/main_downloads.py', 64620), ('ui/main_dl_library.py', 65366), ('ui/main_dl_app.py', 65534), ('ui/main_game_update.py', 65621), ('ui/main_play.py', 65874), ('ui/main_steam.py', 66866), ('ui/main_platform.py', 67016), ('ui/main_steam_settings.py', 67360), ('ui/main_steam_card.py', 67541), ('ui/main_store_card.py', 67771), ('ui/main_store_game.py', 67912), ('ui/main_store_cloud.py', 68081), ('ui/main_epic.py', 68309), ('ui/main_amazon.py', 68359), ('ui/main_store_play.py', 68388), ('ui/main_platform_settings.py', 68417), ('ui/main_store_settings.py', 68520), ('ui/main_steam_chat.py', 68583), ('ui/main_steam_exit.py', 68664), ('ui/main_steam_game.py', 68701), ('ui/main_game_addons.py', 68981), ('ui/main_game_patches.py', 69250), ('ui/launch_panel.py', 69394), ('ui/main_screen.py', 69485), ('update/main_update.py', 70190), ('ui/main_accounts_media.py', 70318), ('ui/main_stores.py', 71019), ('ui/main_shops.py', 71914), ('ui/main_shop_front.py', 72446), ('ui/main_shop_game.py', 72580), ('ui/install_dialog.py', 72759), ('ui/main_web.py', 73034), ('ui/main_store_login.py', 73325), ('ui/main_pages.py', 73601), ('ui/main_settings.py', 74117), ('ui/main_dialogs.py', 74782), ('ui/main_settings_extra.py', 74828), ('ui/main_nav.py', 75423), ('ui/main_jobs.py', 75710), ('ui/main_chat_refine.py', 76541), ('ui/main_glossary.py', 76714), ('ui/main_editor.py', 77004), ('ui/main_shared.py', 77400), ('bigscreen/gamepad.py', 77715), ('ui/qt_run.py', 78949), ('update/runtime_update.py', 79124), ('update/web_login_head.py', 79455), ('update/web_helper.py', 79567), ('update/steam_chat.py', 80147), ('update/sync.py', 80335), ('library/shared_library.py', 80565), ('update/icons.py', 80981), ('update/launch.py', 81443)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)
