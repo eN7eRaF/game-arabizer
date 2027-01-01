@@ -1124,6 +1124,7 @@ class MediaStage(QtWidgets.QWidget):
         self.max_h = 620
         self.cur = -1
         self.player = self.video = self.audio = None
+        self.relay = MediaRelay()
         self.art = WideArt(18)
         self.art.contain = True
         self.art.setParent(self)
@@ -1341,6 +1342,7 @@ class MediaStage(QtWidgets.QWidget):
         try:
             self.vtick.stop()
             self._last_frame = None
+            self.relay.cut()  # قبل الإيقاف: المشغّل ينتظر قراءته الجارية، والواجهة تنتظره
             if self.player is not None:
                 self.player.stop()
             if getattr(self, "player_a", None) is not None:
@@ -1505,12 +1507,12 @@ class MediaStage(QtWidgets.QWidget):
                     self.player_a.setAudioOutput(self.audio_a)
                 self.audio_a.setVolume(self.audio.volume())
                 self.audio_a.setMuted(muted)
-                self.player_a.setSource(QtCore.QUrl(audio_url))
+                self.player_a.setSource(QtCore.QUrl(self.relay.url(audio_url)))
             self.sep_audio = bool(audio_url)
             self.playing_video = True
             self.art.fast = True
             self.art.progress = 0.0
-            self.player.setSource(QtCore.QUrl(url))
+            self.player.setSource(QtCore.QUrl(self.relay.url(url)))
             self.player.play()
             if self.sep_audio:
                 self.player_a.play()
