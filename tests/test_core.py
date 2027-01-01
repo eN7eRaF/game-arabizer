@@ -15115,6 +15115,76 @@ class WolfV2Archive(unittest.TestCase):
         self.assertEqual([f_ for f_ in proj.files if f_["out"] == mp], [], "ملف معرّب أُعيدت ترجمته بلا أصل")
         self.assertTrue(any("Map001.mps" in m for m in logs), logs)
 
+    def _patched_game(self):
+        """لعبة مجلدها Data فيه أرشيفاتها (كما في Leanna's Slice of Life)، معرّبة: النصوص مفكوكة والأرشيفات في النسخة الاحتياطية."""
+        g = tempfile.mkdtemp()
+        for d in (g, APP.patch_store(g), APP.patch_copy_dir(g)):
+            self.addCleanup(shutil.rmtree, d, True)
+        os.makedirs(os.path.join(g, "Data"))
+        os.makedirs(os.path.join(g, "Save"))
+        _write(os.path.join(g, "Save", "SaveData01.sav"), "save")
+        self._arcs(g, b"old hill")
+        self._arabize(g)
+        return g
+
+    def _arcs(self, g, msg):
+        for nm, files in (("BasicData", {"Game.dat": self._gamedat(), "CommonEvent.dat": msg}), ("MapData", {"Map001.mps": self._map(msg)})):
+            with open(os.path.join(g, "Data", nm + ".wolf"), "wb") as f:
+                f.write(self._dxa(files))
+
+    def _arabize(self, g):
+        APP.wolf2_unpack(g, log=lambda m: None)
+        mp = os.path.join(g, "Data", "MapData", "Map001.mps")
+        APP._backup_once(g, mp)
+        h = APP.handler_for(mp)
+        h.write(mp, mp, {h.extract(mp)[0][0]: APP.arabize("تل", "reshape_reverse", 0)})
+        APP.wolf_unshadow(g, log=lambda m: None)
+
+    def _events(self, g):
+        APP.wolf2_unpack(g, log=lambda m: None)
+        with open(os.path.join(g, "Data", "BasicData", "CommonEvent.dat"), "rb") as f:
+            return f.read()
+
+    def test_patch_program_then_removal_change_the_unpacked_text_too(self):
+        """Leanna's Slice of Life (تقرير 18:26): أُزيل الباتش وبقيت نصوصه المفكوكة، فطلبت صورة لا توجد إلا فيه."""
+        g = self._patched_game()
+        _write(os.path.join(g, "Data", "MapData", "mine.txt"), "x")  # ليس من الأرشيف: لا يُحذف
+        self.assertTrue(APP.wolf_unpacked_drop(g))
+        self.assertFalse(APP.wolf_unpacked_drop(g))
+        self.assertEqual(sorted(os.listdir(os.path.join(g, "Data"))), ["BasicData.wolf", "MapData", "MapData.wolf"])
+        self.assertEqual(os.listdir(os.path.join(g, "Data", "MapData")), ["mine.txt"])
+        before = APP.patch_snapshot(g)
+        full = APP.patch_full_backup(g, log=lambda m: None)
+        self._arcs(g, b"patch hill, longer")
+        man = APP.patch_exe_finalize(g, before, "P", full, log=lambda m: None)
+        self._arabize(g)
+        self.assertEqual(self._events(g), b"patch hill, longer")
+        self.assertEqual(APP.patch_uninstall(g, man["id"], log=lambda m: None)["kept"], [])
+        self.assertEqual(self._events(g), b"old hill")
+        self.assertEqual(_read(os.path.join(g, "Save", "SaveData01.sav")), "save")
+
+    def test_patch_archive_over_arabized_game(self):
+        g = self._patched_game()
+        src = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, src, True)
+        os.makedirs(os.path.join(src, "Data"))
+        self._arcs(src, b"patch hill, longer")
+        man = APP.patch_install(g, APP.patch_plan(g, src), "P", log=lambda m: None)
+        self.assertEqual(self._events(g), b"patch hill, longer")
+        self._arabize(g)
+        APP.patch_uninstall(g, man["id"], log=lambda m: None)
+        self.assertEqual(self._events(g), b"old hill")
+
+    def test_loose_patch_files_in_the_unpacked_folder_stay(self):
+        g = self._patched_game()
+        src = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, src, True)
+        os.makedirs(os.path.join(src, "Data", "BasicData"))
+        _write(os.path.join(src, "Data", "BasicData", "CommonEvent.dat"), "loose")
+        APP.patch_install(g, APP.patch_plan(g, src), "L", log=lambda m: None)
+        APP.wolf_unpacked_drop(g)
+        self.assertEqual(_read(os.path.join(g, "Data", "BasicData", "CommonEvent.dat")), "loose")
+
     def test_repack_single_data_wolf(self):
         """Imouto! Life على الماك: المجلد المفكوك وحده يُسقط اللعبة حتى بملفاتها الأصلية، وأرشيفها يعمل. الملفات المعرّبة
         تُكتب في Data.wolf جديد بنفس المفتاح والبنية، من الأصل المحفوظ، والمجلد يبقى للعمل."""
@@ -17539,6 +17609,19 @@ class PatchRemoveAfterUpdate(PatchGame, unittest.TestCase):
         self.remove(man)
         self.assertEqual([self.get("game/%s.txt" % n) for n in ("a", "b", "gone", "gone2")],
                          ["a v2", "b v1", "gone v2", "gone2 v1"])
+
+    def test_program_that_changed_nothing_is_not_a_patch(self):
+        """Leanna's Slice of Life: أُغلق المثبّت بلا تركيب، وعدّل البرنامج نفسه Game.ini قبل تشغيله، فقالت البطاقة «مركّب»."""
+        full = APP.patch_full_backup(self.g, log=lambda m: None)
+        man = APP.patch_exe_finalize(self.g, APP.patch_snapshot(self.g), "exe", full, log=lambda m: None)
+        self.assertEqual((man["files"], APP.patch_list(self.g), os.path.exists(full)), ([], [], False))
+        before = APP.patch_snapshot(self.g)  # سجل حُفظ قبل الإصلاح: Game.ini وحده، ومعه نسخة المثبّت
+        self.put("Game.ini", "SoftModeFlag=1")
+        man = APP.patch_exe_finalize(self.g, before, "exe", None, log=lambda m: None)
+        exe = os.path.join(self.g, "p.exe")
+        _write(exe, "MZ")
+        APP.patch_save_exe_copy(self.g, man, exe)
+        self.assertEqual(APP.patches_state(self.g), [])
 
     def test_same_program_patch_run_twice(self):
         """Leanna's Slice of Life: شُغّل الباتش مرتين معاً، فسُجّلت نسخة ملفه المؤقتة ملفاً من ملفات اللعبة، ثم نُبّه اللاعب أن التحديث مسحه."""

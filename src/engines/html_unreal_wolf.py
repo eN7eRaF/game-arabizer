@@ -1700,6 +1700,46 @@ def wolf_unshadow(root, log=print):
     return n
 
 
+def wolf_unpacked_drop(root, log=print):
+    """قبل تركيب باتش أو إزالته: أرشيفا النصوص يعودان من النسخة الاحتياطية إلى مكانهما، ويُحذف ما فكّه التعريب منهما. وإلا بقيت نصوص
+    نسخة مع صور الأخرى. ما ليس في الأرشيف، ومجلد فيه ملفات باتش مفكوكة، لا يُلمس. يعيد True إن تغيّر شيء (فيلزم إعادة التعريب)."""
+    import shutil
+    changed = False
+    parked = _wolf_parked(root)
+    if os.path.isdir(parked) and os.path.isfile(os.path.join(root, BACKUP_DIR, "Data.wolf")):
+        shutil.rmtree(parked, ignore_errors=True)
+        changed = True
+    try:
+        with open(os.path.join(root, BACKUP_DIR, "installed.json"), encoding="utf-8") as f:
+            ours = {n.replace("\\", "/") for n in json.load(f)}
+    except (OSError, ValueError):
+        return changed
+    loose = [it["rel"].replace("\\", "/") for m in patch_list(root) for it in m.get("files") or []]
+    for stem in WOLF2_ARCS:
+        out = os.path.join(root, "Data", stem)
+        kept = next((a for a in (os.path.join(root, BACKUP_DIR, d, stem + ".wolf") for d in ("Data", "")) if os.path.isfile(a)), None)
+        if not kept or "Data/" + stem not in ours or not os.path.isdir(out) or any(r.startswith("Data/%s/" % stem) for r in loose):
+            continue
+        try:
+            names = list(dxa_read(kept, names_only=True) or ())
+        except Exception as ex:  # noqa
+            log("WOLF: تعذرت قراءة %s (%s)" % (os.path.basename(kept), ex))
+            continue
+        arc = os.path.join(root, os.path.relpath(kept, os.path.join(root, BACKUP_DIR)))
+        if not os.path.exists(arc):
+            os.replace(kept, arc)  # أولاً: اللعبة تقرأ الأرشيف قبل المجلد، فانقطاع هنا لا يعطلها
+        for base in (out, os.path.join(root, BACKUP_DIR, "Data", stem)):
+            for n in names:
+                p = os.path.join(base, *n.split("/"))
+                if os.path.isfile(p):
+                    os.remove(p)
+            for dp, _ds, _fs in os.walk(base, topdown=False):
+                if not os.listdir(dp):
+                    os.rmdir(dp)
+        changed = True
+    return changed
+
+
 def install_wolf_font(info, log=print):
     """يضع خطاً عربياً (باسم عائلة فريد) في مجلد اللعبة ومجلد Data، ويجعله كل خطوط Game.dat."""
     import struct

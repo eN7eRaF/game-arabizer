@@ -522,6 +522,8 @@ def patches_state(root):
     for man in reversed(mans):  # الأحدث أولاً: ملف استبدله باتش بعده لا يُحسب مفقوداً
         copy = copies.pop(man["id"], (None, None))[0]
         mine = [it for it in man.get("files") or [] if not it["rel"].startswith(PATCH_STAGED)]
+        if man.get("exe") and [it["rel"].lower() for it in mine] == ["game.ini"]:  # 5.220.1 وما قبله: غيّره البرنامج نفسه قبل تشغيل مثبّت لم يكتمل
+            continue
         its = [it for it in mine if it["rel"] not in over]
         over.update(it["rel"] for it in mine)
         if mine and not its and man.get("name") in names:  # رُكّب الباتش نفسه مرتين: سطر واحد، وبإزالته يظهر الأول
@@ -546,6 +548,7 @@ def patch_drop_old(root, pid):
         shutil.rmtree(os.path.join(patch_store(root), pid), ignore_errors=True)
     elif man:
         patch_uninstall(root, pid)
+    return bool(man)
 
 
 def patch_copy_installed(root, meta):
@@ -618,6 +621,7 @@ def patch_install(root, plan, name, log=print, src_info=None):
     if off:  # «العب بدون تعريب»: ملفات التعريب جانباً، وترجع فوق الباتش لو رُكّب الآن
         orig_mode_set(root, False)
     try:
+        wolf_unpacked_drop(root, log)
         return _patch_put(root, plan, name, log, src_info)
     finally:
         if off:
@@ -712,8 +716,9 @@ def patch_exe_finalize(root, before, name, full=None, log=print, src_info=None):
     man = {"id": pid, "name": name, "time": time.time(), "files": items, "new": len(added),
            "replace": len(changed) + len(removed), "exe": True, "no_undo": not full, "src": src_info,
            "game_ver": game_copy_facts(root, lib_get(root))["ver"]}
-    os.makedirs(bak, exist_ok=True)
-    _patch_record(os.path.join(bak, "manifest.json"), man)
+    if items:  # أُغلق المثبّت قبل أن يكتمل: لا باتش يُسجَّل
+        os.makedirs(bak, exist_ok=True)
+        _patch_record(os.path.join(bak, "manifest.json"), man)
     if full:
         shutil.rmtree(full, ignore_errors=True)
     log("باتش برنامج: %d ملف تغيّر، %d جديد، %d حُذف" % (len(changed), len(added), len(removed)))
@@ -802,6 +807,7 @@ def patch_uninstall(root, pid, log=print):
     if off:  # «العب بدون تعريب»: ملفات الباتش المعرّبة محفوظة جانباً، فترجع لتُزال ثم يعود الوضع كما كان
         orig_mode_set(root, False)
     try:
+        wolf_unpacked_drop(root, log)
         _patch_undo(root, man, bak)
     finally:
         if off:
