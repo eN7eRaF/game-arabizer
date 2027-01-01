@@ -91,7 +91,8 @@ def build_home(self):
     f0 = cfg.get("lib_filter", "all")
     self.lib_filter = {"part": "wait", "none": "wait"}.get(f0, f0 if f0 in ("all", "done", "wait") else "all")
     self.lib_source = "all"
-    self.lib_sort = max(0, min(int(cfg.get("lib_sort", 0) or 0), len(self.LIB_SORTS) - 1))
+    # أبجدي لمن لم يختر ترتيباً بنفسه: الأحدث في صف «آخر ما لعبت» فوقها
+    self.lib_sort = max(0, min(int(cfg.get("lib_sort", 1) or 0), len(self.LIB_SORTS) - 1))
     self.lib_rev = bool(cfg.get("lib_rev"))
 
     # حالة فارغة: منطقة إفلات كبيرة
@@ -131,7 +132,9 @@ def build_home(self):
     self.sections_box.addStretch(1)
     self.sections, self.grids = [], []  # الأقسام (LibSection) وشبكاتها
     self.lib_empty = None
-    self.sections_box.insertWidget(0, self.build_lib_hero())
+    self.lib_recent = RecentRow(self)
+    self.lib_recent.hide()
+    self.sections_box.insertWidget(0, self.lib_recent)
     self.sections_box.insertWidget(1, self.build_lib_bar())
     self.sections_box.insertWidget(2, self.build_lib_new())
     self.lib_head = LibHead(self)
@@ -225,92 +228,6 @@ def accounts_check(self, force=False):
     threading.Thread(target=job, daemon=True).start()
 
 
-def build_lib_hero(self):
-    """بطاقة «آخر ما لعبت» العريضة: الاسم وخط التقدّم وزرّا اللعب والتعريب، والصورة العريضة في الطرف."""
-    main_ = self
-
-    class Hero(QtWidgets.QFrame):
-        def resizeEvent(self, ev):
-            super().resizeEvent(ev)
-            w = self.width()
-            aw = 340 if w >= 820 else 260 if w >= 620 else 0
-            main_.cont_art.setVisible(aw > 0)
-            main_.cont_art.setFixedWidth(max(1, aw))
-            self.fit_title()
-
-        def fit_title(self):
-            t = main_.hero_title
-            t.ensurePolished()
-            room = self.width() - 64 - (main_.cont_art.width() if main_.cont_art.isVisibleTo(self) else 0)
-            t.setText(QtGui.QFontMetrics(t.font()).elidedText(t.toolTip(), Qt.TextElideMode.ElideRight, max(120, room)))
-
-        def mouseReleaseEvent(self, ev):
-            if ev.button() == Qt.MouseButton.LeftButton and main_.hero_path:
-                main_.open_game(main_.hero_path)
-    hero = Hero()
-    hero.setObjectName("contCard")
-    hero.setMinimumHeight(220)
-    hero.setCursor(Qt.CursorShape.PointingHandCursor)
-    hh = QtWidgets.QHBoxLayout(hero)
-    hh.setContentsMargins(0, 0, 0, 0)
-    hh.setSpacing(0)
-    hv = QtWidgets.QVBoxLayout()
-    hv.setContentsMargins(32, 26, 32, 26)
-    hv.setSpacing(12)
-    hv.addStretch(1)
-    self.hero_meta = label("", "contMeta")
-    hv.addWidget(self.hero_meta)
-    self.hero_title = label("", "contTitle")
-    self.hero_title.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignAbsolute)
-    hv.addWidget(self.hero_title)
-    lr = QtWidgets.QHBoxLayout()
-    lr.setSpacing(14)
-    self.hero_line = ProgressLine(2)
-    self.hero_line.setMaximumWidth(380)
-    self.hero_pct = label("", "contPct")
-    lr.addWidget(self.hero_line, 1)
-    lr.addWidget(self.hero_pct)
-    lr.addStretch(0)
-    hv.addLayout(lr)
-    br = QtWidgets.QHBoxLayout()
-    br.setContentsMargins(0, 6, 0, 0)
-    br.setSpacing(12)
-    self.hero_play = button("", "accentPill", lambda: self.hero_path and self.play(self.hero_path))
-    br.addWidget(self.hero_play)
-    self.hero_more = button("", "pillBtn", lambda: self.hero_path and self.hero_more_click())
-    br.addWidget(self.hero_more)
-    br.addStretch(1)
-    hv.addLayout(br)
-    hv.addStretch(1)
-    hh.addLayout(hv, 1)
-    self.cont_art = WideArt(18)
-    self.cont_art.flat_side = "right"  # زوايا البطاقة من جهة الطرف فقط
-    self.cont_art.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-    hh.addWidget(self.cont_art)
-    self.cont_card = hero
-    self.hero_path = None
-    hero.hide()
-    return hero
-
-
-def hero_more_click(self):
-    """الزر الثاني في «آخر ما لعبت»: يبدأ التعريب أو يكمله، أو يفتح صفحة اللعبة إن اكتمل."""
-    e = lib_get(self.hero_path) or {}
-    if game_status(e)[1] in ("warn", "plain"):
-        self.start_job(self.hero_path)
-    else:
-        self.open_game(self.hero_path)
-
-
-def hero_play_sync(self):
-    """نص زر التشغيل في «آخر ما لعبت» حسب حالة اللعبة."""
-    e = lib_get(self.hero_path) or {}
-    running = self.hero_path in self.running
-    arab_ = game_status(e)[1] in ("ok", "warn", "info") and not e.get("original")
-    self.hero_play.setText(" قيد التشغيل" if running else " العب معرّبة" if arab_ else " العب")
-    self.hero_play.setEnabled(not running)
-
-
 LIB_STATES = [("all", "الكل"), ("done", "معرّبة"), ("wait", "بانتظار التعريب"), ("not", "غير مثبتة")]
 
 
@@ -389,7 +306,7 @@ def build_lib_menu(self):
     for i in self.LIB_SORT_MENU:
         a = m.addAction(self.LIB_SORTS[i], lambda i=i: self.lib_set_sort(i))
         a.setCheckable(True)
-        a.setChecked(i == self.lib_sort)
+        a.setChecked(i == (self.shelf_sort() if self.shelf.isVisible() else self.lib_sort))
         grp.addAction(a)
     m.addSeparator()
     a = m.addAction("ألعاب Windows فقط")
@@ -466,9 +383,8 @@ def lib_tabs_sync(self, items):
         b.setChecked(k == self.lib_source)
 
 
-def update_home_hero(self, items):
-    """سطر عدد الألعاب و«أكمل اللعب». العدد للبطاقات (أجزاء اللعبة الواحدة بطاقة)، كعدد تبويب «الكل»."""
-    recent = [x for x in items if x.get("last_played") and os.path.exists(x.get("path", ""))]
+def lib_count_sync(self, items):
+    """سطر عدد الألعاب. العدد للبطاقات (أجزاء اللعبة الواحدة بطاقة)، كعدد تبويب «الكل»."""
     try:
         cards = lib_collapse_groups(items)
         done_n = sum(1 for x in cards if game_status(x)[1] in ("ok", "info"))
@@ -483,30 +399,6 @@ def update_home_hero(self, items):
         self.accounts_side_update()
     except Exception as ex:  # noqa
         _diag("side panel: %r" % ex)
-    if not recent:
-        self.cont_card.hide()
-        self.hero_path = None
-        return
-    e = max(recent, key=lambda x: x.get("last_played") or 0)
-    self.hero_path = e.get("path")
-    self.cont_card.show()
-    self.hero_title.setToolTip(e.get("name", ""))
-    self.cont_card.fit_title()
-    self.hero_meta.setText("آخر ما لعبت، " + fmt_ago(e.get("last_played")))
-    total, done = e.get("total") or 0, e.get("done") or 0
-    for w in (self.hero_line, self.hero_pct):
-        w.setVisible(bool(total))
-    self.hero_line.setRange(0, max(1, total))
-    self.hero_line.setValue(done)
-    self.hero_pct.setText("%d٪" % (done * 100 // max(1, total)))
-    self.hero_pct.setProperty("full", "true" if done >= total else "false")
-    repolish(self.hero_pct)
-    tone = game_status(e)[1]
-    self.hero_more.setText({"warn": "أكمل التعريب", "plain": "عرّبها"}.get(tone, "صفحة اللعبة"))
-    self.hero_play_sync()
-    self.cont_art.set_image(find_hero(e, allow_net=False) or find_wide(e, allow_net=False), e.get("name"))
-    self.ensure_hero(e, lambda path, w=self.cont_art, n=e.get("name"), p=self.hero_path:
-                     self.hero_path == p and w.set_image(path, n))
 
 def ensure_hero(self, e, apply):
     """يجلب الصورة العريضة من الإنترنت مرة يومياً على الأكثر، ثم يعرضها."""
@@ -708,12 +600,12 @@ def _do_refresh_library(self):
         items = [x for x in items if os.path.exists(x.get("path", "")) and
                  (find_launch(x) or {}).get("kind") in ("win", "nwjs", "renpy_sdk", "mkxpz", "qspider", "qnav", "love")]
     mode = self.lib_sort
-    self.update_home_hero(every)  # قبل owned_cards: «غير مثبتة» تكتب عددها مكانه
+    self.lib_count_sync(every)  # قبل owned_cards: «غير مثبتة» تكتب عددها مكانه
     cards = self.lib_sorted(self.owned_cards(q) if owned else [GameCard(self, x) for x in items])
     self.lib_any = bool(every)
     self.home_stack.setCurrentIndex(1 if every or self.stores_linked() else 0)
     if BIGMODE["on"]:
-        self.shelf.set_items([c.it for c in cards if isinstance(c, GameCard)])
+        self.shelf.set_items([c.it for c in self.lib_sorted(cards, self.shelf_sort()) if isinstance(c, GameCard)])
     self.big_shelf_sync()
     if q:
         self.lib_count.setText("%s لهذا البحث" % ar_n(len(items), "لعبة واحدة", "لعبتان", "ألعاب", "لعبة") if items else
@@ -721,8 +613,7 @@ def _do_refresh_library(self):
         one = next(iter(hits.values()), "") if len(hits) == 1 else ""
         if one:
             self.lib_count.setText("«%s» في %s" % (one[:60], (lib_get(next(iter(hits))) or {}).get("name", "")))
-    if q or f != "all" or self.lib_source != "all" or cfg.get("lib_recent", True) is False:
-        self.cont_card.hide()
+    self.lib_recent_sync([] if q or f != "all" or self.lib_source != "all" else every)
     parts = [("", cards)]
     if mode == 4 or mode == 3 and not owned:  # تجميع حسب المصدر أو المحرك (الأكثر ألعاباً أولاً)
         bucket = {}
@@ -753,9 +644,14 @@ def _do_refresh_library(self):
     if self.pages.currentIndex() == 4 and getattr(self, "game_path", None) and lib_get(self.game_path):
         self.open_game(self.game_path)
 
-def lib_sorted(self, cards):
-    """بالترتيب المختار. المتساوية بالاسم. التجميع: داخل كل قسم الأحدث نشاطاً، و«غير مثبتة» بلا محرك فبالاسم."""
-    mode, rev = self.lib_sort, self.lib_rev
+def shelf_sort(self):
+    """صف أغلفة الشاشة الكبيرة: ليس فوقه صف «آخر ما لعبت»، فالأحدث أولاً لمن لم يختر ترتيباً."""
+    return self.lib_sort if "lib_sort" in cfg else 0
+
+
+def lib_sorted(self, cards, mode=None):
+    """بالترتيب المختار، أو mode. المتساوية بالاسم. التجميع: داخل كل قسم الأحدث نشاطاً، و«غير مثبتة» بلا محرك فبالاسم."""
+    mode, rev = self.lib_sort if mode is None else mode, self.lib_rev
     by = {1: None, 2: lambda c: c.played(), 5: lambda c: c.state()[2] or 0, 6: lambda c: c.last()}.get(mode, lambda c: c.recent())
     if mode == 3 and self.lib_filter == "not":
         by = None
@@ -795,8 +691,7 @@ def lib_sections_fill(self, parts):
 
 def lib_touch(self, key):
     """تغيّرت حال لعبة (تشغيل، تعريب، تنزيل، غلاف): بطاقتها وحدها تُرسم من جديد."""
-    card = self.lib_cards.get(key)
-    if card is not None and card.grid is not None:
+    for card in self.lib_cards_of(key):
         try:
             card.grid.touch(key)
         except RuntimeError:  # أُغلق البرنامج

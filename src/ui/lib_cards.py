@@ -72,7 +72,7 @@ class LibCard:
         """قائمة خياراتها (QMenu)."""
 
     # الثلاثة التالية تُستدعى في خيط خلفي: لا واجهة فيها
-    # wide: الصورة العريضة، وإلا الغلاف الطولي
+    # wide: الصورة العريضة، أو "hero" صورة رأس اللعبة، وإلا الغلاف الطولي
     def find_art(self, wide):
         """صورتها المحفوظة على الجهاز، أو None."""
 
@@ -130,6 +130,15 @@ class GameCard(LibCard):
     def row_press(self):
         (self.press if self.button(True) else self.play)()
 
+    def arabic(self):
+        """تعمل بالعربية الآن."""
+        return game_status(self.it)[1] in ("ok", "warn", "info") and not self.it.get("original")
+
+    def next_step(self):
+        """الزر الثاني في صف «آخر ما لعبت»: (نصه، شكله، ما يفعله). يعرّبها أو يكمل تعريبها، وإن اكتمل فصفحتها."""
+        t = {"warn": "أكمل التعريب", "plain": "عرّبها"}.get(game_status(self.it)[1])
+        return (t, "light", lambda: self.main.start_job(self.path)) if t else ("صفحة اللعبة", "light", self.open)
+
     def played(self):
         return self.it.get("playtime") or 0
 
@@ -155,18 +164,21 @@ class GameCard(LibCard):
         return self.main.build_game_menu(self.path, self.it)
 
     def find_art(self, wide):
-        a = (find_wide, find_cover) if wide else (find_cover, find_wide)
-        return a[0](self.it, allow_net=False) or a[1](self.it, allow_net=False)
+        order = (find_hero, find_wide, find_cover) if wide == "hero" else (find_wide, find_cover) if wide else (find_cover, find_wide)
+        return next(filter(None, (f(self.it, allow_net=False) for f in order)), None)
 
     def _due(self, k):
         return time.time() - (self.it.get(k) or 0) > 86400  # مرة في اليوم على الأكثر
 
     def wants_art(self, wide):
-        return self._wants_cover() or self._wants_wide()
+        return wide == "hero" and self._wants_hero() or self._wants_cover() or self._wants_wide()
 
     def _wants_cover(self):
         better = bool(cfg.get("sgdb_key")) and not self.it.get("cover") and not os.path.exists(auto_cover_path(self.path))
         return self._due("cover_tried") and (better or not find_cover(self.it, allow_net=False))
+
+    def _wants_hero(self):
+        return self._due("hero_tried") and not find_hero(self.it, allow_net=False)
 
     def _wants_wide(self):
         return self._due("wide_tried2") and not os.path.exists(_art_path(self.path, "_wide.jpg"))
@@ -179,7 +191,13 @@ class GameCard(LibCard):
         if self._wants_wide():
             lib_set(self.path, wide_tried2=time.time())
             got = bool(find_wide(self.it, allow_net=True)) or got
+        if wide == "hero" and self._wants_hero():
+            lib_set(self.path, hero_tried=time.time())
+            got = bool(find_hero(self.it, allow_net=True)) or got
         return got
+
+    def art_id(self, wide):
+        return self.key, wide == "hero"
 
 
 class StoreArtCard(LibCard):
@@ -402,8 +420,7 @@ class CoverStore:
 
     def renew(self, key):
         """تغيّرت صورة لعبة: تُقرأ من جديد، والقديمة تبقى معروضة حتى تجهز."""
-        card = self.main.lib_cards.get(key)
-        if card is not None:
+        for card in self.main.lib_cards_of(key):
             card.asked.clear()
             card.wait = 0.0
-            self.main.lib_touch(key)
+        self.main.lib_touch(key)

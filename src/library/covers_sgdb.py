@@ -1117,7 +1117,10 @@ def fmt_ago(ts):
     if d < 86400:
         h = int(d // 3600)
         return "منذ ساعة" if h == 1 else ("منذ ساعتين" if h == 2 else "منذ %d ساعات" % h if h <= 10 else "منذ %d ساعة" % h)
-    days = int(d // 86400)
+    return ago_days(int(d // 86400))
+
+
+def ago_days(days):
     return "أمس" if days == 1 else ("منذ يومين" if days == 2 else "منذ %d أيام" % days if days <= 10 else "منذ %d يوماً" % days)
 
 

@@ -202,6 +202,7 @@ def settings_library(self):
     group, srow = self.set_group, self.set_srow
     self.start_combo = QtWidgets.QComboBox()
     self.start_combo.setObjectName("startPage")
+    self.lib_recent_sw = self.cfg_switch("lib_recent", True, lambda on: self.refresh_library())
     self.start_combo.addItems(["المكتبة", "آخر لعبة لعبتها"])
     self.start_combo.setCurrentIndex(1 if cfg.get("start_page") == "last" else 0)
     self.start_combo.currentIndexChanged.connect(
@@ -214,8 +215,7 @@ def settings_library(self):
     return [
         group("العرض", [
             srow("الصفحة عند فتح البرنامج", "المكتبة، أو صفحة آخر لعبة لعبتها.", self.start_combo),
-            srow("بطاقة «آخر ما لعبت»", "آخر لعبة لعبتها ببطاقة عريضة أعلى المكتبة.",
-                 self.cfg_switch("lib_recent", True, lambda on: self.refresh_library()))]),
+            srow("صف «آخر ما لعبت»", "ما لعبته وثبّته واكتمل تعريبه أخيراً، في صف أعلى المكتبة.", self.lib_recent_sw)]),
         group("صفحة اللعبة", [
             srow("شكل صفحة اللعبة", "مدمج: المعرض وبجانبه بطاقتا التعريب والتشغيل. لوحة معلومات: «العب» تحت المعرض ومعلومات اللعبة بجانبه.",
                  self.game_layout_combo()),

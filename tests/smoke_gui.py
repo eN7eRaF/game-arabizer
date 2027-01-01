@@ -913,10 +913,15 @@ def drive():
         assert len(w.lib_cards) == 4
         _sb, _sec = w.lib_scroll.verticalScrollBar(), w.sections[0]
         m_ = w.build_lib_menu()
-        assert [a_.text() for a_ in m_.actions() if a_.isChecked()] == ["آخر نشاط"], [a_.text() for a_ in m_.actions()]
+        assert [a_.text() for a_ in m_.actions() if a_.isChecked()] == ["الاسم (أ - ي)"], [a_.text() for a_ in m_.actions()]
+        assert (w.lib_sort, w.shelf_sort()) == (1, 0), "صف الشاشة الكبيرة: الأحدث أولاً لمن لم يختر"
         next(a_ for a_ in m_.actions() if a_.text() == "تجميع حسب المحرك").trigger()
         yield 400
         assert len(w.sections) >= 2 and w.lib_sort == 3, "التجميع حسب المحرك لم يعمل"
+        w.lib_set_sort(0)
+        assert w.shelf_sort() == 0
+        w.lib_set_sort(1)
+        assert w.shelf_sort() == 1
         w.lib_set_sort(0)
         yield 400
         assert len(w.sections) == 1 and w.sections[0] is _sec, "القسم بُني من جديد بدل أن تتبدل ألعابه"
@@ -966,6 +971,10 @@ def drive():
             QTest.mouseMove(w, QtCore.QPoint(1, 1))  # لا يبقى المؤشر فوق ما يُفتح بعدها
         ok("✔ المكتبة: تبويبات المصدر، واختيار الحالة، والترتيب، وأغلفة 2:3")
         # أشكال العرض: من الزر الذي في الصفحة، بلا إعادة ملء، وتُحفظ، وتبقى اللعبة التي أمامك مكانها
+        app_mod.lib_set(renpy, last_played=time.time())  # والصف ظاهر فوقها، وطوله يتغير مع الشكل
+        w.refresh_library()
+        yield from until(w.lib_recent.isVisible)
+        assert w.lib_recent.isVisible(), "صف «آخر ما لعبت» لم يظهر"
         _LV, _many = app_mod.LIB_VIEWS, [type(w.lib_cards[renpy])(w, {"path": "/x/%03d" % i_, "name": "Game %03d" % i_})
                                          for i_ in range(150)]
         w.lib_sections_fill([("", _many)])
@@ -1022,6 +1031,64 @@ def drive():
         w.refresh_library()
         yield 300
         ok("✔ أشكال العرض: التبديل من الصفحة، والحجم لكل شكل، والحفظ، والبقاء في المكان نفسه")
+        # صف «آخر ما لعبت»: الأحدث أولاً، والأولى بزرّيها، ويتحرك أفقياً، ويختفي مع التصفية ومن ⋮ ويعود من الإعدادات
+        _rw, _rg, _now = w.lib_recent, w.lib_recent.grid, time.time()
+        app_mod.lib_set(renpy, last_played=_now)
+        w.refresh_library()
+        yield from until(lambda: _rg.cards and _rg.cards[0].path == renpy)
+        assert _rw.isVisible() and _rg.cards[0].path == renpy and len({c_.path for c_ in _rg.cards}) == len(_rg.cards)
+        assert app_mod.lib_recent_text(*_rg.why[renpy]) == "لعبتها اليوم" and _rg.cards[0].grid is _rg and w.lib_cards[renpy].grid is g_
+        _cell = _rg.visualRect(_rg.model().index(0, 0))
+        _bs = _rg.dele.hero_btns(_rg.cards[0], _cell)[0]
+        assert [b_[1] for b_ in _bs] == ["العب", "عرّبها"] and _cell.width() > 2 * _rg.cell(1).width(), _bs
+        _sj = w.start_job
+        w.open_game, w.play = (lambda p_: _calls.append(("open", p_))), (lambda p_: _calls.append(("play", p_)))
+        w.start_job = lambda p_, *a__: _calls.append(("job", p_))
+        _calls.clear()
+        try:
+            for at_ in (_bs[0][0].center(), _bs[1][0].center(), _cell.center() - QtCore.QPoint(0, 60)):
+                QTest.mouseClick(_rg.viewport(), QtCore.Qt.MouseButton.LeftButton, pos=at_)
+                yield 60
+            _rg.setCurrentRow(0)
+            QTest.keyClick(_rg, QtCore.Qt.Key.Key_Space)
+            from PySide6.QtGui import QKeyEvent as _KE
+            _rg.keyPressEvent(_KE(QtCore.QEvent.Type.KeyPress, QtCore.Qt.Key.Key_Space,
+                                  QtCore.Qt.KeyboardModifier.NoModifier, " ", True))  # تكرار تلقائي: لا أمر ثانٍ
+            yield 60
+            assert _calls == [("play", renpy), ("job", renpy), ("open", renpy), ("play", renpy)], _calls
+        finally:
+            w.open_game, w.play, w.start_job = _saved[0], _saved[1], _sj
+            QTest.mouseMove(w, QtCore.QPoint(1, 1))
+        _rw.fill([(c_, "play", _now - i_ * 9e4) for i_, c_ in enumerate(_many[:15])])
+        yield 100
+        _hb = _rg.horizontalScrollBar()
+        assert _hb.maximum() > 0 and _hb.value() == 0 and not _rw.prev.isEnabled() and _rw.next.isEnabled(), _hb.maximum()
+        assert _rg.visualRect(_rg.model().index(1, 0)).right() < _rg.visualRect(_rg.model().index(0, 0)).left() + 2, "ليس من اليمين"
+        shot(w, "library_recent")
+        _rw.next.click()
+        yield 500
+        assert _hb.value() > 0 and _rw.prev.isEnabled()
+        _rg.setCurrentRow(14)
+        _rg.scrollTo(_rg.currentIndex())
+        yield 500
+        assert _rg.viewport().rect().contains(_rg.visualRect(_rg.currentIndex()).center()) and not _rw.next.isEnabled()
+        _tall = _rg.height()
+        w.lib_view_set("list")
+        assert _rg.height() < _tall and _rg.small, "الصف لم يصغر في القائمة"
+        w.lib_view_set("cover")
+        w.lib_filter_set("wait")
+        yield 200
+        assert not _rw.isVisible(), "الصف ظهر مع التصفية"
+        w.lib_filter_set("all")
+        w.lib_recent_show(False)
+        yield 200
+        assert not _rw.isVisible() and app_mod.load_cfg().get("lib_recent") is False and not w.lib_recent_sw.isChecked()
+        w.lib_recent_sw.setChecked(True)
+        yield 200
+        assert _rw.isVisible() and _rg.cards[0].path == renpy, "الصف لم يعد من الإعدادات"
+        g_.setCurrentRow(-1)
+        app_mod.lib_set(renpy, last_played=None)
+        ok("✔ صف «آخر ما لعبت»: ترتيبه، وأزرار أول لعبة، والحركة أفقياً، والإخفاء والعودة")
         # القائمة: عنوان العمود يرتّب ثم يعكس، وزر السطر يشغّل، و⋮ القائمة، والسطر يفتح الصفحة
         w.lib_view_set("list")
         yield 60
@@ -4684,7 +4751,7 @@ def drive():
         for t_, k_ in (("بلا تلطيف", "faithful"), ("التحسين التلقائي", "auto_refine"), ("إعادة التعريب بعد تحديث اللعبة", "auto_rearabize"),
                        ("مزامنة التعريبات بين أجهزتك", "tr_sync"), ("حذف التشكيل", "strip"), ("ترجمة سريعة ثم تحسين", "fast_first"),
                        ("Google أثناء اللعب", "live_fast"), ("ترجمة ملفات Unity مسبقاً", "unity_prefill"),
-                       ("بطاقة «آخر ما لعبت»", "lib_recent"), ("تشغيل المقطع تلقائياً", "media_autoplay"), ("إضاءة الغلاف", "ambient"),
+                       ("صف «آخر ما لعبت»", "lib_recent"), ("تشغيل المقطع تلقائياً", "media_autoplay"), ("إضاءة الغلاف", "ambient"),
                        ("تمديد الشريط الجانبي", "rail_hover"), ("أصوات الواجهة", "ui_sounds"), ("التحديث التلقائي", "auto_update"),
                        ("إرسال تقارير الأخطاء تلقائياً", "telemetry")):
             sw_ = _rows[t_].findChild(QtWidgets.QCheckBox)
@@ -5294,7 +5361,7 @@ def drive():
                 break
         assert line_px(10) == "#8ccb9b", "الاكتمال ليس أخضر: " + line_px(10)
         ln.close()
-        app_mod.lib_set(rpgm, last_played=time.time())  # بطاقة «آخر ما لعبت»
+        app_mod.lib_set(rpgm, last_played=time.time())  # صف «آخر ما لعبت»
         for size in ((1240, 820), (960, 640)):
             w.resize(*size)
             for i_ in range(w.pages.count()):
@@ -5307,7 +5374,7 @@ def drive():
                     w.go(i_)
                 yield 350
                 if i_ == 0:
-                    assert w.cont_card.isVisible() and w.hero_path == rpgm, "بطاقة «آخر ما لعبت» لم تظهر"
+                    assert w.lib_recent.isVisible() and w.lib_recent.grid.cards[0].path == rpgm, "صف «آخر ما لعبت» لم يظهر"
                 shot(w, "calm_page%d_%d" % (i_, size[0]))
                 for _ in range(10):  # نص تبدّل للتو يأخذ عرضه في الدورة التالية: جهاز بطيء (ماك GitHub) قيس قبلها
                     cut = [(b_.text(), b_.width(), b_.sizeHint().width())

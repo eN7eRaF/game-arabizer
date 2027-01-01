@@ -53,3 +53,36 @@ def list_cols(w, h, wide_btn=False):
         out[k] = (right - cw, cw)
         right -= cw + gap
     return out
+
+
+# ---------------- صف «آخر ما لعبت» ----------------
+LIB_RECENT_MAX = 15
+_RECENT_WORDS = {"play": "لعبتها", "install": "ثُبّتت", "arabic": "اكتمل تعريبها"}
+
+
+def lib_recent_list(items, n=LIB_RECENT_MAX):
+    """[(اللعبة، السبب، وقته)] الأحدث أولاً: لُعبت أو ثُبّتت أو اكتمل تعريبها. كل لعبة مرة بأحدث سبب لها، وما حُذف من الجهاز
+    لا يظهر. وقت لا نعرفه (0) ليس سبباً."""
+    out = []
+    for x in items:
+        t, why = max(((x.get(k) or 0, w) for k, w in (("last_played", "play"), ("arabized_at", "arabic"),
+                                                      ("installed_at", "install"))), key=lambda v: v[0])
+        if t:
+            out.append((x, why, t))
+    out.sort(key=lambda v: -v[2])
+    rows = {}  # أجزاء لعبة أو إصداراتها: لعبة واحدة، بأحدث ما جرى لأيّ منها
+    for v in out:
+        k = v[0].get("group") or v[0].get("path") or ""
+        if k not in rows and os.path.exists(v[0].get("path") or ""):  # القرص يُسأل عمّا يُعرض فقط
+            rows[k] = v
+            if len(rows) == n:
+                break
+    return list(rows.values())
+
+
+def lib_recent_text(why, t, now=None, short=False):
+    """سبب ظهورها ووقته: «لعبتها اليوم»، «ثُبّتت أمس»، «اكتمل تعريبها منذ 3 أيام». اليوم يوم التقويم لا 24 ساعة."""
+    import datetime
+    day = datetime.date.fromtimestamp
+    d = (day(now or time.time()) - day(t)).days
+    return "%s %s" % ("عُرّبت" if short and why == "arabic" else _RECENT_WORDS[why], "اليوم" if d <= 0 else ago_days(d))

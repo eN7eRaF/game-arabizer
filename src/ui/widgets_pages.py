@@ -605,7 +605,8 @@ def cover_image(path, w, h, name, r=12, wide=False, dpr=1.0):
     smooth, ratio = Qt.TransformationMode.SmoothTransformation, (im.width() / im.height()) / (w / h)
     full = im.scaled(w, h, Qt.AspectRatioMode.KeepAspectRatioByExpanding, smooth)
     full = full.copy((full.width() - w) // 2, (full.height() - h) // 2, w, h)
-    if min(ratio, 1 / ratio) >= 0.86 and im.width() >= w * 0.4:
+    # صورة رأس اللعبة (hero) مرسومة لتُقص أطرافها: ما يهم في وسطها
+    if min(ratio, 1 / ratio) >= (0.68 if wide == "hero" else 0.86) and im.width() >= w * 0.4:
         p.drawImage(0, 0, full)
         p.end()
         return out

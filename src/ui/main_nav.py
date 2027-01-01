@@ -246,7 +246,7 @@ def icons_sync(self):
     self.screen_btn_sync()
     self.main_btn.setIcon(make_icon("plus", colors["bg"], 20))
     self.lib_view_btn_sync()
-    self.hero_play.setIcon(make_icon("play", colors["on_accent"], 18))
+    self.lib_recent.icons()
     self.ops_pause_btn.setIcon(make_icon("pause", colors["text"], 18))
     self.ops_sig = self.dl_sig = None  # رموز صفوف «الترجمة» و«التنزيلات» تُرسم من جديد
     self.acct_icons_sync()
