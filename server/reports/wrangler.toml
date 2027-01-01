@@ -14,7 +14,7 @@ enabled = false
 [[d1_databases]]
 binding = "DB"
 database_name = "arabizer-reports"
-database_id = "00000000-0000-0000-0000-000000000000"
+database_id = "01e80b15-0b4d-44e8-8123-8ea74c3cf398"
 
 # الحذف التلقائي كل ليلة
 [triggers]
