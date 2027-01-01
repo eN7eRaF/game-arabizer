@@ -224,7 +224,7 @@ def dl_resume(self, key):
             (self.acct_info.get(jj["store"]) or ("",))[0] != "ok":  # يدخل، ثم يكمل التنزيل وحده
         self.store_login(jj["store"], then=lambda: (dl_update(key, err=None), self.dl_resume(key)))
         return
-    if jj.get("store") == "f95" and not jj.get("direct") or jj.get("relink"):
+    if jj.get("store") in ("f95", "patch") and not jj.get("direct") or jj.get("relink"):
         self.dl_open_browser(key)
         return
     dl_update(key, status="queued", err=None)
@@ -340,7 +340,7 @@ def dl_patch_ready(self, key, path):
         dl_save(d)
     self.dl_page_refresh(True)
     if game and os.path.isdir(game):
-        self.install_patch_ui(game, path, source={"site": j.get("store"), "url": j.get("ext_url") or j.get("url")})
+        self.install_patch_ui(game, path, source=j.get("patch_src") or patch_source(j.get("store"), j.get("ext_url") or j.get("url")))
         return
     dst = os.path.join(downloads_dir(), os.path.basename(path))
     try:
@@ -638,6 +638,13 @@ def dl_open_browser(self, key):
         self.open_f95_store(j.get("url") or j["ext_url"])
         self.dl_page_refresh(True)
         return
+    if j.get("store") == "patch":  # صفحة ناشر: تُفتح من بطاقة لعبته بمواقع ملفاته، وإلا في متصفح الجهاز
+        x = next((x for v in patch_index().values() for x in v if x["pub"] == j["id"]), None)
+        if x and os.path.isdir(j.get("patch_for") or ""):
+            dl_update(key, status="browser", browser_t=time.time())
+            self.open_patch_page(j["patch_for"], dict(x, page=j["ext_url"]))
+            self.dl_page_refresh(True)
+            return
     dl_update(key, browser_t=time.time(), status="browser")
     self.open_url(j["ext_url"])
     self.toast("🔗 " + (j.get("title") or ""),
@@ -651,7 +658,7 @@ def dl_watch_browser(self):
     if getattr(self, "_dlw_busy", False):
         return
     # F95 لا يُلتقط من مجلد التنزيلات: ملفاته تصل من المتصفح المدمج نفسه (وإلا يُلتقط ملف لا علاقة له)
-    jobs = [j for j in dl_jobs() if j.get("status") == "browser" and j.get("store") != "f95"]
+    jobs = [j for j in dl_jobs() if j.get("status") == "browser" and j.get("store") not in ("f95", "patch")]
     if not jobs:
         return
     self._dlw_busy = True

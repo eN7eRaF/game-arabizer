@@ -1065,7 +1065,7 @@ def store_install_uri(g):
 
 
 def store_games_dir(kind):
-    return os.path.join(os.path.expanduser("~"), "Games", {"gog": "GOG", "epic": "Epic", "itch": "itch", "amazon": "Amazon", "f95": "F95zone", "steam": "Steam"}.get(kind, kind))
+    return os.path.join(os.path.expanduser("~"), "Games", {"gog": "GOG", "epic": "Epic", "itch": "itch", "amazon": "Amazon", "f95": "F95zone", "steam": "Steam", "patch": "Patches"}.get(kind, kind))
 
 
 def _safe_dirname(t):

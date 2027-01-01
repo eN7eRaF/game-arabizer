@@ -1,0 +1,24 @@
+{
+ "v": 1,
+ "publishers": {
+  "remtairy": {"name": "Remtairy", "site": "remtairy.com", "files": ["mega.nz", "drive.google.com", "drive.usercontent.google.com", "mediafire.com"], "account": false, "verify": false},
+  "kagura": {"name": "Kagura Games", "site": "kaguragames.com", "files": [], "account": true, "verify": true}
+ },
+ "patches": [
+  {"steam": 1150730, "title": "Island SAGA", "by": "remtairy", "page": "https://remtairy.com/patch/", "kind": "adult"},
+  {"steam": 1150720, "title": "Monster Girl Club Bifrost", "by": "remtairy", "page": "https://remtairy.com/patch/", "kind": "adult"},
+  {"steam": 828070, "title": "Treasure Hunter Claire", "by": "kagura", "page": "https://www.kaguragames.com/product/treasure-hunter-claire-steam-patch/", "kind": "adult"},
+  {"steam": 867120, "title": "Lilipalace", "by": "kagura", "page": "https://www.kaguragames.com/product/lilipalace-steam-patch/", "kind": "adult"},
+  {"steam": 893010, "title": "Slave's Sword", "by": "kagura", "page": "https://www.kaguragames.com/product/slaves-sword-steam-patch/", "kind": "adult"},
+  {"steam": 893020, "title": "Slave's Sword 2", "by": "kagura", "page": "https://www.kaguragames.com/product/slaves-sword-2-steam-patch/", "kind": "adult"},
+  {"steam": 985400, "title": "Marle: The Labyrinth of the Black Sea", "by": "kagura", "page": "https://www.kaguragames.com/product/marle-the-labyrinth-of-the-black-sea-steam-patch/", "kind": "adult"},
+  {"steam": 985430, "title": "Terrible Laboratory", "by": "kagura", "page": "https://www.kaguragames.com/product/terrible-laboratory-steam-patch/", "kind": "adult"},
+  {"steam": 1015770, "title": "Tina: Swordswoman of the Scarlet Prison", "by": "kagura", "page": "https://www.kaguragames.com/product/tina-swordswoman-of-the-scarlet-prison-steam-patch/", "kind": "adult"},
+  {"steam": 1078380, "title": "Zefira", "by": "kagura", "page": "https://www.kaguragames.com/product/zefira-steam-patch/", "kind": "adult"},
+  {"steam": 1287140, "title": "Sonia and the Hypnotic City", "by": "kagura", "page": "https://www.kaguragames.com/product/sonia-and-the-hypnotic-city-patch/", "kind": "adult"},
+  {"steam": 1413960, "title": "Chevalier Historie", "by": "kagura", "page": "https://www.kaguragames.com/product/chevalier-historie-patch/", "kind": "adult"},
+  {"steam": 1551570, "title": "Kung Fu Grand King", "by": "kagura", "page": "https://www.kaguragames.com/product/kung-fu-grand-king-patch/", "kind": "adult"},
+  {"steam": 1770390, "title": "Bound by Love", "by": "kagura", "page": "https://www.kaguragames.com/product/bound-by-love-patch/", "kind": "adult"},
+  {"steam": 1933650, "title": "The Imperial Gatekeeper", "by": "kagura", "page": "https://www.kaguragames.com/product/the-imperial-gatekeeper-patch/", "kind": "adult"}
+ ]
+}

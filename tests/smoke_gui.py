@@ -3246,7 +3246,60 @@ def drive():
         assert os.path.isfile(os.path.join(pg, "game", "incest patch.rpa"))
         assert "f95patch:997:x" not in app_mod.dl_load()
         app_mod.patch_uninstall(pg, app_mod.patch_list(pg)[0]["id"], log=lambda m: None)
+        # باتش نُزّل وللعبة نفسها تحديث ينتظر ملفه: لا يأخذ سجل التحديث (كان التحديث يُركَّب باتشاً)
+        app_mod.dl_save({"f95:997@2": {"key": "f95:997@2", "store": "f95", "id": "997", "title": "F95 Patch Game", "update_of": pg,
+                                       "status": "browser", "files": [], "t": time.time()}})
+        w.web_dl_event({"dl": "start", "key": "f95patch:997:y", "id": "997", "title": "F95 Patch Game — y", "url": "https://f95zone.to/y",
+                        "patch": True}, "f95_proc")
+        _dj = app_mod.dl_load()
+        assert not _dj["f95:997@2"].get("patch_for") and _dj["f95patch:997:y"]["patch_for"] == pg, _dj
+        w.web_dls.pop("f95patch:997:y", None)
+        for k_ in ("f95:997@2", "f95patch:997:y"):
+            w.dl_forget(k_)
         ok("✔ محرك التنزيل: «بانتظار الإنترنت»، تجديد الرابط، وباتش من صفحة اللعبة يُركَّب للعبة في المكتبة")
+
+        state["step"] = "patches card"  # بطاقة الباتشات: صفحة الناشر تُفتح في نافذة البرنامج، وما يُنزَّل منها يُركَّب للعبة ومصدره رسمي
+        _idx = app_mod.patch_index
+        app_mod.patch_index = lambda: {"4242": [{"pub": "p", "name": "Pub", "page": "https://pub.com/g/", "kind": "adult", "title": "G",
+                                                 "account": True, "verify": True, "hosts": ["pub.com"]}]}
+        app_mod.lib_set(pg, appid="4242")
+        w.web_ready = lambda: True
+        w.web_spawn = lambda args, on_event, on_exit, safe=False: (_cb.update(ev=on_event, ex=on_exit, args=args), _FakeProc())[1]
+        _ofs, _f95u = w.open_f95_store, []
+        w.open_f95_store = lambda url=None, pick=False: _f95u.append(url)
+        try:
+            w.open_game(pg)
+            yield from until(lambda: w.patches_host.ready and w.patches_host.data)
+            _ptx = lambda: " ".join(l_.text() for l_ in w.patches_host.findChildren(QtWidgets.QLabel))
+            _pbs = lambda: {b_.text(): b_ for b_ in w.patches_host.findChildren(QtWidgets.QPushButton)}
+            assert "رسمي" in _ptx() and "يطلب حساباً" in _ptx() and {"افتح صفحته", "في متصفح جهازك", "أضف من ملف…", "افتح الصفحة"} <= set(_pbs()), (_ptx(), list(_pbs()))
+            shot(w, "patches_card")
+            _pbs()["افتح الصفحة"].click()
+            assert _f95u == ["https://f95zone.to/threads/f95-patch-game.997/"], _f95u
+            _pbs()["افتح صفحته"].click()
+            assert _cb["args"]["mode"] == "patch" and _cb["args"]["patch"]["game"] == pg, _cb["args"]
+            _ps = {"key": "pub:p:1", "id": "p", "title": "G — patch", "url": "https://pub.com/g/", "patch": True, "store": "patch", "game": pg,
+                   "src": app_mod.patch_source("pub", "https://pub.com/g/", pub="p", name="Pub", official=True)}
+            _cb["ev"](dict(_ps, dl="start"))
+            assert app_mod.dl_load()["pub:p:1"]["patch_for"] == pg
+            _cb["ev"]({"dl": "done", "key": "pub:p:1", "path": prpa})
+            t_end = time.time() + 20
+            while not app_mod.patch_list(pg):
+                assert time.time() < t_end, "باتش الناشر لم يُركّب"
+                yield 200
+            assert app_mod.patch_list(pg)[0]["src"]["official"] is True
+            w.open_game(pg)
+            yield from until(lambda: w.patches_host.ready and "افتح صفحته" not in _pbs() and "إزالة" in _pbs())
+            assert "مركّب" in _ptx() and "Pub" in _ptx(), _ptx()
+            shot(w, "patches_card_on")
+        finally:
+            app_mod.patch_index, w.open_f95_store = _idx, _ofs
+            w.web_spawn, w.web_ready = _ws, _wr
+            w.patch_proc = None
+            w.web_dls.clear()
+        app_mod.patch_uninstall(pg, app_mod.patch_list(pg)[0]["id"], log=lambda m: None)
+        w.open_game(renpy)
+        ok("✔ بطاقة الباتشات: الرسمي من صفحة ناشره، وF95zone، والمركّب ومصدره")
 
         state["step"] = "web login + f95 store"  # الدخول من الموقع الرسمي، ومتجر F95zone داخل البرنامج
         _c = app_mod.load_cfg()
@@ -3610,7 +3663,7 @@ def drive():
                                       "free": False, "shown": True}, **k)
         _shop = [_it("21", "Ashes of the Lantern"), _it("22", "Winter Chapter"), _it("23", "Original Soundtrack"),
                  _it("31", "Harbor Story", price="22.49 SAR", was="74.95 SAR", off=70), _it("32", "Free Costume Pack", free=True),
-                 _it("33", "Chapter V"), _it("40", "Digital Artbook", price="7.18 SAR")]
+                 _it("33", "Chapter V: The Long Road Home Through the Burning Valley of Old Kings, Deluxe Edition"), _it("40", "Digital Artbook", price="7.18 SAR")]
         _shop += [_it(str(60 + i_), "Costume %d" % i_, price="3.75 SAR") for i_ in range(6)]
         app_mod.game_dlc_facts = lambda p_, e_: {"store": "steam", "id": "55", "by": "win", "owned": {55, 21, 22, 23}, "local": _mine()}
         app_mod.dlc_saved = lambda *a_: None
@@ -3645,6 +3698,18 @@ def drive():
             _y = w.addons_host.mapTo(w.game_scroll.viewport(), QtCore.QPoint(0, 0)).y()
             assert w.pages.currentIndex() == 4 and -20 <= _y < w.game_scroll.viewport().height() - 100, _y
             shot(w, "dlc_card")
+            _was = w.size()
+            for sz_ in ((1440, 900), (1040, 760), (820, 700)):  # البطاقة في عمود «عن اللعبة» وبعرضه، لا بعرض الصفحة كلها
+                w.resize(*sz_)
+                yield 300
+                _span = lambda x_: (x_.mapTo(w, QtCore.QPoint(0, 0)).x(), x_.width())  # noqa: E731
+                assert _span(w.addons_host) == _span(w.game_stage), (sz_, _span(w.addons_host), _span(w.game_stage))
+                assert w.game_scroll.widget().width() <= w.game_scroll.viewport().width(), ("البطاقة وسّعت الصفحة عن النافذة", sz_, w.game_scroll.widget().width(), w.addons_host.minimumSizeHint().width(), w.width())
+                shot(w, "dlc_card_%d" % sz_[0])
+            w.resize(_was)
+            yield 300
+            w.addons_show(renpy)
+            yield 200
             for r_ in _rows().values():
                 assert r_.width() <= w.addons_host.width() and r_.height() >= r_.minimumSizeHint().height(), "صف إضافة مقصوص"
             _btn("22").click()  # التثبيت بلا سؤال، ولا يغيّر غيرها

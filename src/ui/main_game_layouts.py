@@ -135,7 +135,7 @@ def game_layout(self, kind, B, v, title, name):
         for k in ("play", "seg", "settings", "more"):
             put(pl, k)
         main_l.addWidget(pill, 0, Qt.AlignmentFlag.AlignHCenter)
-        for k in ("sample", "desc"):
+        for k in ("sample", "desc", "addons"):
             put(main_l, k)
         for g in (ar, info, links, ach):  # التعريب بجانب المعرض: تحته كان يُقصّ أسفل النافذة، واللوحة فارغة بجانبه
             if g is not None:
@@ -153,7 +153,7 @@ def game_layout(self, kind, B, v, title, name):
         for g in (ar, info, links, ach):
             if g is not None:
                 sl.addWidget(g)
-        for k in ("stage", "sample", "desc"):
+        for k in ("stage", "sample", "desc", "addons"):
             put(main_l, k)
         two.addWidget(side, 0, Qt.AlignmentFlag.AlignTop)  # الأول = بداية السطر (اليمين)
         two.addLayout(main_l, 1)

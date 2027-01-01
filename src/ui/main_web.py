@@ -143,9 +143,8 @@ def open_f95_store(self, url=None, pick=False):
         return
     self.dl_boot()
     self.web_dls = getattr(self, "web_dls", {})
-    st = {"safe": False}
 
-    def on_event(ev):
+    def cookie(ev):
         if ev.get("f95_cookie"):  # سجّل دخوله في نافذة المتجر: نحفظ الجلسة ويظهر زر المتجر
             c = load_cfg()
             first = not c.get("f95_cookie")
@@ -155,81 +154,95 @@ def open_f95_store(self, url=None, pick=False):
                 if first:
                     self.toast("✔ تم الدخول إلى F95zone", "صار متجر F95zone في «المتاجر».")
                     self.accounts_after_link()
-            return
-        d = ev.get("dl")
-        if not d:
-            return
-        kmap = self.__dict__.setdefault("_upd_keymap", {})  # مفتاح نافذة F95 ← مفتاح تحديث لعبة في المكتبة
-        key = kmap.get(ev.get("key"), ev.get("key"))
-        if d == "start":
-            upd = next((j for k, j in dl_load().items() if k.startswith("f95:%s@" % ev["id"]) and j.get("update_of")
-                        and j.get("status") == "browser"), None)
-            if upd:  # زر «تحديث» في صفحة اللعبة: النسخة الجديدة إلى مجلدها الخاص (لا فوق القديمة)
-                kmap[ev["key"]] = key = upd["key"]
-            g = {"store": "f95", "id": ev["id"], "key": key, "title": upd["title"] if upd else ev["title"], "url": ev["url"]}
-            dl_enqueue(g)
-            dl_update(key, status="downloading", ver=(upd or {}).get("ver") or ev.get("ver") or None, ext_url=ev["url"],
-                      ext_host="f95zone.to", web=True, direct=None,
-                      patch_for=(f95_lib_game(ev["id"]) or "?") if ev.get("patch") else None)
-            # إيقاف/استئناف/إلغاء من صفحة التنزيلات يصل لعملية المتصفح كأمر (كان True فتعطّل «إلغاء»: Sentry APP-1)
-            self.web_dls[key] = _WebDl(self, ev["key"])
-            self.toast("⬇ " + ev["title"], "يتنزّل الآن من F95zone — تابعه في «التنزيلات»، وسيُثبَّت تلقائياً.",
-                       actions=(("عرض التنزيلات", lambda: self.open_downloads()),))
-            self.ops_refresh()
-        elif d == "handoff":  # المتصفح وصل إلى الملف: محرك البرنامج ينزّله (أجزاء، استئناف، يصمد عند إغلاق الـ VPN)
-            f = ev["file"]
-            patch = bool(ev.get("patch"))
-            upd = None if patch else next((j for k, j in dl_load().items() if k.startswith("f95:%s@" % ev["id"])
-                                           and j.get("update_of") and j.get("status") == "browser"), None)
-            if upd:
-                kmap[ev["key"]] = key = upd["key"]
-            title = upd["title"] if upd else ev["title"]
-            dl_enqueue({"store": "f95", "id": ev["id"], "key": key, "title": title, "url": ev["url"]})
-            dl_update(key, ver=(upd or {}).get("ver") or ev.get("ver") or None, ext_url=ev["url"], ext_host="f95zone.to",
-                      web=None, direct={"name": f["name"], "url": f["url"], "headers": f.get("headers") or {}},
-                      files=[{"name": f["name"], "size": 0}],
-                      patch_for=(f95_lib_game(ev["id"]) or "?") if patch else None)
-            self.toast("⬇ " + title, ("يتنزّل الباتش «%s»، ثم تُفتح نافذة تركيبه." % f["name"]) if patch else
-                       "يتنزّل الآن — تابعه في «التنزيلات»، وسيُثبَّت تلقائياً.",
-                       actions=(("عرض التنزيلات", lambda: self.open_downloads()),))
-            self.dl_kick()
-            self.ops_refresh()
-        elif d == "img":
-            dl_update(key, image=ev["url"])
-            self.dl_page_refresh(True)
-        elif d == "prog":
-            spd = getattr(self, "_web_spd", {})
-            self._web_spd = spd
-            self.dl_prog[key] = (ev["a"], ev["b"], dl_speed_update(spd.setdefault(key, {}), ev["a"]))
-        elif d == "done":
-            self.web_dls.pop(key, None)
-            self.dl_prog.pop(key, None)
-            if (dl_load().get(key) or {}).get("patch_for"):
-                self.dl_patch_ready(key, ev["path"])
-            else:
-                self.dl_import_ui(key, ev["path"])
-        elif d == "fail":
-            self.web_dls.pop(key, None)
-            self.dl_prog.pop(key, None)
-            if (dl_load().get(key) or {}).get("status") != "cancelled":
-                dl_update(key, status="error", err="انقطع التنزيل — افتح صفحة اللعبة ونزّلها من جديد")
-            self.ops_refresh()
-
-    def on_exit(crashed, n):
-        for k in list(self.web_dls):
-            dl_update(k, status="error", err="أُغلقت نافذة F95zone قبل اكتمال التنزيل")
-            self.web_dls.pop(k, None)
-        self.ops_refresh()
-        if crashed and not st["safe"] and n <= 1:
-            st["safe"] = True
-            self.f95_proc = self.web_spawn(args, on_event, on_exit, safe=True)
-        elif crashed:
-            self.toast("تعذر فتح متجر F95zone", "التفاصيل في logs/web_helper.log — استخدم «الإبلاغ عن مشكلة».", tone="warn")
     args = {"mode": "store", "url": url or F95_STORE, "home": F95_STORE, "title": "F95zone",
             "owned": f95_lib_threads(), "web_hosts": dl_web_hosts(), "size": [1100, 760] if pick else [1280, 860],
             "pick": pick, "note": "اختر رابط التنزيل، والبرنامج يكمل التثبيت" if pick else
             "⬇ ما تنزّله من صفحة لعبة يُثبَّت ويُضاف لمكتبتك تلقائياً"}
-    self.f95_proc = self.web_spawn(args, on_event, on_exit)
+    self.web_dl_window("f95_proc", args, "F95zone", cookie)
+
+
+def web_dl_window(self, attr, args, name, on_other=None):
+    """نافذة متصفح يُلتقط ما يُنزَّل منها. attr: أين تُحفظ عمليتها. on_other: أحداثها غير التنزيل."""
+    st = {"safe": False}
+
+    def on_event(ev):
+        if ev.get("dl"):
+            self.web_dl_event(ev, attr)
+        elif on_other:
+            on_other(ev)
+
+    def on_exit(crashed, n):
+        for k in [k for k, x in self.web_dls.items() if x.proc == attr]:
+            dl_update(k, status="error", err="أُغلقت نافذة %s قبل اكتمال التنزيل" % name)
+            self.web_dls.pop(k, None)
+        self.ops_refresh()
+        if crashed and not st["safe"] and n <= 1:
+            st["safe"] = True
+            setattr(self, attr, self.web_spawn(args, on_event, on_exit, safe=True))
+        elif crashed:
+            self.toast("تعذر فتح نافذة %s" % name, "التفاصيل في logs/web_helper.log — استخدم «الإبلاغ عن مشكلة».", tone="warn")
+    setattr(self, attr, self.web_spawn(args, on_event, on_exit))
+
+
+def web_dl_event(self, ev, attr):
+    """تنزيل بدأ في نافذة المتصفح أو تقدّم أو انتهى. باتش: ev["src"] مصدره، وev["game"] لعبته إن فُتحت صفحته من بطاقتها."""
+    d = ev.get("dl")
+    kmap = self.__dict__.setdefault("_upd_keymap", {})  # مفتاح نافذة F95 ← مفتاح تحديث لعبة في المكتبة
+    key = kmap.get(ev.get("key"), ev.get("key"))
+    game = (ev.get("game") or f95_lib_game(ev["id"]) or "?") if ev.get("patch") else None
+    host = urllib.parse.urlparse(ev.get("url") or "").hostname or ""
+    # تحديث للعبة نفسها ينتظر ملفه من المتصفح: الملف الذي وصل هو تحديثها، إلا الباتش فله سجله
+    upd = None if ev.get("patch") or d not in ("start", "handoff") else next(
+        (j for k, j in dl_load().items() if k.startswith("f95:%s@" % ev["id"]) and j.get("update_of") and j.get("status") == "browser"), None)
+    if d == "start":
+        if upd:  # زر «تحديث» في صفحة اللعبة: النسخة الجديدة إلى مجلدها الخاص (لا فوق القديمة)
+            kmap[ev["key"]] = key = upd["key"]
+        g = {"store": ev.get("store") or "f95", "id": ev["id"], "key": key, "title": upd["title"] if upd else ev["title"], "url": ev["url"]}
+        dl_enqueue(g)
+        dl_update(key, status="downloading", ver=(upd or {}).get("ver") or ev.get("ver") or None, ext_url=ev["url"],
+                  ext_host=host, web=True, direct=None, patch_for=game, patch_src=ev.get("src"))
+        # إيقاف/استئناف/إلغاء من صفحة التنزيلات يصل لعملية المتصفح كأمر (كان True فتعطّل «إلغاء»: Sentry APP-1)
+        self.web_dls[key] = _WebDl(self, ev["key"], attr)
+        self.toast("⬇ " + ev["title"], "يتنزّل الباتش، ثم تُفتح نافذة تركيبه." if ev.get("patch") else
+                   "يتنزّل الآن من F95zone — تابعه في «التنزيلات»، وسيُثبَّت تلقائياً.",
+                   actions=(("عرض التنزيلات", lambda: self.open_downloads()),))
+        self.ops_refresh()
+    elif d == "handoff":  # المتصفح وصل إلى الملف: محرك البرنامج ينزّله (أجزاء، استئناف، يصمد عند إغلاق الـ VPN)
+        f = ev["file"]
+        patch = bool(ev.get("patch"))
+        if upd:
+            kmap[ev["key"]] = key = upd["key"]
+        title = upd["title"] if upd else ev["title"]
+        dl_enqueue({"store": ev.get("store") or "f95", "id": ev["id"], "key": key, "title": title, "url": ev["url"]})
+        dl_update(key, ver=(upd or {}).get("ver") or ev.get("ver") or None, ext_url=ev["url"], ext_host=host,
+                  web=None, direct={"name": f["name"], "url": f["url"], "headers": f.get("headers") or {}},
+                  files=[{"name": f["name"], "size": 0}],
+                  patch_for=game, patch_src=ev.get("src"))
+        self.toast("⬇ " + title, ("يتنزّل الباتش «%s»، ثم تُفتح نافذة تركيبه." % f["name"]) if patch else
+                   "يتنزّل الآن — تابعه في «التنزيلات»، وسيُثبَّت تلقائياً.",
+                   actions=(("عرض التنزيلات", lambda: self.open_downloads()),))
+        self.dl_kick()
+        self.ops_refresh()
+    elif d == "img":
+        dl_update(key, image=ev["url"])
+        self.dl_page_refresh(True)
+    elif d == "prog":
+        spd = getattr(self, "_web_spd", {})
+        self._web_spd = spd
+        self.dl_prog[key] = (ev["a"], ev["b"], dl_speed_update(spd.setdefault(key, {}), ev["a"]))
+    elif d == "done":
+        self.web_dls.pop(key, None)
+        self.dl_prog.pop(key, None)
+        if (dl_load().get(key) or {}).get("patch_for"):
+            self.dl_patch_ready(key, ev["path"])
+        else:
+            self.dl_import_ui(key, ev["path"])
+    elif d == "fail":
+        self.web_dls.pop(key, None)
+        self.dl_prog.pop(key, None)
+        if (dl_load().get(key) or {}).get("status") != "cancelled":
+            dl_update(key, status="error", err="انقطع التنزيل — افتح الصفحة ونزّله من جديد")
+        self.ops_refresh()
 
 
 def f95_game_title(self, thread):

@@ -404,8 +404,10 @@ def web_helper_main(argv):
         c = box.clickedButton()
         return True if c is b_patch else False if c is b_game else None
 
+    pub = args.get("patch") if mode == "patch" else None  # صفحة ناشر: كل ما يُنزَّل منها باتش للعبة التي فُتحت من بطاقتها
+
     def on_download(req):
-        th = state["thread"]
+        th = pub or state["thread"]
         name = req.downloadFileName() or "download.bin"
         if not th:
             p, _f = QtWidgets.QFileDialog.getSaveFileName(w, "حفظ", os.path.join(os.path.expanduser("~"), "Downloads", name))
@@ -416,18 +418,23 @@ def web_helper_main(argv):
             req.setDownloadFileName(os.path.basename(p))
             req.accept()
             return
-        title, ver = f95_title_parse(th.get("title") or view.title(), th["id"])
+        title, ver = (pub["title"], "") if pub else f95_title_parse(th.get("title") or view.title(), th["id"])
         key = "f95:%s" % th["id"]
-        patch = web_is_patch(name, th["id"])
+        patch = True if pub else web_is_patch(name, th["id"])
         if patch is None:  # ألغى سؤال «اللعبة أم باتش»
             req.cancel()
             return
         if patch:
             import hashlib
-            key = "f95patch:%s:%s" % (th["id"], hashlib.md5(name.encode("utf-8")).hexdigest()[:8])
+            key = "%s:%s:%s" % ("pub" if pub else "f95patch", th["id"], hashlib.md5(name.encode("utf-8")).hexdigest()[:8])
             title = "%s — %s" % (title, os.path.splitext(name)[0])
         u = req.url()
         host = (u.host() or "").lower()
+        more = {"src": patch_source("f95", th["url"])} if patch else {}
+        if pub:  # Mega وأمثاله: الملف يُبنى داخل الصفحة بلا عنوان، فموقعه موقع الصفحة التي بنته
+            from_ = host or (QtCore.QUrl(u.path()).host() or view.url().host() or "").lower()
+            more = {"store": "patch", "game": pub["game"], "src": patch_source(
+                "pub", th["url"], pub=pub["id"], name=pub["name"], official=_host_in(from_, pub["hosts"]))}
         web_only = u.scheme() not in ("http", "https") or any(
             host == h or host.endswith("." + h) for h in state.get("web_hosts") or [])
         if not web_only and not _web_skip("handoff"):
@@ -437,13 +444,13 @@ def web_helper_main(argv):
             if ck:
                 hd["Cookie"] = ck
             req.cancel()
-            emit(dl="handoff", key=key, id=th["id"], title=title, ver=ver, url=th["url"], patch=patch,
+            emit(dl="handoff", key=key, id=th["id"], title=title, ver=ver, url=th["url"], patch=patch, **more,
                  file={"name": name, "url": u.toString(), "headers": hd})
             if state["pick"]:
                 state["pick"] = False
                 QtCore.QTimer.singleShot(1200, w.hide)
             return
-        adir = dl_archive_dir("f95", title)
+        adir = dl_archive_dir("patch" if pub else "f95", title)
         os.makedirs(adir, exist_ok=True)
         req.setDownloadDirectory(adir)
         req.setDownloadFileName(name)
@@ -451,7 +458,7 @@ def web_helper_main(argv):
         if state["pick"]:
             state["pick"] = False
             QtCore.QTimer.singleShot(1200, w.hide)  # بدأ التنزيل: البقية في البرنامج
-        emit(dl="start", key=key, id=th["id"], title=title, ver=ver, url=th["url"], patch=patch)
+        emit(dl="start", key=key, id=th["id"], title=title, ver=ver, url=th["url"], patch=patch, **more)
         # صورة اللعبة لصف التنزيل: og:image في صفحة الموضوع، وإلا أول صورة في أول مشاركة
         view.page().runJavaScript(
             "(function(){var m=document.querySelector('meta[property=\"og:image\"]');if(m&&m.content)return m.content;"

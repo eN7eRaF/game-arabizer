@@ -91,7 +91,8 @@ sys.exit(app.exec())
     _th.Thread(target=srv.serve_forever, daemon=True).start()
     pages.append(("handoff", "http://127.0.0.1:%d/page" % srv.server_address[1]))
     runs = [(pages[0], False, ""), (pages[1], False, ""), (pages[2], False, ""), (pages[3], False, ""),
-            (pages[0], True, "")]
+            (pages[3], False, ""), (pages[0], True, "")]
+    pages_seen = set()
     for (pname, page), safe, skip in runs:
         env = m.web_helper_env(safe)
         env["HOME"] = env["USERPROFILE"] = home
@@ -101,6 +102,11 @@ sys.exit(app.exec())
         pname = pname + ("[-%s]" % skip if skip else "")
         args = {"mode": "store", "url": page, "home": page, "title": "t",
                 "thread": {"id": "1", "url": "https://f95zone.to/threads/t.1/", "title": "Test Game [v1.0] [Dev]"}}
+        pub = pname == "handoff" and pname in pages_seen  # صفحة ناشر: كل تنزيل منها باتش رسمي للعبته، بلا سؤال
+        pages_seen.add(pname)
+        if pub:
+            args = {"mode": "patch", "url": page, "home": page, "title": "t", "patch": {
+                "id": "pub1", "title": "Game", "url": page, "game": "/g", "name": "Pub", "hosts": ["127.0.0.1"]}}
         p = subprocess.Popen([sys.executable, SCRIPT, "--web", json.dumps(args)], stdin=subprocess.PIPE,
                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, text=True)
         t0 = time.time()
@@ -130,7 +136,11 @@ sys.exit(app.exec())
                 except queue.Empty:
                     continue
                 if '"dl"' in ln:
-                    got_dl.append(json.loads(ln)["dl"])
+                    ev = json.loads(ln)
+                    got_dl.append(ev["dl"])
+                    if pub and not (ev["patch"] and ev["game"] == "/g" and ev["store"] == "patch" and ev["src"]["official"]
+                                    and ev["src"]["url"] == page and ev["key"].startswith("pub:pub1:")):
+                        got_dl.insert(0, "bad: %s" % ev)
         alive = p.poll() is None
         if alive:
             p.stdin.write(json.dumps({"cmd": "quit"}) + "\n")
