@@ -104,6 +104,9 @@ jobs:
           name: styles-${{ matrix.os }}-${{ github.event_name }}
           path: styles/
           if-no-files-found: ignore
+      - name: حفظ الألعاب لا يُحذف في أي تنظيف — على ويندوز أيضاً (لينكس والماك في الفحص الأساسي)
+        if: runner.os == 'Windows'
+        run: python tests/test_core.py StorageSafety GameUpdateKeepsEnvSave
       - name: البرنامج يفتح ويبقى سليماً ويُغلق طبيعياً
         run: python tests/smoke_gui.py startup
       - name: تحديث معطوب يتوقف عند الفتح ← رجوع تلقائي للإصدار السابق
