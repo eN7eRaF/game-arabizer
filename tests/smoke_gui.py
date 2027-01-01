@@ -3320,7 +3320,8 @@ def drive():
             _pbs = lambda: {b_.text(): b_ for b_ in w.patches_host.findChildren(QtWidgets.QPushButton)}
             assert "رسمي" in _ptx() and "يطلب حساباً" in _ptx() and {"افتح صفحته", "في متصفح جهازك", "أضف من ملف…", "افتح الصفحة"} <= set(_pbs()), (_ptx(), list(_pbs()))
             assert "لا يناسب نسختك: الباتش لنسخة Steam، ونسختك من F95zone" in _ptx(), _ptx()
-            shot(w, "patches_card")
+            shot(w.patches_host, "patches_card")
+            assert w.patches_host.minimumSizeHint().width() <= 450, ("بطاقة الباتشات توسّع صفحة نافذة ضيقة", w.patches_host.minimumSizeHint().width())
             _pbs()["افتح الصفحة"].click()
             assert _f95u == [("https://f95zone.to/threads/f95-patch-game.997/", pg)], _f95u
             _pbs()["افتح صفحته"].click()
@@ -3365,7 +3366,7 @@ def drive():
             w.open_game(pg)
             yield from until(lambda: w.patches_host.ready and "افتح صفحته" not in _pbs() and "إزالة" in _pbs())
             assert "مركّب" in _ptx() and "Pub" in _ptx(), _ptx()
-            shot(w, "patches_card_on")
+            shot(w.patches_host, "patches_card_on")
             app_mod.patch_index = lambda: {}  # تحديث اللعبة بعد التركيب: تنبيه مرة واحدة، والبطاقة تقوله
             app_mod.lib_set(pg, inst_ver="2.0")
             w.toast = lambda *a_, **k_: _told.append(a_)
@@ -3890,7 +3891,7 @@ def drive():
             assert _btn("HeroDlc").text() == "إزالة" and _btn("HeroTwo").text() == "تثبيت", _t
             assert not _rows()["k9"].findChildren(QtWidgets.QPushButton) and "ولا ملفات لها" in _txt(_rows()["k9"]), _t
             assert "إضافاتك وحدها" in _t and "تملك 3" not in _t and "تعذر معرفة" not in _t, _t
-            shot(w, "addons_epic")
+            shot(w.addons_host, "addons_epic")
             _btn("HeroDlc").click()
             assert _went == ["epic:Hero"] and app_mod.dl_load()["epic:Hero"]["dlc_off"] == ["HeroDlc", "HeroTwo"], app_mod.dl_load()["epic:Hero"]
         finally:
@@ -6173,6 +6174,38 @@ def drive():
         assert len(_acts) == 3 and "الإعدادات" not in _acts, "أزرار صفحة اللعبة الكبيرة: %s" % _acts
         assert sum(1 for b_ in w.findChildren(QtWidgets.QPushButton)
                    if b_.isVisible() and b_.accessibleName() == "gameMoreBtn") == 1, "زر «خيارات» ليس واحداً"
+        # بطاقتا الإضافات والباتشات بيد التحكم: من قائمة اللعبة إلى أول زر، وامتلاء البطاقة ثانية لا يضيّع التحديد
+        _idx8, _ofs8 = app_mod.patch_index, w.open_patch_page
+        _pg8 = lambda k_: {"pub": k_, "name": "Pub " + k_, "page": "https://pub.com/", "kind": "", "title": "G", "account": False, "verify": False,
+                           "hosts": [], "os": [], "ver": [], "dlc": {}, "no_dlc": {}}
+        app_mod.patch_index = lambda: {"4242": [_pg8("a"), _pg8("b")]}
+        _was8, _went8 = (app_mod.lib_get(rpgm) or {}).get("appid"), []
+        app_mod.lib_set(rpgm, appid="4242")
+        w.open_patch_page = lambda p_, x_: _went8.append(x_["pub"])
+        try:
+            w.open_game(rpgm)
+            w.patches_show(rpgm)
+            yield from until(lambda: w.patches_host.ready and w.patches_host.data and pad.cur is not None
+                             and pad._alive(pad.cur) and w.patches_host.isAncestorOf(pad.cur))
+            _row8 = lambda: w.card_row_key(pad.cur, w.patches_host)
+            while _row8() != "b":
+                _b8 = pad.cur
+                pad.direction(0, 1)
+                yield 150
+                assert pad.cur is not _b8 and w.patches_host.isAncestorOf(pad.cur), "لا يصل يد التحكم إلى صفوف بطاقة الباتشات"
+            shot(w, "big_patches")
+            w.addons_fill(w.patches_host, dict(w.patches_host.data, page="https://f95zone.to/threads/x.1/"), True)
+            yield 200
+            assert pad._alive(pad.cur) and _row8() == "b" and pad.cur.text() == "افتح صفحته", "ضاع التحديد حين امتلأت البطاقة ثانية"
+            pad.activate()
+            yield from until(lambda: _went8)
+            assert _went8 == ["b"], _went8
+        finally:
+            app_mod.patch_index, w.open_patch_page = _idx8, _ofs8
+            app_mod.lib_set(rpgm, appid=_was8)
+        w.open_game(rpgm)
+        yield 500
+        pad._set(pad._first_on_page())
         pad.direction(0, 1)
         yield 150
         pad.back()

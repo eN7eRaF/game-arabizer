@@ -491,7 +491,7 @@ def patch_copy_set(root, pid, new_pid=None, **fields):
 
 # ---------------- حالة الباتشات: المركّب، وما مسحه تحديث اللعبة، وما أزاله اللاعب ----------------
 def _patch_alive(it, man, root, ours):
-    """فحص سريع بلا قراءة ملفات كبيرة: هل بقي ملف الباتش (أو تعريبنا له) في اللعبة؟"""
+    """فحص سريع لا يقرأ الملفات الكبيرة (أكبر من 1 م.ب): هل بقي ملف الباتش (أو تعريبنا له) في اللعبة؟"""
     path, orig = os.path.join(root, it["rel"]), os.path.join(root, BACKUP_DIR, it["rel"])
     if it.get("gone"):
         return not os.path.exists(path)
@@ -500,7 +500,7 @@ def _patch_alive(it, man, root, ours):
     size = (it.get("sum") or [None])[0]
     if size is None:  # سجل قديم بلا بصمات
         return _patch_is(it, man.get("time") or 0, path) or _patch_is(it, man.get("time") or 0, orig) or _has_arabic_file(path)
-    if os.path.getsize(path) == size:
+    if os.path.getsize(path) == size and (size > 1 << 20 or list(_file_sum(path)) == list(it["sum"])):
         return True
     if not (os.path.isfile(orig) and os.path.getsize(orig) == size):
         return False

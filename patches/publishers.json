@@ -2,7 +2,10 @@
  "v": 1,
  "publishers": {
   "remtairy": {"name": "Remtairy", "site": "remtairy.com", "files": ["mega.nz", "drive.google.com", "drive.usercontent.google.com", "mediafire.com"], "account": false, "verify": false},
-  "kagura": {"name": "Kagura Games", "site": "kaguragames.com", "files": [], "account": true, "verify": true}
+  "kagura": {"name": "Kagura Games", "site": "kaguragames.com", "files": [], "account": true, "verify": true},
+  "saikey": {"name": "Saikey Studios", "site": "saikeystudios.com", "files": ["drive.google.com", "drive.usercontent.google.com"], "account": false, "verify": false},
+  "erogejapan": {"name": "Eroge Japan", "site": "erogejapan.com", "files": [], "account": false, "verify": false},
+  "burstray": {"name": "Burst Ray Games", "site": "burstraygames.com", "files": [], "account": false, "verify": false}
  },
  "patches": [
   {"steam": 1150730, "title": "Island SAGA", "by": "remtairy", "page": "https://remtairy.com/patch/", "kind": "adult"},
@@ -25,6 +28,16 @@
   {"steam": 1279260, "title": "Lelie Navigation!", "by": "kagura", "page": "https://www.kaguragames.com/product/lelie-navigation-patch/", "kind": "adult"},
   {"steam": 1342100, "title": "Evening Starter", "by": "kagura", "page": "https://www.kaguragames.com/product/evening-starter-patch/", "kind": "adult"},
   {"steam": 1405470, "title": "Scars of Summer", "by": "kagura", "page": "https://www.kaguragames.com/product/scars-of-summer-patch/", "kind": "adult"},
-  {"steam": 1551540, "title": "Tower of Ardia", "by": "kagura", "page": "https://www.kaguragames.com/product/tower-of-ardia-patch/", "kind": "adult"}
+  {"steam": 1551540, "title": "Tower of Ardia", "by": "kagura", "page": "https://www.kaguragames.com/product/tower-of-ardia-patch/", "kind": "adult"},
+  {"steam": 2693380, "title": "Survival Mission Z", "by": "saikey", "page": "https://saikeystudios.com/product/100755/survival-mission-z/", "kind": "adult"},
+  {"steam": 2820940, "title": "Minako: Beloved Wife in the Countryside", "by": "saikey", "page": "https://saikeystudios.com/product/101698/minako-beloved-wife-in-the-countryside/", "kind": "adult"},
+  {"steam": 2841070, "title": "Dropped into the Modern World: Surviving the Red-Light District", "by": "saikey", "page": "https://saikeystudios.com/product/106078/kabukicho-dropped-into-the-modern-world/", "kind": "adult"},
+  {"steam": 3442040, "title": "Dream Life in the Country Side", "by": "saikey", "page": "https://saikeystudios.com/product/114374/dream-life-in-the-country-side/", "kind": "adult"},
+  {"steam": 2644010, "title": "Nebel Geisterjäger ~ The First Lamb", "by": "saikey", "page": "https://saikeystudios.com/product/124227/nebel-geisterjager-the-first-lamb/", "kind": "adult"},
+  {"steam": 3231630, "title": "Princess Burst", "by": "saikey", "page": "https://saikeystudios.com/product/111253/princess-burst/", "kind": "adult"},
+  {"steam": 4285110, "title": "Tunnel Escape Fates Entwined", "by": "saikey", "page": "https://saikeystudios.com/product/168130/tunnel-escape-fates-entwined/", "kind": "adult"},
+  {"steam": 4260530, "title": "Rina's Undercover Train Operation", "by": "saikey", "page": "https://saikeystudios.com/product/161093/rinas-undercover-train-operation/", "kind": "adult"},
+  {"steam": 2881090, "title": "Womb Defense Force", "by": "erogejapan", "page": "https://erogejapan.com/patch/womb_defence_force/", "kind": "adult"},
+  {"steam": 457370, "title": "Alexa's Wild Night", "by": "burstray", "page": "https://www.burstraygames.com/patches/", "kind": "adult"}
  ]
 }

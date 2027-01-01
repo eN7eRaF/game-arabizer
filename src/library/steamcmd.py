@@ -67,8 +67,27 @@ def steam_needs_windows_copy(g):
 _STEAMWORKS_FOUND = set()
 
 
+def steam_wrapped(path):
+    """هل ملف التشغيل مغلّف بحماية Steam؟ يبدأ تنفيذه من قسم ‎.bind‎ الذي تضيفه، فيُغلق نفسه بلا Steam ولو لم تكن معه steam_api.dll."""
+    import struct
+    try:
+        with open(path, "rb") as f:
+            d = f.read(8192)
+        pe = struct.unpack_from("<I", d, 0x3C)[0]
+        if d[:2] != b"MZ" or d[pe:pe + 4] != b"PE\0\0":
+            return False
+        at, start = pe + 24 + struct.unpack_from("<H", d, pe + 20)[0], struct.unpack_from("<I", d, pe + 40)[0]
+        for i in range(struct.unpack_from("<H", d, pe + 6)[0]):
+            size, va = struct.unpack_from("<II", d, at + 40 * i + 8)
+            if d[at + 40 * i:at + 40 * i + 8].rstrip(b"\0") == b".bind" and va <= start < va + size:
+                return True
+    except (OSError, struct.error):
+        pass
+    return False
+
+
 def uses_steamworks(root):
-    """هل اللعبة تستخدم Steamworks (steam_api.dll أو steam_api64.dll)؟ كثير منها يُغلق نفسه بلا برنامج ستيم.
+    """هل تحتاج اللعبة برنامج Steam: فيها steam_api.dll أو steam_api64.dll، أو ملفها مغلّف بحمايته (steam_wrapped)؟ كثير منها يُغلق نفسه بلا برنامج ستيم.
     البحث في المجلد كله: Unreal يضعها على عمق ستة مجلدات (Engine/Binaries/ThirdParty/Steamworks/Steamv151/Win64)،
     وحدّ العمق القديم (أربعة) جعل DRAGON QUEST III تُشغَّل بلا ستيم فتتوقف."""
     root = os.path.abspath(root)
@@ -76,7 +95,8 @@ def uses_steamworks(root):
         return True
     for _dp, ds, fs in os.walk(root):
         ds[:] = [d for d in ds if not d.startswith("_arabizer_")]  # نسخنا الاحتياطية ليست من اللعبة
-        if any(f.lower() in ("steam_api.dll", "steam_api64.dll") for f in fs):
+        if any(f.lower() in ("steam_api.dll", "steam_api64.dll") for f in fs) \
+                or any(f.lower().endswith(".exe") and steam_wrapped(os.path.join(_dp, f)) for f in fs):
             _STEAMWORKS_FOUND.add(root)
             return True
     return False

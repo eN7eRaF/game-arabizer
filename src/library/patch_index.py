@@ -26,20 +26,20 @@ def patch_index_clean(d):
 
 
 def patch_index():
-    """الفهرس، يُجلب مرة في اليوم في الخلفية. بلا إنترنت: آخر ما حُفظ."""
+    """الفهرس، يُجلب في الخلفية مرة في اليوم، ومع كل إصدار جديد للبرنامج. بلا إنترنت: آخر ما حُفظ."""
     path = os.path.join(CACHE_DIR, "patch_index.json")
     with _PATCH_INDEX_LOCK:
         try:
             with open(path, encoding="utf-8") as f:
                 old = json.load(f)
-            if 0 <= time.time() - old["t"] < PATCH_INDEX_AGE:
+            if old.get("v") == VERSION and 0 <= time.time() - old["t"] < PATCH_INDEX_AGE:
                 return patch_index_clean(old["d"])
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             old = None
         try:
             d = json.loads(_http_raw(UPDATE_RAW + "patches/publishers.json", timeout=15))
             got = patch_index_clean(d)
-            _write_text(path, json.dumps({"t": time.time(), "d": d}, ensure_ascii=False))
+            _write_text(path, json.dumps({"t": time.time(), "v": VERSION, "d": d}, ensure_ascii=False))
             return got
         except Exception as ex:  # noqa
             _diag("patch index: %r" % ex)

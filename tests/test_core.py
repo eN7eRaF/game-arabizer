@@ -5261,6 +5261,30 @@ class SteamCmdDownload(unittest.TestCase):
         self.assertTrue(APP.uses_steamworks(root))
         shutil.rmtree(os.path.join(HOME, "sw"), True)
 
+    def test_steam_wrapped_exe_without_its_library(self):
+        """Leanna's Slice of Life (تقرير 2027-01-01): أُغلقت بعد ثانيتين برمز 53. ملفها مغلّف بحماية Steam (يبدأ من قسم ‎.bind‎)
+        بلا steam_api.dll في المجلد، فشُغّلت بلا Steam."""
+        def exe(name, start):
+            import struct
+            b = bytearray(1024)
+            b[:2], b[0x3C:0x40], b[128:132] = b"MZ", struct.pack("<I", 128), b"PE\0\0"
+            struct.pack_into("<HH", b, 132, 0x14C, 2)
+            struct.pack_into("<H", b, 148, 224)
+            struct.pack_into("<H", b, 152, 0x10B)
+            struct.pack_into("<I", b, 168, start)
+            for i, (n, va) in enumerate(((b".text", 0x1000), (name, 0x5000))):
+                b[376 + 40 * i:384 + 40 * i] = n.ljust(8, b"\0")
+                struct.pack_into("<IIII", b, 384 + 40 * i, 0x1000, va, 0x1000, 0x400)
+            return bytes(b)
+        for name, start, want in ((b".bind", 0x5010, True), (b".bind", 0x1010, False), (b".rsrc", 0x5010, False)):
+            root = tempfile.mkdtemp()
+            self.addCleanup(shutil.rmtree, root, True)
+            with open(os.path.join(root, "Game.exe"), "wb") as f:
+                f.write(exe(name, start))
+            with open(os.path.join(root, "Broken.exe"), "wb") as f:
+                f.write(b"MZ")
+            self.assertEqual(APP.uses_steamworks(root), want, (name, start))
+
     def test_steam_games_folder(self):
         self.assertEqual(os.path.basename(APP.store_games_dir("steam")), "Steam")
 
@@ -16416,6 +16440,12 @@ class PatchStates(PatchGame, unittest.TestCase):
         os.remove(os.path.join(self.g, "game", "n.png"))
         self.assertEqual(self.states(), [("P", "gone", True)])
 
+    def test_update_with_the_same_size(self):
+        """ملف بدّله التحديث بآخر بالحجم نفسه: كان الباتش يبقى «مركّباً»."""
+        self.install({"game/a.txt": "a patch!"}, "P", copy=True)
+        self.put("game/a.txt", "a v2 new")
+        self.assertEqual(self.states(), [("P", "gone", True)])
+
     def test_big_patch_without_copy(self):
         """باتش أكبر من أن تُحفظ نسخته كان تحديث اللعبة يمسحه بلا أن يُعرف ذلك."""
         with mock.patch.object(APP, "PATCH_COPY_MAX", 3):
@@ -16540,6 +16570,15 @@ class PatchIndex(PatchGame, unittest.TestCase):
         for page in ("https://evil.com/pub.com", "http://pub.com/g", "https://pub.com.evil.com/g", "https://notpub.com/g"):
             self.d["patches"][0]["page"] = page
             self.assertEqual(APP.patch_index_clean(self.d), {}, page)
+
+    def test_new_version_reads_it_again(self):
+        """حدّث مؤيد البرنامج ولم تظهر صفحة باتش لعبته: الفهرس المحفوظ قبل التحديث بقي يوماً كاملاً."""
+        APP.patch_index()
+        n = len(self.net)
+        with mock.patch.object(APP, "VERSION", "99.0.0"):
+            APP.patch_index()
+            APP.patch_index()
+        self.assertEqual(len(self.net), n + 1)
 
     def test_once_a_day_and_offline(self):
         self.assertEqual([x["name"] for x in APP.patch_index()["5"]], ["Pub"])

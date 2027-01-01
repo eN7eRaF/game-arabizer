@@ -9,7 +9,8 @@
 - لا لعبة فيها محتوى جنسي لقاصرين، ولا ما لا يتضح من وصفه أن شخصياته بالغون (مدرسة، طلاب، أعمار مبهمة).
 - لا باتش يفتح إضافة غير مملوكة أو يكسر حماية.
 
-المصدر: `remtairy.com/patch`، وصفحات Kagura Games من https://github.com/OWCramer/shiori-patches (CC0). راجعنا وصف كل لعبة في Steam
+المصدر: `remtairy.com/patch`، وصفحات Kagura Games وSaikey Studios وEroge Japan وBurst Ray Games من https://github.com/OWCramer/shiori-patches (CC0). راجعنا وصف كل لعبة في Steam
 قبل إضافتها (2027-01-01). صفحات Kagura Games لا تُقرأ آلياً، فلم تُفتح للتأكد من أنها ما زالت تعمل.
+صفحات Saikey Studios وEroge Japan تعمل (فحص 2027-01-01)، وصفحة Burst Ray Games لم ترد على الفحص.
 
 صفحة حُذفت: يفشل الفحص الأسبوعي `.github/workflows/patch-pages.yml`، فيُصحح سطرها أو يُحذف. صفحات Kagura Games لا يفحصها.
