@@ -282,7 +282,8 @@ class CoverStore:
         if slot not in self.pending and (hit is None or slot not in card.asked):
             card.asked.add(slot)
             self.pending.add(slot)
-            self.disk.put(slot, lambda: self._read(card, slot, hit and hit[1]))
+            have = hit and hit[1]  # الآن لا داخل lambda: hit تتبدل بعد أسطر، فيظن الخيط أن المقاس الجديد جاهز ويعاد طلبه بلا نهاية
+            self.disk.put(slot, lambda: self._read(card, slot, have))
         if hit is None:
             hit = next((v for s, v in reversed(self.pms.items()) if s[0] == card.key and s[4] == wide), None)
             return (hit[0], hit[1][0] is not None) if hit else (None, False)

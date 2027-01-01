@@ -931,6 +931,16 @@ def drive():
         w.lib_set_sort(0)
         yield from until(lambda: w.covers.pms and not w.covers.pending)
         assert w.covers.pms and not w.covers.pending and w.covers.size <= w.covers.BUDGET, "الأغلفة لم تصل من الخلفية"
+        # مقاس جديد والسابق معروض: يُقرأ مرة ولو تأخر الخيط (كان يُطلب بلا نهاية)
+        _cs, _jobs = w.covers, []
+        _slot, _put = (renpy, 91, 137, 1.0, False), _cs.disk.put
+        _cs.disk.put = lambda _k, fn_: _jobs.append(fn_)
+        _cs.get(w.lib_cards[renpy], *_slot[1:])
+        _cs.disk.put = _put
+        for fn_ in _jobs:
+            fn_()
+        yield 100
+        assert len(_jobs) == 1 and _slot in _cs.pms, "المقاس الجديد لم يُقرأ"
         # الفأرة: ضغطة تفتح الصفحة، والزر الأيمن القائمة، وعلامة التشغيل تشغّل بعد أن تظهر بوضوح
         from PySide6.QtTest import QTest
         _calls, _saved = [], (w.open_game, w.play, w.build_game_menu)
