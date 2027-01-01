@@ -5172,6 +5172,25 @@ def drive():
         finally:
             w.sessions.pop("smoke-playing", None)
             app_mod.dl_jobs, w.web_open, app_mod.move_to_trash = jobs_, open_, trash_
+        # لعبة عادت ولها حفظ نُقل من بيئتها: يرجع في الخلفية قبل التشغيل، وإن تعذر لا تُشغَّل
+        waits_, now_, warn_, said_, ran_ = app_mod.env_return_waits, app_mod.env_return_now, QtWidgets.QMessageBox.warning, [], []
+        QtWidgets.QMessageBox.warning = staticmethod(lambda *a_: said_.append(a_[2]))
+        try:
+            assert not w.save_return_before(rpgm, lambda: ran_.append(1)), "لعبة بلا حفظ محفوظ تأخرت"
+            app_mod.env_return_waits = lambda p_: True
+            app_mod.env_return_now = lambda e_: time.sleep(0.3)
+            assert w.save_return_before(rpgm, lambda: ran_.append(w.save_return_before(rpgm, None)))
+            assert rpgm in w.launching and not ran_
+            yield from until_("لم تُشغَّل بعد رجوع الحفظ", lambda: ran_ == [False])
+
+            def fail_(e_):
+                raise app_mod.SaveError("تعذر إرجاع الحفظ")
+            app_mod.env_return_now = fail_
+            assert w.save_return_before(rpgm, lambda: ran_.append(1))
+            yield from until_("سبب التعذر لم يُقل", lambda: said_ == ["تعذر إرجاع الحفظ"])
+            assert ran_ == [False] and rpgm not in w.launching
+        finally:
+            app_mod.env_return_waits, app_mod.env_return_now, QtWidgets.QMessageBox.warning = waits_, now_, warn_
         ok("✔ التخزين: القائمة بأسبابها، وما أُلغي لا يُحذف، والمفتوح لا يُمس، والفحص يتوقف ما دامت لعبة تعمل")
         # «الإبلاغ عن مشكلة»: نموذج بوصف ونوع، والوصف يدخل ملف التقرير نفسه
         app_mod.reveal_file = lambda path: None

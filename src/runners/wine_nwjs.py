@@ -187,6 +187,35 @@ def proton_game_prefix(root):
     return d
 
 
+def proton_env(tool, exe, root, env):
+    """(أمر تشغيل exe داخل بيئة اللعبة، متغيراته)."""
+    for k_ in ("PYTHONHOME", "PYTHONPATH"):  # بايثون البرنامج المرفق لا يخص سكربت proton
+        env.pop(k_, None)
+    env["STEAM_COMPAT_DATA_PATH"] = proton_game_prefix(root)
+    env["STEAM_COMPAT_INSTALL_PATH"] = root
+    env.setdefault("STEAM_COMPAT_CLIENT_INSTALL_PATH", (_steam_roots() or [os.path.expanduser("~/.steam/root")])[0])
+    cmd, tools = proton_command(tool, exe)
+    env["STEAM_COMPAT_TOOL_PATHS"] = ":".join(tools)
+    for k_ in ("SteamAppId", "SteamGameId", "STEAM_COMPAT_APP_ID"):  # لعبة من خارج Steam
+        env.setdefault(k_, "0")
+    return cmd, env
+
+
+def proton_ready(tool, root):
+    """قبل أول تشغيل، أو قبل أن تكتب المزامنة حفظاً: لعبة عادت ولها حفظ محفوظ يرجع الآن."""
+    d = proton_game_prefix(root)
+
+    def run(what):
+        cmd, env = proton_env(tool, what, root, os.environ.copy())
+        _run(cmd, 600, env)
+        for sub in ("files", "dist"):  # السجل يُكتب حين يُغلق خادم Wine
+            ws = os.path.join(os.path.dirname(tool), sub, "bin", "wineserver")
+            if os.path.isfile(ws):
+                _run([ws, "-w"], 120, dict(env, WINEPREFIX=os.path.join(d, "pfx")))
+                break
+    return proton_seed_prefix(d, run)
+
+
 def _crossover_bottle(cx_wine):
     """يجهّز قنينة CrossOver خاصة بالبرنامج (مرة واحدة)."""
     import subprocess
@@ -663,15 +692,10 @@ def run_windows_exe(exe, kind, tool, root=None, more=(), at=None, store_env=None
     if kind == "proton":  # من خارج Steam: مجلد Proton خاص باللعبة، والإضافات عبر WINEDLLOVERRIDES أعلاه
         logp = os.path.join(CACHE_DIR, "logs", "proton_%s.log" % re.sub(r"\W+", "_", os.path.basename(root or cwd))[:60])
         os.makedirs(os.path.dirname(logp), exist_ok=True)
-        for k_ in ("PYTHONHOME", "PYTHONPATH"):  # بايثون البرنامج المرفق لا يخص سكربت proton
-            env.pop(k_, None)
-        env["STEAM_COMPAT_DATA_PATH"] = proton_game_prefix(root or cwd)
-        env["STEAM_COMPAT_INSTALL_PATH"] = root or cwd
-        env.setdefault("STEAM_COMPAT_CLIENT_INSTALL_PATH", (_steam_roots() or [os.path.expanduser("~/.steam/root")])[0])
-        cmd, tools = proton_command(tool, exe)
-        env["STEAM_COMPAT_TOOL_PATHS"] = ":".join(tools)
-        for k_ in ("SteamAppId", "SteamGameId", "STEAM_COMPAT_APP_ID"):  # لعبة من خارج Steam
-            env.setdefault(k_, "0")
+        proton_ready(tool, root or cwd)
+        cmd, env = proton_env(tool, exe, root or cwd, env)
+        if root:
+            save_owner_set(env["STEAM_COMPAT_DATA_PATH"], lib_game_of(root))
         lf = open(logp, "w", encoding="utf-8", errors="replace")
         lf.write("$ %s\n" % " ".join(cmd))
         lf.flush()
@@ -689,8 +713,13 @@ def run_windows_exe(exe, kind, tool, root=None, more=(), at=None, store_env=None
         os.makedirs(os.path.dirname(prefix), exist_ok=True)
         try:  # لعبة جديدة تبدأ من البيئة الأساسية الجاهزة (wine_base.py) بدل بيئة فارغة
             wine_seed_prefix(prefix, wine)
+        except SaveError:
+            raise
         except Exception as ex:  # noqa
             print("wine base seed:", ex)
+        if root:
+            os.makedirs(prefix, exist_ok=True)
+            save_owner_set(prefix, lib_game_of(root))
         env["WINEPREFIX"] = prefix
         prof = launch_profile(lib_get(root) if root else None)
         stack = graphics_pick(prof, dx)

@@ -8833,6 +8833,7 @@ class StorageSafety(unittest.TestCase):
         self._lib = APP.lib_load()
         self._cfg = APP.load_cfg()
         self._made = []
+        self._others = set(APP.envs_unused())  # بيئات تركتها فحوص أخرى
 
     def tearDown(self):
         APP.lib_save(self._lib)
@@ -9380,6 +9381,231 @@ class StorageSafety(unittest.TestCase):
         self._made.append(prof(other))
         self.assertIsNone(APP.profile_open(prof(other), other))  # لعبة أخرى لا تأخذ حفظها
         self.assertEqual(os.listdir(prof(other)), [APP.SAVE_OWNER])
+
+    # ---------- المرحلة 7: بيئات الألعاب. ممنوع ضياع حفظ ----------
+    REG = ("WINE REGISTRY Version 2\n;; All keys relative to \\\\User\\\\S-1\n\n#arch=win64\n\n"
+           "[Software\\\\Microsoft\\\\Windows] 1700000000\n#time=1d\n\"A\"=\"1\"\n\n")
+    KEY = "[Software\\\\Studio \u00e9\\\\My Game] 1700000001\n#time=2d\n\"Level_h1\"=dword:00000007\n\"Blob\"=hex:01,02,\\\n  03\n\n"
+
+    def _reg(self, path, txt):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="latin-1", newline="") as f:
+            f.write(txt)
+
+    def _env(self, game, kind="wine-games", save=True):
+        """بيئة كاملة للعبة: ملفات نظام ومؤقت، وحفظ في أماكنه المعتادة. يعيد (البيئة، مجلد pfx، ملفات الحفظ النسبية)."""
+        e = self._cache(kind, os.path.basename(APP.builtin_game_prefix(game)))
+        self._made += [e, APP.SAVED_GAMES]
+        p = os.path.join(e, "pfx") if kind == "proton" else e
+        u = "drive_c/users/me/"
+        for f in ("drive_c/windows/system32/a.dll", u + "AppData/Local/Temp/t.tmp", "drive_c/Program Files/Internet Explorer/iexplore.exe",
+                  "drive_c/windows/win.ini"):
+            self._put(os.path.join(p, f), 60000)
+        saves = [u + "AppData/Roaming/Game/s1.sav", u + "AppData/LocalLow/Studio/Game/s2.dat", u + "Saved Games/Game/s3",
+                 u + "AppData/Local/Game/User Data/Default/IndexedDB/x/1.log", u + "AppData/Local/Game/User Data/Default/Local Storage/1.ldb",
+                 "drive_c/Game/save/Cache/slot", "drive_c/windows/oldgame.ini"] if save else []
+        for f in saves:
+            self._put(os.path.join(p, f))
+        self._reg(os.path.join(p, "user.reg"), self.REG + (self.KEY if save else ""))
+        self._reg(os.path.join(p, "system.reg"), self.REG)
+        return e, p, saves
+
+    def _gone(self, game):
+        shutil.rmtree(game)
+        APP.lib_remove(game)
+
+    def _env_items(self):
+        return [x for x in APP.storage_items() if x["kind"] == "envs" and x["path"] not in self._others]
+
+    def _base(self):
+        """بيئة أساسية مصنوعة، كما ينسخ منها البرنامج لعبة جديدة."""
+        b = tempfile.mkdtemp(dir=HOME)
+        self._made.append(b)
+        self._put(os.path.join(b, "drive_c", "windows", "system32", "a.dll"))
+        os.makedirs(os.path.join(b, "drive_c", "users", "me"))
+        for n in ("user.reg", "system.reg"):
+            self._reg(os.path.join(b, n), self.REG)
+        p = mock.patch.object(APP, "wine_base_ready", return_value=b)
+        p.start()
+        self.addCleanup(p.stop)
+        return b
+
+    def test_env_of_a_deleted_game_goes_and_its_save_comes_back(self):
+        self._game("Keeps Library")
+        g = self._game("Small Game v1.0", engine="exe")
+        e, p, saves = self._env(g)
+        want = {f: _read_bytes(os.path.join(p, f)) for f in saves}
+        self.assertEqual(self._env_items(), [])  # لعبة موجودة: لها بيئتها
+        places = APP.storage_of_game(APP.lib_get(g))
+        self._gone(g)
+        x, = self._env_items()
+        self.assertIn(x["id"], [y["id"] for y in APP.storage_leftovers(places)])  # إلغاء التثبيت يعرضها
+        self.assertTrue(not x["safe"] and "حفظاً: يُنقل" in x["why"] and "Small Game v1.0" in x["name"], x)
+        with mock.patch.object(APP, "move_to_trash", side_effect=shutil.rmtree):
+            r = APP.storage_clean_items([x], wait=0)
+        self.assertTrue(r["items"][0]["done"] and not os.path.exists(e), r)
+        sv, = [os.path.join(APP.SAVED_GAMES, n) for n in os.listdir(APP.SAVED_GAMES)]
+        self.assertEqual({f: _read_bytes(os.path.join(sv, f)) for f in saves}, want)
+        got = [os.path.relpath(os.path.join(d, f), sv).replace(os.sep, "/") for d, _s, fs in os.walk(sv) for f in fs]
+        self.assertEqual(sorted(got), sorted(saves + ["user.reg", APP.SAVE_OWNER]))  # لا مؤقت ولا ملفات نظام
+        self._clean_all()
+        self.assertTrue(os.path.isdir(sv))  # المحفوظ لا يُنظَّف أبداً
+        new = self._game("Small Game v1.1", engine="exe")  # عادت بنسخة أحدث وفي مجلد آخر
+        self._base()
+        self.assertTrue(APP.env_return_waits(new))
+        n = APP.builtin_game_prefix(new)
+        self._made.append(n)
+        self.assertTrue(APP.wine_seed_prefix(n, "wine"))
+        self.assertEqual({f: _read_bytes(os.path.join(n, f)) for f in saves}, want)
+        keys = APP.reg_parse(os.path.join(n, "user.reg"))[0]
+        self.assertEqual("".join(keys["software\\\\studio \u00e9\\\\my game"][1]), self.KEY.split("\n", 1)[1])
+        self.assertIn("software\\\\microsoft\\\\windows", keys)
+        self.assertFalse(APP.env_return_waits(new))
+        newer = self._put(os.path.join(n, saves[0]))
+        again = _read_bytes(newer)
+        self.assertFalse(APP.wine_seed_prefix(n, "wine"))  # لُعبت: لا يُكتب فوقها
+        self.assertEqual(_read_bytes(newer), again)
+        shutil.rmtree(n)
+        APP.wine_seed_prefix(n, "wine")  # بيئة جديدة ثانية: الحفظ رجع من قبل، فلا يعود القديم
+        self.assertFalse(os.path.exists(os.path.join(n, saves[0])))
+
+    def test_returning_save_never_replaces_a_newer_one(self):
+        sv, pfx = tempfile.mkdtemp(dir=HOME), tempfile.mkdtemp(dir=HOME)
+        self._made += [sv, pfx]
+        self._put(os.path.join(sv, "drive_c", "users", "me", "s"))
+        new = self._put(os.path.join(pfx, "drive_c", "users", "me", "s"))
+        self._reg(os.path.join(sv, "user.reg"), self.REG + self.KEY)
+        self._reg(os.path.join(pfx, "user.reg"), self.REG + self.KEY.replace("00000007", "00000009"))
+        want = _read_bytes(new)
+        APP.env_save_in(pfx, sv)
+        self.assertEqual(_read_bytes(new), want)
+        self.assertIn("00000009", _read_bytes(os.path.join(pfx, "user.reg")).decode("latin-1"))
+        self.assertNotIn("00000007", _read_bytes(os.path.join(pfx, "user.reg")).decode("latin-1"))
+
+    def test_env_stays_when_its_save_cannot_be_moved(self):
+        self._game("Keeps Library")
+        g = self._game("Stuck Save")
+        e, p, saves = self._env(g)
+        self._gone(g)
+        x, = self._env_items()
+        real = shutil.copy2
+
+        def torn(a, b, **k):  # نسخة ناقصة بلا خطأ
+            real(a, b, **k)
+            if a.endswith("s2.dat"):
+                open(b, "wb").close()
+        trash = mock.Mock(side_effect=shutil.rmtree)
+        for bad in (torn, mock.Mock(side_effect=OSError(28, "القرص ممتلئ"))):
+            with mock.patch.object(APP, "move_to_trash", trash), mock.patch.object(shutil, "copy2", bad):
+                r = APP.storage_clean_items([x], wait=0)["items"][0]
+            self.assertTrue(not r["done"] and "تعذر نقل الحفظ" in r["left"], r)
+        self.assertFalse(trash.called)
+        self.assertEqual(os.listdir(APP.SAVED_GAMES), [])
+        with mock.patch.object(APP, "move_to_trash", return_value="تعذر"):  # السلة تعذرت
+            self.assertFalse(APP.storage_clean_items([x], wait=0)["items"][0]["done"])
+        self.assertTrue(all(os.path.isfile(os.path.join(p, f)) for f in saves))
+        self.assertEqual(os.listdir(APP.SAVED_GAMES), [])
+
+    def test_save_only_in_the_registry_is_a_save(self):
+        self._game("Keeps Library")
+        g = self._game("Unity Prefs")
+        e, p, _s = self._env(g, save=False)
+        self._gone(g)
+        self.assertIn("لم نجد فيها حفظاً", self._env_items()[0]["why"])
+        self.assertIsNone(APP.env_save_out(e))
+        self._reg(os.path.join(p, "user.reg"), self.REG + self.KEY)
+        self.assertIn("حفظاً: يُنقل", self._env_items()[0]["why"])
+        self.assertIn("Level_h1", _read_bytes(os.path.join(APP.env_save_out(e), "user.reg")).decode("latin-1"))
+
+    def test_shortcuts_in_an_env_are_never_followed(self):
+        self._game("Keeps Library")
+        g = self._game("Linked Docs")
+        e, p, _s = self._env(g)
+        real = tempfile.mkdtemp(dir=HOME)
+        self._made.append(real)
+        mine = self._put(os.path.join(real, "my.doc"))
+        try:
+            os.symlink(real, os.path.join(p, "drive_c", "users", "me", "Documents"), target_is_directory=True)
+        except OSError:
+            self.skipTest("بلا صلاحية اختصارات")
+        self._gone(g)
+        x, = self._env_items()
+        with mock.patch.object(APP, "move_to_trash", side_effect=shutil.rmtree):
+            APP.storage_clean_items([x], wait=0)
+        self.assertTrue(not os.path.exists(e) and os.path.isfile(mine))
+        self.assertFalse(any("my.doc" in fs for _d, _s, fs in os.walk(APP.SAVED_GAMES)))
+
+    def test_envs_that_are_never_offered(self):
+        self._game("Keeps Library")
+        here = self._game("Removed But Here")
+        away = self._game("On A Card")
+        gone = self._game("Really Gone")
+        envs = [self._env(g)[0] for g in (here, away, gone)]
+        for n in ("_base", "_steam-cx", "odd", "Half-0123abcd.seed"):
+            self._put(self._cache("wine-games", n, "drive_c", "x"), 60000)
+            self._made.append(self._cache("wine-games", n))
+        old = self._cache("wine-games", "_steam")
+        self._made.append(old)
+        self._put(os.path.join(old, "drive_c", "Program Files (x86)", "Steam", "steam.dll"), 60000)
+        acc = "Program Files (x86)/Steam/config/loginusers.vdf"
+        self._put(os.path.join(old, "drive_c", acc))
+        for g in (here, away):
+            APP.save_owner_set(self._cache("wine-games", os.path.basename(APP.builtin_game_prefix(g))), g)
+        APP.lib_remove(here)  # أُزيلت من المكتبة وحدها
+        card = os.path.join(envs[1], APP.SAVE_OWNER)
+        _write(card, json.dumps(dict(json.loads(_read(card)), path="/Volumes/NoSuchCard/Games/On A Card")))
+        self._gone(away)
+        self._gone(gone)
+        self.assertEqual(sorted(x["paths"][0] for x in self._env_items()), sorted([envs[2], old]))
+        self.assertEqual(APP.env_save_files(old), [acc])  # حساب، والبرنامج نفسه يعود بالتنزيل
+        APP.lib_save([])
+        self.assertEqual(APP.envs_unused(), [])  # مكتبة لا تُقرأ: لا نقترح شيئاً
+
+    def test_proton_env_gets_its_save_before_the_first_run(self):
+        self._game("Keeps Library")
+        g = self._game("Deck Game")
+        e, p, saves = self._env(g, "proton")
+        want = {f: _read_bytes(os.path.join(p, f)) for f in saves}
+        self._gone(g)
+        x, = self._env_items()
+        with mock.patch.object(APP, "move_to_trash", side_effect=shutil.rmtree):
+            APP.storage_clean_items([x], wait=0)
+        self.assertFalse(os.path.exists(e))
+        self._game("Deck Game")
+        ran = []
+
+        def run(what, ok=True):
+            ran.append(what)
+            if ok:
+                for n in ("user.reg", "system.reg"):
+                    self._reg(os.path.join(p, n), self.REG)
+        os.makedirs(e)
+        with self.assertRaises(APP.SaveError):  # لم تُجهَّز: لا تُشغَّل بلا حفظها
+            APP.proton_seed_prefix(e, lambda w: run(w, False))
+        run("وصل السجل متأخراً")
+        self.assertTrue(APP.proton_seed_prefix(e, run))
+        self.assertEqual({f: _read_bytes(os.path.join(p, f)) for f in saves}, want)
+        self.assertIn("Level_h1", _read_bytes(os.path.join(p, "user.reg")).decode("latin-1"))
+        n = len(ran)
+        self.assertFalse(APP.proton_seed_prefix(e, run))
+        self.assertEqual(len(ran), n)
+
+    def test_failed_return_does_not_start_the_game_from_zero(self):
+        self._game("Keeps Library")
+        g = self._game("No Base Game")
+        e, _p, _s = self._env(g)
+        self._gone(g)
+        APP.env_save_out(e)
+        shutil.rmtree(e)
+        self._game("No Base Game")
+        with mock.patch.object(APP, "wine_base_ready", return_value=None), mock.patch.object(APP, "_run", return_value=(1, "")):
+            with self.assertRaises(APP.SaveError) as c:
+                APP.wine_seed_prefix(e, "wine")
+        self.assertEqual(APP.friendly_error(c.exception), str(c.exception))
+        self.assertFalse(os.path.exists(e))
+        self._base()
+        APP.wine_seed_prefix(e, "wine")  # المحاولة التالية ترجعه
+        self.assertTrue(os.path.isfile(os.path.join(e, "drive_c", "users", "me", "Saved Games", "Game", "s3")))
 
     def test_leftovers_of_a_removed_game(self):
         g = self._game("Goner")

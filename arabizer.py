@@ -34,7 +34,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.219.0"
+VERSION = "5.220.0"
 
 PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل عند الفتح، ويُغلق البرنامج بعد انتهائها (اختصار Steam)
 # ---------------- ملاحظات التحديث (قسم «ملاحظات التحديث» في الإعدادات) ----------------
@@ -43,6 +43,11 @@ PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل ع
 # النوع من رقم الإصدار: آخر رقم 0 ← «تحديث كبير»، وغيره ← «إصلاح سريع» (يُغيَّر بـ "kind" عند الحاجة).
 
 PATCH_NOTES = [
+    {"v": "5.220.0", "date": "2027-01-01", "items": [
+        "«التخزين»، في «يحتاج قرارك»: بيئات Windows لألعاب لم تعد على جهازك، وكم يتحرر من كل واحدة. غير محددة، وتذهب إلى سلة المحذوفات",
+        "قبل حذف أي بيئة يُنقل الحفظ الذي فيها، ومنه المحفوظ في السجل (registry)، إلى محفوظات البرنامج ويُطابق بالأصل. إن تعذر النقل تبقى البيئة",
+        "حين تثبّت اللعبة من جديد يرجع حفظها قبل أول تشغيل، ولا يُكتب فوق حفظ أحدث",
+        "لعبة على قرص غير موصول، أو أزلتها من المكتبة وملفاتها باقية، لا تُعرض بيئتها. وبيئة Steam الحالية لا تُلمس"]},
     {"v": "5.219.0", "date": "2027-01-01", "items": [
         "«التخزين» ينظّف المؤقت الذي تراكمه ألعاب RPG Maker وHTML وQSP في ملفات متصفحها، ولا يلمس حفظها",
         "لعبة من هذه حذفتها ثم ثبّتّها من جديد، ولو في مجلد آخر أو بنسخة أحدث: يرجع حفظها وحده قبل أول تشغيل، ولا يُكتب فوق حفظ موجود"]},
@@ -8646,6 +8651,8 @@ _GOOGLE_BLOCK = {"until": 0.0, "wait": 60.0}
 def friendly_error(e):
     """رسالة خطأ مفهومة بالعربية بدل رسائل الشبكة التقنية."""
     t = str(e)
+    if isinstance(e, SaveError):  # فيها أسماء ملفات، وقد تحمل أرقاماً كرموز الشبكة
+        return t
     if isinstance(e, RateLimited) or "429" in t or "Too Many" in t or "google_429" in t:
         return ("الخدمة أوقفت الطلبات مؤقتاً لكثرتها (تعود خلال دقائق). "
                 "البرنامج يكمل بخدمة Microsoft المجانية تلقائياً حتى تعود.")
@@ -30212,12 +30219,13 @@ def lib_game_of(path):
     return max((g for g in got if p == g or p.startswith(g + os.sep)), key=len, default=p)
 
 
-def profiles_mark(root):
-    """قبل إزالة لعبة: ملفات متصفحها تُعرف بعدها."""
+def saves_mark(root):
+    """قبل إزالة لعبة: ملف متصفحها وبيئتها يُعرفان بعدها."""
     name = _keyed_renamer(os.path.abspath(root), os.path.abspath(root))
-    for n in os.listdir(profiles_dir()) if os.path.isdir(profiles_dir()) else []:
-        if name(n):
-            save_owner_set(os.path.join(profiles_dir(), n), root)
+    for d in [profiles_dir()] + env_roots():
+        for n in os.listdir(d) if os.path.isdir(d) else []:
+            if name(n):
+                save_owner_set(os.path.join(d, n), root)
 
 
 def profile_open(prof, app_dir):
@@ -30248,6 +30256,342 @@ def profile_open(prof, app_dir):
     os.makedirs(prof, exist_ok=True)
     save_owner_set(prof, root)
     return src
+# ================= بيئات ألعاب محذوفة: حفظها يُنقل أولاً ويُطابق، ثم تذهب البيئة. وحين تعود اللعبة يرجع حفظها =================
+# القاعدة: كل ملف زائد خارج مجلد Windows، وكل مفتاح لعبة في السجل، حفظٌ ما لم يثبت أنه مؤقت أو من النظام. والاختصارات لا تُتبع
+# أبداً: داخل البيئة تشير إلى Documents وDownloads الحقيقيين.
+SAVED_GAMES = os.path.join(CACHE_DIR, "saved-games")
+ENV_OLD_STEAM = "_steam"  # بيئة Steam الأولى، لا يستعملها الكود. الحالية _steam-cx لا تُعرض أبداً
+ENV_REGS = ("user.reg", "system.reg")
+_ENV_TEMP = re.compile(
+    r"users/[^/]+/(temp|appdata/local/temp|local settings/(temp|temporary internet files|history)"
+    r"|appdata/local/(crashdumps|d3dscache|microsoft/windows)|appdata/roaming/microsoft/windows|start menu|recent|templates)/"
+    r"|programdata/(microsoft|package cache)/|windows/[^/]+/|(.*/)?(desktop\.ini|thumbs\.db)$|\.windows-serial$")
+_ENV_SYSTEM = re.compile(r"program files( \(x86\))?/(common files|internet explorer|windows [^/]+)/.*\.(exe|dll|ocx|tlb|inf|msi|mui|ax|txt)$")
+_ENV_STEAM = re.compile(r"program files( \(x86\))?/steam/(?!userdata/|config/|steamapps/)")  # Steam نفسه يعود بالتنزيل
+_REG_VENDORS = {"microsoft", "wine", "classes", "policies", "clients", "khronos", "odbc", "registeredapplications", "gnu", "mozilla",
+                "intel", "nvidia corporation", "ati technologies", "amd"}
+_REG_SYSTEM = {"software", "control panel", "environment", "volatile environment", "printers", "console", "appevents", "keyboard layout",
+               "network", "identities", "eudc", "system", "hardware", "security", "sam", "uninstall", "sessioninformation"}
+
+
+class SaveError(RuntimeError):
+    """حفظ لم يُنقل فلا تُحذف بيئته، أو لم يرجع فلا تُشغَّل لعبته: وإلا بدأت من الصفر فوقه."""
+
+
+def env_roots():
+    return [os.path.join(CACHE_DIR, "wine-games"), os.path.join(CACHE_DIR, "proton")]
+
+
+# ---------- ما هو الحفظ؟ ----------
+def env_prefix(env):
+    """مجلد بيئة Wine نفسه: في Proton داخل pfx."""
+    p = os.path.join(env, "pfx")
+    return p if os.path.isdir(p) else env
+
+
+def _env_walk(top):
+    """المسارات النسبية (بـ /) لكل ملف حقيقي. مجلد لا يُقرأ = خطأ، لا سكوت: قد يكون فيه حفظ."""
+    def bad(ex):
+        raise ex
+    for dp, ds, fs in os.walk(top, onerror=bad):
+        ds[:] = [d for d in ds if not os.path.islink(os.path.join(dp, d))]
+        for f in fs:
+            p = os.path.join(dp, f)
+            if os.path.isfile(p) and not os.path.islink(p):
+                yield os.path.relpath(p, top).replace(os.sep, "/")
+
+
+def env_save_files(prefix, base=None):
+    """ملفات الحفظ داخل drive_c. base: البيئة الأساسية، وما يطابقها منها ليس حفظاً."""
+    import filecmp
+    drive, out = os.path.join(prefix, "drive_c"), []
+    if os.path.islink(drive) or not os.path.isdir(drive):
+        return out
+    for rel in _env_walk(drive):
+        low = rel.lower()
+        if low.startswith("windows/") and low.count("/") == 1:  # ألعاب قديمة تحفظ في C:\Windows مباشرة
+            if low in ("windows/win.ini", "windows/system.ini") or not low.endswith((".ini", ".sav", ".dat", ".cfg")):
+                continue
+        elif _ENV_TEMP.match(low) or _ENV_SYSTEM.match(low) or _ENV_STEAM.match(low):
+            continue
+        b = os.path.join(base, "drive_c", rel) if base else ""
+        if b and os.path.isfile(b) and filecmp.cmp(b, os.path.join(drive, rel), shallow=False):
+            continue
+        out.append(rel)
+    return out
+
+
+def reg_parse(path):
+    """({المفتاح بحروف صغيرة: (سطر العنوان، محتواه)}، ما قبل أول مفتاح) من ملف سجل Wine. latin-1: بلا فقد أي بايت."""
+    out, head, cur = {}, [], None
+    with open(path, encoding="latin-1", newline="") as f:
+        for ln in f:
+            m = re.match(r"\[(.+)\]( \d+)?\s*$", ln)
+            if m:
+                cur = (ln, [])
+                out[m.group(1).lower()] = cur
+            else:
+                (head if cur is None else cur[1]).append(ln)
+    return out, head
+
+
+def _reg_is_game(key, system):
+    parts = key.split("\\\\")
+    if parts[0] != "software":
+        return not system and parts[0] not in _REG_SYSTEM
+    parts = parts[2:] if len(parts) > 1 and parts[1] == "wow6432node" else parts[1:]
+    if parts[:2] == ["microsoft", "microsoft games"]:
+        return True
+    return bool(parts) and parts[0] not in _REG_VENDORS
+
+
+def env_save_keys(prefix, name, base=None):
+    """مفاتيح الألعاب في ملف سجل: {المفتاح: (العنوان، المحتوى)}. ألعاب Unity كثيرة حفظها هنا وحده."""
+    p = os.path.join(prefix, name)
+    if not os.path.isfile(p):
+        return {}
+    b = os.path.join(base, name) if base else ""
+    old = reg_parse(b)[0] if b and os.path.isfile(b) else {}
+    return {k: v for k, v in reg_parse(p)[0].items()
+            if _reg_is_game(k, name == "system.reg") and any(x.strip() and not x.startswith("#time=") for x in v[1])
+            and old.get(k, (0, None))[1] != v[1]}
+
+
+def _env_base():
+    d = wine_base_dir()
+    return d if os.path.isfile(os.path.join(d, "system.reg")) else None
+
+
+# ---------- بيئات لا لعبة لها ----------
+def path_offline(p):
+    """هل المسار على قرص أو بطاقة غير موصولة الآن؟"""
+    m = re.match(r"(/Volumes/[^/]+|/run/media/[^/]+/[^/]+|/media/[^/]+/[^/]+|/mnt/[^/]+|[A-Za-z]:[\\/])", p or "")
+    return bool(m) and not os.path.isdir(m.group(1))
+
+
+def _env_keys(path, name=None):
+    """أسماء اللعبة المبسّطة، لبيئة لا تُعرف إلا باسم مجلدها."""
+    return {k for k in (_name_key(name or ""), _name_key(os.path.basename(path.rstrip("/\\")))) if k}
+
+
+def env_slug(name):
+    return re.sub(r"-[0-9a-f]{8}( \d+)?$", "", name)
+
+
+def envs_unused():
+    """[مجلد بيئة لعبتها لم تعد على الجهاز]. لعبة في المكتبة، أو أُزيلت منها وملفاتها باقية، أو على قرص غير موصول، أو تُنزَّل الآن: لها بيئتها.
+    مكتبة فارغة أو لا تُقرأ: لا نقترح شيئاً."""
+    lib = lib_load()
+    if not lib:
+        return []
+    envs = []
+    for d in env_roots():
+        for n in sorted(os.listdir(d)) if os.path.isdir(d) else []:
+            p = os.path.join(d, n)
+            if os.path.isdir(p) and not os.path.islink(p) and not n.endswith((".copy", ".seed", ".tmp")):
+                envs.append((n, p))
+    if not envs:
+        return []
+    cfg = load_cfg()
+    removed = set(cfg.get("lib_removed") or []) | set(cfg.get("lib_removed_keys") or {})
+    known = {e["path"]: e.get("name") for e in lib if e.get("path")}
+    known.update({p: known.get(p) for p in removed | set(store_installed_map().values())
+                  if p and (os.path.exists(p) or path_offline(p))})
+    here, keys = [], set()
+    for p, name in known.items():
+        here.append(_keyed_renamer(os.path.abspath(p), os.path.abspath(p)))
+        if not os.path.isdir(p):  # لا نقرأ مجلداتها الفرعية: اسمها يكفي لتبقى
+            keys |= _env_keys(p, name)
+    keys |= {_name_key(j.get("title") or "") for j in dl_jobs() if j.get("status") != "done"}
+    out = []
+    for n, p in envs:
+        m = save_owner(p)
+        if n == ENV_OLD_STEAM:
+            out.append(p)
+        elif n.startswith("_") or not re.search(r"-[0-9a-f]{8}$", n) or any(to(n) for to in here) or _name_key(env_slug(n)) in keys \
+                or m and (os.path.exists(m["path"]) or path_offline(m["path"])):
+            continue
+        else:
+            out.append(p)
+    return out
+
+
+def env_title(env):
+    if os.path.basename(env) == ENV_OLD_STEAM:
+        return "Steam القديم"
+    return (save_owner(env) or {}).get("name") or env_slug(os.path.basename(env)).replace("_", " ")
+
+
+def storage_env_items(stop=None):
+    """بنود «يحتاج قرارك»: بيئة كل لعبة محذوفة، وهل فيها حفظ، وكم يتحرر بعد أن يُستثنى حفظها."""
+    out, base = [], _env_base()
+    for p in envs_unused():
+        storage_breathe(stop)
+        if stop is not None and stop():
+            break
+        pfx = env_prefix(p)
+        try:
+            files = [os.path.join(pfx, "drive_c", r) for r in env_save_files(pfx, base)]
+            keys = any(env_save_keys(pfx, n, base) for n in ENV_REGS)
+        except OSError as ex:  # لا يُقرأ كله: قد يكون فيه حفظ لا نراه
+            _diag("env %s: %r" % (p, ex))
+            continue
+        rows = [r for r in map(disk_row, files) if r]
+        size = disk_freed(disk_rows(p, stop)) - sum(r[0] for r in rows)
+        why = ("لعبتها لم تعد على جهازك. " if os.path.basename(p) != ENV_OLD_STEAM else "حلّت مكانها بيئة Steam الحالية. ") + (
+            "فيها ما قد يكون حفظاً: يُنقل أولاً إلى محفوظات البرنامج، ويرجع وحده إن ثبّتّ اللعبة" if files or keys else
+            "لم نجد فيها حفظاً، وتُبنى من جديد إن ثبّتّ اللعبة")
+        out.append({"kind": "envs", "path": p, "name": "\u2068%s\u2069: بيئة Windows" % env_title(p), "why": why, "size": size})
+    return [x for x in out if x["size"] > 0]
+
+
+# ---------- نقل الحفظ قبل حذف البيئة ----------
+def env_save_out(env):
+    """ينسخ حفظ البيئة إلى saved-games ويطابق كل نسخة بأصلها. يعيد مجلدها، أو None إن لم يكن فيها حفظ. أي خطأ يُرفع: البيئة تبقى."""
+    import filecmp
+    import shutil
+    pfx, base, name = env_prefix(env), _env_base(), os.path.basename(env)
+    files = env_save_files(pfx, base)
+    keys = {n: env_save_keys(pfx, n, base) for n in ENV_REGS}
+    if not files and not any(keys.values()):
+        return None
+    dst, i = os.path.join(SAVED_GAMES, name), 2
+    while os.path.exists(dst):  # حفظ سابق للعبة نفسها لا يُستبدل
+        dst, i = os.path.join(SAVED_GAMES, "%s %d" % (name, i)), i + 1
+    tmp = dst + ".tmp"
+    shutil.rmtree(tmp, ignore_errors=True)
+    try:
+        os.makedirs(tmp)
+        for rel in files:
+            a, b = os.path.join(pfx, "drive_c", rel), os.path.join(tmp, "drive_c", rel)
+            os.makedirs(os.path.dirname(b), exist_ok=True)
+            shutil.copy2(a, b)
+        for n, got in keys.items():
+            if got:
+                with open(os.path.join(tmp, n), "w", encoding="latin-1", newline="") as f:
+                    f.write("WINE REGISTRY Version 2\n\n" + "".join(h + "".join(body) for h, body in got.values()))
+        bad = [r for r in files if not filecmp.cmp(os.path.join(pfx, "drive_c", r), os.path.join(tmp, "drive_c", r), shallow=False)]
+        bad += [n for n, got in keys.items() if got and {k: v[1] for k, v in reg_parse(os.path.join(tmp, n))[0].items()}
+                != {k: v[1] for k, v in got.items()}]
+        if bad or env_save_files(pfx, base) != files:
+            raise OSError("تغيّر أثناء نسخه: %s" % (bad or ["ملفات جديدة"])[0])
+        m = save_owner(env) or {"path": "", "name": env_title(env), "key": _name_key(env_slug(name)) or "game"}
+        _write_text(os.path.join(tmp, SAVE_OWNER), json.dumps(
+            dict(m, env=name, root=os.path.basename(os.path.dirname(env)), t=time.time(), files=len(files)), ensure_ascii=False))
+        os.replace(tmp, dst)
+    except (OSError, shutil.Error, ValueError) as ex:
+        shutil.rmtree(tmp, ignore_errors=True)
+        raise SaveError("تعذر نقل الحفظ الذي فيها، فلم تُحذف: %s" % (getattr(ex, "strerror", None) or ex))
+    return dst
+
+
+def env_put_away(env, title):
+    """الحفظ أولاً، ثم البيئة إلى السلة. يعيد ما تعيده storage_put_away."""
+    import shutil
+    saved = env_save_out(env)
+    to = storage_put_away(env, title)
+    if not to and saved and all(os.path.isfile(os.path.join(env_prefix(env), r)) for r in _env_walk(saved) if r != SAVE_OWNER):  # بقيت وحفظها فيها
+        shutil.rmtree(saved, ignore_errors=True)
+    return to
+
+
+# ---------- عودة اللعبة ----------
+def env_saved_for(env):
+    """مجلد حفظ ينتظر هذه البيئة الجديدة، أو None: لاسمها نفسه، أو للعبة نفسها وكانت في مجلد لم يعد موجوداً."""
+    name, kind = os.path.basename(env), os.path.basename(os.path.dirname(env))
+    if name.startswith("_") or not os.path.isdir(SAVED_GAMES):
+        return None
+    root = next((e["path"] for e in lib_load() if e.get("path") and os.path.basename(builtin_game_prefix(e["path"])) == name), None)
+    keys = (_env_keys(root, (lib_get(root) or {}).get("name")) | {tr_game_key(root)}) - {"game"} if root else set()
+    got = []
+    for n in os.listdir(SAVED_GAMES):
+        d = os.path.join(SAVED_GAMES, n)
+        try:
+            with open(os.path.join(d, SAVE_OWNER), encoding="utf-8") as f:
+                m = json.load(f)
+        except (OSError, ValueError):
+            continue
+        same = m.get("env") == name
+        mine = {m.get("key"), _name_key(m.get("name") or ""), _name_key(env_slug(m.get("env") or ""))}
+        if m.get("root") == kind and not m.get("returned") and (same or keys & mine and not os.path.exists(m.get("path") or "")):
+            got.append((same, m.get("t") or 0, d))
+    return max(got)[2] if got else None
+
+
+def env_save_in(prefix, saved):
+    """يرجع الحفظ إلى بيئة جديدة لم تُشغَّل فيها اللعبة بعد. ملف موجود فيها يبقى (أنزلته المزامنة مثلاً). والمحفوظ لا يُحذف."""
+    import filecmp
+    import shutil
+    src = os.path.join(saved, "drive_c")
+    try:
+        for rel in _env_walk(src) if os.path.isdir(src) else []:
+            a, b = os.path.join(src, rel), os.path.join(prefix, "drive_c", rel)
+            if os.path.lexists(b):
+                continue
+            os.makedirs(os.path.dirname(b), exist_ok=True)
+            shutil.copy2(a, b + ".arabizer")
+            if not filecmp.cmp(a, b + ".arabizer", shallow=False):
+                raise OSError("نسخة لا تطابق أصلها: %s" % rel)
+            os.replace(b + ".arabizer", b)
+        for n in ENV_REGS:
+            r, t = os.path.join(saved, n), os.path.join(prefix, n)
+            if not os.path.isfile(r):
+                continue
+            have, head = reg_parse(t)
+            have_new = {k: v for k, v in reg_parse(r)[0].items() if k not in have}
+            with open(t + ".arabizer", "w", encoding="latin-1", newline="") as f:
+                f.write("".join(head) + "".join(h + "".join(body) for h, body in list(have.values()) + list(have_new.values())))
+            os.replace(t + ".arabizer", t)
+    except (OSError, shutil.Error, ValueError) as ex:
+        raise SaveError("تعذر إرجاع حفظ اللعبة السابق، فلم تُشغَّل حتى لا تبدأ من الصفر. حفظها سليم في \u2068%s\u2069. السبب: %s" % (
+            saved, getattr(ex, "strerror", None) or ex))
+
+
+def env_saved_done(saved, env):
+    """رجع الحفظ: لا يُعاد مرة ثانية، وتبقى نسخته."""
+    p = os.path.join(saved, SAVE_OWNER)
+    with open(p, encoding="utf-8") as f:
+        m = json.load(f)
+    _write_text(p, json.dumps(dict(m, returned=os.path.basename(env)), ensure_ascii=False))
+
+
+def env_return_waits(root):
+    """هل للعبة حفظ محفوظ ينتظر أول تشغيل؟ سؤال سريع: يُسأل قبل كل تشغيل."""
+    wine, proton = [os.path.join(d, os.path.basename(builtin_game_prefix(root))) for d in env_roots()]
+    return not os.path.isfile(os.path.join(wine, "system.reg")) and env_saved_for(wine) is not None or (
+        not os.path.isfile(os.path.join(proton, "pfx", "user.reg")) or os.path.isfile(os.path.join(proton, "arabizer-return"))
+    ) and env_saved_for(proton) is not None
+
+
+def env_return_now(entry):
+    """يجهّز بيئة اللعبة ويرجع حفظها قبل أول تشغيل. قد يأخذ دقيقة: يُستدعى في الخلفية. SaveError إن تعذر."""
+    plan = plan_launch(entry)
+    if plan["kind"] != "win" or plan["error"] or plan["needs"]:  # تعمل بطريقة أخرى، أو ينقصها ما يُثبَّت أولاً
+        return
+    if plan["runner"] == "proton":
+        proton_ready(plan["tool"], entry["path"])
+    elif plan["runner"] == "builtin":
+        wine = (builtin_ready() or (None,))[0]
+        wine_seed_prefix(builtin_game_prefix(entry["path"]), builtin_wine_for(entry, wine) or wine)
+
+
+def proton_seed_prefix(env, run):
+    """لعبة عادت ولها حفظ محفوظ: تُجهَّز بيئة Proton أولاً (run تشغّل أمراً داخلها)، ثم يرجع الحفظ، ثم يأتي أول تشغيل.
+    العلامة: تجهيز انقطع في منتصفه يُكمل في المرة القادمة ولا يُعد بيئة مستعملة."""
+    mark, pfx = os.path.join(env, "arabizer-return"), os.path.join(env, "pfx")
+    if os.path.isfile(os.path.join(pfx, "user.reg")) and not os.path.isfile(mark):
+        return False
+    saved = env_saved_for(env)
+    if not saved:
+        return False
+    _write_text(mark, os.path.basename(saved))
+    run("wineboot")
+    if not os.path.isfile(os.path.join(pfx, "user.reg")):
+        raise SaveError("تعذر تجهيز بيئة اللعبة لإرجاع حفظها السابق، فلم تُشغَّل حتى لا تبدأ من الصفر. حفظها سليم في \u2068%s\u2069" % saved)
+    env_save_in(pfx, saved)
+    env_saved_done(saved, env)
+    os.remove(mark)
+    return True
 # ================= التخزين: كم يأخذ البرنامج من القرص، وما يُنظَّف منه بأمان =================
 STORAGE_KINDS = [  # (المفتاح، الاسم، اللون في الشريط)
     ("backup", "نسخ الملفات الأصلية", "#5B9BFF"),
@@ -30293,6 +30637,7 @@ STORAGE_DIRS = {
     "steam_profile.json": ("other", "ملف حساب Steam", "Steam", "self", "never"),
     "steam_regions.json": ("other", "مناطق تنزيل Steam", "إعدادات Steam", "self", "never"),
     "save-backups": ("profiles", "نسخ الحفظ قبل مزامنته", "الحفظ السحابي", "no", "never"),
+    "saved-games": ("profiles", "حفظ ألعاب حُذفت بيئاتها، يرجع حين تعود اللعبة", "تنظيف التخزين", "no", "never"),
     "*_cloud": ("profiles", "سجل مزامنة الحفظ", "الحفظ السحابي", "no", "never"),
     "qnav_saves": ("profiles", "حفظ ألعاب QSP", "ألعاب QSP", "no", "never"),
     "covers": ("media", "أغلفة الألعاب، ومنها ما اختاره اللاعب. المؤقت منها مجلد media وحده", "المكتبة وصفحات الألعاب", "no", "game"),
@@ -30375,10 +30720,11 @@ STORAGE_CLEAN = {
     "archives": ("ملفات الألعاب المنزّلة", "لا تحتاجه اللعبة لتعمل، ويفيد إعادة التثبيت بلا إنترنت. بعد حذفه تحتاج إعادة التثبيت تنزيلاً جديداً"),
     "patches": ("نسخ باتشات مركّبة", "الباتش مركّب في اللعبة. تلزم نسخته إن أعدت تثبيت اللعبة أو مسحه تحديثها، وبعد حذفها تنزّله بيدك"),
     "dupes": ("نسخ ألعاب مكررة", "تركها مثبّت اللعبة، واللعبة تعمل من مجلدها. يُنقل المطابق لها وحده، وما يختلف عنها، كالحفظ، يبقى"),
+    "envs": ("بيئات Windows لألعاب محذوفة", "لعبتها لم تعد على جهازك. حفظها يُنقل أولاً إلى محفوظات البرنامج، ويرجع وحده إن ثبّتّ اللعبة"),
     "kept": ("محفوظ على قرص بلا سلة", "الحذف الآن نهائي"),
     "orphans": ("باتشات ألعاب محذوفة", "نسخة محفوظة من الباتش، واللعبة لم تعد على جهازك. إن ثبّتّها من جديد يلزمك تنزيله بيدك"),
 }
-STORAGE_ASK = ("archives", "orphans", "patches", "dupes", "kept")  # لا يُحذف إلا ما اختاره اللاعب بنداً بنداً، ويذهب إلى سلة المحذوفات
+STORAGE_ASK = ("archives", "orphans", "patches", "dupes", "envs", "kept")  # لا يُحذف إلا ما اختاره اللاعب بنداً بنداً، ويذهب إلى سلة المحذوفات
 _PARTIAL = (".part", ".part.json", ".part.json.tmp", ".ytdl", ".tmp", ".crdownload")
 
 
@@ -31236,7 +31582,8 @@ def storage_ask_items(stop=None, kinds=None):
     if want("kept"):
         got += [("kept", x["path"], "%s: محفوظ في %s" % (iso % x.get("name"), iso % KEPT_DIR),
                  "نُقل إلى هنا قبل أكثر من %d يوماً لأن القرص بلا سلة. الحذف الآن نهائي" % KEPT_DAYS, [x["path"]]) for x in kept_old()]
-    out = [{"kind": k, "path": p, "name": name, "why": why, "size": disk_freed([r for x in ps for r in disk_rows(x, stop)])}
+    envs = storage_env_items(stop) if want("envs") else []
+    out = envs + [{"kind": k, "path": p, "name": name, "why": why, "size": disk_freed([r for x in ps for r in disk_rows(x, stop)])}
            for k, p, name, why, ps in got]
     return [x for x in out if x["size"]]
 
@@ -31256,7 +31603,7 @@ def storage_clean_ask(x, info):
             except OSError:
                 break
         return 0 if os.path.exists(p) else x["size"]
-    to = storage_put_away(p, x["name"])
+    to = (env_put_away if x["kind"] == "envs" else storage_put_away)(p, x["name"])
     if to and to != "trash":
         info["kept"] = to
     return x["size"] if to else 0
@@ -31268,8 +31615,8 @@ LOW_DISK_BACK = 11 << 30  # تحسنت فعلاً: تذبذب حول الحد ل
 def storage_of_game(entry):
     """أين قد تبقى ملفات هذه اللعبة خارج مجلدها. تُسأل قبل إزالتها (بعدها لا تُعرف أداتها)، ثم يقرر storage_leftovers."""
     p = os.path.abspath(entry.get("path") or "")
-    out = {patch_copy_dir(p)}
-    profiles_mark(p)
+    out = {patch_copy_dir(p)} | {os.path.join(d, os.path.basename(builtin_game_prefix(p))) for d in env_roots()}
+    saves_mark(p)
     for j in dl_jobs():
         if os.path.abspath(j.get("dest") or os.sep) in (p, os.path.dirname(p)):
             out.add(dl_archive_dir(j["store"], j["title"]))
@@ -34823,6 +35170,8 @@ def cloud_where(entry, root, make=False):
     if k == "win":
         rk = plan["runner"]
         if rk == "proton":  # مستخدم Proton اسمه ثابت، والبيئة تُكمَل حول ما فيها
+            if make:
+                proton_ready(plan["tool"], path)
             home = os.path.join(proton_game_prefix(path), "pfx", "drive_c", "users", "steamuser")
         elif rk == "builtin":
             wine = (builtin_ready() or (None,))[0]
@@ -36656,6 +37005,35 @@ def proton_game_prefix(root):
     return d
 
 
+def proton_env(tool, exe, root, env):
+    """(أمر تشغيل exe داخل بيئة اللعبة، متغيراته)."""
+    for k_ in ("PYTHONHOME", "PYTHONPATH"):  # بايثون البرنامج المرفق لا يخص سكربت proton
+        env.pop(k_, None)
+    env["STEAM_COMPAT_DATA_PATH"] = proton_game_prefix(root)
+    env["STEAM_COMPAT_INSTALL_PATH"] = root
+    env.setdefault("STEAM_COMPAT_CLIENT_INSTALL_PATH", (_steam_roots() or [os.path.expanduser("~/.steam/root")])[0])
+    cmd, tools = proton_command(tool, exe)
+    env["STEAM_COMPAT_TOOL_PATHS"] = ":".join(tools)
+    for k_ in ("SteamAppId", "SteamGameId", "STEAM_COMPAT_APP_ID"):  # لعبة من خارج Steam
+        env.setdefault(k_, "0")
+    return cmd, env
+
+
+def proton_ready(tool, root):
+    """قبل أول تشغيل، أو قبل أن تكتب المزامنة حفظاً: لعبة عادت ولها حفظ محفوظ يرجع الآن."""
+    d = proton_game_prefix(root)
+
+    def run(what):
+        cmd, env = proton_env(tool, what, root, os.environ.copy())
+        _run(cmd, 600, env)
+        for sub in ("files", "dist"):  # السجل يُكتب حين يُغلق خادم Wine
+            ws = os.path.join(os.path.dirname(tool), sub, "bin", "wineserver")
+            if os.path.isfile(ws):
+                _run([ws, "-w"], 120, dict(env, WINEPREFIX=os.path.join(d, "pfx")))
+                break
+    return proton_seed_prefix(d, run)
+
+
 def _crossover_bottle(cx_wine):
     """يجهّز قنينة CrossOver خاصة بالبرنامج (مرة واحدة)."""
     import subprocess
@@ -37132,15 +37510,10 @@ def run_windows_exe(exe, kind, tool, root=None, more=(), at=None, store_env=None
     if kind == "proton":  # من خارج Steam: مجلد Proton خاص باللعبة، والإضافات عبر WINEDLLOVERRIDES أعلاه
         logp = os.path.join(CACHE_DIR, "logs", "proton_%s.log" % re.sub(r"\W+", "_", os.path.basename(root or cwd))[:60])
         os.makedirs(os.path.dirname(logp), exist_ok=True)
-        for k_ in ("PYTHONHOME", "PYTHONPATH"):  # بايثون البرنامج المرفق لا يخص سكربت proton
-            env.pop(k_, None)
-        env["STEAM_COMPAT_DATA_PATH"] = proton_game_prefix(root or cwd)
-        env["STEAM_COMPAT_INSTALL_PATH"] = root or cwd
-        env.setdefault("STEAM_COMPAT_CLIENT_INSTALL_PATH", (_steam_roots() or [os.path.expanduser("~/.steam/root")])[0])
-        cmd, tools = proton_command(tool, exe)
-        env["STEAM_COMPAT_TOOL_PATHS"] = ":".join(tools)
-        for k_ in ("SteamAppId", "SteamGameId", "STEAM_COMPAT_APP_ID"):  # لعبة من خارج Steam
-            env.setdefault(k_, "0")
+        proton_ready(tool, root or cwd)
+        cmd, env = proton_env(tool, exe, root or cwd, env)
+        if root:
+            save_owner_set(env["STEAM_COMPAT_DATA_PATH"], lib_game_of(root))
         lf = open(logp, "w", encoding="utf-8", errors="replace")
         lf.write("$ %s\n" % " ".join(cmd))
         lf.flush()
@@ -37158,8 +37531,13 @@ def run_windows_exe(exe, kind, tool, root=None, more=(), at=None, store_env=None
         os.makedirs(os.path.dirname(prefix), exist_ok=True)
         try:  # لعبة جديدة تبدأ من البيئة الأساسية الجاهزة (wine_base.py) بدل بيئة فارغة
             wine_seed_prefix(prefix, wine)
+        except SaveError:
+            raise
         except Exception as ex:  # noqa
             print("wine base seed:", ex)
+        if root:
+            os.makedirs(prefix, exist_ok=True)
+            save_owner_set(prefix, lib_game_of(root))
         env["WINEPREFIX"] = prefix
         prof = launch_profile(lib_get(root) if root else None)
         stack = graphics_pick(prof, dx)
@@ -38015,6 +38393,8 @@ def wine_install_packages(wine, prefix, names, progress=None, step=print, root=N
     try:
         if os.path.abspath(prefix) != os.path.abspath(wine_base_dir() + ".tmp"):
             wine_seed_prefix(prefix, wine)
+    except SaveError:
+        raise
     except Exception as ex:  # noqa
         print("wine base seed:", ex)
     if not os.path.isfile(os.path.join(prefix, "system.reg")):
@@ -38043,7 +38423,7 @@ def builtin_package_needs(entry, wine, prefix):
     if not root or not os.path.isdir(root):
         return []
     try:  # لعبة جديدة: تبدأ من البيئة الأساسية، فما فيها لا يُطلب
-        if os.path.abspath(prefix) != os.path.abspath(steamwin_prefix()) and wine_seed_prefix(prefix, wine):
+        if os.path.abspath(prefix) != os.path.abspath(steamwin_prefix()) and wine_base_ready(wine) and wine_seed_prefix(prefix, wine):
             lib_set(root, wine_base=WINE_BASE_VER)
     except Exception as ex:  # noqa — بلاها تُجهَّز البيئة كالعادة
         print("wine base seed:", ex)
@@ -38346,16 +38726,32 @@ def tree_clone(src, dst):
 
 
 def wine_seed_prefix(prefix, wine):
-    """بيئة لعبة جديدة تبدأ بنسخة من البيئة الأساسية. True إن نُسخت؛ بيئة موجودة لا تُمس أبداً (حفظ اللعبة فيها)."""
+    """بيئة لعبة جديدة تبدأ بنسخة من البيئة الأساسية. True إن نُسخت؛ بيئة موجودة لا تُمس أبداً (حفظ اللعبة فيها).
+    لعبة عادت ولها حفظ محفوظ: يرجع إلى البيئة قبل أن تصير في مكانها، فلا تُشغَّل بدونه (وإن تعذر: SaveError)."""
     import shutil
     if os.path.exists(os.path.join(prefix, "system.reg")):
         return False
-    base = wine_base_ready(wine)
-    if not base:
+    base, saved = wine_base_ready(wine), env_saved_for(prefix)
+    if not base and not saved:
         return False
     os.makedirs(os.path.dirname(prefix), exist_ok=True)
     tmp = prefix + ".seed"
-    tree_clone(base, tmp)
+    try:
+        if base:
+            tree_clone(base, tmp)
+        else:
+            shutil.rmtree(tmp, True)
+            os.makedirs(tmp)
+            _run([wine, "wineboot", "-i"], 900, _wine_env_for(tmp))
+            _run([os.path.join(os.path.dirname(wine), "wineserver"), "-w"], 300, _wine_env_for(tmp))
+        if saved:
+            env_save_in(tmp, saved)
+    except Exception as ex:
+        shutil.rmtree(tmp, True)
+        if saved and not isinstance(ex, SaveError):
+            raise SaveError("تعذر تجهيز بيئة اللعبة لإرجاع حفظها السابق، فلم تُشغَّل حتى لا تبدأ من الصفر. حفظها سليم في \u2068%s\u2069. السبب: %s" % (
+                saved, ex)) from ex
+        raise
     try:
         os.remove(os.path.join(tmp, "base.json"))
     except OSError:
@@ -38363,7 +38759,9 @@ def wine_seed_prefix(prefix, wine):
     if os.path.isdir(prefix):  # مجلد فارغ أنشأه شيء آخر (بلا system.reg): يُستبدل
         shutil.rmtree(prefix, True)
     os.replace(tmp, prefix)
-    return True
+    if saved:
+        env_saved_done(saved, prefix)
+    return bool(base)
 
 
 def wine_base_due(wine):
@@ -66807,6 +67205,8 @@ def qt_gui():
                     self._upd_skip = skipped | {p}  # لا نسأل مرة ثانية في هذه الجلسة
             if self.store_files_hold(p, lambda: self.play(p, True, True)):
                 return
+            if self.save_return_before(p, lambda: self.play(p, True, True)):  # قبل المزامنة: فلا ينزل حفظ أقدم مكانه
+                return
             if self.store_cloud_before(p, lambda: self.play(p, True, True)) or \
                     self.epic_before(p, lambda: (self._cloud_ok.update({p: time.time()}), self.play(p, True, True))) or \
                     self.amazon_before(p, lambda: self.play(p, True, True)):  # زامن قبل الدخول، فلا يعيدها
@@ -69000,6 +69400,38 @@ def qt_gui():
             self.launch_wait.pop(p, None)
             if self.game_path == p:
                 self.set_play_state(p, "idle")
+
+
+        def save_return_before(self, p, then):
+            """لعبة عادت ولها حفظ نُقل من بيئتها المحذوفة: يرجع في الخلفية قبل أول تشغيل. True إن بدأ، وthen() يكمل التشغيل بعده."""
+            ok = self.__dict__.setdefault("_return_ok", set())
+            if p in ok:
+                ok.discard(p)
+                return False
+            if p in getattr(self, "launching", ()) or not env_return_waits(p):
+                return False
+            e, stop = lib_get(p) or {}, threading.Event()
+            self.play_hold(p, "يرجع حفظك السابق", stop)
+
+            def finish(err):
+                self.play_unhold(p)
+                if err:
+                    QtWidgets.QMessageBox.warning(self, "حفظ اللعبة السابق", err)
+                elif stop.is_set():
+                    self.statusBar().showMessage("أُلغي التشغيل.", 6000)
+                else:
+                    ok.add(p)
+                    then()
+
+            def job():
+                err = None
+                try:
+                    env_return_now(e)
+                except Exception as ex:  # noqa — لا تُشغَّل بلا حفظها
+                    err = friendly_error(ex)
+                self.bridge.ui.emit(lambda: finish(err))
+            threading.Thread(target=job, daemon=True).start()
+            return True
 
 
         def store_cloud_before(self, p, then):
@@ -82570,7 +83002,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 40), ('core/startup_guard.py', 1008), ('core/telemetry.py', 1291), ('core/safe_archive.py', 1576), ('core/arabic_text.py', 1723), ('engines/formats_basic.py', 2209), ('engines/renpy_qsp_formats.py', 2840), ('engines/rgss_formats.py', 3580), ('engines/twine_tyrano_godot_formats.py', 4795), ('engines/more_engines.py', 5184), ('engines/web_story.py', 5989), ('engines/gamemaker.py', 6214), ('engines/system4.py', 6794), ('engines/electron_js.py', 7233), ('engines/pgmmv.py', 7719), ('translation/translator.py', 8059), ('engines/presets_detect.py', 9295), ('engines/html_unreal_wolf.py', 9820), ('engines/wolf_archive3.py', 11582), ('engines/godot_kirikiri.py', 11722), ('engines/artemis.py', 12580), ('engines/libgdx_java.py', 12906), ('platform/install_patches.py', 13593), ('platform/media_relay.py', 15094), ('engines/unity_infile.py', 15217), ('engines/fonts_live_hooks.py', 17208), ('engines/ue4ss_vtable_427.py', 19836), ('engines/ue4ss_compat.py', 20478), ('engines/ue_live_fonts.py', 20726), ('engines/ue_live_edit.py', 20984), ('engines/renpy_runtime.py', 21243), ('engines/renpy_web.py', 22833), ('translation/original_mode.py', 22937), ('translation/names_live_server.py', 23116), ('translation/controller.py', 23944), ('library/library.py', 25144), ('library/library_views.py', 26332), ('library/covers_sgdb.py', 26428), ('library/youtube.py', 27592), ('library/versions_discovery.py', 27734), ('library/store_secret.py', 28340), ('library/stores.py', 28421), ('library/settings_map.py', 29892), ('library/steam_agent.py', 29930), ('library/game_saves.py', 30160), ('library/storage.py', 30251), ('library/storage_items.py', 30782), ('library/storage_tools.py', 30884), ('library/storage_copies.py', 31030), ('library/storage_prevent.py', 31263), ('library/downloads.py', 31304), ('library/steam_app.py', 32001), ('library/steamcmd.py', 32042), ('library/dl_engine.py', 32382), ('library/gog_files.py', 32824), ('library/epic_files.py', 33625), ('library/amazon_api.py', 34221), ('library/amazon_files.py', 34362), ('library/cloud_sync.py', 34695), ('library/gog_cloud.py', 35115), ('library/epic_cloud.py', 35301), ('library/gog_play.py', 35515), ('library/game_versions.py', 35593), ('library/shops.py', 35774), ('library/shop_front.py', 36355), ('runners/wine_nwjs.py', 36471), ('runners/rpgm_plugin_names.py', 37489), ('runners/wine_packages.py', 37596), ('runners/graphics.py', 38084), ('runners/wine_base.py', 38260), ('runners/steam_windows.py', 38387), ('runners/steam_library.py', 39242), ('runners/steam_verify.py', 39357), ('runners/steam_session.py', 39433), ('runners/steam_quiet.py', 39715), ('runners/steam_exit.py', 39760), ('runners/steam_offline.py', 39842), ('runners/steam_cloud.py', 39918), ('runners/steam_settings.py', 40012), ('library/steam_profile.py', 40240), ('library/store_card.py', 40421), ('library/itch_oauth.py', 40503), ('library/steam_local.py', 40582), ('library/install_options.py', 40738), ('library/game_facts.py', 40958), ('library/patch_fit.py', 41227), ('library/patch_index.py', 41319), ('library/steam_uninstall.py', 41406), ('runners/qsp_mkxp.py', 41498), ('runners/godot_runner.py', 42846), ('runners/love_nw_runner.py', 42988), ('runners/electron_runner.py', 43169), ('support/report_clean.py', 43335), ('support/report_digest.py', 43658), ('support/reports.py', 43805), ('support/fd_watch.py', 44613), ('launch/plan.py', 44701), ('launch/needs.py', 44930), ('launch/session.py', 44988), ('launch/profile.py', 45062), ('launch/fallback.py', 45175), ('engines/renpy_sdk_xunity.py', 45213), ('translation/arabize_game.py', 45658), ('translation/chat_refine.py', 46308), ('translation/faithful_lines.py', 46466), ('translation/game_card.py', 46702), ('translation/game_world.py', 46780), ('translation/game_glossary.py', 46862), ('screen/screen_core.py', 47357), ('screen/screen_lang.py', 50949), ('screen/anti_cheat.py', 51157), ('screen/screen_translate.py', 51217), ('screen/screen_context.py', 51396), ('screen/screen_scroll.py', 51669), ('ui/cli.py', 51823), ('ui/tk_gui.py', 51893), ('ui/design_tokens.py', 52458), ('ui/nav_map.py', 52507), ('ui/qt_config.py', 52537), ('ui/qt_start.py', 53107), ('ui/widgets_basic.py', 53293), ('ui/widgets_pages.py', 55397), ('ui/widgets_shop.py', 57038), ('ui/lib_cards.py', 57447), ('ui/lib_grid.py', 57877), ('ui/lib_list.py', 58494), ('ui/lib_recent.py', 58643), ('ui/lib_view_panel.py', 58904), ('ui/widgets_platform.py', 58971), ('bigscreen/big_shelf.py', 59130), ('ui/screen_overlay.py', 59446), ('ui/web_portal.py', 60982), ('ui/main_window.py', 61034), ('bigscreen/main_bigscreen.py', 61411), ('ui/main_library.py', 61607), ('ui/main_lib_owned.py', 62309), ('ui/main_lib_views.py', 62449), ('ui/main_game_page.py', 62578), ('ui/main_game_sections.py', 63269), ('ui/main_game_layouts.py', 63542), ('ui/main_game_settings.py', 63757), ('ui/main_game_quality.py', 63868), ('ui/main_operations.py', 64035), ('ui/main_downloads.py', 65489), ('ui/main_dl_library.py', 66235), ('ui/main_dl_app.py', 66403), ('ui/main_game_update.py', 66490), ('ui/main_play.py', 66764), ('ui/main_steam.py', 67756), ('ui/main_platform.py', 67906), ('ui/main_steam_settings.py', 68250), ('ui/main_steam_card.py', 68431), ('ui/main_store_card.py', 68661), ('ui/main_store_game.py', 68802), ('ui/main_store_cloud.py', 68971), ('ui/main_epic.py', 69199), ('ui/main_amazon.py', 69249), ('ui/main_store_play.py', 69278), ('ui/main_platform_settings.py', 69307), ('ui/main_store_settings.py', 69410), ('ui/main_steam_chat.py', 69473), ('ui/main_steam_exit.py', 69554), ('ui/main_steam_game.py', 69591), ('ui/main_game_addons.py', 69871), ('ui/main_game_patches.py', 70177), ('ui/launch_panel.py', 70324), ('ui/main_screen.py', 70415), ('update/main_update.py', 71120), ('ui/main_accounts_media.py', 71248), ('ui/main_stores.py', 71949), ('ui/main_shops.py', 72844), ('ui/main_shop_front.py', 73376), ('ui/main_shop_game.py', 73510), ('ui/install_dialog.py', 73689), ('ui/main_web.py', 73964), ('ui/main_store_login.py', 74255), ('ui/main_pages.py', 74531), ('ui/main_settings.py', 75047), ('ui/main_dialogs.py', 75712), ('ui/main_settings_extra.py', 75758), ('ui/main_storage.py', 76141), ('ui/main_nav.py', 76551), ('ui/main_jobs.py', 76838), ('ui/main_chat_refine.py', 77669), ('ui/main_glossary.py', 77842), ('ui/main_editor.py', 78132), ('ui/main_shared.py', 78528), ('bigscreen/gamepad.py', 78843), ('ui/qt_run.py', 80080), ('update/runtime_update.py', 80255), ('update/web_login_head.py', 80586), ('update/web_helper.py', 80698), ('update/steam_chat.py', 81278), ('update/sync.py', 81466), ('library/shared_library.py', 81696), ('update/icons.py', 82112), ('update/launch.py', 82574)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 40), ('core/startup_guard.py', 1013), ('core/telemetry.py', 1296), ('core/safe_archive.py', 1581), ('core/arabic_text.py', 1728), ('engines/formats_basic.py', 2214), ('engines/renpy_qsp_formats.py', 2845), ('engines/rgss_formats.py', 3585), ('engines/twine_tyrano_godot_formats.py', 4800), ('engines/more_engines.py', 5189), ('engines/web_story.py', 5994), ('engines/gamemaker.py', 6219), ('engines/system4.py', 6799), ('engines/electron_js.py', 7238), ('engines/pgmmv.py', 7724), ('translation/translator.py', 8064), ('engines/presets_detect.py', 9302), ('engines/html_unreal_wolf.py', 9827), ('engines/wolf_archive3.py', 11589), ('engines/godot_kirikiri.py', 11729), ('engines/artemis.py', 12587), ('engines/libgdx_java.py', 12913), ('platform/install_patches.py', 13600), ('platform/media_relay.py', 15101), ('engines/unity_infile.py', 15224), ('engines/fonts_live_hooks.py', 17215), ('engines/ue4ss_vtable_427.py', 19843), ('engines/ue4ss_compat.py', 20485), ('engines/ue_live_fonts.py', 20733), ('engines/ue_live_edit.py', 20991), ('engines/renpy_runtime.py', 21250), ('engines/renpy_web.py', 22840), ('translation/original_mode.py', 22944), ('translation/names_live_server.py', 23123), ('translation/controller.py', 23951), ('library/library.py', 25151), ('library/library_views.py', 26339), ('library/covers_sgdb.py', 26435), ('library/youtube.py', 27599), ('library/versions_discovery.py', 27741), ('library/store_secret.py', 28347), ('library/stores.py', 28428), ('library/settings_map.py', 29899), ('library/steam_agent.py', 29937), ('library/game_saves.py', 30167), ('library/game_envs.py', 30259), ('library/storage.py', 30595), ('library/storage_items.py', 31128), ('library/storage_tools.py', 31230), ('library/storage_copies.py', 31376), ('library/storage_prevent.py', 31610), ('library/downloads.py', 31651), ('library/steam_app.py', 32348), ('library/steamcmd.py', 32389), ('library/dl_engine.py', 32729), ('library/gog_files.py', 33171), ('library/epic_files.py', 33972), ('library/amazon_api.py', 34568), ('library/amazon_files.py', 34709), ('library/cloud_sync.py', 35042), ('library/gog_cloud.py', 35464), ('library/epic_cloud.py', 35650), ('library/gog_play.py', 35864), ('library/game_versions.py', 35942), ('library/shops.py', 36123), ('library/shop_front.py', 36704), ('runners/wine_nwjs.py', 36820), ('runners/rpgm_plugin_names.py', 37867), ('runners/wine_packages.py', 37974), ('runners/graphics.py', 38464), ('runners/wine_base.py', 38640), ('runners/steam_windows.py', 38785), ('runners/steam_library.py', 39640), ('runners/steam_verify.py', 39755), ('runners/steam_session.py', 39831), ('runners/steam_quiet.py', 40113), ('runners/steam_exit.py', 40158), ('runners/steam_offline.py', 40240), ('runners/steam_cloud.py', 40316), ('runners/steam_settings.py', 40410), ('library/steam_profile.py', 40638), ('library/store_card.py', 40819), ('library/itch_oauth.py', 40901), ('library/steam_local.py', 40980), ('library/install_options.py', 41136), ('library/game_facts.py', 41356), ('library/patch_fit.py', 41625), ('library/patch_index.py', 41717), ('library/steam_uninstall.py', 41804), ('runners/qsp_mkxp.py', 41896), ('runners/godot_runner.py', 43244), ('runners/love_nw_runner.py', 43386), ('runners/electron_runner.py', 43567), ('support/report_clean.py', 43733), ('support/report_digest.py', 44056), ('support/reports.py', 44203), ('support/fd_watch.py', 45011), ('launch/plan.py', 45099), ('launch/needs.py', 45328), ('launch/session.py', 45386), ('launch/profile.py', 45460), ('launch/fallback.py', 45573), ('engines/renpy_sdk_xunity.py', 45611), ('translation/arabize_game.py', 46056), ('translation/chat_refine.py', 46706), ('translation/faithful_lines.py', 46864), ('translation/game_card.py', 47100), ('translation/game_world.py', 47178), ('translation/game_glossary.py', 47260), ('screen/screen_core.py', 47755), ('screen/screen_lang.py', 51347), ('screen/anti_cheat.py', 51555), ('screen/screen_translate.py', 51615), ('screen/screen_context.py', 51794), ('screen/screen_scroll.py', 52067), ('ui/cli.py', 52221), ('ui/tk_gui.py', 52291), ('ui/design_tokens.py', 52856), ('ui/nav_map.py', 52905), ('ui/qt_config.py', 52935), ('ui/qt_start.py', 53505), ('ui/widgets_basic.py', 53691), ('ui/widgets_pages.py', 55795), ('ui/widgets_shop.py', 57436), ('ui/lib_cards.py', 57845), ('ui/lib_grid.py', 58275), ('ui/lib_list.py', 58892), ('ui/lib_recent.py', 59041), ('ui/lib_view_panel.py', 59302), ('ui/widgets_platform.py', 59369), ('bigscreen/big_shelf.py', 59528), ('ui/screen_overlay.py', 59844), ('ui/web_portal.py', 61380), ('ui/main_window.py', 61432), ('bigscreen/main_bigscreen.py', 61809), ('ui/main_library.py', 62005), ('ui/main_lib_owned.py', 62707), ('ui/main_lib_views.py', 62847), ('ui/main_game_page.py', 62976), ('ui/main_game_sections.py', 63667), ('ui/main_game_layouts.py', 63940), ('ui/main_game_settings.py', 64155), ('ui/main_game_quality.py', 64266), ('ui/main_operations.py', 64433), ('ui/main_downloads.py', 65887), ('ui/main_dl_library.py', 66633), ('ui/main_dl_app.py', 66801), ('ui/main_game_update.py', 66888), ('ui/main_play.py', 67162), ('ui/main_steam.py', 68156), ('ui/main_platform.py', 68306), ('ui/main_steam_settings.py', 68650), ('ui/main_steam_card.py', 68831), ('ui/main_store_card.py', 69061), ('ui/main_store_game.py', 69202), ('ui/main_store_cloud.py', 69371), ('ui/main_epic.py', 69631), ('ui/main_amazon.py', 69681), ('ui/main_store_play.py', 69710), ('ui/main_platform_settings.py', 69739), ('ui/main_store_settings.py', 69842), ('ui/main_steam_chat.py', 69905), ('ui/main_steam_exit.py', 69986), ('ui/main_steam_game.py', 70023), ('ui/main_game_addons.py', 70303), ('ui/main_game_patches.py', 70609), ('ui/launch_panel.py', 70756), ('ui/main_screen.py', 70847), ('update/main_update.py', 71552), ('ui/main_accounts_media.py', 71680), ('ui/main_stores.py', 72381), ('ui/main_shops.py', 73276), ('ui/main_shop_front.py', 73808), ('ui/main_shop_game.py', 73942), ('ui/install_dialog.py', 74121), ('ui/main_web.py', 74396), ('ui/main_store_login.py', 74687), ('ui/main_pages.py', 74963), ('ui/main_settings.py', 75479), ('ui/main_dialogs.py', 76144), ('ui/main_settings_extra.py', 76190), ('ui/main_storage.py', 76573), ('ui/main_nav.py', 76983), ('ui/main_jobs.py', 77270), ('ui/main_chat_refine.py', 78101), ('ui/main_glossary.py', 78274), ('ui/main_editor.py', 78564), ('ui/main_shared.py', 78960), ('bigscreen/gamepad.py', 79275), ('ui/qt_run.py', 80512), ('update/runtime_update.py', 80687), ('update/web_login_head.py', 81018), ('update/web_helper.py', 81130), ('update/steam_chat.py', 81710), ('update/sync.py', 81898), ('library/shared_library.py', 82128), ('update/icons.py', 82544), ('update/launch.py', 83006)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)

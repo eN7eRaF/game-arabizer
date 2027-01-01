@@ -45,6 +45,7 @@ library/stores.py
 library/settings_map.py
 library/steam_agent.py
 library/game_saves.py
+library/game_envs.py
 library/storage.py
 library/storage_items.py
 library/storage_tools.py

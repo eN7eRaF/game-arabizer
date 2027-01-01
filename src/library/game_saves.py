@@ -54,12 +54,13 @@ def lib_game_of(path):
     return max((g for g in got if p == g or p.startswith(g + os.sep)), key=len, default=p)
 
 
-def profiles_mark(root):
-    """قبل إزالة لعبة: ملفات متصفحها تُعرف بعدها."""
+def saves_mark(root):
+    """قبل إزالة لعبة: ملف متصفحها وبيئتها يُعرفان بعدها."""
     name = _keyed_renamer(os.path.abspath(root), os.path.abspath(root))
-    for n in os.listdir(profiles_dir()) if os.path.isdir(profiles_dir()) else []:
-        if name(n):
-            save_owner_set(os.path.join(profiles_dir(), n), root)
+    for d in [profiles_dir()] + env_roots():
+        for n in os.listdir(d) if os.path.isdir(d) else []:
+            if name(n):
+                save_owner_set(os.path.join(d, n), root)
 
 
 def profile_open(prof, app_dir):

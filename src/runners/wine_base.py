@@ -88,16 +88,32 @@ def tree_clone(src, dst):
 
 
 def wine_seed_prefix(prefix, wine):
-    """بيئة لعبة جديدة تبدأ بنسخة من البيئة الأساسية. True إن نُسخت؛ بيئة موجودة لا تُمس أبداً (حفظ اللعبة فيها)."""
+    """بيئة لعبة جديدة تبدأ بنسخة من البيئة الأساسية. True إن نُسخت؛ بيئة موجودة لا تُمس أبداً (حفظ اللعبة فيها).
+    لعبة عادت ولها حفظ محفوظ: يرجع إلى البيئة قبل أن تصير في مكانها، فلا تُشغَّل بدونه (وإن تعذر: SaveError)."""
     import shutil
     if os.path.exists(os.path.join(prefix, "system.reg")):
         return False
-    base = wine_base_ready(wine)
-    if not base:
+    base, saved = wine_base_ready(wine), env_saved_for(prefix)
+    if not base and not saved:
         return False
     os.makedirs(os.path.dirname(prefix), exist_ok=True)
     tmp = prefix + ".seed"
-    tree_clone(base, tmp)
+    try:
+        if base:
+            tree_clone(base, tmp)
+        else:
+            shutil.rmtree(tmp, True)
+            os.makedirs(tmp)
+            _run([wine, "wineboot", "-i"], 900, _wine_env_for(tmp))
+            _run([os.path.join(os.path.dirname(wine), "wineserver"), "-w"], 300, _wine_env_for(tmp))
+        if saved:
+            env_save_in(tmp, saved)
+    except Exception as ex:
+        shutil.rmtree(tmp, True)
+        if saved and not isinstance(ex, SaveError):
+            raise SaveError("تعذر تجهيز بيئة اللعبة لإرجاع حفظها السابق، فلم تُشغَّل حتى لا تبدأ من الصفر. حفظها سليم في \u2068%s\u2069. السبب: %s" % (
+                saved, ex)) from ex
+        raise
     try:
         os.remove(os.path.join(tmp, "base.json"))
     except OSError:
@@ -105,7 +121,9 @@ def wine_seed_prefix(prefix, wine):
     if os.path.isdir(prefix):  # مجلد فارغ أنشأه شيء آخر (بلا system.reg): يُستبدل
         shutil.rmtree(prefix, True)
     os.replace(tmp, prefix)
-    return True
+    if saved:
+        env_saved_done(saved, prefix)
+    return bool(base)
 
 
 def wine_base_due(wine):
