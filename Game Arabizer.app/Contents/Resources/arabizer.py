@@ -34,7 +34,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.211.0"
+VERSION = "5.212.1"
 
 PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل عند الفتح، ويُغلق البرنامج بعد انتهائها (اختصار Steam)
 # ---------------- ملاحظات التحديث (قسم «ملاحظات التحديث» في الإعدادات) ----------------
@@ -43,6 +43,16 @@ PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل ع
 # النوع من رقم الإصدار: آخر رقم 0 ← «تحديث كبير»، وغيره ← «إصلاح سريع» (يُغيَّر بـ "kind" عند الحاجة).
 
 PATCH_NOTES = [
+    {"v": "5.212.1", "date": "2027-01-01", "kind": "big", "items": [
+        "«التخزين»: كل حجم هو ما سيتحرر فعلاً من القرص، وبجانب كل تنظيف كم سيحرر. وبعده يقيس البرنامج المساحة الحرة ويقول كم زادت",
+        "«بيانات أخرى» صارت مفصّلة: بيئات ألعاب Windows، وحفظ الألعاب ومتصفحاتها، والمتصفح المدمج، والسجلات وغيرها. وما لم يصنعه "
+        "البرنامج يُذكر باسمه ولا يُلمس",
+        "تنظيفان جديدان: مؤقت المتصفح المدمج (ودخولك إلى المواقع يبقى)، وخطوط Unity الجاهزة",
+        "أُزيل تنظيف «ملفات Wine»: كان قد يحذف حفظ ألعاب داخل بيئتها. سيعود حين يستطيع البرنامج نقل الحفظ قبل الحذف",
+        "«ملفات التنزيل» لا يحذف تنزيلاً جارياً أو لم يكتمل",
+        "لعبة تنقلها إلى مجلد آخر يتبعها حفظها داخل بيئة Windows وأصول باتشها. وما نقلته من قبل يُصلح وحده عند فتح البرنامج",
+        "باتشات لعبة أزلتها من المكتبة وملفاتها باقية لا تُعد لعبة محذوفة. وباتشات الألعاب المحذوفة تذهب إلى سلة المحذوفات",
+        "قبل حذف ملفات الألعاب المنزّلة ترى قائمتها وحجم كل لعبة وتوافق"]},
     {"v": "5.211.0", "date": "2027-01-01", "items": [
         "بطاقة «الباتشات والمودات» في صفحة اللعبة: ما ركّبته وحاله ومن أين جاء، وما هو متاح لها، و«أضف من ملف»",
         "الباتش الرسمي لنسخة Steam من صفحة ناشره مباشرة: تُفتح داخل البرنامج، تضغط أنت على التنزيل، والبرنامج يركّبه بعد نسخة احتياطية. "
@@ -25134,45 +25144,94 @@ def _hash12(path):
     return hashlib.md5(os.path.abspath(path).encode("utf-8")).hexdigest()[:12]
 
 
-def migrate_game_path(old, new):
-    """ينقل كل ما يرتبط بمسار اللعبة القديم إلى الجديد: المكتبة، الترجمات، المسودات، البلاغات، الأسماء،
-    الأغلفة، وملفات حفظ ألعاب RPG Maker. (النسخة الاحتياطية للأصل داخل مجلد اللعبة فتنتقل معها.)"""
-    old, new = os.path.abspath(old), os.path.abspath(new)
-    # المجلدات الفرعية الشائعة (game/ www/ ...): نطابق قديمها بجديدها نسبياً
-    pairs = [(old, new)]
-    try:
-        for d1 in os.listdir(new):
-            p1 = os.path.join(new, d1)
-            if not os.path.isdir(p1) or d1.startswith("."):
+_KEYED_FILES = re.compile(r"(?i)\.(qsp|gam|exe|nw|love|zip|pck|pak|asar|dat)$")  # ملف لعبة تُسمّى بيانات البرنامج بمساره
+
+
+def _moved_pairs(old, new, depth=4):
+    """مجلدات اللعبة وملفات تشغيلها بمكانيها القديم والجديد: [(قديم، جديد، مجلد؟)]. بيانات البرنامج مسمّاة بمسار مجلد
+    اللعبة، أو مجلد فرعي فيها (www، game…)، أو ملف تشغيل منها. الصور والأصوات لا تُجمع: هي بالآلاف ولا بيانات باسمها."""
+    pairs, queue = [(old, new, True)], [(old, new, 1)]
+    for o, n, lv in queue:
+        try:
+            with os.scandir(n) as it:
+                ents = list(it)
+        except OSError:
+            continue
+        for x in ents:
+            isd = x.is_dir(follow_symlinks=False)
+            if x.name.startswith(".") or x.name in (BACKUP_DIR, "_arabizer_work") or not (isd or _KEYED_FILES.search(x.name)):
                 continue
-            pairs.append((os.path.join(old, d1), p1))
-            try:
-                for d2 in os.listdir(p1)[:60]:
-                    p2 = os.path.join(p1, d2)
-                    if os.path.isdir(p2) and not d2.startswith("."):
-                        pairs.append((os.path.join(old, d1, d2), p2))
-            except OSError:
-                pass
-    except OSError:
-        pass
-    hmap = {_hash12(a): _hash12(b) for a, b in pairs}
+            pairs.append((os.path.join(o, x.name), x.path, isd))
+            if isd and lv < depth:
+                queue.append((os.path.join(o, x.name), x.path, lv + 1))
+    return pairs
+
+
+# مجلدات البيانات المسمّاة بمسار اللعبة: بصمة المسار (ومعها لاحقة، أو قبلها qnav_)، أو «اسم المجلد-بصمة»
+GAME_KEYED_DIRS = ("memories", "drafts", "flags", "refused", "names", "manual", "nwjs_profiles", "qnav_saves", "patches",
+                   "wine-games", "proton", "renpyweb", "love_games", "nw_apps")
+
+
+def move_game_data(old, new):
+    """يعيد تسمية بيانات اللعبة في مجلد البرنامج بعد نقلها: الترجمات، وبيئة Windows وحفظها، وملف المتصفح، وأصول الباتش.
+    ما كان للمكان الجديد من قبل لا يُستبدل. يعيد عدد ما انتقل."""
+    import hashlib
+    md5, sha = {}, {}
+    for a, b, isd in _moved_pairs(old, new):
+        md5[_hash12(a)] = _hash12(b)
+        base = os.path.basename((b if isd else os.path.dirname(b)).rstrip("/"))
+        sha[hashlib.sha1(a.encode("utf-8")).hexdigest()[:8]] = "%s-%s" % (
+            re.sub(r"[^\w.-]+", "_", base)[:40] or "game", hashlib.sha1(b.encode("utf-8")).hexdigest()[:8])
     moved = 0
-    for sub in ("memories", "drafts", "flags", "names", "nwjs_profiles", "manual"):
+    for sub in GAME_KEYED_DIRS:
         d = os.path.join(CACHE_DIR, sub)
         try:
             names = os.listdir(d)
         except OSError:
             continue
         for n in names:
-            h = n[:12]
-            if h in hmap and hmap[h] != h:
-                dst = os.path.join(d, hmap[h] + n[12:])
-                if not os.path.exists(dst):
-                    try:
-                        os.replace(os.path.join(d, n), dst)
-                        moved += 1
-                    except OSError:
-                        pass
+            m = re.match(r"(?s)(qnav_)?([0-9a-f]{12})(.*)$", n)
+            s = re.match(r"(?s).+-([0-9a-f]{8})(\.\w+)?$", n)
+            if m and m.group(2) in md5:
+                to = (m.group(1) or "") + md5[m.group(2)] + m.group(3)
+            elif s and s.group(1) in sha:
+                to = sha[s.group(1)] + (s.group(2) or "")
+            else:
+                continue
+            dst = os.path.join(d, to)
+            if to != n and not os.path.exists(dst):
+                try:
+                    os.replace(os.path.join(d, n), dst)
+                    moved += 1
+                except OSError:
+                    pass
+    return moved
+
+
+@_lib_step
+def lib_heal_moved():
+    """ألعاب نُقلت بإصدار سابق لم ينقل بيئتها وأصول باتشها: تُنقل الآن مرة واحدة. يعيد عدد ما انتقل."""
+    items, n, changed = lib_load(), 0, False
+    paths = {os.path.abspath(e.get("path") or "") for e in items}
+    for e in items:
+        old, new = e.get("moved_from"), e.get("path")
+        if not old or not new or e.get("moved_done") == old or not os.path.isdir(new):
+            continue
+        if os.path.exists(old) or os.path.abspath(old) in paths:
+            continue  # في المكان القديم لعبة الآن: بياناته لها. يُعاد الفحص إن خلا
+        n += move_game_data(os.path.abspath(old), os.path.abspath(new))
+        e["moved_done"] = old
+        changed = True
+    if changed:
+        lib_save(items)
+    return n
+
+
+def migrate_game_path(old, new):
+    """ينقل كل ما يرتبط بمسار اللعبة القديم إلى الجديد: المكتبة، وبياناتها في مجلد البرنامج (move_game_data)، والأغلفة.
+    (النسخة الاحتياطية للأصل داخل مجلد اللعبة فتنتقل معها.)"""
+    old, new = os.path.abspath(old), os.path.abspath(new)
+    moved = move_game_data(old, new)
     ho, hn = _hash12(old), _hash12(new)
     try:
         for n in os.listdir(COVER_DIR):
@@ -25198,7 +25257,7 @@ def migrate_game_path(old, new):
             if os.path.abspath(e.get("path", "")) == old:
                 items[i] = fix(e)
                 items[i]["path"] = new
-                items[i]["moved_from"] = old
+                items[i]["moved_from"] = items[i]["moved_done"] = old
         lib_save(items)
     return moved
 
@@ -25527,6 +25586,14 @@ def game_update_adopt(root, changed, log=print):
 @_lib_step
 def lib_remove(path):
     ap = os.path.abspath(path)
+    try:  # هويتها تُعرف من اسمها في المكتبة: نحفظها قبل إزالتها، فلا تُعد نسخ باتشاتها لعبة محذوفة وهي على القرص
+        c = load_cfg()
+        keys = {p: k for p, k in (c.get("lib_removed_keys") or {}).items() if p != ap}
+        keys[ap] = tr_game_key(ap)
+        c["lib_removed_keys"] = dict(list(keys.items())[-300:])
+        save_cfg(c)
+    except Exception:  # noqa
+        pass
     lib_save([x for x in lib_load() if os.path.abspath(x.get("path", "")) != ap])
     try:  # أزالها المستخدم وملفاتها باقية: لا تُعرض عليه من جديد بين «مثبتة وليست في مكتبتك»
         if os.path.isdir(ap):
@@ -29859,53 +29926,274 @@ def steam_agent_logout():
         os.remove(_steam_agent_file())
     except OSError:
         pass
-# ================= التخزين: كم يأخذ البرنامج من القرص (مثل صفحة Storage في GameHub) =================
+# ================= التخزين: كم يأخذ البرنامج من القرص، وما يُنظَّف منه بأمان =================
 STORAGE_KINDS = [  # (المفتاح، الاسم، اللون في الشريط)
     ("backup", "نسخ الملفات الأصلية", "#5B9BFF"),
     ("work", "ملفات العمل", "#B58CFF"),
     ("memory", "ذاكرة الترجمة", "#3DDC97"),
+    ("envs", "بيئات ألعاب Windows", "#E58BE0"),
+    ("profiles", "حفظ الألعاب ومتصفحاتها", "#9BD34F"),
+    ("steamwin", "Steam لنظام Windows", "#66C0F4"),
     ("patches", "نسخ الباتشات", "#4FD1E8"),
-    ("media", "الصور والمقاطع", "#FFB547"),
     ("tools", "أدوات التشغيل", "#FF7A90"),
+    ("media", "الصور والمقاطع", "#FFB547"),
+    ("web", "المتصفح المدمج", "#C9A26B"),
+    ("downloads", "ملفات التنزيل", "#F2784B"),
+    ("logs", "السجلات والتقارير", "#7C8DB5"),
+    ("app", "البرنامج نفسه", "#D8C05A"),
     ("other", "بيانات أخرى", "#8A90A0"),
 ]
-_STORE_MEDIA = ("covers", "sgdb_thumbs", "store_art", "steam-art", "steam-art-2")
-_STORE_TOOLS = ("nwjs", "renpy_sdk", "mkxpz", "qspider", "qnav", "tesseract", "ollama", "java", "wineprefix",
-                "love", "love_games", "nw_apps", "proton",
-                "downloads", "app")
-_STORE_MEMORY = ("memories", "screen", "shared", "names", "manual")
-_STORE_PATCHES = ("patches", "patch_copies")
-# ما يُنظَّف بأمان: يُعاد تنزيله أو إنشاؤه عند الحاجة (الأغلفة التي اخترتها بنفسك لا تُمس)
-STORAGE_CLEAN = {
-    "media": ("الصور والمقاطع المؤقتة", "تُنزَّل من جديد عند فتح صفحة اللعبة"),
-    "downloads": ("ملفات التنزيل", "مثبّتات استُخدمت ولم تعد لازمة"),
-    "archives": ("ملفات الألعاب المنزّلة", "محفوظة لإعادة التثبيت دون تنزيل؛ بعد حذفها تحتاج إعادة التثبيت تنزيلاً جديداً"),
-    "logs": ("السجلات والتقارير القديمة", "ما مضى عليه أكثر من 7 أيام"),
-    "orphans": ("باتشات ألعاب ليست في مكتبتك", "نسخ محفوظة لإعادة تركيب باتش لعبة حذفتها من المكتبة"),
+# السجل الوحيد لما يحفظه البرنامج في مجلد بياناته. ميزة جديدة تحفظ ملفات تضيف سطرها هنا، وفحص StorageSafety يرفض مجلداً
+# غير مسجّل. المفتاح: اسم المجلد أو الملف (أو نمط بـ *). القيمة: (نوعه في الصفحة، لماذا وُجد، من يستخدمه، هل يعود، قاعدته).
+STORAGE_BACK = ("no", "self", "download")  # لا يعود، يعود وحده، يعود بالتنزيل
+STORAGE_RULES = (
+    "never",  # حفظ وترجمات وحسابات واختيارات اللاعب: لا يُنظَّف أبداً
+    "game",   # يخص لعبة بعينها، وقد يكون فيه حفظ
+    "tool",   # أداة تشغيل: لا تلزم حين لا تحتاجها لعبة
+    "temp",   # مؤقت: يُنظَّف بأمان ما لم يكن قيد الاستعمال
+)
+STORAGE_DIRS = {
+    # حفظ وترجمات وحسابات
+    "memories": ("memory", "ترجمات الألعاب", "كل لعبة معرّبة", "no", "never"),
+    "names": ("memory", "قواميس الأسماء", "كل لعبة معرّبة", "no", "never"),
+    "manual": ("memory", "تعديلات اللاعب على الترجمة", "كل لعبة معرّبة", "no", "never"),
+    "drafts": ("memory", "مسودات الترجمة", "التعريب والتحسين", "no", "never"),
+    "flags": ("memory", "سطور أبلغ عنها اللاعب", "التعريب والتحسين", "no", "never"),
+    "refused": ("memory", "نصوص رفضها المترجم", "التعريب", "no", "never"),
+    "shared": ("memory", "ترجمات تتشاركها الألعاب", "كل لعبة معرّبة", "no", "never"),
+    "screen": ("memory", "ترجمات الشاشة ومناطقها وأدواتها", "ترجمة الشاشة", "no", "never"),
+    "live_memory.json": ("memory", "ترجمات أثناء اللعب", "الترجمة أثناء اللعب", "no", "never"),
+    "library.json*": ("other", "مكتبة الألعاب", "البرنامج كله", "no", "never"),
+    "stores.json": ("other", "المنصات وما ثُبّت منها", "المنصات", "no", "never"),
+    "store_downloads.json": ("other", "سجل التنزيلات", "التنزيلات", "no", "never"),
+    "*.token": ("other", "رمز دخول منصة", "حسابات المنصات", "no", "never"),
+    "steam_agent.json": ("other", "حساب Steam", "Steam", "no", "never"),
+    "steam_profile.json": ("other", "ملف حساب Steam", "Steam", "self", "never"),
+    "steam_regions.json": ("other", "مناطق تنزيل Steam", "إعدادات Steam", "self", "never"),
+    "save-backups": ("profiles", "نسخ الحفظ قبل مزامنته", "الحفظ السحابي", "no", "never"),
+    "*_cloud": ("profiles", "سجل مزامنة الحفظ", "الحفظ السحابي", "no", "never"),
+    "qnav_saves": ("profiles", "حفظ ألعاب QSP", "ألعاب QSP", "no", "never"),
+    "covers": ("media", "أغلفة الألعاب، ومنها ما اختاره اللاعب. المؤقت منها مجلد media وحده", "المكتبة وصفحات الألعاب", "no", "game"),
+    "shots": ("logs", "لقطات التقطها اللاعب لمشكلة", "الإبلاغ عن مشكلة", "no", "game"),
+    # ما يخص لعبة بعينها
+    "wine-games": ("envs", "بيئة Windows لكل لعبة وحفظها، وبيئة Steam", "ألعاب Windows على macOS", "no", "game"),
+    "proton": ("envs", "بيئة Windows لكل لعبة وحفظها", "ألعاب Windows على Linux وSteam Deck", "no", "game"),
+    "wineprefix": ("envs", "بيئة Windows مشتركة قديمة، وقد يكون فيها حفظ", "mkxp-z والمشغّل القديم", "no", "game"),
+    "nwjs_profiles": ("profiles", "ملف المتصفح لكل لعبة وحفظ بعضها", "ألعاب RPG Maker وHTML وQSP", "no", "game"),
+    "steam-library": ("steamwin", "ألعاب Steam لنظام Windows نفسها", "Steam لنظام Windows", "download", "never"),
+    "patches": ("patches", "الملفات الأصلية التي استبدلها الباتش", "إزالة الباتش", "no", "never"),
+    "patch_copies": ("patches", "نسخة من الباتش نفسه", "إعادة تركيبه بعد تثبيت اللعبة من جديد", "no", "game"),
+    "love_games": ("tools", "نسخة مفكوكة من اللعبة", "ألعاب LÖVE", "self", "game"),
+    "nw_apps": ("tools", "نسخة مفكوكة من اللعبة، وقد يكون فيها حفظ", "ألعاب NW.js المضغوطة", "self", "game"),
+    "renpyweb": ("tools", "نسخة مفكوكة من اللعبة", "ألعاب Ren'Py للمتصفح", "self", "game"),
+    "gog_play": ("other", "طريقة تشغيل كل لعبة", "ألعاب GOG", "self", "game"),
+    "*_files": ("other", "قائمة ملفات كل لعبة مثبتة", "التحديث والإصلاح وإزالة الإضافات", "self", "game"),
+    "dlc": ("other", "إضافات كل لعبة", "صفحة اللعبة", "self", "game"),
+    "game_fixes": ("other", "إصلاحات لألعاب بعينها", "ألعاب QSP", "download", "game"),
+    # أدوات التشغيل
+    "renpy_sdk": ("tools", "محرك Ren'Py، مجلد لكل إصدار", "ألعاب Ren'Py التي بلا نسخة لهذا النظام", "download", "tool"),
+    "godot": ("tools", "محرك Godot، مجلد لكل إصدار", "ألعاب Godot", "download", "tool"),
+    "electron": ("tools", "محرك Electron، مجلد لكل إصدار", "ألعاب Electron", "download", "tool"),
+    "love": ("tools", "محرك LÖVE، مجلد لكل إصدار", "ألعاب LÖVE", "download", "tool"),
+    "nwjs": ("tools", "مشغّل NW.js", "ألعاب RPG Maker وHTML", "download", "tool"),
+    "mkxpz": ("tools", "مشغّل mkxp-z", "ألعاب RPG Maker القديمة", "download", "tool"),
+    "qspider": ("tools", "مشغّل qSpider", "ألعاب QSP", "download", "tool"),
+    "qnav": ("tools", "محرك QSP", "ألعاب QSP", "download", "tool"),
+    "java": ("tools", "Java", "ألعاب Java", "download", "tool"),
+    "wine-alt": ("tools", "نسخة Wine ثانية", "ألعاب يتوقف معها Wine الأول", "download", "tool"),
+    "wine-steam": ("steamwin", "نسخة Wine الخاصة بـ Steam", "Steam لنظام Windows", "download", "tool"),
+    "wine-redist": ("tools", "مكونات Microsoft مفكوكة", "ألعاب Windows", "download", "tool"),
+    "graphics": ("tools", "طرق الرسوميات", "ألعاب Windows", "download", "tool"),
+    "dxvk": ("tools", "طريقة الرسوميات DXVK", "ألعاب Windows", "download", "tool"),
+    "ollama": ("tools", "الترجمة على الجهاز", "الترجمة الذكية", "download", "tool"),
+    "tesseract": ("tools", "قارئ نص الشاشة", "ترجمة الشاشة", "download", "tool"),
+    "rapidocr": ("tools", "قارئ نص الشاشة", "ترجمة الشاشة", "download", "tool"),
+    "tools": ("tools", "أدوات مقاطع YouTube", "مقاطع الألعاب", "download", "tool"),
+    "steamcmd": ("tools", "أداة تنزيل ألعاب Steam", "Steam", "download", "tool"),
+    "epic": ("tools", "أداة Epic Games ودخولها", "ألعاب Epic Games", "no", "never"),
+    "amazon": ("tools", "مكونات ألعاب Amazon Games", "ألعاب Amazon Games", "download", "tool"),
+    # مؤقت
+    "downloads": ("downloads", "مثبّتات الأدوات وأجزاء تنزيلها", "تثبيت الأدوات", "download", "temp"),
+    "tmp_fonts*": ("tools", "خطوط جاهزة لألعاب Unity", "تعريب ألعاب Unity", "download", "temp"),
+    "store_art": ("media", "صور المتاجر", "المتاجر", "download", "temp"),
+    "sgdb_thumbs": ("media", "صور اختيار الغلاف", "اختيار الغلاف", "download", "temp"),
+    "web": ("web", "المتصفح المدمج: مؤقته مجلد cache، ودخول المواقع في storage ولا يُمس", "المتاجر والدردشة", "self", "temp"),
+    "logs": ("logs", "سجلات البرنامج والألعاب", "الإبلاغ عن مشكلة", "no", "temp"),
+    "reports": ("logs", "التقارير المحفوظة", "الإبلاغ عن مشكلة", "no", "temp"),
+    "shops": ("media", "قوائم المتاجر", "المتاجر", "download", "temp"),
+    "steam-art*": ("media", "صور البرنامج في Steam", "مكتبة Steam", "download", "temp"),
+    "store_owned_*.json": ("other", "ألعاب الحساب", "المكتبة", "self", "temp"),
+    "itch_owned.json": ("other", "ألعاب حساب itch.io", "المكتبة", "self", "temp"),
+    "epic_catalog.json": ("other", "بيانات ألعاب Epic Games", "المكتبة", "self", "temp"),
+    "patch_index.json": ("other", "دليل الباتشات الرسمية", "صفحة اللعبة", "download", "temp"),
+    # البرنامج نفسه
+    "desc_ar": ("app", "أوصاف الألعاب مترجمة", "صفحة اللعبة", "self", "never"),
+    "app": ("app", "البرنامج المثبت والإصدار السابق للرجوع", "البرنامج", "no", "never"),
+    "fonts": ("app", "خطوط البرنامج والتعريب", "الواجهة والتعريب", "download", "never"),
+    "sounds": ("app", "أصوات الواجهة", "الواجهة", "self", "never"),
+    "icons": ("app", "أيقونة البرنامج", "الواجهة", "self", "never"),
+    "shortcut-icons": ("app", "أيقونات اختصارات الألعاب", "اختصارات الألعاب", "self", "never"),
+    "*.svg": ("app", "رسوم الواجهة", "الواجهة", "self", "never"),
+    "label_checked.json": ("app", "ما فُحص من أسماء", "الترجمة", "self", "never"),
+    "mac_bundle.txt": ("app", "مكان التطبيق", "التحديث", "self", "never"),
+    "restart.flag": ("app", "علامة إعادة التشغيل", "التحديث", "self", "never"),
 }
-if sys.platform == "darwin":  # Wine لا يعمل على كل أجهزة الماك (Apple Silicon بلا Rosetta/CrossOver)
-    STORAGE_CLEAN["wine"] = ("ملفات Wine", "بيئة Windows لتشغيل ألعابها؛ تُنشأ من جديد إن احتجتها")
+# ما يُنظَّف من الصفحة (الاسم، الشرح). المؤقت وحده يُنظَّف مباشرة؛ وما في STORAGE_ASK يُعرض ويُسأل عنه أولاً
+STORAGE_CLEAN = {
+    "media": ("الصور والمقاطع المؤقتة", "تُنزَّل من جديد عند فتح صفحة اللعبة. الأغلفة التي اخترتها تبقى"),
+    "web": ("مؤقت المتصفح المدمج", "يعود وحده عند فتح المتاجر. دخولك إلى المواقع يبقى"),
+    "fonts": ("خطوط Unity الجاهزة", "تُنزَّل من جديد حين تحتاجها لعبة تعرّبها"),
+    "downloads": ("ملفات التنزيل", "مثبّتات أدوات استُخدمت. ما يُنزَّل الآن أو لم يكتمل يبقى"),
+    "logs": ("السجلات والتقارير القديمة", "ما مضى عليه أكثر من 7 أيام"),
+    "archives": ("ملفات الألعاب المنزّلة", "تُستعمل لإعادة التثبيت بلا إنترنت. بعد حذفها تحتاج إعادة التثبيت تنزيلاً جديداً"),
+    "orphans": ("باتشات ألعاب محذوفة", "نسخ محفوظة لباتشات ألعاب لم تعد على جهازك. تُنقل إلى سلة المحذوفات"),
+}
+STORAGE_TEMP = ("media", "web", "fonts", "downloads", "logs")  # «تنظيف المؤقت كله»
+STORAGE_ASK = ("archives", "orphans")
+_PARTIAL = (".part", ".part.json", ".part.json.tmp", ".ytdl", ".tmp", ".crdownload")
+
+
+def storage_entry(name):
+    """سطر ملف أو مجلد من مجلد البيانات في STORAGE_DIRS، أو None إن لم يصنعه البرنامج."""
+    import fnmatch
+    if name in STORAGE_DIRS:
+        return STORAGE_DIRS[name]
+    return next((v for k, v in STORAGE_DIRS.items() if "*" in k and fnmatch.fnmatchcase(name, k)), None)
+
+
+# ---------------- الحجم الصادق: ما سيتحرر فعلاً لا الحجم الظاهر ----------------
+# بيئات الألعاب على macOS نسخ تتشارك المساحة مع أصلها (cp -c)، والروابط الصلبة كذلك: حذف نسخة وحدها لا يحرر المشترك.
+_APFS = {}
+
+
+def _apfs_info(path):
+    """(الحجم الخاص بالملف وحده، رقم عائلة النسخ، عدد أفرادها) من نظام ملفات macOS، أو None."""
+    import ctypes
+    import struct
+    if not _APFS:
+        class AttrList(ctypes.Structure):
+            _fields_ = [("n", ctypes.c_ushort), ("r", ctypes.c_ushort)] + [(x, ctypes.c_uint32) for x in "cvdfk"]
+        _APFS["lib"] = ctypes.CDLL(None, use_errno=True)
+        _APFS["want"] = AttrList(5, 0, 0, 0, 0, 0, 0x8 | 0x100 | 0x1000)  # PRIVATESIZE | CLONEID | CLONE_REFCNT
+    buf = ctypes.create_string_buffer(64)
+    try:
+        if _APFS["lib"].getattrlist(os.fsencode(path), ctypes.byref(_APFS["want"]), buf, 64, 0x21) != 0:  # NOFOLLOW | EXTENDED
+            return None
+    except (AttributeError, OSError, ValueError):
+        return None
+    return struct.unpack_from("<qQI", buf.raw, 4)
+
+
+def _disk_alloc(path, st):
+    """المحجوز على القرص لملف."""
+    if os.name != "nt":
+        return st.st_blocks * 512 or (0 if sys.platform == "darwin" else min(st.st_size, 4096))
+    if getattr(st, "st_file_attributes", 0) & 0xA00:  # مضغوط أو متفرّق
+        import ctypes
+        high = ctypes.c_ulong(0)
+        f = ctypes.windll.kernel32.GetCompressedFileSizeW
+        f.restype = ctypes.c_ulong
+        low = f(ctypes.c_wchar_p(path), ctypes.byref(high))
+        if low != 0xFFFFFFFF or not ctypes.GetLastError():
+            return (high.value << 32) + low
+    return -(-st.st_size // 4096) * 4096
+
+
+def disk_row(path):
+    """(المحجوز، الخاص به وحده، عائلة المشاركة أو None، عدد أفرادها)، أو None لاختصار أو ملف لا يُقرأ."""
+    import stat
+    try:
+        st = os.lstat(path)
+        if not stat.S_ISREG(st.st_mode):
+            return None
+        n = _disk_alloc(path, st)
+        if st.st_nlink > 1:
+            return n, 0, ("link", st.st_dev, st.st_ino), st.st_nlink
+    except OSError:
+        return None
+    a = _apfs_info(path) if sys.platform == "darwin" else None
+    if a and a[2] > 1:
+        return n, a[0], ("clone", st.st_dev, a[1]), a[2]
+    return n, n, None, 1
+
+
+def _disk_files(path, stop=None):
+    """كل ملفات مجلد (أو الملف نفسه) بلا تتبّع الاختصارات: داخل بيئة Windows تشير إلى Documents وDownloads الحقيقيين."""
+    if os.path.isfile(path) and not os.path.islink(path):
+        yield path
+        return
+    if os.path.islink(path):
+        return
+    for dp, ds, fs in os.walk(path):
+        if stop is not None and stop():
+            return
+        ds[:] = [d for d in ds if not os.path.islink(os.path.join(dp, d))]
+        for f in fs:
+            yield os.path.join(dp, f)
+
+
+def disk_rows(path, stop=None):
+    """disk_row لكل ملفات المجلد. يترك المعالج بين الدفعات: الفحص في الخلفية لا يثقل الواجهة ولا لعبة تعمل."""
+    out = []
+    for i, f in enumerate(_disk_files(path, stop), 1):
+        r = disk_row(f)
+        if r:
+            out.append(r)
+        if i % 400 == 0:
+            time.sleep(0.002)
+    return out
+
+
+def disk_freed(rows):
+    """كم يتحرر بحذف هذه الملفات معاً: المشترك يُحسب مرة واحدة، ولا يُحسب إن بقي فرد من عائلته خارجها."""
+    total, fam = 0, {}
+    for r in rows:
+        if r[2] is None or r[3] <= 1:
+            total += r[1]
+        else:
+            fam.setdefault(r[2], []).append(r)
+    for v in fam.values():
+        total += sum(r[1] for r in v)
+        if len(v) >= v[0][3]:
+            total += max(r[0] - r[1] for r in v)
+    return total
+
+
+def disk_shares(path):
+    """هل يتشارك نظام ملفات هذا المكان المساحة بين الملفات دون أن نستطيع قياسها؟ فالحجم عندها تقديري."""
+    if sys.platform == "darwin":
+        return False  # نقيسها
+    if os.name == "nt":
+        try:
+            import ctypes
+            name = ctypes.create_unicode_buffer(64)
+            drive = os.path.splitdrive(os.path.abspath(path))[0] + "\\"
+            ok = ctypes.windll.kernel32.GetVolumeInformationW(ctypes.c_wchar_p(drive), None, 0, None, None, None, name, 64)
+            return bool(ok) and name.value.upper() == "REFS"
+        except Exception:  # noqa
+            return False
+    best = ("", "")
+    try:
+        with open("/proc/self/mounts", encoding="utf-8", errors="replace") as f:
+            for ln in f:
+                x = ln.split()
+                m = x[1].replace("\\040", " ") if len(x) > 2 else ""
+                if m and (os.path.realpath(path) + os.sep).startswith(m.rstrip("/") + "/") and len(m) >= len(best[0]):
+                    best = (m, x[2])
+    except OSError:
+        pass
+    return best[1] in ("btrfs", "xfs", "zfs", "bcachefs")
 
 
 def dir_size(path, stop=None):
-    """حجم مجلد بالبايت (بدون تتبّع الاختصارات)."""
+    """الحجم الظاهر لمجلد بالبايت (بدون تتبّع الاختصارات): كم يأخذ نسخه أو تنزيله. لما يتحرر: disk_freed."""
     total = 0
-    if os.path.isfile(path):
+    for f in _disk_files(path, stop):
         try:
-            return os.path.getsize(path)
+            if not os.path.islink(f):
+                total += os.path.getsize(f)
         except OSError:
-            return 0
-    for dp, ds, fs in os.walk(path):
-        if stop is not None and stop():
-            break
-        ds[:] = [d for d in ds if not os.path.islink(os.path.join(dp, d))]
-        for f in fs:
-            try:
-                fp = os.path.join(dp, f)
-                if not os.path.islink(fp):
-                    total += os.path.getsize(fp)
-            except OSError:
-                pass
+            pass
     return total
 
 
@@ -29940,10 +30228,10 @@ def _game_arabizer_dirs(root, depth=4):
 
 
 def storage_game(entry, stop=None):
-    """ما يأخذه التعريب من لعبة واحدة: {backup, work, memory, total}."""
+    """ما يأخذه التعريب من لعبة واحدة: {backup, work, memory, total}، بما سيتحرر فعلاً."""
     root = entry.get("path") or ""
     dirs = _game_arabizer_dirs(root)
-    r = {k: sum(dir_size(x, stop) for x in v) for k, v in dirs.items()}
+    r = {k: disk_freed([x for d in v for x in disk_rows(d, stop)]) for k, v in dirs.items()}
     mem = 0
     try:
         for f in _memory_files(root):
@@ -29957,9 +30245,10 @@ def storage_game(entry, stop=None):
 
 
 def storage_usage(stop=None):
-    """حساب المساحة كلها: {"kinds": {مفتاح: بايت}, "total", "games": [{path,name,backup,work,memory,total}]}."""
+    """حساب المساحة كلها بما سيتحرر فعلاً: {"kinds": {نوع: بايت}، "total"، "games": [{path,name,backup,work,memory,total}]،
+    "clean": {نوع التنظيف: بايت}، "unknown": [(اسم، بايت)] لما لم يصنعه البرنامج، "estimated": الأحجام تقديرية، "free": المساحة الحرة}."""
     kinds = {k: 0 for k, _n, _c in STORAGE_KINDS}
-    games = []
+    games, rows, unknown = [], {k: [] for k in kinds}, []
     for e in lib_load():
         if stop is not None and stop():
             break
@@ -29970,87 +30259,218 @@ def storage_usage(stop=None):
             continue
         g.update(path=e["path"], name=e.get("name") or os.path.basename(e["path"]))
         games.append(g)
-        for k in ("backup", "work", "memory"):
+        for k in ("backup", "work"):  # ذاكرة اللعبة داخل مجلد البيانات، فتُحسب معه
             kinds[k] += g[k]
     games.sort(key=lambda g: -g["total"])
     if os.path.isdir(CACHE_DIR):
-        for n in os.listdir(CACHE_DIR):
+        for n in sorted(os.listdir(CACHE_DIR)):
             if stop is not None and stop():
                 break
-            sz = dir_size(os.path.join(CACHE_DIR, n), stop)
-            k = ("media" if n in _STORE_MEDIA else "tools" if n in _STORE_TOOLS else
-                 "patches" if n in _STORE_PATCHES else
-                 "memory" if n in _STORE_MEMORY or n.endswith("memory.json") else "other")
-            kinds[k] += sz
-    return {"kinds": kinds, "total": sum(kinds.values()), "games": games}
+            e, got = storage_entry(n), disk_rows(os.path.join(CACHE_DIR, n), stop)
+            rows[e[0] if e else "other"] += got
+            if e is None and got:
+                unknown.append((n, disk_freed(got)))
+    for k, v in rows.items():
+        kinds[k] += disk_freed(v)
+    clean = {}
+    for k in STORAGE_CLEAN:
+        if stop is not None and stop():
+            break
+        clean[k] = sum(x["size"] for x in storage_clean_list(k))
+    return {"kinds": kinds, "total": sum(kinds.values()), "games": games, "clean": clean,
+            "unknown": sorted(unknown, key=lambda x: -x[1]), "estimated": disk_shares(CACHE_DIR), "free": disk_free(CACHE_DIR)}
 
 
+# ---------------- التنظيف ----------------
 def _clean_targets(kind):
     if kind == "media":
         return [os.path.join(COVER_DIR, "media"), os.path.join(CACHE_DIR, "sgdb_thumbs"),
                 os.path.join(CACHE_DIR, "store_art")]
+    if kind == "web":  # بجانبها storage: دخول المواقع، لا يُمس
+        return [os.path.join(CACHE_DIR, "web", "cache"), os.path.join(CACHE_DIR, "web", "steam-chat", "cache")]
+    if kind == "fonts":
+        import glob
+        return glob.glob(os.path.join(glob.escape(CACHE_DIR), "tmp_fonts*"))
     if kind == "downloads":
         return [os.path.join(CACHE_DIR, "downloads")]
     if kind == "logs":
         return [os.path.join(CACHE_DIR, "logs"), os.path.join(CACHE_DIR, "reports")]
-    if kind == "wine":
-        return [os.path.join(CACHE_DIR, "wineprefix")]
+    if kind == "archives":  # ملفات الألعاب المثبتة فقط؛ الموقوفة والتي تُثبَّت الآن تبقى
+        jobs = [(dl_archive_dir(j["store"], j["title"]), j.get("status")) for j in dl_jobs()]
+        open_ = {d for d, st in jobs if st != "done"}
+        return sorted({d for d, st in jobs if st == "done"} - open_)
     if kind == "orphans":
         return storage_orphan_patch_copies()
     return []
 
 
-def storage_orphan_patch_copies():
-    """مجلدات patch_copies لألعاب لم تعد في المكتبة (المفتاح tr_game_key: رقم ستيم أو الاسم المبسّط)."""
-    d = os.path.join(CACHE_DIR, "patch_copies")
-    if not os.path.isdir(d):
+def _clean_keep(kind, path, now):
+    """ملف لا يُنظَّف الآن: تنزيل جارٍ أو لم يكتمل، أو مثبّت نزل للتو وقد يُفك الآن، أو سجل حديث."""
+    try:
+        age = now - os.path.getmtime(path)
+    except OSError:
+        return True
+    if kind in ("logs", "downloads", "media") and path.lower().endswith(_PARTIAL):
+        return age < 7 * 86400
+    return age < {"logs": 7 * 86400, "downloads": 3600}.get(kind, float("-inf"))
+
+
+def storage_clean_list(kind, now=None, busy=()):
+    """ما سيحذفه تنظيف هذا النوع الآن: [{path، name، files، size}]، وsize ما سيتحرر فعلاً. لا يحذف شيئاً.
+    busy: مجلدات قيد الاستعمال الآن (متصفح مفتوح، تعريب جارٍ)."""
+    if kind not in STORAGE_CLEAN:
         return []
-    keys = set()
-    for e in lib_load():
-        try:
+    now, out = now or time.time(), []
+    for d in _clean_targets(kind):
+        if d in busy or not os.path.isdir(d) or os.path.islink(d):
+            continue
+        files = [(f, disk_row(f)) for f in _disk_files(d) if not _clean_keep(kind, f, now)]
+        files = [(f, r) for f, r in files if r]
+        if files:
+            out.append({"path": d, "name": os.path.basename(d), "files": [f for f, _r in files],
+                        "size": disk_freed([r for _f, r in files])})
+    if kind == "orphans":
+        for x in out:
+            x["name"] = patch_copies_game(x["path"]) or x["name"]
+    return out
+
+
+def patch_copies_game(d):
+    """اسم اللعبة التي حُفظت لها نسخ الباتشات في هذا المجلد (من سجل أي نسخة)."""
+    for m in _patch_copy_metas(d):
+        if m.get("game"):
+            return m["game"]
+    return ""
+
+
+def _patch_copy_metas(d):
+    out = []
+    for n in sorted(os.listdir(d)):
+        if n.endswith(".json"):
+            try:
+                with open(os.path.join(d, n), encoding="utf-8") as f:
+                    m = json.load(f)
+                if isinstance(m, dict):
+                    out.append(m)
+            except (OSError, ValueError):
+                pass
+    return out
+
+
+def storage_orphan_patch_copies():
+    """مجلدات patch_copies لألعاب لم تعد على الجهاز (المفتاح tr_game_key: رقم Steam أو الاسم المبسّط). لعبة أزيلت من المكتبة
+    وملفاتها باقية، أو على قرص غير موصول، ليست محذوفة. وإن لم نعرف كل الألعاب لا نقترح شيئاً."""
+    d = os.path.join(CACHE_DIR, "patch_copies")
+    lib = lib_load()
+    if not os.path.isdir(d) or not lib:  # مكتبة فارغة أو تالفة
+        return []
+    keys, here = set(), set()
+    try:
+        cfg = load_cfg()
+        for e in lib:
             if e.get("path"):
                 keys.add(tr_game_key(e["path"]))
-        except Exception:  # noqa
-            return []  # لا نعرف مفاتيح كل الألعاب: لا نحذف شيئاً
-    return [os.path.join(d, n) for n in os.listdir(d) if n not in keys and os.path.isdir(os.path.join(d, n))]
-
-
-def storage_clean(kind, now=None):
-    """ينظّف نوعاً آمناً من STORAGE_CLEAN ويرجع عدد البايتات المحررة. لا يمس ذاكرة الترجمة ولا الألعاب."""
-    if kind not in STORAGE_CLEAN:
-        return 0
-    now = now or time.time()
-    freed = 0
-    if kind == "archives":  # ملفات الألعاب المثبتة فقط؛ التنزيلات الموقوفة تبقى لتُستأنف
-        import shutil
+        saved = cfg.get("lib_removed_keys") or {}
+        for p in set(cfg.get("lib_removed") or []) | set(saved):
+            if os.path.exists(p) or not os.path.isdir(os.path.dirname(p)):
+                here.add(p)
+                keys.update(k for k in (saved.get(p), tr_game_key(p)) if k)
+        for k, p in store_installed_map().items():  # مثبتة من منصتها وليست في المكتبة
+            here.add(p)
+            keys.update(("steam-" + k[6:] if k.startswith("steam:") else tr_game_key(p), tr_game_key(p)))
         for j in dl_jobs():
-            adir = dl_archive_dir(j["store"], j["title"])
-            if j.get("status") == "done" and os.path.isdir(adir):
-                freed += dir_size(adir)
-                shutil.rmtree(adir, ignore_errors=True)
-        return freed
-    for d in _clean_targets(kind):
-        if not os.path.isdir(d):
+            if j.get("status") != "done" or os.path.isdir(j.get("dest") or ""):
+                keys.add(_name_key(j.get("title") or ""))
+    except Exception:  # noqa
+        return []
+    out = []
+    for n in sorted(os.listdir(d)):
+        p = os.path.join(d, n)
+        if n in keys or not os.path.isdir(p):
             continue
-        for dp, ds, fs in os.walk(d, topdown=False):
-            for f in fs:
-                fp = os.path.join(dp, f)
+        samples = [m for m in _patch_copy_metas(p) if m.get("sample")]
+        if not any(patch_copy_installed(g, m) for g in here if os.path.isdir(g) for m in samples):
+            out.append(p)
+    return out
+
+
+def storage_clean(kind, now=None, busy=()):
+    """ينظّف نوعاً من STORAGE_CLEAN ويعيد ما تحرر من القرص بالبايت (وما نُقل إلى سلة المحذوفات للباتشات، ولا يتحرر حتى تُفرغ).
+    القائمة تُحسب من جديد لحظة الحذف: ما صار قيد الاستعمال بعد عرضها لا يُحذف."""
+    import shutil
+    done = 0
+    for x in storage_clean_list(kind, now, busy):
+        d = x["path"]
+        if kind == "orphans":  # لا تعود وحدها: إلى السلة، وإن تعذرت السلة لا يُحذف شيء
+            if not move_to_trash(d) and not os.path.exists(d):
+                done += x["size"]
+            continue
+        if kind == "fonts":  # المجلد كله أو لا شيء: بقاؤه ناقصاً يمنع تنزيل الخطوط ثانية
+            gone = d if d.endswith(".del") else d + ".del"
+            try:
+                if gone != d:
+                    os.replace(d, gone)
+            except OSError:
+                continue
+            shutil.rmtree(gone, ignore_errors=True)
+            left = disk_freed(disk_rows(gone)) if os.path.isdir(gone) else 0  # ملف مفتوح على Windows: يُنظَّف المرة القادمة
+            done += max(0, x["size"] - left)
+            continue
+        rows = []
+        for f in x["files"]:
+            r = disk_row(f)
+            try:
+                os.remove(f)
+                rows.append(r)
+            except OSError:
+                pass
+        done += x["size"] if len(rows) == len(x["files"]) else disk_freed([r for r in rows if r])
+        for dp, _ds, _fs in os.walk(d, topdown=False):
+            if dp != d or kind == "archives":
                 try:
-                    if os.path.islink(fp):
-                        continue
-                    if kind == "logs" and now - os.path.getmtime(fp) < 7 * 86400:
-                        continue
-                    sz = os.path.getsize(fp)
-                    os.remove(fp)
-                    freed += sz
+                    os.rmdir(dp)  # يُحذف المجلد إن صار فارغاً فقط
                 except OSError:
                     pass
-            if dp != d or kind in ("orphans", "wine"):
-                try:
-                    os.rmdir(dp)  # يُحذف المجلد الفرعي فقط إن صار فارغاً
-                except OSError:
-                    pass
-    return freed
+    return done
+
+
+def storage_clean_measured(kinds, busy=(), wait=4.0):
+    """ينظّف الأنواع ويقيس المساحة الحرة قبل التنظيف وبعده: {"deleted"، "gained"، "free"}. macOS يحررها متأخراً قليلاً."""
+    before = disk_free(CACHE_DIR) or 0
+    n = sum(storage_clean(k, busy=busy) for k in kinds)
+    end, free = time.time() + wait, disk_free(CACHE_DIR) or 0
+    while n > 1 << 20 and free - before < n * 0.95 and time.time() < end:
+        time.sleep(0.25)
+        free = disk_free(CACHE_DIR) or 0
+    return {"deleted": n, "gained": max(0, free - before), "free": free}
+
+
+def storage_result_text(r, kinds, busy=()):
+    """نتيجة التنظيف بجملة: ما زادته المساحة الحرة فعلاً، لا مجموع أحجام الملفات."""
+    iso = lambda n: "\u2068%s\u2069" % fmt_size(n)  # noqa: E731
+    if not r["deleted"]:
+        return "قيد الاستعمال الآن. أغلق المتصفح المدمج والدردشة أو انتظر انتهاء التعريب" if \
+            busy and set(kinds) & {"web", "fonts"} else "لا شيء يحتاج تنظيفاً"
+    if "orphans" in kinds:
+        return "نُقلت إلى سلة المحذوفات، وحجمها %s. تتحرر المساحة حين تفرغ السلة" % iso(r["deleted"])
+    if r["gained"] < r["deleted"] / 2:  # قياس صغير، أو شيء آخر يكتب على القرص الآن
+        return "حُذف %s. المساحة الحرة الآن %s" % (iso(r["deleted"]), iso(r["free"]))
+    return "زادت المساحة الحرة %s، وهي الآن %s" % (iso(r["gained"]), iso(r["free"]))
+
+
+def storage_note(data):
+    """سطر تحت دليل الألوان: المساحة الحرة، وهل الأحجام تقديرية، وما في المجلد ولم يصنعه البرنامج (بالاسم، ولا يُنظَّف)."""
+    iso = lambda s: "\u2068%s\u2069" % s  # noqa: E731
+    out = []
+    if data.get("free"):
+        out.append("المساحة الحرة على القرص %s." % iso(fmt_size(data["free"])))
+    out.append("الأحجام تقديرية: نظام الملفات هنا يتشارك المساحة بين الملفات." if data.get("estimated") else
+               "كل حجم هنا هو ما سيتحرر فعلاً من القرص.")
+    big = [(n, s) for n, s in data.get("unknown") or [] if s >= 5 << 20]
+    if big:
+        out.append("في المجلد ملفات لم يصنعها البرنامج، ولا يلمسها: %s." % "، ".join(
+            iso(("%s (%s)" % (n, fmt_size(s))).replace(" ", "\u00a0")) for n, s in big[:5]))
+    return " ".join(out)
 # ================= مدير التنزيلات: إيقاف مؤقت، استئناف، تحديث، وإعادة تثبيت من الملف المحمّل =================
 DL_STATE = os.path.join(CACHE_DIR, "store_downloads.json")
 DL_LOCK = threading.RLock()
@@ -60586,6 +61006,7 @@ def qt_gui():
                         migrate_game_path(old, new)
                         moved.append((old, new))
                     lib_ensure_marks()
+                    lib_heal_moved()  # نُقلت بإصدار سابق وبقيت بيئتها باسمها القديم
                 except Exception:  # noqa
                     pass
 
@@ -67982,11 +68403,7 @@ def qt_gui():
                                  lambda: store_repair(kind), "وصلت قائمة ألعابك من جديد، والصور تُجلب حين تظهر في المكتبة.", after)
         # ================= دردشة أصدقاء ستيم: فتحها وإشعاراتها وحالة الظهور =================
         def steam_chat_running(self):
-            pr = getattr(self, "steam_chat_proc", None)
-            try:
-                return pr is not None and pr.state() != QtCore.QProcess.ProcessState.NotRunning
-            except RuntimeError:
-                return False
+            return self.web_alive(getattr(self, "steam_chat_proc", None))
 
 
         def steam_chat_open(self, sid=""):
@@ -72430,7 +72847,22 @@ def qt_gui():
             pr.finished.connect(fin)
             script = os.path.abspath(sys.modules[__name__].__file__) if __name__ in sys.modules else os.path.abspath(sys.argv[0])
             pr.start(sys.executable, [script, flag, json.dumps(args, ensure_ascii=False)])
+            if flag == "--web":
+                self.web_procs = [x for x in getattr(self, "web_procs", []) if self.web_alive(x)] + [pr]
             return pr
+
+
+        def web_alive(self, pr):
+            """عملية المتصفح هذه ما زالت تعمل (أو تبدأ)؟"""
+            try:
+                return pr is not None and pr.state() != QtCore.QProcess.ProcessState.NotRunning
+            except RuntimeError:
+                return False
+
+
+        def web_open(self):
+            """نافذة من المتصفح المدمج مفتوحة الآن (غير دردشة Steam)؟"""
+            return any(self.web_alive(x) for x in getattr(self, "web_procs", []))
 
 
         def web_send(self, pr, **cmd):
@@ -74136,6 +74568,10 @@ def qt_gui():
             legend = QtWidgets.QWidget()
             lf = FlowLayout(legend, 16)
             sl.addWidget(legend)
+            note = ar_label("", "setDesc", True)
+            note.hide()
+            sl.addWidget(note)
+            descs = {k: ar_label(desc + ".", "setDesc", True) for k, (_t, desc) in STORAGE_CLEAN.items()}
 
             gamesw = QtWidgets.QWidget()
             gv = QtWidgets.QVBoxLayout(gamesw)
@@ -74150,11 +74586,12 @@ def qt_gui():
             grid.setColumnStretch(0, 1)
             grid.setColumnStretch(1, 1)
             gv.addWidget(grid_w)
-            self.stor_ui = dict(total=total, bar=bar, legend=legend, lf=lf, status=status, grid=grid, gen=0, data=None)
+            self.stor_ui = dict(total=total, bar=bar, legend=legend, lf=lf, status=status, grid=grid, gen=0, data=None, note=note, descs=descs)
             return [
                 group("المساحة", [sumc]),
-                group("التنظيف", [srow(title, desc + ".", button("تنظيف", "pillBtn", lambda k=k: self.storage_clean_ui(k)))
-                                  for k, (title, desc) in STORAGE_CLEAN.items()],
+                group("التنظيف", [srow(title, descs[k], button("حذف" if k in STORAGE_ASK else "تنظيف", "pillBtn",
+                                                                    lambda k=k: self.storage_clean_ui(k)))
+                                  for k, (title, _d) in STORAGE_CLEAN.items()],
                       button("تنظيف المؤقت كله", "pillBtn", self.cache_clear_ui)),
                 group("الألعاب المعرّبة", [gamesw], button("إعادة الحساب", "pillBtn", lambda: self.storage_refresh(force=True))),
                 group("الملفات على جهازك", [srow("مجلد بيانات البرنامج", "ذاكرة الترجمة والأغلفة والسجلات محفوظة هنا على جهازك.", button(
@@ -74204,9 +74641,15 @@ def qt_gui():
                     n = data["kinds"].get(k, 0)
                     if not n:
                         continue
-                    lb = QtWidgets.QLabel('<span style="color:%s">●</span>&nbsp; %s&nbsp; <b>%s</b>' % (col, name, "\u2068%s\u2069" % fmt_size(n)))
+                    lb = QtWidgets.QLabel('\u200f<span style="color:%s">●</span>&nbsp; %s&nbsp; <b>%s</b>' % (col, name, "\u2068%s\u2069" % fmt_size(n)))
                     lb.setObjectName("setDesc")
                     lf.addWidget(lb)
+                for k, lb in ui["descs"].items():
+                    n = (data.get("clean") or {}).get(k, 0)
+                    lb.setText("%s %s. %s." % ("يتحرر" if k != "orphans" else "حجمها", "\u2068%s\u2069" % fmt_size(n), STORAGE_CLEAN[k][1])
+                               if n else "لا شيء منها الآن. %s." % STORAGE_CLEAN[k][1])
+                ui["note"].setText(storage_note(data))
+                ui["note"].show()
                 grid = ui["grid"]
                 while grid.count():
                     it = grid.takeAt(0)
@@ -74261,14 +74704,50 @@ def qt_gui():
             return c
 
 
+        def storage_busy(self):
+            """ما لا يُنظَّف الآن لأنه قيد الاستعمال: مؤقت متصفح مفتوح، وخطوط Unity أثناء التعريب."""
+            web, out = os.path.join(CACHE_DIR, "web"), []
+            if self.web_open():
+                out.append(os.path.join(web, "cache"))
+            if self.steam_chat_running():
+                out.append(os.path.join(web, "steam-chat", "cache"))
+            if self.busy:
+                out.append(os.path.join(CACHE_DIR, "tmp_fonts"))
+            return out
+
+
         def storage_clean_ui(self, kind):
+            """تنظيف نوع واحد. المؤقت مباشرة، وما يحتاج قرار اللاعب (STORAGE_ASK) بعد أن يرى بنوده وأحجامها."""
             title = STORAGE_CLEAN.get(kind, ("", ""))[0]
+            if kind not in STORAGE_ASK:
+                return self.storage_clean_run([kind], title)
+
+            def ask(items):
+                if not items:
+                    return self.toast(title, "لا شيء منها الآن")
+                lines = ["• \u2068%s\u2069: \u2068%s\u2069" % (x["name"], fmt_size(x["size"])) for x in items[:12]]
+                if len(items) > 12:
+                    lines.append("وبقيتها: %d" % (len(items) - 12))
+                r = QtWidgets.QMessageBox.question(
+                    self, "حذف " + title, "%s\n\n%s.\n\nحذفها؟" % ("\n".join(lines), STORAGE_CLEAN[kind][1]),
+                    QtWidgets.QMessageBox.StandardButton.Yes | QtWidgets.QMessageBox.StandardButton.No,
+                    QtWidgets.QMessageBox.StandardButton.No)
+                if r == QtWidgets.QMessageBox.StandardButton.Yes:
+                    self.storage_clean_run([kind], title)
 
             def job():
-                freed = storage_clean(kind)
-                self.bridge.ui.emit(lambda: (self.toast("✔ تنظيف: " + title, "حُرّرت %s" % fmt_size(freed)
-                                                        if freed else "لا شيء يحتاج تنظيفاً"),
-                                             self.storage_refresh(force=True)))
+                items = storage_clean_list(kind)
+                self.bridge.ui.emit(lambda: ask(items))
+            threading.Thread(target=job, daemon=True).start()
+
+
+        def storage_clean_run(self, kinds, title):
+            """ينظّف في الخلفية، ثم يقول كم زادت المساحة الحرة فعلاً بقياسها قبل التنظيف وبعده."""
+            busy = self.storage_busy()
+
+            def job():
+                r = storage_clean_measured(kinds, busy)
+                self.bridge.ui.emit(lambda: (self.toast(title, storage_result_text(r, kinds, busy)), self.storage_refresh(force=True)))
             threading.Thread(target=job, daemon=True).start()
 
 
@@ -74657,19 +75136,14 @@ def qt_gui():
 
 
         def cache_clear_ui(self):
-            """«تنظيف المؤقت كله»: الصور والمقاطع والتنزيلات والسجلات القديمة (تُعاد عند الحاجة)."""
+            """«تنظيف المؤقت كله»: كل ما في STORAGE_TEMP، بعد سؤال واحد."""
             r = QtWidgets.QMessageBox.question(
                 self, "تنظيف المؤقت كله",
-                "يُحذف المؤقت فقط: صور ومقاطع صفحات الألعاب، ملفات التنزيل المستخدمة، والسجلات الأقدم من 7 أيام.\n\n"
-                "لا تُمس ترجماتك ولا ألعابك ولا الأغلفة التي اخترتها بنفسك. متابعة؟")
-            if r != QtWidgets.QMessageBox.StandardButton.Yes:
-                return
-
-            def job():
-                freed = sum(storage_clean(k) for k in ("media", "downloads", "logs"))
-                self.bridge.ui.emit(lambda: (self.toast("✔ نُظّف المؤقت كله", "حُرّرت %s" % fmt_size(freed)),
-                                             self.storage_refresh(force=True)))
-            threading.Thread(target=job, daemon=True).start()
+                "يُنظَّف المؤقت فقط: %s.\n\n"
+                "لا تُمس ترجماتك ولا ألعابك ولا حفظها ولا الأغلفة التي اخترتها بنفسك. متابعة؟"
+                % "، و".join(STORAGE_CLEAN[k][0] for k in STORAGE_TEMP))
+            if r == QtWidgets.QMessageBox.StandardButton.Yes:
+                self.storage_clean_run(STORAGE_TEMP, "تنظيف المؤقت كله")
         # ================= التنقل والسمات =================
         def go(self, i):
             if self.pages.currentIndex() == 1 and i != 1 and self.dirty:
@@ -80659,7 +81133,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 40), ('core/startup_guard.py', 948), ('core/telemetry.py', 1231), ('core/safe_archive.py', 1516), ('core/arabic_text.py', 1663), ('engines/formats_basic.py', 2149), ('engines/renpy_qsp_formats.py', 2780), ('engines/rgss_formats.py', 3520), ('engines/twine_tyrano_godot_formats.py', 4735), ('engines/more_engines.py', 5124), ('engines/web_story.py', 5929), ('engines/gamemaker.py', 6154), ('engines/system4.py', 6734), ('engines/electron_js.py', 7173), ('engines/pgmmv.py', 7659), ('translation/translator.py', 7999), ('engines/presets_detect.py', 9235), ('engines/html_unreal_wolf.py', 9760), ('engines/wolf_archive3.py', 11522), ('engines/godot_kirikiri.py', 11662), ('engines/artemis.py', 12520), ('engines/libgdx_java.py', 12846), ('platform/install_patches.py', 13533), ('engines/unity_infile.py', 15021), ('engines/fonts_live_hooks.py', 17012), ('engines/ue4ss_vtable_427.py', 19640), ('engines/ue4ss_compat.py', 20282), ('engines/ue_live_fonts.py', 20530), ('engines/ue_live_edit.py', 20788), ('engines/renpy_runtime.py', 21047), ('engines/renpy_web.py', 22637), ('translation/original_mode.py', 22741), ('translation/names_live_server.py', 22920), ('translation/controller.py', 23748), ('library/library.py', 24948), ('library/library_views.py', 26034), ('library/covers_sgdb.py', 26130), ('library/youtube.py', 27294), ('library/versions_discovery.py', 27436), ('library/store_secret.py', 28042), ('library/stores.py', 28123), ('library/settings_map.py', 29594), ('library/steam_agent.py', 29632), ('library/storage.py', 29862), ('library/downloads.py', 30054), ('library/steam_app.py', 30731), ('library/steamcmd.py', 30772), ('library/dl_engine.py', 31092), ('library/gog_files.py', 31527), ('library/epic_files.py', 32328), ('library/amazon_api.py', 32924), ('library/amazon_files.py', 33065), ('library/cloud_sync.py', 33398), ('library/gog_cloud.py', 33818), ('library/epic_cloud.py', 34004), ('library/gog_play.py', 34218), ('library/game_versions.py', 34296), ('library/shops.py', 34474), ('library/shop_front.py', 35055), ('runners/wine_nwjs.py', 35171), ('runners/rpgm_plugin_names.py', 36186), ('runners/wine_packages.py', 36293), ('runners/graphics.py', 36781), ('runners/wine_base.py', 36956), ('runners/steam_windows.py', 37074), ('runners/steam_library.py', 37929), ('runners/steam_verify.py', 38044), ('runners/steam_session.py', 38120), ('runners/steam_quiet.py', 38402), ('runners/steam_exit.py', 38447), ('runners/steam_offline.py', 38529), ('runners/steam_cloud.py', 38605), ('runners/steam_settings.py', 38699), ('library/steam_profile.py', 38927), ('library/store_card.py', 39108), ('library/itch_oauth.py', 39190), ('library/steam_local.py', 39269), ('library/install_options.py', 39425), ('library/game_facts.py', 39645), ('library/patch_index.py', 39914), ('library/steam_uninstall.py', 39974), ('runners/qsp_mkxp.py', 40066), ('runners/godot_runner.py', 41413), ('runners/love_nw_runner.py', 41555), ('runners/electron_runner.py', 41736), ('support/report_clean.py', 41902), ('support/report_digest.py', 42225), ('support/reports.py', 42372), ('support/fd_watch.py', 43180), ('launch/plan.py', 43268), ('launch/needs.py', 43497), ('launch/session.py', 43555), ('launch/profile.py', 43629), ('launch/fallback.py', 43742), ('engines/renpy_sdk_xunity.py', 43780), ('translation/arabize_game.py', 44232), ('translation/chat_refine.py', 44882), ('translation/faithful_lines.py', 45040), ('translation/game_card.py', 45276), ('translation/game_world.py', 45354), ('translation/game_glossary.py', 45436), ('screen/screen_core.py', 45931), ('screen/screen_lang.py', 49523), ('screen/anti_cheat.py', 49731), ('screen/screen_translate.py', 49791), ('screen/screen_context.py', 49970), ('screen/screen_scroll.py', 50243), ('ui/cli.py', 50397), ('ui/tk_gui.py', 50467), ('ui/design_tokens.py', 51032), ('ui/nav_map.py', 51081), ('ui/qt_config.py', 51111), ('ui/qt_start.py', 51680), ('ui/widgets_basic.py', 51866), ('ui/widgets_pages.py', 53970), ('ui/widgets_shop.py', 55596), ('ui/lib_cards.py', 56005), ('ui/lib_grid.py', 56430), ('ui/lib_list.py', 57047), ('ui/lib_recent.py', 57196), ('ui/lib_view_panel.py', 57457), ('ui/widgets_platform.py', 57524), ('bigscreen/big_shelf.py', 57683), ('ui/screen_overlay.py', 57999), ('ui/web_portal.py', 59535), ('ui/main_window.py', 59587), ('bigscreen/main_bigscreen.py', 59960), ('ui/main_library.py', 60156), ('ui/main_lib_owned.py', 60857), ('ui/main_lib_views.py', 60997), ('ui/main_game_page.py', 61126), ('ui/main_game_sections.py', 61819), ('ui/main_game_layouts.py', 62087), ('ui/main_game_settings.py', 62302), ('ui/main_game_quality.py', 62413), ('ui/main_operations.py', 62580), ('ui/main_downloads.py', 64032), ('ui/main_dl_library.py', 64769), ('ui/main_dl_app.py', 64934), ('ui/main_game_update.py', 65021), ('ui/main_play.py', 65274), ('ui/main_steam.py', 66266), ('ui/main_platform.py', 66416), ('ui/main_steam_settings.py', 66760), ('ui/main_steam_card.py', 66941), ('ui/main_store_card.py', 67171), ('ui/main_store_game.py', 67312), ('ui/main_store_cloud.py', 67481), ('ui/main_epic.py', 67709), ('ui/main_amazon.py', 67759), ('ui/main_store_play.py', 67788), ('ui/main_platform_settings.py', 67817), ('ui/main_store_settings.py', 67920), ('ui/main_steam_chat.py', 67983), ('ui/main_steam_exit.py', 68068), ('ui/main_steam_game.py', 68105), ('ui/main_game_addons.py', 68385), ('ui/main_game_patches.py', 68654), ('ui/launch_panel.py', 68727), ('ui/main_screen.py', 68818), ('update/main_update.py', 69523), ('ui/main_accounts_media.py', 69651), ('ui/main_stores.py', 70352), ('ui/main_shops.py', 71247), ('ui/main_shop_front.py', 71779), ('ui/main_shop_game.py', 71913), ('ui/install_dialog.py', 72094), ('ui/main_web.py', 72369), ('ui/main_store_login.py', 72617), ('ui/main_pages.py', 72893), ('ui/main_settings.py', 73409), ('ui/main_dialogs.py', 74074), ('ui/main_settings_extra.py', 74120), ('ui/main_nav.py', 74673), ('ui/main_jobs.py', 74960), ('ui/main_chat_refine.py', 75789), ('ui/main_glossary.py', 75962), ('ui/main_editor.py', 76252), ('ui/main_shared.py', 76648), ('bigscreen/gamepad.py', 76963), ('ui/qt_run.py', 78197), ('update/runtime_update.py', 78372), ('update/web_login_head.py', 78703), ('update/web_helper.py', 78815), ('update/steam_chat.py', 79367), ('update/sync.py', 79555), ('library/shared_library.py', 79785), ('update/icons.py', 80201), ('update/launch.py', 80663)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 40), ('core/startup_guard.py', 958), ('core/telemetry.py', 1241), ('core/safe_archive.py', 1526), ('core/arabic_text.py', 1673), ('engines/formats_basic.py', 2159), ('engines/renpy_qsp_formats.py', 2790), ('engines/rgss_formats.py', 3530), ('engines/twine_tyrano_godot_formats.py', 4745), ('engines/more_engines.py', 5134), ('engines/web_story.py', 5939), ('engines/gamemaker.py', 6164), ('engines/system4.py', 6744), ('engines/electron_js.py', 7183), ('engines/pgmmv.py', 7669), ('translation/translator.py', 8009), ('engines/presets_detect.py', 9245), ('engines/html_unreal_wolf.py', 9770), ('engines/wolf_archive3.py', 11532), ('engines/godot_kirikiri.py', 11672), ('engines/artemis.py', 12530), ('engines/libgdx_java.py', 12856), ('platform/install_patches.py', 13543), ('engines/unity_infile.py', 15031), ('engines/fonts_live_hooks.py', 17022), ('engines/ue4ss_vtable_427.py', 19650), ('engines/ue4ss_compat.py', 20292), ('engines/ue_live_fonts.py', 20540), ('engines/ue_live_edit.py', 20798), ('engines/renpy_runtime.py', 21057), ('engines/renpy_web.py', 22647), ('translation/original_mode.py', 22751), ('translation/names_live_server.py', 22930), ('translation/controller.py', 23758), ('library/library.py', 24958), ('library/library_views.py', 26101), ('library/covers_sgdb.py', 26197), ('library/youtube.py', 27361), ('library/versions_discovery.py', 27503), ('library/store_secret.py', 28109), ('library/stores.py', 28190), ('library/settings_map.py', 29661), ('library/steam_agent.py', 29699), ('library/storage.py', 29929), ('library/downloads.py', 30474), ('library/steam_app.py', 31151), ('library/steamcmd.py', 31192), ('library/dl_engine.py', 31512), ('library/gog_files.py', 31947), ('library/epic_files.py', 32748), ('library/amazon_api.py', 33344), ('library/amazon_files.py', 33485), ('library/cloud_sync.py', 33818), ('library/gog_cloud.py', 34238), ('library/epic_cloud.py', 34424), ('library/gog_play.py', 34638), ('library/game_versions.py', 34716), ('library/shops.py', 34894), ('library/shop_front.py', 35475), ('runners/wine_nwjs.py', 35591), ('runners/rpgm_plugin_names.py', 36606), ('runners/wine_packages.py', 36713), ('runners/graphics.py', 37201), ('runners/wine_base.py', 37376), ('runners/steam_windows.py', 37494), ('runners/steam_library.py', 38349), ('runners/steam_verify.py', 38464), ('runners/steam_session.py', 38540), ('runners/steam_quiet.py', 38822), ('runners/steam_exit.py', 38867), ('runners/steam_offline.py', 38949), ('runners/steam_cloud.py', 39025), ('runners/steam_settings.py', 39119), ('library/steam_profile.py', 39347), ('library/store_card.py', 39528), ('library/itch_oauth.py', 39610), ('library/steam_local.py', 39689), ('library/install_options.py', 39845), ('library/game_facts.py', 40065), ('library/patch_index.py', 40334), ('library/steam_uninstall.py', 40394), ('runners/qsp_mkxp.py', 40486), ('runners/godot_runner.py', 41833), ('runners/love_nw_runner.py', 41975), ('runners/electron_runner.py', 42156), ('support/report_clean.py', 42322), ('support/report_digest.py', 42645), ('support/reports.py', 42792), ('support/fd_watch.py', 43600), ('launch/plan.py', 43688), ('launch/needs.py', 43917), ('launch/session.py', 43975), ('launch/profile.py', 44049), ('launch/fallback.py', 44162), ('engines/renpy_sdk_xunity.py', 44200), ('translation/arabize_game.py', 44652), ('translation/chat_refine.py', 45302), ('translation/faithful_lines.py', 45460), ('translation/game_card.py', 45696), ('translation/game_world.py', 45774), ('translation/game_glossary.py', 45856), ('screen/screen_core.py', 46351), ('screen/screen_lang.py', 49943), ('screen/anti_cheat.py', 50151), ('screen/screen_translate.py', 50211), ('screen/screen_context.py', 50390), ('screen/screen_scroll.py', 50663), ('ui/cli.py', 50817), ('ui/tk_gui.py', 50887), ('ui/design_tokens.py', 51452), ('ui/nav_map.py', 51501), ('ui/qt_config.py', 51531), ('ui/qt_start.py', 52100), ('ui/widgets_basic.py', 52286), ('ui/widgets_pages.py', 54390), ('ui/widgets_shop.py', 56016), ('ui/lib_cards.py', 56425), ('ui/lib_grid.py', 56850), ('ui/lib_list.py', 57467), ('ui/lib_recent.py', 57616), ('ui/lib_view_panel.py', 57877), ('ui/widgets_platform.py', 57944), ('bigscreen/big_shelf.py', 58103), ('ui/screen_overlay.py', 58419), ('ui/web_portal.py', 59955), ('ui/main_window.py', 60007), ('bigscreen/main_bigscreen.py', 60380), ('ui/main_library.py', 60576), ('ui/main_lib_owned.py', 61278), ('ui/main_lib_views.py', 61418), ('ui/main_game_page.py', 61547), ('ui/main_game_sections.py', 62240), ('ui/main_game_layouts.py', 62508), ('ui/main_game_settings.py', 62723), ('ui/main_game_quality.py', 62834), ('ui/main_operations.py', 63001), ('ui/main_downloads.py', 64453), ('ui/main_dl_library.py', 65190), ('ui/main_dl_app.py', 65355), ('ui/main_game_update.py', 65442), ('ui/main_play.py', 65695), ('ui/main_steam.py', 66687), ('ui/main_platform.py', 66837), ('ui/main_steam_settings.py', 67181), ('ui/main_steam_card.py', 67362), ('ui/main_store_card.py', 67592), ('ui/main_store_game.py', 67733), ('ui/main_store_cloud.py', 67902), ('ui/main_epic.py', 68130), ('ui/main_amazon.py', 68180), ('ui/main_store_play.py', 68209), ('ui/main_platform_settings.py', 68238), ('ui/main_store_settings.py', 68341), ('ui/main_steam_chat.py', 68404), ('ui/main_steam_exit.py', 68485), ('ui/main_steam_game.py', 68522), ('ui/main_game_addons.py', 68802), ('ui/main_game_patches.py', 69071), ('ui/launch_panel.py', 69144), ('ui/main_screen.py', 69235), ('update/main_update.py', 69940), ('ui/main_accounts_media.py', 70068), ('ui/main_stores.py', 70769), ('ui/main_shops.py', 71664), ('ui/main_shop_front.py', 72196), ('ui/main_shop_game.py', 72330), ('ui/install_dialog.py', 72511), ('ui/main_web.py', 72786), ('ui/main_store_login.py', 73049), ('ui/main_pages.py', 73325), ('ui/main_settings.py', 73841), ('ui/main_dialogs.py', 74506), ('ui/main_settings_extra.py', 74552), ('ui/main_nav.py', 75147), ('ui/main_jobs.py', 75434), ('ui/main_chat_refine.py', 76263), ('ui/main_glossary.py', 76436), ('ui/main_editor.py', 76726), ('ui/main_shared.py', 77122), ('bigscreen/gamepad.py', 77437), ('ui/qt_run.py', 78671), ('update/runtime_update.py', 78846), ('update/web_login_head.py', 79177), ('update/web_helper.py', 79289), ('update/steam_chat.py', 79841), ('update/sync.py', 80029), ('library/shared_library.py', 80259), ('update/icons.py', 80675), ('update/launch.py', 81137)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)
