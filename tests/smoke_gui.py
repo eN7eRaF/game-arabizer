@@ -1625,7 +1625,7 @@ def drive():
         pj_.memory[src_] = "جملة فيها %s هنا" % term_
         app_mod.save_project(inf_, pj_, {}, cb_)
         keep_ = {k_: v_ for k_, v_ in app_mod.load_project(renpy, cb_)[1].memory.items() if term_ not in k_}
-        app_mod.names_save(renpy, [[term_, "مصطلحي"]] + app_mod.names_load(renpy))
+        app_mod.terms_edit(renpy, {term_: "مصطلحي"})  # كما يكتبه اللاعب: يُفرض ولو كان كلمة عادية (Welcome)
         n0_ = len(w.ops_done)
         w.open_game(renpy)
         yield 400

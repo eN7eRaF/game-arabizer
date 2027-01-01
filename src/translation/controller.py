@@ -632,6 +632,44 @@ waitress bartender secretary neighbor neighbour landlady landlord manager driver
 crowd customer client friend coach photographer""".split())
 
 
+# كلمات عادية تكتبها الألعاب بحرف كبير وسط الجملة (زر، أو أول عبارة) فتبدو أسماء: «Wait for me» ← «انتظر لي»،
+# و«a Core» ← «كور». لا تُثبَّت إلا لشخصية بهذا الاسم، أو إن كتبها اللاعب بيده. ما هو اسم شخص أيضاً ليس هنا (Chase، Grant)
+_PLAIN_WORDS = set("""wait yawn core begin stop continue finish cancel confirm accept decline select choose press hold release open close enter
+leave return back next previous come came gone going get got give gave given take took taken make made let lets put keep
+kept see saw seen look looking watch listen hear heard speak talk tell told say said ask answer read write written think
+thought know known understand remember forget forgot forgotten believe want need like love hate feel felt find found lose
+lost win won fight attack defend guard run walk jump climb swim fly sit stand sleep wake rest eat drink cook buy sell pay
+trade use using used equip remove add drop pick throw catch caught push pull turn move follow lead bring carry send sent
+receive build create destroy break broken repair fix change changed improve upgrade increase decrease raise lower began end
+ended die died dead live alive born grow kill killed hurt healed help helped save saved protect try tried fail failed
+succeed please thanks thank sorry hello goodbye welcome congratulations yes yeah yep nope maybe perhaps sure fine good great
+nice bad worse worst better best big little large huge tiny short high low old new early late fast slow easy hard strong
+weak full empty hot cold warm cool heavy soft clean dirty wet dry dear real true false right wrong same different other
+another such only even also too very much many more most less least some any every each none nothing something anything
+everything someone somebody anyone anybody everybody nobody somewhere anywhere everywhere nowhere here there where when why
+how what who which whose whom while until unless because since before after during again always never often sometimes soon
+now then today tonight tomorrow yesterday already still yet ever once twice later just really quite almost enough instead
+together alone away far near inside outside above below under over between behind around across along through without within
+against about up down off out into onto upon from with this that these those and but not nor one two three four five six
+seven eight nine ten hundred thousand first second third last half time times day days week weeks month months year years
+hour hours minute minutes moment thing things way ways place places part parts piece pieces people person name names number
+level levels point points item items option options setting settings chapter episode mission quest task reward money damage
+health power energy speed strength defense skill skills type size color colour amount total result results information
+warning error note hint tip question problem reason idea plan game games player players enemy enemies friend friends family
+house home room door window table chair bed kitchen bathroom bedroom school class work job food floor wall street road car
+phone letter book picture music song""".split())
+
+
+def names_ordinary(root, pairs=None):
+    """ما في قاموس اللعبة من كلمات عادية (Wait، Core) لا تُفرض داخل الجمل: تُترجم مع جملتها. القاموس نفسه لا يُمس."""
+    cand = [en for en, *_ in (names_load(root) if pairs is None else pairs) if en.lower() in _PLAIN_WORDS]
+    if not cand:
+        return set()
+    terms, mine = glossary_meta(root)["terms"], set((lib_get(root) or {}).get("terms_mine") or ())
+    return {en for en in cand if en not in mine and (terms.get(en) or {}).get("kind") != "person"
+            and (terms.get(en) or {}).get("ar") in (None, dict((x[0], x[1]) for x in pairs or names_load(root)).get(en))}
+
+
 def names_path(root):
     import hashlib
     return os.path.join(CACHE_DIR, "names", hashlib.md5(os.path.abspath(root).encode("utf-8")).hexdigest()[:12] + ".json")
@@ -694,7 +732,8 @@ def names_in_texts(texts, min_count=3, limit=40):
                 continue  # أول الجملة: الحرف الكبير لا يدل على اسم
             mid[m.group(1)] += 1
     out = [w for w, c in mid.most_common() if c >= min_count and w.lower() not in lower
-           and w.lower() not in KIN_WORDS and w.lower() not in NAME_STOP and w.lower() not in _NOT_NAMES and not is_sound(w)]
+           and w.lower() not in KIN_WORDS and w.lower() not in NAME_STOP and w.lower() not in _NOT_NAMES
+           and w.lower() not in _PLAIN_WORDS and not is_sound(w)]
     out += [s for s, c in speakers.most_common() if c >= 2 and s.lower() not in KIN_WORDS and s not in out]
     return out[:limit]
 
@@ -998,7 +1037,8 @@ def names_apply(root, old=None):
     pairs = [(a, b) for a, b in ((x[0], x[1]) for x in names_load(root)) if a and b]
     old = names_applied(root) if old is None else old
     old = old or {}
-    rules = glossary_rules(pairs, {en: [o] for en, o in old.items()})
+    plain = names_ordinary(root)
+    rules = glossary_rules([x for x in pairs if x[0] not in plain], {en: [o] for en, o in old.items()})
     changed = 0
     for fp in _memory_files(root):
         try:
@@ -1032,7 +1072,9 @@ def names_applied_save(root, pairs):
 def names_glossary(root):
     """أسماء اللعبة بصيغة المسرد (حساسة لحالة الأحرف حتى لا تُستبدل كلمات عادية).
     العنصر الرابع: كلمة قرابة (Sis، Mommy) تُترجم بمعناها داخل الجمل ولا تُجمَّد."""
-    return [(a, b, True, is_kin(a)) for a, b in names_load(root) if a and b] if root else []
+    pairs = names_load(root) if root else []
+    plain = names_ordinary(root, pairs) if pairs else ()
+    return [(a, b, True, is_kin(a)) for a, b in pairs if a and b and a not in plain]
 
 
 KIN_WORDS = set("""mom mommy mommie momma mama mum mummy mother dad daddy father papa sis sister sissy bro brother

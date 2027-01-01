@@ -34,7 +34,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.222.0"
+VERSION = "5.223.0"
 
 PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل عند الفتح، ويُغلق البرنامج بعد انتهائها (اختصار Steam)
 # ---------------- ملاحظات التحديث (قسم «ملاحظات التحديث» في الإعدادات) ----------------
@@ -43,6 +43,11 @@ PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل ع
 # النوع من رقم الإصدار: آخر رقم 0 ← «تحديث كبير»، وغيره ← «إصلاح سريع» (يُغيَّر بـ "kind" عند الحاجة).
 
 PATCH_NOTES = [
+    {"v": "5.223.0", "date": "2027-01-01", "rearabize": True, "items": [
+        "ترجمة Google أدق حين يُذكر اسم شخصية: «Are you cold, Iris?» صارت «هل أنتِ باردة يا ايريس؟» لا «هل أنت بارد، ايريس؟». الاسم يُكتب كما في قاموس اللعبة دائماً",
+        "جملة مقسومة على سطرين أو أكثر تُترجم كاملة ثم تعود إلى عدد أسطرها، فلا تُترجم كل قطعة وحدها",
+        "التأتأة لم تعد تفسد الجملة: «Y-You can do more» كانت تبدأ بـ«نعم»",
+        "كلمات عادية مثل Wait وCore لا تُعامل كأسماء شخصيات: «Wait for me here» كانت «انتظر لي هنا». ما كتبته بيدك في قاموس اللعبة يبقى كما هو"]},
     {"v": "5.222.0", "date": "2027-01-01", "rearabize": True, "items": [
         "ألعاب WOLF RPG القديمة (2.x): أزرار شاشة البداية والقوائم المرسومة داخل صور تُعرَّب أيضاً. يقرأ البرنامج الكتابة من الصورة، ويرسم العربي مكانها بلونها وحجمها",
         "كتابة فوق رسم، أو شعار متدرج الألوان، تبقى كما هي حتى لا تتلف الصورة. والصور الأصلية محفوظة، و«استرجاع الأصل» يعيدها",
@@ -9147,7 +9152,7 @@ class Translator:
         m = masked.replace("\r\n", "\n").replace("\n", " ⟦L⟧ ")
         out = self._google(m)
         out = re.sub(r"\s*⟦\s*L\s*⟧\s*", "\n", out)
-        return restore_tokens(out, toks)
+        return out if toks is None else restore_tokens(out, toks)
 
     def _google_seg(self, masked, toks):
         """ترجمة مجزأة: نقسم النص عند الوسوم وفواصل الأسطر، نترجم القطع النصية فقط (على دفعات)
@@ -9155,7 +9160,7 @@ class Translator:
         parts = re.split(r"(⟦[^⟧]*⟧|\r?\n)", masked)
         idx = [i for i, p in enumerate(parts) if re.search(r"[^\W\d_]", p)]
         if not idx:
-            return restore_tokens(masked, toks)
+            return masked if toks is None else restore_tokens(masked, toks)
         out = list(parts)
         groups, cur, size = [], [], 0
         for i in idx:
@@ -9185,10 +9190,50 @@ class Translator:
                 lead = p[:len(p) - len(p.lstrip())]
                 trail = p[len(p.rstrip()):]
                 out[i] = lead + t.strip() + trail
-        return restore_tokens("".join(out), toks)
+        return "".join(out) if toks is None else restore_tokens("".join(out), toks)
+
+    def _google_names(self, names):
+        """{الاسم: ما يكتبه Google له وحده}. طلب واحد لكل الأسماء الجديدة، وفشله لا يوقف شيئاً."""
+        new = [n for n in dict.fromkeys(names) if (self.source_lang, n) not in _NAME_ALONE]
+        for i in range(0, len(new), 40):
+            part = new[i:i + 40]
+            try:
+                got = self._google("\n".join(part)).split("\n")
+            except Exception:  # noqa
+                break
+            if len(got) == len(part):
+                _NAME_ALONE.update({(self.source_lang, n): t.strip(" .،") for n, t in zip(part, got)})
+        return {n: _NAME_ALONE.get((self.source_lang, n)) for n in names}
 
     def _google_all(self, items, progress, stop):
-        """ترجمة Google على دفعات (عدة نصوص في طلب واحد) مع 4 خيوط متوازية."""
+        """ترجمة Google: الجملة كما تُقرأ (google_lines.py) أولاً، ثم ما لم يُعرف مكان أسمائه أو أسطره بالرموز."""
+        items = [(src, unstutter(m, self.glossary), toks) for src, m, toks in items]
+        asks = {} if self.quick else {src: a for src, a in ((src, GoogleAsk(m, toks, self.glossary)) for src, m, toks in items)
+                                      if a.changed}  # quick: شاشة تنتظر، فلا طلب ثانٍ
+        if not asks:
+            return self._google_run(items, progress, stop)
+        alone = self._google_names([en for a in asks.values() for en, _ in a.names])
+        redo = []
+
+        def back(src, tr):
+            tr = asks[src].back(tr, alone)
+            if tr is None:
+                redo.append(src)
+            return tr
+        total = len(items)
+        result, errors = self._google_run([(src, asks[src].text, None) if src in asks else (src, m, toks) for src, m, toks in items],
+                                          progress and (lambda d, _n: progress(d - len(redo), total)), stop, back)
+        if redo:
+            left, base = set(redo), total - len(redo)
+            res, errs = self._google_run([it for it in items if it[0] in left],
+                                         progress and (lambda d, _n: progress(base + d, total)), stop)
+            result.update(res)
+            errors += errs
+        return result, errors
+
+    def _google_run(self, items, progress, stop, back=None):
+        """ترجمة Google على دفعات (عدة نصوص في طلب واحد) مع خيطين متوازيين. نص بلا وسوم (None): back يعيدها إليه، أو يطلب
+        إعادته بأن يعيد None."""
         from concurrent.futures import ThreadPoolExecutor
         result, errors, lock = {}, [], threading.Lock()
         batches, cur, size = [], [], 0
@@ -9231,13 +9276,17 @@ class Translator:
                     if len(lines) == len(batch):
                         outs = []
                         for (src, _, toks), l in zip(batch, lines):
-                            tr = restore_tokens(re.sub(r"\s*⟦\s*L\s*⟧\s*", "\n", l.strip()), toks)
+                            tr = re.sub(r"\s*⟦\s*L\s*⟧\s*", "\n", l.strip())
+                            tr = tr if toks is None else restore_tokens(tr, toks)
                             outs.append((src, tr, None) if tr is not None else single(src, _m(batch, src), toks))
                 except Exception as e:  # noqa
                     outs = [(src, None, str(e)) for src, _, _ in batch] if self.quick else None
             if outs is None:
                 outs = [single(s, m, t) for s, m, t in batch]
+            raw = {s for s, _, t in batch if t is None}
             with lock:
+                outs = [(s, back(s, t) if t is not None and s in raw else t, e) for s, t, e in outs]
+                outs = [o for o in outs if o[1] is not None or o[2] is not None]
                 tr_recent_add(stop, [(src, self._unglos(tr)) for src, tr, _ in outs if tr is not None])
                 for src, tr, err in outs:
                     if tr is not None:
@@ -9981,6 +10030,88 @@ def ue_sounds(root):
             if new != plain:
                 fixed[k] = new
     return ue_live_save(root, fixed, lambda m: None) if fixed else 0
+# ---------------- كيف تصل الجملة إلى Google: الاسم كلمةً لا رمزاً، والجملة المقسومة سطراً واحداً، وبلا تأتأة ----------------
+# قياس 2027-01-01 على 92 جملة من ألعاب المستخدم: الرمز مكان الاسم يضيّع التأنيث وترتيب الكلام، وكل سطر وحده يُترجم جملةً
+# ناقصة، و«Y-You» تُقرأ «نعم». ما لم يُعرف فيه مكان الاسم أو السطر يُعاد بالطريقة القديمة، فلا يضيع اسم ولا وسم.
+_STUTTER = re.compile(r"(?<![\w'’\-⟧])([A-Za-z])-(?:\1-)*(?:(\1[A-Za-z]+|[IiAa](?![A-Za-z]))|⟦G(\d+)⟧)(?![\w\-])", re.I)
+# سطر آخره إحدى هذه لم تكتمل جملته، ولو بدأ التالي بحرف كبير («added to the / Aquarium Library»)
+_ASK_OPEN_END = set("""a an the of to in on at by for from with and or but nor as than into onto my your his her its our their this
+that these those is are was were be been am will would can could should must may might has have had not very""".split())
+_LINE_WORD = re.compile(r"[^\W\d_][^\W_]*(?:['’\-][^\W_]+)*")
+_ASK_NAME = re.compile(r"[A-Z][A-Za-z'’.\-]*(?: [A-Za-z'’.\-]+)*")
+_NAME_ALONE = {}  # (اللغة، الاسم) ← ما يكتبه Google للاسم وحده: به يُعرف مكانه في الجملة
+
+
+def unstutter(masked, glossary=()):
+    """«Y-You» ← «You»، و«K-K-Kain» ← «Kain». ما ليس تأتأة يبقى (T-shirt، X-ray، D-Day)."""
+    def rep(m):
+        word = m.group(2)
+        if word is None:
+            i = int(m.group(3))
+            same = i < len(glossary) and glossary[i][0][:1].lower() == m.group(1).lower()
+            return "⟦G%d⟧" % i if same else m.group(0)
+        if word[0].lower() != m.group(1).lower() or m.group(0) == "D-Day":
+            return m.group(0)
+        return word[0].upper() + word[1:] if m.group(1).isupper() else word
+    return _STUTTER.sub(rep, masked) if "-" in masked else masked
+
+
+def join_split_lines(masked):
+    """(النص وقد وُصلت أسطر الجملة الواحدة، عدد أسطر كل سطر فيه)، أو (النص، None) إن لم تكن فيه جملة مقسومة."""
+    lines = re.split(r"\r?\n", masked)
+    out, sizes = [lines[0]], [1]
+    for a, b in zip(lines, lines[1:]):
+        words, last = _LINE_WORD.findall(re.sub("⟦[^⟧]*⟧", "ا", a)), re.search(r"([A-Za-z'’]+)\s*$", a)
+        open_ = len(words) >= 3 and sizes[-1] < 8 and (
+            bool(re.search(r"(?:[a-z,'’]|⟦G\d+⟧)\s*$", a)) and bool(re.match(r"[a-z]", b)) or
+            bool(last) and last.group(1).lower() in _ASK_OPEN_END and bool(re.match(r"[A-Z]|⟦G\d+⟧", b)))
+        if open_ and len(words) + len(_LINE_WORD.findall(b)) >= 6:
+            out[-1] = out[-1].rstrip() + " " + b
+            sizes[-1] += 1
+        else:
+            out.append(b)
+            sizes.append(1)
+    return ("\n".join(out), sizes) if len(out) < len(lines) else (masked, None)
+
+
+def split_lines_back(tr, sizes):
+    """الترجمة على أسطر الأصل نفسها. None إن تغيّر عدد أسطرها أو قصرت عنها."""
+    parts = tr.split("\n")
+    if len(parts) != len(sizes):
+        return None
+    out = [match_lines("\n" * (k - 1), p) if k > 1 else p for k, p in zip(sizes, parts)]
+    return "\n".join(out) if all(o.count("\n") == k - 1 for o, k in zip(out, sizes)) else None
+
+
+class GoogleAsk:
+    """نص واحد كما يُرسل: text، وما يلزم لإعادة أسمائه وأسطره ووسومه إلى الترجمة (back)."""
+
+    def __init__(self, masked, toks, glossary):
+        self.toks, self.names = toks, []
+        text, self.sizes = join_split_lines(masked)
+        if len(_LINE_WORD.findall(re.sub("⟦[^⟧]*⟧", " ", text))) >= 2:  # اسم وحده («Iris!») يبقى رمزاً: لا جملة تفيده
+            def rep(m):
+                i = int(m.group(1))
+                en, ar, cs = glossary[i] if i < len(glossary) else ("", "", False)
+                if not (cs and has_arabic(ar) and _ASK_NAME.fullmatch(en)) or en.isupper():
+                    return m.group(0)
+                self.names.append((en, ar))
+                return en
+            text = re.sub(r"⟦G(\d+)⟧", rep, text)
+        self.text = text
+        self.changed = text != masked
+
+    def back(self, tr, alone):
+        """الترجمة بأسماء القاموس وأسطر الأصل ووسومه، أو None إن لم يُعرف مكان شيء منها."""
+        if self.names:
+            want = dict(self.names)
+            rules = glossary_rules(list(want.items()), {en: [alone.get(en)] for en in want})
+            tr, missing = glossary_fix(self.text, tr, rules)
+            if missing or any(len(r[3].findall(tr)) < sum(en == r[0] for en, _ in self.names) for r in rules):
+                return None
+        if self.sizes:
+            tr = split_lines_back(tr, self.sizes)
+        return None if tr is None else restore_tokens(tr, self.toks)
 # =====================================================================
 # 7) المشروع: الملفات + ذاكرة الترجمة
 # =====================================================================
@@ -25988,6 +26119,44 @@ waitress bartender secretary neighbor neighbour landlady landlord manager driver
 crowd customer client friend coach photographer""".split())
 
 
+# كلمات عادية تكتبها الألعاب بحرف كبير وسط الجملة (زر، أو أول عبارة) فتبدو أسماء: «Wait for me» ← «انتظر لي»،
+# و«a Core» ← «كور». لا تُثبَّت إلا لشخصية بهذا الاسم، أو إن كتبها اللاعب بيده. ما هو اسم شخص أيضاً ليس هنا (Chase، Grant)
+_PLAIN_WORDS = set("""wait yawn core begin stop continue finish cancel confirm accept decline select choose press hold release open close enter
+leave return back next previous come came gone going get got give gave given take took taken make made let lets put keep
+kept see saw seen look looking watch listen hear heard speak talk tell told say said ask answer read write written think
+thought know known understand remember forget forgot forgotten believe want need like love hate feel felt find found lose
+lost win won fight attack defend guard run walk jump climb swim fly sit stand sleep wake rest eat drink cook buy sell pay
+trade use using used equip remove add drop pick throw catch caught push pull turn move follow lead bring carry send sent
+receive build create destroy break broken repair fix change changed improve upgrade increase decrease raise lower began end
+ended die died dead live alive born grow kill killed hurt healed help helped save saved protect try tried fail failed
+succeed please thanks thank sorry hello goodbye welcome congratulations yes yeah yep nope maybe perhaps sure fine good great
+nice bad worse worst better best big little large huge tiny short high low old new early late fast slow easy hard strong
+weak full empty hot cold warm cool heavy soft clean dirty wet dry dear real true false right wrong same different other
+another such only even also too very much many more most less least some any every each none nothing something anything
+everything someone somebody anyone anybody everybody nobody somewhere anywhere everywhere nowhere here there where when why
+how what who which whose whom while until unless because since before after during again always never often sometimes soon
+now then today tonight tomorrow yesterday already still yet ever once twice later just really quite almost enough instead
+together alone away far near inside outside above below under over between behind around across along through without within
+against about up down off out into onto upon from with this that these those and but not nor one two three four five six
+seven eight nine ten hundred thousand first second third last half time times day days week weeks month months year years
+hour hours minute minutes moment thing things way ways place places part parts piece pieces people person name names number
+level levels point points item items option options setting settings chapter episode mission quest task reward money damage
+health power energy speed strength defense skill skills type size color colour amount total result results information
+warning error note hint tip question problem reason idea plan game games player players enemy enemies friend friends family
+house home room door window table chair bed kitchen bathroom bedroom school class work job food floor wall street road car
+phone letter book picture music song""".split())
+
+
+def names_ordinary(root, pairs=None):
+    """ما في قاموس اللعبة من كلمات عادية (Wait، Core) لا تُفرض داخل الجمل: تُترجم مع جملتها. القاموس نفسه لا يُمس."""
+    cand = [en for en, *_ in (names_load(root) if pairs is None else pairs) if en.lower() in _PLAIN_WORDS]
+    if not cand:
+        return set()
+    terms, mine = glossary_meta(root)["terms"], set((lib_get(root) or {}).get("terms_mine") or ())
+    return {en for en in cand if en not in mine and (terms.get(en) or {}).get("kind") != "person"
+            and (terms.get(en) or {}).get("ar") in (None, dict((x[0], x[1]) for x in pairs or names_load(root)).get(en))}
+
+
 def names_path(root):
     import hashlib
     return os.path.join(CACHE_DIR, "names", hashlib.md5(os.path.abspath(root).encode("utf-8")).hexdigest()[:12] + ".json")
@@ -26050,7 +26219,8 @@ def names_in_texts(texts, min_count=3, limit=40):
                 continue  # أول الجملة: الحرف الكبير لا يدل على اسم
             mid[m.group(1)] += 1
     out = [w for w, c in mid.most_common() if c >= min_count and w.lower() not in lower
-           and w.lower() not in KIN_WORDS and w.lower() not in NAME_STOP and w.lower() not in _NOT_NAMES and not is_sound(w)]
+           and w.lower() not in KIN_WORDS and w.lower() not in NAME_STOP and w.lower() not in _NOT_NAMES
+           and w.lower() not in _PLAIN_WORDS and not is_sound(w)]
     out += [s for s, c in speakers.most_common() if c >= 2 and s.lower() not in KIN_WORDS and s not in out]
     return out[:limit]
 
@@ -26354,7 +26524,8 @@ def names_apply(root, old=None):
     pairs = [(a, b) for a, b in ((x[0], x[1]) for x in names_load(root)) if a and b]
     old = names_applied(root) if old is None else old
     old = old or {}
-    rules = glossary_rules(pairs, {en: [o] for en, o in old.items()})
+    plain = names_ordinary(root)
+    rules = glossary_rules([x for x in pairs if x[0] not in plain], {en: [o] for en, o in old.items()})
     changed = 0
     for fp in _memory_files(root):
         try:
@@ -26388,7 +26559,9 @@ def names_applied_save(root, pairs):
 def names_glossary(root):
     """أسماء اللعبة بصيغة المسرد (حساسة لحالة الأحرف حتى لا تُستبدل كلمات عادية).
     العنصر الرابع: كلمة قرابة (Sis، Mommy) تُترجم بمعناها داخل الجمل ولا تُجمَّد."""
-    return [(a, b, True, is_kin(a)) for a, b in names_load(root) if a and b] if root else []
+    pairs = names_load(root) if root else []
+    plain = names_ordinary(root, pairs) if pairs else ()
+    return [(a, b, True, is_kin(a)) for a, b in pairs if a and b and a not in plain]
 
 
 KIN_WORDS = set("""mom mommy mommie momma mama mum mummy mother dad daddy father papa sis sister sissy bro brother
@@ -49135,7 +49308,7 @@ def glossary_fix(src, tr, rules):
                 break
         else:
             bones, other = _ar_bones(ar), {w for a in right if a != ar for w in a.split()}
-            near = [w for w in dict.fromkeys(re.findall(r"\w+", new)) if len(w) >= 3 and w not in other and w[0] == ar[0]
+            near = [w for w in dict.fromkeys(re.findall(r"\w+", new)) if len(w) >= 3 and w not in other and re.sub("[أإآ]", "ا", w[0]) == re.sub("[أإآ]", "ا", ar[0])
                     and _ar_bones(w) == bones] if " " not in ar and len(bones) >= 2 and not plain else []
             if len(near) == 1:  # شكل آخر للاسم نفسه (ريز، راز)
                 new = re.sub(r"(?<!\w)" + re.escape(near[0]) + r"(?!\w)", lambda m, ar=ar: ar, new)
@@ -49184,10 +49357,11 @@ def glossary_run(root, cfg, cb, stop):
     pairs = names_load(root)
     if stop.is_set() or not pairs:
         return out
+    plain = names_ordinary(root)
     applied, mine = names_applied(root) or {}, manual_load(root)
     olds = {en: list((meta["terms"].get(en) or {}).get("old") or []) + [applied.get(en), proj.memory.get(en)]
             for en, *_ in pairs}
-    rules = glossary_rules(pairs, olds)
+    rules = glossary_rules([x for x in pairs if x[0] not in plain], olds)
     e, drafts = lib_get(root) or {}, drafts_load(root)
     ai = e.get("refined_with") or e.get("refine_some")  # جمل حسّنها النموذج: يُصحَّح المصطلح فيها ولا تعود إلى Google
     seen, tried = _chat_seen_load(root), dict(meta.get("tried") or {})
@@ -84728,7 +84902,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 40), ('core/startup_guard.py', 1049), ('core/telemetry.py', 1332), ('core/outbox.py', 1631), ('core/safe_archive.py', 1763), ('core/arabic_text.py', 1910), ('engines/formats_basic.py', 2396), ('engines/renpy_qsp_formats.py', 3027), ('engines/rgss_formats.py', 3767), ('engines/twine_tyrano_godot_formats.py', 4982), ('engines/more_engines.py', 5371), ('engines/web_story.py', 6176), ('engines/gamemaker.py', 6401), ('engines/system4.py', 6981), ('engines/electron_js.py', 7463), ('engines/pgmmv.py', 7949), ('translation/translator.py', 8289), ('translation/speech_sounds.py', 9547), ('engines/presets_detect.py', 9984), ('engines/html_unreal_wolf.py', 10509), ('engines/wolf_archive3.py', 12586), ('engines/wolf_images.py', 12729), ('engines/godot_kirikiri.py', 13099), ('engines/artemis.py', 13967), ('engines/libgdx_java.py', 14293), ('platform/install_patches.py', 14980), ('platform/media_relay.py', 16494), ('engines/unity_infile.py', 16617), ('engines/fonts_live_hooks.py', 18608), ('engines/ue4ss_vtable_427.py', 21236), ('engines/ue4ss_compat.py', 21878), ('engines/ue_live_fonts.py', 22126), ('engines/ue_live_edit.py', 22384), ('engines/renpy_runtime.py', 22643), ('engines/renpy_web.py', 24233), ('translation/original_mode.py', 24337), ('translation/names_live_server.py', 24516), ('translation/controller.py', 25358), ('library/library.py', 26560), ('library/library_views.py', 27748), ('library/covers_sgdb.py', 27844), ('library/youtube.py', 29008), ('library/versions_discovery.py', 29150), ('library/store_secret.py', 29756), ('library/stores.py', 29837), ('library/settings_map.py', 31308), ('library/steam_agent.py', 31346), ('library/game_saves.py', 31576), ('library/game_envs.py', 31668), ('library/storage.py', 32004), ('library/storage_items.py', 32538), ('library/storage_tools.py', 32640), ('library/storage_copies.py', 32786), ('library/storage_prevent.py', 33020), ('library/downloads.py', 33061), ('library/steam_app.py', 33758), ('library/steamcmd.py', 33799), ('library/dl_engine.py', 34139), ('library/gog_files.py', 34581), ('library/epic_files.py', 35382), ('library/amazon_api.py', 35978), ('library/amazon_files.py', 36119), ('library/cloud_sync.py', 36452), ('library/gog_cloud.py', 36874), ('library/epic_cloud.py', 37060), ('library/gog_play.py', 37274), ('library/game_versions.py', 37352), ('library/shops.py', 37533), ('library/shop_front.py', 38114), ('runners/wine_nwjs.py', 38230), ('runners/rpgm_plugin_names.py', 39277), ('runners/wine_packages.py', 39384), ('runners/graphics.py', 39874), ('runners/wine_base.py', 40050), ('runners/steam_windows.py', 40195), ('runners/steam_library.py', 41050), ('runners/steam_verify.py', 41165), ('runners/steam_session.py', 41241), ('runners/steam_quiet.py', 41527), ('runners/steam_exit.py', 41572), ('runners/steam_offline.py', 41654), ('runners/steam_cloud.py', 41730), ('runners/steam_settings.py', 41824), ('library/steam_profile.py', 42052), ('library/store_card.py', 42233), ('library/itch_oauth.py', 42315), ('library/steam_local.py', 42394), ('library/install_options.py', 42550), ('library/game_facts.py', 42770), ('library/patch_fit.py', 43039), ('library/patch_index.py', 43131), ('library/steam_uninstall.py', 43218), ('runners/qsp_mkxp.py', 43310), ('runners/godot_runner.py', 44658), ('runners/love_nw_runner.py', 44800), ('runners/electron_runner.py', 44981), ('support/report_clean.py', 45147), ('support/report_digest.py', 45470), ('support/reports.py', 45617), ('support/fd_watch.py', 46490), ('launch/plan.py', 46578), ('launch/needs.py', 46807), ('launch/session.py', 46865), ('launch/profile.py', 46939), ('launch/fallback.py', 47052), ('engines/renpy_sdk_xunity.py', 47090), ('translation/arabize_game.py', 47541), ('translation/chat_refine.py', 48191), ('translation/faithful_lines.py', 48349), ('translation/game_card.py', 48585), ('translation/game_world.py', 48663), ('translation/game_glossary.py', 48745), ('screen/screen_core.py', 49240), ('screen/screen_lang.py', 52839), ('screen/anti_cheat.py', 53047), ('screen/screen_translate.py', 53107), ('screen/screen_context.py', 53286), ('screen/screen_scroll.py', 53559), ('ui/cli.py', 53713), ('ui/tk_gui.py', 53783), ('ui/design_tokens.py', 54348), ('ui/nav_map.py', 54397), ('ui/qt_config.py', 54427), ('ui/qt_start.py', 54997), ('ui/widgets_basic.py', 55186), ('ui/widgets_pages.py', 57319), ('ui/widgets_shop.py', 58960), ('ui/lib_cards.py', 59369), ('ui/lib_grid.py', 59799), ('ui/lib_list.py', 60416), ('ui/lib_recent.py', 60565), ('ui/lib_view_panel.py', 60826), ('ui/widgets_platform.py', 60893), ('bigscreen/big_shelf.py', 61052), ('ui/screen_overlay.py', 61368), ('ui/web_portal.py', 62904), ('ui/main_window.py', 62956), ('bigscreen/main_bigscreen.py', 63335), ('ui/main_library.py', 63531), ('ui/main_lib_owned.py', 64233), ('ui/main_lib_views.py', 64373), ('ui/main_game_page.py', 64502), ('ui/main_game_sections.py', 65193), ('ui/main_game_layouts.py', 65466), ('ui/main_game_settings.py', 65681), ('ui/main_game_quality.py', 65792), ('ui/main_operations.py', 65959), ('ui/main_downloads.py', 67436), ('ui/main_dl_library.py', 68182), ('ui/main_dl_app.py', 68350), ('ui/main_game_update.py', 68437), ('ui/main_play.py', 68711), ('ui/main_steam.py', 69706), ('ui/main_platform.py', 69856), ('ui/main_steam_settings.py', 70200), ('ui/main_steam_card.py', 70381), ('ui/main_store_card.py', 70611), ('ui/main_store_game.py', 70752), ('ui/main_store_cloud.py', 70922), ('ui/main_epic.py', 71182), ('ui/main_amazon.py', 71232), ('ui/main_store_play.py', 71261), ('ui/main_platform_settings.py', 71290), ('ui/main_store_settings.py', 71393), ('ui/main_steam_chat.py', 71456), ('ui/main_steam_exit.py', 71537), ('ui/main_steam_game.py', 71574), ('ui/main_game_addons.py', 71854), ('ui/main_game_patches.py', 72160), ('ui/launch_panel.py', 72311), ('ui/main_screen.py', 72402), ('update/main_update.py', 73107), ('ui/main_accounts_media.py', 73235), ('ui/main_stores.py', 73936), ('ui/main_shops.py', 74831), ('ui/main_shop_front.py', 75363), ('ui/main_shop_game.py', 75497), ('ui/install_dialog.py', 75676), ('ui/main_web.py', 75951), ('ui/main_store_login.py', 76242), ('ui/main_pages.py', 76518), ('ui/main_settings.py', 77034), ('ui/main_dialogs.py', 77696), ('ui/main_settings_extra.py', 77742), ('ui/main_reports.py', 78126), ('ui/main_storage.py', 78301), ('ui/main_nav.py', 78711), ('ui/main_jobs.py', 78998), ('ui/main_chat_refine.py', 79826), ('ui/main_glossary.py', 79999), ('ui/main_editor.py', 80289), ('ui/main_shared.py', 80685), ('bigscreen/gamepad.py', 81000), ('ui/qt_run.py', 82237), ('update/runtime_update.py', 82413), ('update/web_login_head.py', 82744), ('update/web_helper.py', 82856), ('update/steam_chat.py', 83436), ('update/sync.py', 83624), ('library/shared_library.py', 83854), ('update/icons.py', 84270), ('update/launch.py', 84732)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 40), ('core/startup_guard.py', 1054), ('core/telemetry.py', 1337), ('core/outbox.py', 1636), ('core/safe_archive.py', 1768), ('core/arabic_text.py', 1915), ('engines/formats_basic.py', 2401), ('engines/renpy_qsp_formats.py', 3032), ('engines/rgss_formats.py', 3772), ('engines/twine_tyrano_godot_formats.py', 4987), ('engines/more_engines.py', 5376), ('engines/web_story.py', 6181), ('engines/gamemaker.py', 6406), ('engines/system4.py', 6986), ('engines/electron_js.py', 7468), ('engines/pgmmv.py', 7954), ('translation/translator.py', 8294), ('translation/speech_sounds.py', 9596), ('translation/google_lines.py', 10033), ('engines/presets_detect.py', 10115), ('engines/html_unreal_wolf.py', 10640), ('engines/wolf_archive3.py', 12717), ('engines/wolf_images.py', 12860), ('engines/godot_kirikiri.py', 13230), ('engines/artemis.py', 14098), ('engines/libgdx_java.py', 14424), ('platform/install_patches.py', 15111), ('platform/media_relay.py', 16625), ('engines/unity_infile.py', 16748), ('engines/fonts_live_hooks.py', 18739), ('engines/ue4ss_vtable_427.py', 21367), ('engines/ue4ss_compat.py', 22009), ('engines/ue_live_fonts.py', 22257), ('engines/ue_live_edit.py', 22515), ('engines/renpy_runtime.py', 22774), ('engines/renpy_web.py', 24364), ('translation/original_mode.py', 24468), ('translation/names_live_server.py', 24647), ('translation/controller.py', 25489), ('library/library.py', 26733), ('library/library_views.py', 27921), ('library/covers_sgdb.py', 28017), ('library/youtube.py', 29181), ('library/versions_discovery.py', 29323), ('library/store_secret.py', 29929), ('library/stores.py', 30010), ('library/settings_map.py', 31481), ('library/steam_agent.py', 31519), ('library/game_saves.py', 31749), ('library/game_envs.py', 31841), ('library/storage.py', 32177), ('library/storage_items.py', 32711), ('library/storage_tools.py', 32813), ('library/storage_copies.py', 32959), ('library/storage_prevent.py', 33193), ('library/downloads.py', 33234), ('library/steam_app.py', 33931), ('library/steamcmd.py', 33972), ('library/dl_engine.py', 34312), ('library/gog_files.py', 34754), ('library/epic_files.py', 35555), ('library/amazon_api.py', 36151), ('library/amazon_files.py', 36292), ('library/cloud_sync.py', 36625), ('library/gog_cloud.py', 37047), ('library/epic_cloud.py', 37233), ('library/gog_play.py', 37447), ('library/game_versions.py', 37525), ('library/shops.py', 37706), ('library/shop_front.py', 38287), ('runners/wine_nwjs.py', 38403), ('runners/rpgm_plugin_names.py', 39450), ('runners/wine_packages.py', 39557), ('runners/graphics.py', 40047), ('runners/wine_base.py', 40223), ('runners/steam_windows.py', 40368), ('runners/steam_library.py', 41223), ('runners/steam_verify.py', 41338), ('runners/steam_session.py', 41414), ('runners/steam_quiet.py', 41700), ('runners/steam_exit.py', 41745), ('runners/steam_offline.py', 41827), ('runners/steam_cloud.py', 41903), ('runners/steam_settings.py', 41997), ('library/steam_profile.py', 42225), ('library/store_card.py', 42406), ('library/itch_oauth.py', 42488), ('library/steam_local.py', 42567), ('library/install_options.py', 42723), ('library/game_facts.py', 42943), ('library/patch_fit.py', 43212), ('library/patch_index.py', 43304), ('library/steam_uninstall.py', 43391), ('runners/qsp_mkxp.py', 43483), ('runners/godot_runner.py', 44831), ('runners/love_nw_runner.py', 44973), ('runners/electron_runner.py', 45154), ('support/report_clean.py', 45320), ('support/report_digest.py', 45643), ('support/reports.py', 45790), ('support/fd_watch.py', 46663), ('launch/plan.py', 46751), ('launch/needs.py', 46980), ('launch/session.py', 47038), ('launch/profile.py', 47112), ('launch/fallback.py', 47225), ('engines/renpy_sdk_xunity.py', 47263), ('translation/arabize_game.py', 47714), ('translation/chat_refine.py', 48364), ('translation/faithful_lines.py', 48522), ('translation/game_card.py', 48758), ('translation/game_world.py', 48836), ('translation/game_glossary.py', 48918), ('screen/screen_core.py', 49414), ('screen/screen_lang.py', 53013), ('screen/anti_cheat.py', 53221), ('screen/screen_translate.py', 53281), ('screen/screen_context.py', 53460), ('screen/screen_scroll.py', 53733), ('ui/cli.py', 53887), ('ui/tk_gui.py', 53957), ('ui/design_tokens.py', 54522), ('ui/nav_map.py', 54571), ('ui/qt_config.py', 54601), ('ui/qt_start.py', 55171), ('ui/widgets_basic.py', 55360), ('ui/widgets_pages.py', 57493), ('ui/widgets_shop.py', 59134), ('ui/lib_cards.py', 59543), ('ui/lib_grid.py', 59973), ('ui/lib_list.py', 60590), ('ui/lib_recent.py', 60739), ('ui/lib_view_panel.py', 61000), ('ui/widgets_platform.py', 61067), ('bigscreen/big_shelf.py', 61226), ('ui/screen_overlay.py', 61542), ('ui/web_portal.py', 63078), ('ui/main_window.py', 63130), ('bigscreen/main_bigscreen.py', 63509), ('ui/main_library.py', 63705), ('ui/main_lib_owned.py', 64407), ('ui/main_lib_views.py', 64547), ('ui/main_game_page.py', 64676), ('ui/main_game_sections.py', 65367), ('ui/main_game_layouts.py', 65640), ('ui/main_game_settings.py', 65855), ('ui/main_game_quality.py', 65966), ('ui/main_operations.py', 66133), ('ui/main_downloads.py', 67610), ('ui/main_dl_library.py', 68356), ('ui/main_dl_app.py', 68524), ('ui/main_game_update.py', 68611), ('ui/main_play.py', 68885), ('ui/main_steam.py', 69880), ('ui/main_platform.py', 70030), ('ui/main_steam_settings.py', 70374), ('ui/main_steam_card.py', 70555), ('ui/main_store_card.py', 70785), ('ui/main_store_game.py', 70926), ('ui/main_store_cloud.py', 71096), ('ui/main_epic.py', 71356), ('ui/main_amazon.py', 71406), ('ui/main_store_play.py', 71435), ('ui/main_platform_settings.py', 71464), ('ui/main_store_settings.py', 71567), ('ui/main_steam_chat.py', 71630), ('ui/main_steam_exit.py', 71711), ('ui/main_steam_game.py', 71748), ('ui/main_game_addons.py', 72028), ('ui/main_game_patches.py', 72334), ('ui/launch_panel.py', 72485), ('ui/main_screen.py', 72576), ('update/main_update.py', 73281), ('ui/main_accounts_media.py', 73409), ('ui/main_stores.py', 74110), ('ui/main_shops.py', 75005), ('ui/main_shop_front.py', 75537), ('ui/main_shop_game.py', 75671), ('ui/install_dialog.py', 75850), ('ui/main_web.py', 76125), ('ui/main_store_login.py', 76416), ('ui/main_pages.py', 76692), ('ui/main_settings.py', 77208), ('ui/main_dialogs.py', 77870), ('ui/main_settings_extra.py', 77916), ('ui/main_reports.py', 78300), ('ui/main_storage.py', 78475), ('ui/main_nav.py', 78885), ('ui/main_jobs.py', 79172), ('ui/main_chat_refine.py', 80000), ('ui/main_glossary.py', 80173), ('ui/main_editor.py', 80463), ('ui/main_shared.py', 80859), ('bigscreen/gamepad.py', 81174), ('ui/qt_run.py', 82411), ('update/runtime_update.py', 82587), ('update/web_login_head.py', 82918), ('update/web_helper.py', 83030), ('update/steam_chat.py', 83610), ('update/sync.py', 83798), ('library/shared_library.py', 84028), ('update/icons.py', 84444), ('update/launch.py', 84906)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)
