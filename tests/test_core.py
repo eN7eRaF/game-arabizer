@@ -15816,8 +15816,8 @@ class ExePatches(unittest.TestCase):
             APP.patch_uninstall(g, man["id"])
 
 
-class PatchRemoveAfterUpdate(unittest.TestCase):
-    """إزالة باتش بعد تحديث اللعبة كانت تعيد ملفات الإصدار القديم فوق الجديدة. يُعاد فقط ما بقي من الباتش."""
+class PatchGame:
+    """لعبة صغيرة تُركَّب عليها باتشات وتُحدَّث وتُعرَّب."""
 
     def setUp(self):
         self.g = os.path.join(HOME, "PatchUpd_" + self._testMethodName)
@@ -15843,7 +15843,7 @@ class PatchRemoveAfterUpdate(unittest.TestCase):
         p = os.path.join(self.g, *rel.split("/"))
         return _read(p) if os.path.isfile(p) else None
 
-    def install(self, files, name="باتش", copy=False):
+    def install(self, files, name="باتش", copy=False, src_info=None):
         self.sources += 1
         src = os.path.join(HOME, "PatchUpdSrc_%s_%d" % (self._testMethodName, self.sources))
         self.addCleanup(shutil.rmtree, src, True)
@@ -15851,9 +15851,9 @@ class PatchRemoveAfterUpdate(unittest.TestCase):
             os.makedirs(os.path.dirname(os.path.join(src, rel)), exist_ok=True)
             _write(os.path.join(src, rel), text)
         plan = APP.patch_plan(self.g, src)
-        man = APP.patch_install(self.g, plan, name, log=lambda m: None)
+        man = APP.patch_install(self.g, plan, name, log=lambda m: None, src_info=src_info)
         if copy:
-            APP.patch_save_copy(self.g, plan, name, man["id"], log=lambda m: None)
+            APP.patch_save_copy(self.g, plan, name, man["id"], log=lambda m: None, src_info=src_info)
         return man
 
     def arabize(self, rel, text):
@@ -15866,6 +15866,83 @@ class PatchRemoveAfterUpdate(unittest.TestCase):
         return APP.patch_uninstall(self.g, man["id"], log=lambda m: None)
 
     B = APP.BACKUP_DIR + "/"
+
+class PatchStates(PatchGame, unittest.TestCase):
+    """ما حال كل باتش الآن: مركّب، أو مسحه تحديث اللعبة، أو أزاله اللاعب. وإعادة تركيبه لا تكرر سجله."""
+
+    def states(self):
+        return [(x["name"], x["state"], bool(x["copy"])) for x in APP.patches_state(self.g)]
+
+    def test_update_wiped_it(self):
+        self.install({"game/a.txt": "a patch!", "game/n.png": "png"}, "P", copy=True)
+        self.assertEqual(self.states(), [("P", "on", True)])
+        self.arabize("game/a.txt", "نص عربي طويل")
+        self.assertEqual(self.states(), [("P", "on", True)])
+        self.put("game/a.txt", "a v2, longer")
+        APP.game_update_adopt(self.g, [os.path.join("game", "a.txt")])
+        self.assertEqual(self.states(), [("P", "part", True)])
+        os.remove(os.path.join(self.g, "game", "n.png"))
+        self.assertEqual(self.states(), [("P", "gone", True)])
+
+    def test_big_patch_without_copy(self):
+        """باتش أكبر من أن تُحفظ نسخته كان تحديث اللعبة يمسحه بلا أن يُعرف ذلك."""
+        with mock.patch.object(APP, "PATCH_COPY_MAX", 3):
+            man = self.install({"game/a.txt": "a patch!"}, "Big", copy=True)
+            self.put("game/a.txt", "a v2, longer")
+            self.assertEqual(self.states(), [("Big", "gone", False)])
+            self.assertIsNone(APP.patch_backfill_copy(self.g, man, log=lambda m: None))
+
+    def test_removed_by_the_player(self):
+        man = self.install({"game/a.txt": "a patch!"}, "P", copy=True)
+        self.remove(man)
+        self.assertEqual(self.states(), [("P", "off", True)])
+
+    def test_put_back_from_the_copy(self):
+        src = {"site": "f95", "url": "https://f95zone.to/threads/1/"}
+        man = self.install({"game/a.txt": "a patch!"}, "P", copy=True, src_info=src)
+        self.put("game/a.txt", "a v2, longer")
+        m = APP.patches_state(self.g)[0]["copy"]
+        self.assertEqual(m["src"], src)
+        APP.patch_drop_old(self.g, man["id"])
+        plan = APP.patch_plan(self.g, APP.patch_unpack(os.path.join(APP.patch_copy_dir(self.g), m["zip"])))
+        new = APP.patch_install(self.g, plan, "P", log=lambda m: None, src_info=m["src"])
+        APP.patch_copy_set(self.g, man["id"], new["id"], off=None)
+        self.assertEqual(self.states(), [("P", "on", True)])
+        self.assertEqual(APP.patches_state(self.g)[0]["src"], src)
+        self.remove(new)
+        self.assertEqual(self.get("game/a.txt"), "a v2, longer")
+        self.assertEqual(self.states(), [("P", "off", True)])
+
+    def test_newer_patch_over_it(self):
+        self.install({"game/a.txt": "one one"}, "One")
+        self.install({"game/a.txt": "two"}, "Two")
+        self.assertEqual(self.states(), [("One", "on", False), ("Two", "on", False)])
+
+    def test_program_patch_copy(self):
+        exe = os.path.join(HOME, "copyme.exe")
+        _write(exe, "MZ program")
+        before, full = APP.patch_snapshot(self.g), APP.patch_full_backup(self.g, log=lambda m: None)
+        self.put("game/a.txt", "a patched")
+        man = APP.patch_exe_finalize(self.g, before, "E", full, log=lambda m: None)
+        APP.patch_save_exe_copy(self.g, man, exe)
+        self.assertEqual(self.states(), [("E", "on", True)])
+        self.put("game/a.txt", "a v2, longer")
+        x = APP.patches_state(self.g)[0]
+        self.assertEqual(x["state"], "gone")
+        self.assertEqual(_read(os.path.join(APP.patch_copy_dir(self.g), x["copy"]["zip"])), "MZ program")
+
+    def test_install_while_playing_the_original(self):
+        """«العب بدون تعريب» مفعّل: التعريب الراجع بعدها لا يمسح الباتش."""
+        self.arabize("game/a.txt", "نص عربي")
+        APP.orig_mode_set(self.g, True)
+        self.install({"game/a.txt": "a patch!"}, "P")
+        self.assertEqual((self.get("game/a.txt"), APP.orig_mode_on(self.g)), ("a patch!", True))
+        APP.orig_mode_set(self.g, False)
+        self.assertEqual(self.get("game/a.txt"), "a patch!")
+
+
+class PatchRemoveAfterUpdate(PatchGame, unittest.TestCase):
+    """إزالة باتش بعد تحديث اللعبة كانت تعيد ملفات الإصدار القديم فوق الجديدة. يُعاد فقط ما بقي من الباتش."""
 
     def test_updated_files_stay(self):
         man = self.install({"game/a.txt": "a patch", "game/b.txt": "b patch", "game/new.txt": "n patch", "game/n2.txt": "n2"})

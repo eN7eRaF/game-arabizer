@@ -63,52 +63,54 @@ def game_sec_steam(self, p, e, sec):
     sec["run"].append(self.set_group("Steam", rows))
 
 def game_sec_patches(self, p, e, sec):
-    """الباتشات المركّبة، وما ضاع منها بعد إعادة تنزيل اللعبة."""
-    pats = patch_list(p)
-    copies = patch_copies(p)
-    inst_by_pid = {m.get("pid"): ok for m, ok in copies}
-
-    def _stale(pt):
-        """سجل باتش لا تطابقه ملفات اللعبة (أُعيد تنزيلها في نفس المكان)."""
-        if pt.get("id") in inst_by_pid:
-            return not inst_by_pid[pt["id"]]
-        new = [it for it in pt.get("files") or [] if not it.get("had_game")]
-        return bool(new) and not any(os.path.isfile(os.path.join(p, it["rel"])) for it in new)
-    pats = [pt for pt in pats if not _stale(pt)]
-    pending = [m for m, ok in copies if not ok]
-    tried = getattr(self, "_bf_tried", set())
-    self._bf_tried = tried
-    nocopy = [pt for pt in pats if pt.get("id") not in inst_by_pid and pt.get("id") not in tried]
-    tried.update(pt.get("id") for pt in nocopy)
-    if nocopy:  # باتشات رُكّبت قبل هذه الميزة: نحفظ نسختها في الخلفية
-        def _bf(nocopy=nocopy):
-            for pt in nocopy:
+    """الباتشات المركّبة، وما مسحه منها تحديث اللعبة أو إعادة تنزيلها، وما أُزيل وبقيت نسخته."""
+    pats = patches_state(p)
+    tried = self.__dict__.setdefault("_bf_tried", set())
+    nocopy = [x["id"] for x in pats if x["state"] == "on" and not x["copy"] and x["id"] not in tried]
+    tried.update(nocopy)
+    if nocopy:  # باتشات رُكّبت قبل النسخ المحفوظة: تُحفظ نسختها في الخلفية
+        def _bf():
+            for m in patch_list(p):
                 try:
-                    patch_backfill_copy(p, pt)
+                    if m["id"] in nocopy and not m.get("exe"):
+                        patch_backfill_copy(p, m)
                 except Exception as ex:  # noqa
                     print("patch backfill:", ex)
         threading.Thread(target=_bf, daemon=True).start()
-    prows = []
-    for m in pending:
-        zp = os.path.join(patch_copy_dir(p), m.get("zip", ""))
-        prows.append(self.set_row(
-            m.get("name"), "باتش ركّبته سابقاً وغير موجود الآن (أُعيد تنزيل اللعبة؟)، بتاريخ %s"
-            % time.strftime("%Y-%m-%d", time.localtime(m.get("time") or 0)),
-            self.set_ctl(button("ركّبه", "accentPill",
-                                lambda zp=zp, nm=m.get("name"): self.install_patch_ui(p, zp, saved_name=nm)),
-                         button("✕", "pillBtn", lambda m=m: self.patch_copy_forget(p, m), "حذف النسخة المحفوظة"))))
-    for pt in pats:
-        prows.append(self.set_row(
-            pt.get("name"), "%d ملف، بتاريخ %s" % (len(pt.get("files") or []),
-                                                time.strftime("%Y-%m-%d", time.localtime(pt.get("time") or 0))),
-            button("إزالة", "dangerPill", lambda pid=pt["id"], nm=pt.get("name"): self.remove_patch_ui(p, pid, nm))))
+    prows = [self.patch_row(p, x) for x in pats]
     if not prows:
         prows.append(self.set_row("لا باتشات مركّبة", "لعبة ناقصة محتوى؟ ركّب الباتش من هنا أو اسحب ملفه (zip) أو مجلده "
                                   "المفكوك وأفلته على هذه الصفحة. تقدر تزيله متى أردت وترجع اللعبة كما كانت.", None))
     sec["run"].append(self.set_group("الباتشات", prows,
                                      button("تركيب باتش…", "pillBtn", lambda: self.install_patch_ui(p))))
-    if pats:
-        self.patch_autofix(p, pats, e.get("engine"))
+    on = [m for m in patch_list(p) if any(x["id"] == m["id"] and x["state"] == "on" for x in pats)]
+    if on:
+        self.patch_autofix(p, on, e.get("engine"))
+
+
+def patch_row(self, p, x):
+    """سطر باتش: مصدره وتاريخه وحاله، وزر ما يُفعل به."""
+    when = time.strftime("%Y-%m-%d", time.localtime(x["time"]))
+    src = x["src"] or {}
+    site = src.get("name") or ("ملف من جهازك" if src.get("site") == "file" else STORE_NAMES.get(src.get("site")))
+    what = {"on": "مركّب", "part": "مسح تحديث اللعبة بعض ملفاته", "gone": "مسحه تحديث اللعبة أو إعادة تنزيلها",
+            "off": "أزلته، ونسخته محفوظة"}[x["state"]]
+    bits = [what, "%s %s" % ("بتاريخ", when)] + (["من \u2068%s\u2069" % site if src.get("site") != "file" else site] if site else [])
+    ctl, m = [], x["copy"]
+    if m and x["state"] != "on":
+        ctl.append(button("أعد تركيبه", "accentPill" if x["state"] != "off" else "pillBtn",
+                          lambda: self.install_patch_ui(p, os.path.join(patch_copy_dir(p), m["zip"]), saved=m)))
+    elif x["state"] in ("part", "gone"):
+        bits.append("لا نسخة محفوظة منه لكبر حجمه، فيُنزَّل من جديد")
+        if (src.get("url") or "").startswith("https://"):
+            ctl.append(button("فتح صفحته", "pillBtn", lambda: self.open_url(src["url"])))
+    if x["undo"]:
+        ctl.append(button("إزالة", "dangerPill", lambda: self.remove_patch_ui(p, x["id"], x["name"])))
+    elif x["state"] == "on" and x["files"]:
+        bits.append("شُغّل بلا نسخة احتياطية، فلا يُزال إلا بإعادة تثبيت اللعبة")
+    elif m and x["state"] != "on":
+        ctl.append(button("حذف النسخة", "pillBtn", lambda: self.patch_copy_forget(p, m)))
+    return self.set_row("\u2068%s\u2069" % x["name"], " · ".join(bits), self.set_ctl(*ctl) if ctl else None)
 
 def game_sec_text(self, p, e, sec):
     """عرض العربي داخل اللعبة: الطريقة وطول السطر."""
