@@ -176,8 +176,7 @@ def live_plugin_watch(self, p, t0):
     try:
         u_ = unity_info(e.get("path") or p) if e.get("engine") == "unity" else {}
         tel_game_problem("live_plugin", e.get("name") or game_name(p), e.get("engine"), "",
-                         {"unity": u_.get("version"), "il2cpp": u_.get("il2cpp"), "platform": sys.platform,
-                          "runner": (e.get("runner") or "")})
+                         {"unity": u_.get("version"), "il2cpp": u_.get("il2cpp")}, path=e.get("path") or p)
     except Exception:  # noqa
         pass
     name = e.get("name") or game_name(p)
@@ -216,7 +215,7 @@ def unity_letter_check(self, p):
     try:
         u_ = unity_info(e.get("path") or p)
         tel_game_problem("letter_dialogue", nm, "unity", "",
-                         {"unity": u_.get("version"), "il2cpp": u_.get("il2cpp"), "platform": sys.platform})
+                         {"unity": u_.get("version"), "il2cpp": u_.get("il2cpp")}, path=e.get("path") or p)
     except Exception:  # noqa
         pass
     return True
@@ -515,7 +514,7 @@ def toggle_renpy_script(self, p, enable):
 
 def report_ui(self, p, note=None, after=None, ready=None):
     """تقرير مشكلة: بدون وصف (من قائمة اللعبة) يفتح نموذج «الإبلاغ عن مشكلة» في الإعدادات بهذه اللعبة؛
-    في الشاشة الكبيرة (يد التحكم بلا لوحة مفاتيح) أو مع وصف جاهز يُنشأ التقرير ويُرفع مباشرة. ready: تقرير عرضناه على اللاعب فيُرسل هو."""
+    في الشاشة الكبيرة (يد التحكم بلا لوحة مفاتيح) أو مع وصف جاهز يُنشأ التقرير ويُرسل إلى خادم التقارير (أو كاملاً إلى GitHub لمن وضع مفتاحه). ready: تقرير عرضناه على اللاعب فيُرسل هو."""
     if note is None and not BIGMODE["on"] and "help" in getattr(self, "set_secs", {}) \
             and getattr(self, "rep_ui", None):
         self.show_settings("help")
@@ -534,41 +533,43 @@ def report_ui(self, p, note=None, after=None, ready=None):
     def job():  # التجهيز والتنظيف والرفع خارج الواجهة: تقرير لعبة كبيرة يأخذ ثواني
         out = None
         try:
-            out = report_keep_preview(ready) if ready else make_report(entry, note)
+            out = report_keep_preview(ready) if ready else make_report(entry, note, brief=not tok)
             if tok:  # رفع تلقائي إلى مستودع التقارير الخاص على GitHub
                 github_upload_report(out, tok, cfg.get("gh_report_repo") or REPORT_REPO)
-            res = (True, "")
+                res = ("github", "")
+            else:
+                res = report_user_send(out, entry, note)
         except Exception as ex:  # noqa
-            res = (False, str(ex))
-        self.bridge.ui.emit(lambda: self.report_done(out, bool(tok), res, after))
+            res = ("bad", str(ex))
+        self.bridge.ui.emit(lambda: self.report_done(out, res, after))
     threading.Thread(target=job, daemon=True).start()
 
-def report_done(self, out, sent, res, after=None):
-    """نتيجة التقرير بعد تجهيزه: رُفع، أو تعذر رفعه، أو جاهز ليرفقه اللاعب بيده."""
-    ok, info = res
+def report_done(self, out, res, after=None):
+    """نتيجة التقرير: وصل، أو ينتظر الإنترنت، أو تعذر فيرفقه اللاعب بيده. يُقال له رقمه ليطلب حذفه من أي جهاز."""
+    how, info = res
     self.statusBar().clearMessage()
     if after:
-        after(ok)
+        after(how != "bad")
+    self.report_row_sync()
+    title = "الإبلاغ عن مشكلة"
     if out is None:
-        QtWidgets.QMessageBox.warning(self, "الإبلاغ عن مشكلة", "تعذر إنشاء التقرير: %s" % info)
-        return
-    if ok and sent:
+        QtWidgets.QMessageBox.warning(self, title, "تعذر إنشاء التقرير: %s" % info)
+    elif how == "github":
         self.statusBar().showMessage("✔ رُفع التقرير إلى GitHub", 10000)
         QtWidgets.QMessageBox.information(
-            self, "الإبلاغ عن مشكلة", "رفعت التقرير إلى مستودع التقارير الخاص على GitHub ✔\n\n%s\n\n"
+            self, title, "رفعت التقرير إلى مستودع التقارير الخاص على GitHub ✔\n\n%s\n\n"
             "قل في المحادثة «رفعت تقرير» وأطّلع عليه مباشرة." % os.path.basename(out))
-        return
-    reveal_file(out)
-    if not ok:
-        QtWidgets.QMessageBox.warning(
-            self, "الإبلاغ عن مشكلة", "تعذر الرفع إلى GitHub: %s\n\nفتحت لك مكان الملف، أرفقه في المحادثة يدوياً." % info)
-        return
-    QtWidgets.QApplication.clipboard().setText(out)
-    QtWidgets.QMessageBox.information(
-        self, "الإبلاغ عن مشكلة",
-        "جهّزت ملف التقرير وفتحت مكانه:\n%s\n\nأرفقه في المحادثة كما هو. "
-        "حُذف منه اسمك واسم جهازك وحساباتك ومفاتيحك.\n\n"
-        "لترتفع تقاريرك إلى GitHub وحدها: %s ← رفع التقارير إلى GitHub." % (os.path.basename(out), settings_path("help")))
+    elif how == "sent":
+        QtWidgets.QMessageBox.information(
+            self, title, "وصل التقرير إلى المطوّر ✔%s\n\nيُحذف بعد 90 يوماً، وتحذفه متى شئت من %s ← حذف تقاريري." % (
+                "\n\nرقمه: \u2068%s\u2069" % info if info else "", settings_path("help")))
+    elif how == "wait":
+        QtWidgets.QMessageBox.information(
+            self, title, "حُفظ التقرير، وسيُرسل وحده لاحقاً: %s" % (
+                "أرسلت اليوم أقصى عدد من التقارير." if info == "limit" else "تعذر الوصول إلى خادم التقارير الآن."))
+    else:
+        reveal_file(out)
+        QtWidgets.QMessageBox.warning(self, title, "تعذر إرسال التقرير: %s\n\nبقي ملفه على جهازك، وفتحت لك مكانه." % info)
 
 
 def native_js_failure(self, p, proc, fatal, logp):

@@ -4,6 +4,7 @@
     python3 tests/test_core.py
 """
 import ast
+import gzip
 import importlib.util
 import io
 import json
@@ -20,6 +21,7 @@ import types
 import unittest
 import urllib.error
 import urllib.parse
+import zipfile
 from pathlib import Path
 from unittest import mock
 
@@ -6924,7 +6926,7 @@ class ReportDigest(unittest.TestCase):
             "game/library_entry.json": {"name": "My Game", "path": "~/Games/MyGame v1", "engine": "unreal", "img": "x"},
             "game/tree.txt": "\n".join("Data/%d/%s.uasset\t%d" % (i, "n" * 60, i) for i in range(5000)) + "\nGame.exe\t5",
             "logs/builtin_MyGame_v1.log": log + "err: Unhandled exception 0xc0000005\n" + log, "logs/session.log": log,
-            "logs/builtin_Other.log": "Other secret game", "logs/steamwin.log": log,
+            "logs/builtin_Other.log": "Other secret game", "logs/steamwin.log": "Other session\n" * 500,
             "logs/restore.log": "t restore ~/Games/Other\n  a <- b\nt restore ~/Games/MyGame v1\n  c <- d\n",
             "game/samples/story.txt": "نص اللعبة", "user/1_x.png": b"png"})
         raw = json.dumps(d, ensure_ascii=False)
@@ -12627,28 +12629,6 @@ class ItchPendingDownload(unittest.TestCase):
         self.assertIn("Tales of Androgyny Linux.rar", info["note"])
 
 
-class SilentGameProblem(unittest.TestCase):
-    """مشكلة لعبة تصل للمطوّر بلا تقرير من اللاعب: مرة لكل لعبة، بلا مسارات."""
-
-    def test_once_per_game_and_no_paths(self):
-        sent = []
-        g = tempfile.mkdtemp()
-        self.addCleanup(shutil.rmtree, g, True)
-        _write(os.path.join(g, "data_s.bin"), "x")
-        _write(os.path.join(g, "game_s.exe"), "MZ")
-        with mock.patch.object(APP, "telemetry_enabled", lambda: True), \
-                mock.patch.object(APP, "_tel_send", lambda ev, wait=False: sent.append(ev) or True):
-            shape = APP.tel_folder_shape(g)
-            APP.tel_game_problem("unknown_engine", "Castle in the Clouds", "custom", "", shape)
-            APP.tel_game_problem("unknown_engine", "Castle in the Clouds", "custom", "", shape)
-        self.assertEqual(len(sent), 1)
-        ev = json.dumps(sent[0], ensure_ascii=False)
-        self.assertIn("Castle in the Clouds", ev)
-        self.assertIn(".bin", ev)
-        self.assertNotIn(g, ev)
-        self.assertEqual(sent[0]["fingerprint"], ["game:unknown_engine:custom:Castle in the Clouds"])
-
-
 class GoogleReadsTheSentence(unittest.TestCase):
     """قياس 2027-01-01 (92 جملة من ألعاب مؤيد، والردود هنا كما وصلت من Google): الاسم يصل كلمةً لا رمزاً، والجملة المقسومة
     سطراً واحداً، وبلا تأتأة. ما لم يُعرف مكانه يُعاد بالطريقة القديمة."""
@@ -13147,8 +13127,8 @@ class Telemetry(unittest.TestCase):
                                                    "AttributeError: 'bool' object has no attribute 'cancel'\n"))
 
 
-class ReportConsent(unittest.TestCase):
-    """لا يخرج تقرير قبل الموافقة ولا بعد الرفض ولا أثناء اللعب، ولا يضيع بلا إنترنت، والمشكلة مرة لكل إصدار."""
+class OutboxCase(unittest.TestCase):
+    """صندوق إرسال فارغ، وSentry وهمي."""
 
     def setUp(self):
         self.cfgp = os.path.join(os.path.expanduser("~"), ".game_arabizer.json")
@@ -13180,6 +13160,10 @@ class ReportConsent(unittest.TestCase):
         APP._TEL["seen"].clear()
         APP._TEL["sent"] = 0
         return APP.tel_capture_msg(name, fingerprint=name, wait=True)
+
+
+class ReportConsent(OutboxCase):
+    """لا يخرج تقرير قبل الموافقة ولا بعد الرفض ولا أثناء اللعب، ولا يضيع بلا إنترنت، والمشكلة مرة لكل إصدار."""
 
     def test_nothing_leaves_before_the_answer(self):
         for cfg_ in ({}, {"telemetry": True}, {"telemetry": True, "telemetry_ok": {"terms": APP.TEL_TERMS - 1}}):
@@ -13245,6 +13229,182 @@ class ReportConsent(unittest.TestCase):
         kept = APP.report_keep_preview(out)
         self.assertEqual((os.path.dirname(kept), APP.report_parts(kept)), (os.path.join(APP.CACHE_DIR, "reports"), parts))
         os.remove(kept)
+
+
+class ReportServer(OutboxCase):
+    """مشاكل الألعاب تذهب إلى خادم التقارير: بملخصها، مجموعة بالسبب، وبلا أثر شخصي. وزر «إرسال» موافقة على تقرير واحد."""
+
+    HTTP = staticmethod(APP.report_http)
+
+    def setUp(self):
+        super().setUp()
+        self.calls, self.answers = [], {}
+
+        def http(method, path, data=None, timeout=15):
+            what = "report" if path == "report" else path.rsplit("/", 1)[-1]
+            body = json.loads(gzip.decompress(data)) if what in ("report", "log") else data
+            self.calls.append((method, what, body))
+            return self.answers.get(what, (201, {"id": "a" * 16, "stored": True, "want": ""}) if what == "report" else (200, {}))
+        m = mock.patch.object(APP, "report_http", http)
+        m.start()
+        self.addCleanup(m.stop)
+        self.g = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.g, True)
+        _write(os.path.join(self.g, "data_s.bin"), "x")
+        _write(os.path.join(self.g, "story.txt"), "نص القصة السري")
+
+    def game(self, name="Castle in the Clouds", kind="unknown_engine", **kw):
+        return APP.tel_game_problem(kind, name, "custom", "", path=self.g, wait=True, **kw)
+
+    def test_game_problem_goes_to_the_server(self):
+        self.yes()
+        self.assertTrue(self.game())
+        self.assertFalse(self.game(), "المشكلة نفسها مرتين من إصدار واحد")
+        self.assertEqual(([c[1] for c in self.calls], self.posted), (["report"], []))
+        rep = self.calls[0][2]
+        self.assertEqual((rep["level"], rep["kind"], rep["game"], rep["app"]), ("auto", "game_unknown_engine", "Castle in the Clouds", APP.VERSION))
+        raw = json.dumps(rep, ensure_ascii=False)
+        self.assertIn(".bin", raw)
+        for bad in (self.g, APP._tel_install_id()[:8], "نص القصة السري"):
+            self.assertNotIn(bad, raw)
+        self.assertNotIn("note", rep)
+        server = _read(os.path.join(H.REPO, "server", "reports", "src", "index.js"))  # ما يقبله الخادم
+        for const, keys in (("TOP_KEYS", rep), ("DIGEST_KEYS", rep["digest"])):
+            allowed = set(re.findall(r'"(\w+)"', re.search(const + r" = new Set\(\[(.*?)\]", server).group(1)))
+            self.assertLessEqual(set(keys), allowed)
+        self.assertEqual(APP.outbox_read("sent")[0][2]["log"], {}, "«ما أُرسل» يعرض سجلاً لم يُرسل")
+        self.assertEqual(os.listdir(os.path.join(APP.CACHE_DIR, "reports", "auto")), [])
+
+    def test_same_cause_is_one_item(self):
+        self.yes()
+
+        def boom(n):
+            try:
+                int("لعبة %d" % n)
+            except ValueError:
+                return sys.exc_info()
+        self.game("A game", "arabize_failed", exc=boom(1))
+        self.game("B game", "arabize_failed", exc=boom(2))
+        self.game("A game")
+        self.game("B game")
+        sigs = [c[2]["sig"] for c in self.calls]
+        self.assertEqual(sigs[0], sigs[1])
+        self.assertEqual(len(set(sigs)), 3)
+        self.assertIn("ValueError", self.calls[0][2]["digest"]["error"])
+
+    def test_built_after_the_game_and_sent_after_the_answer(self):
+        self.answer()
+        APP.PLAYING[0] = lambda: True
+        self.assertTrue(self.game())
+        self.assertNotIn("report", APP.outbox_read()[0][2])
+        self.assertFalse(APP.outbox_asks())
+        APP.PLAYING[0] = lambda: False
+        APP.outbox_flush()
+        self.assertTrue(APP.outbox_asks())
+        self.assertEqual(self.calls, [])
+        shown = APP.outbox_read()[0][2]["report"]
+        self.yes()
+        APP.outbox_flush()
+        self.assertEqual(self.calls[0][2], shown, "ما أُرسل ليس ما عُرض")
+
+    def test_log_only_when_wanted_and_resumes(self):
+        self.yes()
+        os.makedirs(os.path.join(APP.CACHE_DIR, "logs"), exist_ok=True)
+        log = os.path.join(APP.CACHE_DIR, "logs", "session.log")
+        old = _read(log) if os.path.exists(log) else None
+        _write(log, "بداية الجلسة\n" + "".join('سطر "رقم" %d\n' % i for i in range(9000)))
+        try:
+            self.answers["report"] = (201, {"id": "b" * 16, "want": "log"})
+            self.answers["log"] = (0, {})
+            self.game()
+            self.assertEqual(APP.outbox_waiting(), 1)
+            self.answers["log"] = (200, {})
+            APP.outbox_flush()
+        finally:
+            os.remove(log) if old is None else _write(log, old)
+        self.assertEqual([c[1] for c in self.calls], ["report", "log", "log"], "انقطاع في السجل أعاد التقرير")
+        sent = self.calls[-1][2]["logs/session.log"]
+        self.assertLessEqual(len(json.dumps(self.calls[-1][2], ensure_ascii=False).encode()), 300000)
+        self.assertIn("بداية الجلسة", sent)
+        self.assertIn("8999", sent)
+        self.assertEqual(APP.outbox_read("sent")[0][2]["id"], "b" * 16)
+
+    def test_personal_trace_is_dropped(self):
+        self.yes()
+        with mock.patch.object(APP.ReportCleaner, "leaks", lambda c, s: ["name"] if "secret-name" in s else []):
+            self.game("x secret-name x")
+        self.assertEqual((self.calls, APP.outbox_waiting()), ([], 0))
+        cl = APP.ReportCleaner(known=({"/Users/zzali"}, {"zzali"}, set(), {"KEY_123456"}))
+        got, left = APP._report_clean({"a": ["/Users/zzali/x KEY_123456"], "logs/zzali.log": "zzali"}, cl)
+        self.assertEqual((left, "zzali" in json.dumps(got), "KEY" in json.dumps(got)), (set(), False, False))
+
+    def user(self, text="الكلمات معكوسة"):
+        e = {"name": "My Game", "path": self.g, "engine": "custom"}
+        note = {"kind": "order", "text": text, "images": []}
+        out = APP.make_report(e, note, brief=True)
+        self.addCleanup(lambda: os.path.exists(out) and os.remove(out))
+        with zipfile.ZipFile(out) as z:
+            self.assertEqual([n for n in z.namelist() if "sample" in n], [])
+        return APP.report_user_send(out, e, note)
+
+    def test_send_button_is_its_own_consent(self):
+        self.answer(telemetry=False)
+        self.assertEqual(self.user("راسلني me@mail.com"), ("sent", "a" * 16))
+        rep = self.calls[0][2]
+        self.assertEqual((rep["level"], rep["kind"]), ("user", "order"))
+        self.assertIn("راسلني", rep["note"])
+        self.assertNotIn("me@mail.com", json.dumps(rep))
+
+    def test_send_button_offline(self):
+        self.answer(telemetry=False)
+        self.answers["report"] = (0, {})
+        self.assertEqual(self.user(), ("wait", ""))
+        APP.outbox_drop()  # «لا» لا يحذف ما أرسله بنفسه
+        self.assertEqual(APP.outbox_waiting(), 1)
+        self.answers["report"] = (429, {})
+        self.assertEqual(self.user(), ("wait", "limit"))
+        del self.answers["report"]
+        self.assertEqual(APP.outbox_flush(), 2)
+        self.answers["report"] = (400, {})
+        self.assertEqual(self.user()[0], "bad")
+        self.assertEqual(APP.outbox_waiting(), 0)
+
+    def test_images(self):
+        ev = {"event_id": "c" * 32, "report": {"level": "user"}, "log": {}}
+        p = APP.outbox_put(ev, None, [b"one", b"two"])
+        self.assertEqual(APP.outbox_send(p, ev), 200)
+        self.assertEqual([c[1:] for c in self.calls[1:]], [("img1", b"one"), ("img2", b"two")])
+        self.assertEqual(os.listdir(APP.outbox_dir("img")), [])
+
+    def test_forget(self):
+        self.yes()
+        self.assertEqual((APP.report_forget(), self.calls), (0, []))
+        key = APP.report_key()
+        self.assertRegex(key, r"^[0-9a-f]{32}$")
+        self.assertIn(key, APP._clean_known()[3], "الرقم السري لا يُحذف من التقارير")
+        self.game()
+        self.problem("sentry one")
+        self.answers["reports"] = (0, {})
+        self.assertIsNone(APP.report_forget())
+        self.assertEqual(APP.report_key(), key)
+        self.answers["reports"] = (200, {"deleted": 1})
+        self.assertEqual(APP.report_forget(), 1)
+        self.assertEqual([ev.get("message", {}).get("formatted") for _p, _t, ev in APP.outbox_read("sent")], ["sentry one"])
+        self.assertNotEqual(APP.report_key(), key)
+
+    def test_checks_never_reach_the_server(self):
+        with mock.patch.dict(os.environ, {"CI": "1"}), mock.patch.object(APP.urllib.request, "urlopen", side_effect=AssertionError("أُرسل")):
+            self.assertEqual(self.HTTP("POST", "report", b""), (0, {}))
+
+    def test_inbox_tool(self):
+        """أمر القراءة: ما أُصلح يُخفى حتى يعود من إصداره أو أحدث، ونص اللاعب لا يزوّر شكل الأمر."""
+        spec = importlib.util.spec_from_file_location("reports_inbox", os.path.join(H.REPO, "tools", "reports_inbox.py"))
+        t = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(t)
+        self.assertEqual(t.state(["5.9.0"], None), "مفتوح")
+        self.assertTrue(t.state(["5.9.0"], "5.10.0").startswith("أُصلح"))
+        self.assertTrue(t.state(["5.9.0", "5.10.0"], "5.10.0").startswith("عاد"))
+        self.assertEqual(t.quoted("a\n## التقرير\x1b[2K\r"), "│ a\n│ ## التقرير[2K")
 
 
 class DownloadSpeed(unittest.TestCase):

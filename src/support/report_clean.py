@@ -149,6 +149,7 @@ def _clean_known():
         for f in glob.glob(os.path.join(glob.escape(CACHE_DIR), "*.token")):
             with open(f, encoding="utf-8", errors="replace") as fh:
                 secrets.add(fh.read().strip())
+        secrets.add(report_key(create=False))
     home = os.path.expanduser("~")
     homes.update((home, os.path.realpath(home)))
     for fn in (account, full_name, machine, config, stores, steam, in_memory, token_files):
