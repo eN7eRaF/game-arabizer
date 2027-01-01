@@ -15566,7 +15566,8 @@ class GogFiles(unittest.TestCase):
                 return json.dumps(page)
             asked.append(APP.urllib.parse.parse_qs(url.split("?", 1)[1])["query"][0])
             return json.dumps({"products": [{"id": "3", "price": price("65.65", "109.45", "-40%")}] if len(asked) == 1 else
-                               [{"id": "4", "price": price("0.00", "0.00", None)}]})
+                               [{"id": "4", "price": price("0.00", "0.00", None)},
+                                {"id": "2", "price": {"final": None}}]})  # بلا مبلغ: ليست مجانية
         self._patch("_http_text", web)
         self._patch("store_account", lambda k: {"id": "me"})
         facts = APP.game_dlc_facts(self.dest, {})
@@ -18425,6 +18426,28 @@ def main():
         print(json.dumps({"game_parameters": ["-game", '"-name=a b"'], "user_parameters": [],
                           "egl_parameters": [] if "--offline" in a else ["-AUTH_PASSWORD=SECRET1", "-epicapp=" + app]}))
         return
+    if "uninstall" in a:  # كالأداة الحقيقية: تحذف كل ملف في قائمة الإضافة، ولو كان بدلاً من ملف للعبة
+        app, ins = a[a.index("uninstall") + 1], load("installed.json")
+        for r in load("man-%s.json" % app):
+            p = os.path.join(ins[app]["install_path"], r)
+            os.remove(p)
+            if not os.listdir(os.path.dirname(p)):
+                os.rmdir(os.path.dirname(p))
+        del ins[app]
+        return json.dump(ins, open(os.path.join(C, "installed.json"), "w", encoding="utf-8"))
+    if "list-files" in a:
+        return print(json.dumps([{"filename": r} for r in json.load(open(a[a.index("--manifest") + 1], encoding="utf-8"))]))
+    def learn():
+        os.makedirs(os.path.join(C, "metadata"), exist_ok=True)
+        for n, x in web["games"].items():
+            json.dump({"app_name": n, "app_title": x["title"], "asset_infos": {"Windows": {}}, "metadata": x["meta"]},
+                      open(os.path.join(C, "metadata", n + ".json"), "w", encoding="utf-8"))
+    if "info" in a:
+        learn()
+        app = a[a.index("info") + 1]
+        print(json.dumps({"game": {"owned_dlc": web.get("keys", []) if app == "Fig" else []}, "install": {},
+                          "manifest": {"disk_size": 1000 * len(web["games"][app]["files"]), "download_size": 500}}))
+        return
     how = "repair" if "repair" in a else "install"
     app = a[a.index(how) + 1]
     g, ins, old = web["games"].get(app), load("installed.json", {}), load("man-%s.json" % app, {})
@@ -18433,11 +18456,8 @@ def main():
         return
     dest = ins[app]["install_path"] if app in ins else os.path.join(a[a.index("--base-path") + 1], a[a.index("--game-folder") + 1])
     here = lambda rel: open(os.path.join(dest, rel)).read() if os.path.exists(os.path.join(dest, rel)) else None
-    os.makedirs(os.path.join(C, "metadata"), exist_ok=True)
     os.makedirs(dest, exist_ok=True)
-    for n, x in web["games"].items():
-        json.dump({"app_name": n, "app_title": x["title"], "asset_infos": {"Windows": {}}, "metadata": x["meta"]},
-                  open(os.path.join(C, "metadata", n + ".json"), "w", encoding="utf-8"))
+    learn()
     if how == "repair":
         print("Verification progress: 1/2 (50.0%) [1.0 MiB/s]\t\r", end="", flush=True)
         n = [r for r, t in old.items() if here(r) != t]
@@ -18466,8 +18486,10 @@ def main():
         if web.get("hang"):
             time.sleep(60)
     say("All done! Download manager quitting...")
-    json.dump(g["files"], open(os.path.join(C, "man-%s.json" % app), "w", encoding="utf-8"))
-    ins[app] = {"app_name": app, "install_path": dest, "version": g.get("v", "1.4"), "executable": g.get("exe", ""), "platform": "Windows",
+    os.makedirs(os.path.join(C, "manifests"), exist_ok=True)
+    for p in ("man-%s.json" % app, os.path.join("manifests", "%s_Windows_%s.manifest" % (app, g.get("v", "1.4")))):
+        json.dump(g["files"], open(os.path.join(C, p), "w", encoding="utf-8"))
+    ins[app] = {"app_name": app, "title": g["title"], "install_size": 2000, "install_path": dest, "version": g.get("v", "1.4"), "executable": g.get("exe", ""), "platform": "Windows",
                 "is_dlc": "mainGameItem" in g["meta"]}
     json.dump(ins, open(os.path.join(C, "installed.json"), "w", encoding="utf-8"))
 '''
@@ -18821,6 +18843,66 @@ class EpicFiles(unittest.TestCase):
         _write(os.path.join(self.dest, "b.txt"), "B1")
         APP.epic_arabic_on("Fig", self.dest)
         self.assertEqual(self._read("b.txt"), "عربي")
+
+    def _dlc(self, *off):
+        APP.dl_update("epic:Fig", dlc_off=list(off), dlc_was=[])
+        return self.run_it()[1]
+
+    def test_dlc_removed_and_back(self):
+        self._arabized()
+        n = len(self.seen())
+        self.assertEqual(self._dlc("FigDlc"), "✔ طُبّق اختيارك للإضافات.")
+        self.assertFalse(os.path.exists(os.path.join(self.dest, "dlc")))
+        self.assertNotIn("repair", sum((x["args"] for x in self.seen()[n:]), []))  # لا ملف مشترك: لا تُقرأ اللعبة كلها
+        self.assertEqual(self._read("a.txt"), "عربي")
+        self.assertIsNone(APP.dl_load()["epic:Fig"]["dlc_was"])
+        self.assertEqual(APP.dl_check_updates(), [])
+        self._new("1.5", **{"data.pak": "y"})  # التحديث لا يعيدها
+        self.web()
+        self.assertEqual(APP.dl_check_updates(), ["epic:Fig"])
+        self.run_it()
+        self.assertFalse(os.path.exists(os.path.join(self.dest, "dlc")))
+        self._dlc()
+        self.assertEqual(self._read("dlc", "e.pak"), "d")
+        self.assertEqual(APP.dl_load()["epic:Fig"]["changed"], 1)  # تُعرَّب نصوصها
+
+    def test_removed_dlc_gives_back_what_it_replaced(self):
+        self.games["FigDlc"]["files"]["Data.pak" if os.name == "nt" else "data.pak"] = "dlc"
+        self._arabized()
+        b = os.path.join(self.dest, APP.BACKUP_DIR, "dlc")
+        os.makedirs(b)
+        os.replace(os.path.join(self.dest, "dlc", "e.pak"), os.path.join(b, "e.pak"))
+        _write(os.path.join(self.dest, "dlc", "e.pak"), "عربي")
+        self.assertEqual(self._read("data.pak"), "dlc")
+        self._dlc("FigDlc")
+        self.assertEqual((self._read("data.pak"), self._read("a.txt")), ("x", "عربي"))
+        self.assertFalse(os.path.exists(os.path.join(self.dest, "dlc")))
+        self.assertFalse(os.path.exists(os.path.join(b, "e.pak")))  # «استرجاع الأصل» لا يعيد ملفاً من إضافة أُزيلت
+        self.assertIsNone(APP.dl_load()["epic:Fig"]["part"])
+
+    def test_dlc_that_fails_is_said(self):
+        self.run_it()
+        self._dlc("FigDlc")
+        self._patch("_epic_get", lambda j, name, *a, _f=APP._epic_get: (_ for _ in ()).throw(APP.StoreError("انقطع التنزيل"))
+                    if name == "FigDlc" else _f(j, name, *a))
+        self.assertIn("انقطع التنزيل", self._dlc())
+        self.assertEqual(APP.dl_load()["epic:Fig"]["status"], "error")
+
+    def test_dlc_card(self):
+        self.run_it()
+        self.games["New"] = {"title": "Fig: New", "meta": {"id": "c3", "mainGameItem": {"id": "c1"}}, "files": {"n.pak": "n"}}
+        self.web(keys=[{"app_name": None, "title": "Fig Key", "id": "k9", "installable": None},
+                       {"app_name": "New", "title": "Fig: New", "id": "c3", "installable": [{}]}])
+        facts = APP.game_dlc_facts(self.dest, {})
+        self.assertEqual((facts["store"], facts["id"], facts["by"]), ("epic", "Fig", "files"))
+        self.assertEqual([(x["name"], x["on"]) for x in APP.dlc_card(facts, None)["rows"]], [("Extra", True)])  # بلا إنترنت
+        rows = {x["id"]: x for x in APP.dlc_card(facts, APP.dlc_fetch(facts))["rows"]}
+        self.assertEqual({k: (x["name"], x["own"], x["on"], x["can"], x["down"], x["disk"]) for k, x in rows.items()},
+                         {"FigDlc": ("Extra", True, True, True, 0, 2000), "New": ("New", True, False, True, 500, 1000),
+                          "k9": ("Key", True, None, False, 0, 0)})
+        d = APP.epic_install_info({"id": "Fig", "title": "Fig", "works": ["windows"]})
+        self.assertEqual((d["base"], [(x["id"], x["name"], x["disk"]) for x in d["dlc"]]),
+                         ((500, 2000), [("FigDlc", "Extra", 2000), ("New", "New", 1000)]))
 
     def test_running_game_is_not_touched(self):
         self._arabized()

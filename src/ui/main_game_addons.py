@@ -79,20 +79,22 @@ def addons_card(self, p, data):
     gl.setSpacing(DS_SPACE[2])
     top = QtWidgets.QHBoxLayout()
     top.addWidget(ar_label("إضافات اللعبة (DLC)", "setGroup"), 1)
-    if data["mine"] is not None and data["all"]:
+    if data["mine"] is not None and data["all"] and data["store"] != "epic":
         top.addWidget(ar_label("تملك %d من %d" % (data["mine"], data["all"]), "muted"))
     gl.addLayout(top)
     rows, by, store = data["rows"], data["by"], STORE_NAMES[data["store"]]
     notes = []
     if data["busy"]:
         notes.append("اللعبة في التنزيلات الآن، وتتغير إضافاتها بعد اكتمالها.")
-    if data["mine"] is None and data["store"] != "steam" and not by:
+    if data["store"] != "steam" and not by:
         notes.append("ادخل بحسابك من «%s» ليظهر ما تملكه منها." % settings_path(data["store"]))
-    elif data["mine"] is None:
+    elif data["mine"] is None and data["store"] != "epic":
         notes.append("تعذر معرفة ما تملكه منها على هذا الجهاز.")
     if by == "app" and any(x["own"] for x in rows):
         notes.append("تطبيق Steam يثبّت إضافات هذه اللعبة ويزيلها، من خصائص اللعبة فيه.")
-    if data.get("old"):
+    if data["store"] == "epic":
+        notes.append("هذه إضافاتك وحدها. متجر Epic Games لا يسمح للبرامج بقراءة أسعاره.")
+    if data.get("old") and data["store"] != "epic":
         notes.append("تعذر الوصول إلى متجر %s الآن، فقد تكون الأسعار قديمة." % store if data["all"] else
                      "تعذر الوصول إلى متجر %s الآن، فهذه إضافاتك وحدها." % store)
     if notes:
@@ -122,7 +124,7 @@ def addons_row(self, p, x, store):
         if x["on"]:
             bits.append("مثبتة" if x["disk"] or x["can"] else "مفعّلة، وملفاتها ضمن اللعبة")
         else:
-            bits.append("تملكها" if x["on"] is None else "تملكها، وغير مثبتة")
+            bits.append(("تملكها، ولا ملفات لها تُنزَّل" if store == "epic" else "تملكها") if x["on"] is None else "تملكها، وغير مثبتة")
         if size:
             bits.append("\u2068%s\u2069" % (size if x["on"] or not x["down"] else fmt_size(x["down"])))
         if x["can"]:
@@ -186,7 +188,7 @@ def addons_show(self, p):
 
 def addons_set(self, p, x, on):
     """يثبّت إضافة تملكها أو يزيلها: عبر Steam المخفي، أو من ملفات المتجر. بقية الإضافات تبقى كما هي."""
-    e, j = lib_get(p) or {}, files_job_for(p, ("gog",))
+    e, j = lib_get(p) or {}, dlc_job_for(p)
     if j:
         self.addons_set_files(p, j, x, on)
         return
@@ -223,13 +225,15 @@ def addons_set_files(self, p, j, x, on):
     more = []
     if j.get("update_ver"):
         more.append("وللعبة نسخة أحدث، فتُحدَّث معها.")
+    if j["store"] == "epic" and not on:
+        more.append("إن كانت قد استبدلت ملفات من اللعبة فيفحص البرنامج ملفاتها كلها ويعيد الأصلية.")
     if not j.get(j["store"] + "_files"):  # ثبّتها مثبّت المتجر: أول مرة تُقارن كل ملفاتها
         more.append("يقارن البرنامج ملفات اللعبة كلها أولاً. إعداداتك التي تحفظها اللعبة داخل مجلدها قد ترجع لأصلها.")
     if (not on or more) and QtWidgets.QMessageBox.question(self, title, "\n\n".join([text] + more)) \
             != QtWidgets.QMessageBox.StandardButton.Yes:
         return
     was = j.get("dlc_off") or []
-    off = {y["id"] for y in gog_dlc_local(j, dlc_saved(j["store"], j["id"])) if not y["on"]} | set(was)
+    off = {y["id"] for y in files_dlc_local(j, dlc_saved(j["store"], j["id"])) if not y["on"]} | set(was)
     dl_update(j["key"], dlc_off=sorted(off - {x["id"]} if on else off | {x["id"]}), dlc_was=was,
               verify=None if j.get(j["store"] + "_files") else True)
     self.dl_resume(j["key"])

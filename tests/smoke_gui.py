@@ -1888,7 +1888,9 @@ def drive():
 
         state["step"] = "epic game"  # لعبة Epic: من زرها في المتاجر إلى المكتبة، ثم التشغيل بدخول اللاعب. بلا إنترنت
         _er = {n_: getattr(app_mod, n_) for n_ in ("epic_files_run", "epic_launch_args", "epic_game_for", "store_account", "epic_latest_ver",
-                                                   "launch_game", "plan_launch", "epic_cloud_has", "cloud_sync", "cloud_probe")}
+                                                   "launch_game", "plan_launch", "epic_cloud_has", "cloud_sync", "cloud_probe", "epic_install_info")}
+        app_mod.epic_install_info = lambda g_: {"info": None, "base": (1 << 30, 2 << 30), "branches": [], "more": 0, "dlc": [
+            {"id": "SmokeDlc", "name": "Smoke Extra", "down": 1 << 20, "disk": 2 << 20}]}
         _ed, _ea, _el, _et = [], [], [], w.toast
         _eg = {"key": "epic:Smoke", "store": "epic", "id": "Smoke", "title": "Smoke Epic", "works": ["windows"], "url": None, "image": None}
 
@@ -1920,6 +1922,8 @@ def drive():
             w.store_action(_eg)
             yield 200
             assert not _ed and w.inst_dlg.isVisible(), "بدأ التنزيل قبل اختيار مكان التثبيت"
+            yield from until(lambda: w.inst_dlg.dlc)
+            assert list(w.inst_dlg.dlc) == ["SmokeDlc"], w.inst_dlg.dlc
             shot(w.inst_dlg, "epic-install-sheet")
             w.inst_dlg.ok.click()
             yield from until(lambda: (app_mod.dl_load().get("epic:Smoke") or {}).get("status") == "done" and not w.dl_active)
@@ -3704,6 +3708,39 @@ def drive():
             app_mod.dl_save({k_: v_ for k_, v_ in app_mod.dl_load().items() if k_ != "gog:77"})
             w.open_game(renpy)
         ok("✔ بطاقة إضافات لعبة GOG: التثبيت والإزالة من التنزيلات")
+
+        state["step"] = "epic dlc"  # لعبة Epic: ما تملكه وحده بلا أسعار، والإزالة من التنزيلات بعد تأكيد
+        _keep = {k: getattr(app_mod, k) for k in ("epic_dlc_fetch", "store_account", "epic_game_for", "epic_ours")}
+        _went[:] = []
+        _er2 = {"Hero": {"install_path": renpy, "title": "Hero", "platform": "Windows"},
+                "HeroDlc": {"install_path": renpy, "title": "Hero North", "is_dlc": True, "install_size": 9 << 20}}
+        app_mod.store_account = lambda k_: {"name": "me"} if k_ == "epic" else _keep["store_account"](k_)
+        app_mod.epic_ours = lambda: _er2
+        app_mod.epic_game_for = lambda p_: ("Hero", _er2["Hero"]) if p_ == renpy else (None, None)
+        app_mod.epic_dlc_fetch = lambda j_: {"t": time.time(), "owned": ["HeroDlc", "HeroTwo", "k9"], "parts": {
+            "HeroDlc": [0, 9 << 20], "HeroTwo": [3 << 20, 4 << 20]}, "items": [
+            app_mod._epic_item(j_, *x_) for x_ in (("HeroDlc", "Hero North"), ("HeroTwo", "Hero: East"), ("k9", "Hero Key"))]}
+        w.toast, w.dl_resume = (lambda *a_, **k_: None), (lambda k_: (_went.append(k_), app_mod.dl_update(k_, status="queued")))
+        app_mod.dl_save(dict(app_mod.dl_load(), **{"epic:Hero": {
+            "key": "epic:Hero", "base_key": "epic:Hero", "store": "epic", "id": "Hero", "title": "Hero", "dest": renpy, "status": "done",
+            "epic_files": True, "installed_ver": "1", "files": [], "t": 1}}))
+        try:
+            w.open_game(renpy)
+            yield from until(lambda: w.addons_host.ready and "HeroTwo" in _rows())
+            _t = _txt(w.addons_host)
+            assert _btn("HeroDlc").text() == "إزالة" and _btn("HeroTwo").text() == "تثبيت", _t
+            assert not _rows()["k9"].findChildren(QtWidgets.QPushButton) and "ولا ملفات لها" in _txt(_rows()["k9"]), _t
+            assert "إضافاتك وحدها" in _t and "تملك 3" not in _t and "تعذر معرفة" not in _t, _t
+            shot(w, "addons_epic")
+            _btn("HeroDlc").click()
+            assert _went == ["epic:Hero"] and app_mod.dl_load()["epic:Hero"]["dlc_off"] == ["HeroDlc", "HeroTwo"], app_mod.dl_load()["epic:Hero"]
+        finally:
+            w.toast, w.dl_resume = _toast0, _resume0
+            for k, v in _keep.items():
+                setattr(app_mod, k, v)
+            app_mod.dl_save({k_: v_ for k_, v_ in app_mod.dl_load().items() if k_ != "epic:Hero"})
+            w.open_game(renpy)
+        ok("✔ بطاقة إضافات لعبة Epic Games: المملوك وحده")
 
         state["step"] = "steam cloud conflict"  # «أي حفظ يبقى؟»: الوقتان، والاختيار يُطبَّق ثم تُشغَّل اللعبة، و«لاحقاً» لا يغيّر شيئاً
         _keep = {k: getattr(app_mod, k) for k in ("steam_cloud_conflicts", "steam_cloud_resolve")}

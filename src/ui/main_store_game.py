@@ -137,7 +137,7 @@ def game_sec_store(self, p, e, sec):
         self.set_row("ملفات اللعبة", "يفحصها البرنامج وينزّل التالف والناقص منها وحده.",
                      button("تحقق وأصلح…", "pillBtn", lambda: self.store_verify_ui(p)))] + ([self.set_row(
             "إضافات اللعبة", "ما تملكه من إضافاتها، وتختار ما يبقى على جهازك.",
-            button("إدارة الإضافات", "pillBtn", lambda: self.addons_show(p)))] if j["store"] == "gog" else []) + ([cloud] if cloud else [])))
+            button("إدارة الإضافات", "pillBtn", lambda: self.addons_show(p)))] if j["store"] in ("gog", "epic") else []) + ([cloud] if cloud else [])))
 
 
 def store_updates_bg(self):

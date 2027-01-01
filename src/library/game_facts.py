@@ -74,7 +74,8 @@ def gog_dlc_store(pid):
         k, name = str(x["id"]), dlc_short_name(x["title"], game)
         pr = (got.get(k) or {}).get("price") or {}
         price, off = _sar(pr.get("final")), int(re.sub(r"\D", "", pr.get("discount") or "") or 0)
-        free = bool(pr) and not float((pr.get("finalMoney") or {}).get("amount") or 0)
+        cost = (pr.get("finalMoney") or {}).get("amount")
+        free = cost is not None and not float(cost)  # بلا مبلغ: سعرها غير معروف، لا مجانية
         items.append({"id": k, "name": name, "kind": dlc_kind(name), "price": "" if free else price,
                       "was": _sar(pr.get("base")) if off else "", "off": off, "free": free, "shown": k in shown,
                       "url": (x.get("links") or {}).get("product_card") or ""})
@@ -135,6 +136,42 @@ def gog_dlc_local(j, store):
              "can": k in parts} for k in sorted(here | (set(parts) & owned))]
 
 
+def epic_dlc_fetch(j):
+    """إضافات لعبة Epic التي يملكها الحساب. متجر Epic يمنع القراءة الآلية، فلا أسعار ولا ما لا يملكه."""
+    d = epic_parts(str(j["id"]), (epic_ours().get(str(j["id"])) or {}).get("platform") or "Windows")
+    return {"t": time.time(), "owned": list(d["names"]), "parts": d["parts"], "items": [_epic_item(j, k, n) for k, n in d["names"].items()]}
+
+
+def _epic_item(j, k, name):
+    name = dlc_short_name(name, j.get("title"))
+    return {"id": k, "name": name, "kind": dlc_kind(name), "price": "", "was": "", "off": 0, "free": False, "shown": False, "url": ""}
+
+
+def epic_install_info(g):
+    """ما تعرضه نافذة التثبيت للعبة Epic (كما في steam_install_info)."""
+    d = epic_parts(str(g["id"]), _epic_plat(g.get("works")))
+    return {"info": None, "base": tuple(d["base"]), "branches": [], "more": 0, "dlc": [
+        {"id": k, "name": dlc_short_name(d["names"][k], g.get("title")), "down": x[0], "disk": x[1]} for k, x in d["parts"].items()]}
+
+
+def epic_dlc_local(j, store):
+    """إضافات لعبة Epic كما في gog_dlc_local."""
+    ours, parts = epic_ours(), dict((store or {}).get("parts") or {})
+    for k, _t in _epic_dlc(str(j["id"]), (ours.get(str(j["id"])) or {}).get("platform") or "Windows"):
+        parts.setdefault(k, [0, 0])
+    return [{"id": k, "name": dlc_short_name((ours.get(k) or {}).get("title") or "", j.get("title")), "down": n[0],
+             "disk": int((ours.get(k) or {}).get("install_size") or n[1]), "on": k in ours, "can": True} for k, n in sorted(parts.items())]
+
+
+def files_dlc_local(j, store):
+    return (epic_dlc_local if j["store"] == "epic" else gog_dlc_local)(j, store)
+
+
+def dlc_job_for(path):
+    """تنزيل لعبة يثبّت البرنامج إضافاتها بنفسه (GOG وEpic)، أو None."""
+    return files_job_for(path, ("gog",)) or epic_job_for(path)
+
+
 # ---------- القائمة المحفوظة ----------
 def _dlc_file(store, gid):
     return os.path.join(CACHE_DIR, "dlc", "%s_%s.json" % (store, re.sub(r"\W", "", str(gid))))
@@ -165,16 +202,18 @@ def dlc_old(data):
 def dlc_fetch(facts):
     if facts["store"] == "gog":
         return gog_dlc_fetch(facts["job"])
+    if facts["store"] == "epic":
+        return epic_dlc_fetch(facts["job"])
     return steam_dlc_fetch(facts["id"], [x["id"] for x in facts["local"]])
 
 
 def game_dlc_facts(path, entry):
     """ما يعرفه الجهاز عن إضافات اللعبة، أو None إن لم يعرف متجرها.
     {store، id، by: من يثبّت الإضافات ("win" البرنامج عبر Steam المخفي، "app" تطبيق Steam، "files" البرنامج نفسه، None لا أحد هنا)،
-     owned: أرقام ما يملكه الحساب أو None إن لم يُعرف، local: [{id, name, down, disk, on}]، job: تنزيلها في GOG}"""
-    e, j = entry or {}, files_job_for(path, ("gog",))
+     owned: أرقام ما يملكه الحساب أو None إن لم يُعرف، local: [{id, name, down, disk, on}]، job: تنزيلها في GOG أو Epic}"""
+    e, j = entry or {}, dlc_job_for(path)
     if j:
-        return {"store": "gog", "id": str(j["id"]), "by": "files" if store_account("gog") else None, "owned": None, "local": [],
+        return {"store": j["store"], "id": str(j["id"]), "by": "files" if store_account(j["store"]) else None, "owned": None, "local": [],
                 "job": j, "busy": j.get("status") != "done"}
     appid, by, local = str(e.get("appid") or ""), steam_verify_kind(e, path), []
     if not appid or not (by or e.get("steamcmd")):
@@ -208,15 +247,15 @@ def dlc_card(facts, store):
     يكن فيها شيء. الصف: {id, name, kind, own, on, can: يثبّتها البرنامج ويزيلها, down, disk, price, was, off, free, url}.
     own أو on = None: غير معروف."""
     local, owned = facts["local"], facts["owned"]
-    if facts["store"] == "gog":
-        local = gog_dlc_local(facts["job"], store)
-        owned = None if (store or {}).get("owned") is None else {int(x) for x in store["owned"]}
+    if facts.get("job"):
+        local = files_dlc_local(facts["job"], store)
+        owned = None if (store or {}).get("owned") is None else set(store["owned"])
     local = {x["id"]: x for x in local}
     items = {x["id"]: x for x in (store or {}).get("items") or []}
     rows = []
     for k in list(items) + [k for k in local if k not in items]:
         s, x = items.get(k) or {}, local.get(k) or {}
-        own = True if x else None if owned is None else int(k) in owned
+        own = True if x else None if owned is None else (k if facts.get("job") else int(k)) in owned
         name = s.get("name") or x.get("name")
         if not name or not (own or s.get("shown")):  # مخفية في المتجر ولا يملكها: لا تُشترى ولا تُثبَّت
             continue
