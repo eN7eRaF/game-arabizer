@@ -34,7 +34,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.208.0"
+VERSION = "5.209.0"
 
 PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل عند الفتح، ويُغلق البرنامج بعد انتهائها (اختصار Steam)
 # ---------------- ملاحظات التحديث (قسم «ملاحظات التحديث» في الإعدادات) ----------------
@@ -43,6 +43,10 @@ PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل ع
 # النوع من رقم الإصدار: آخر رقم 0 ← «تحديث كبير»، وغيره ← «إصلاح سريع» (يُغيَّر بـ "kind" عند الحاجة).
 
 PATCH_NOTES = [
+    {"v": "5.209.0", "date": "2027-01-01", "items": [
+        "ألعاب Epic Games: بطاقة «إضافات اللعبة (DLC)» بما تملكه من إضافاتها والمثبت منها وحجمه، وتزيل منها وتعيد بضغطة",
+        "إن كانت الإضافة قد استبدلت ملفات من اللعبة، فإزالتها تعيد الملفات الأصلية. والمُزالة لا تعود مع تحديث اللعبة",
+        "نافذة تثبيت لعبة Epic Games تعرض حجمها وإضافاتها التي تملكها، وتختار ما ينزل منها"]},
     {"v": "5.208.0", "date": "2027-01-01", "items": [
         "ألعاب GOG: بطاقة «إضافات اللعبة (DLC)» في صفحة اللعبة، بما تملكه وما هو مثبت وحجمه، وما ليس عندك بسعره بالريال وزر صفحته",
         "تزيل إضافة من لعبة GOG أو تعيدها بضغطة، وينزل ملفها وحده. اللعبة وتعريبك لا يُمسّان حتى يكتمل التنزيل",
@@ -32393,6 +32397,39 @@ def _epic_dlc(app, plat):
     return sorted(out)
 
 
+def _epic_ask(args, **k):
+    """ما تقوله الأداة بصيغة JSON، أو None."""
+    _rc, out, err = epic_run(args, timeout=180, **k)
+    for t in out:
+        if t[:1] in "[{":
+            try:
+                return json.loads(t)
+            except ValueError:
+                pass
+    _diag("epic %s: %s" % (args[0], "\n".join(err[-5:])))
+    return None
+
+
+def epic_parts(app, plat):
+    """ما للعبة وإضافاتها التي يملكها الحساب: {base: [ما ينزل، ما يشغل]، parts: {إضافة لها ملفات: مثلها}، names، keys: إضافات بلا ملفات}.
+    السؤال عن اللعبة يجدّد ما تعرفه الأداة عن مشتريات الحساب. ما هو مثبت حجمه في سجله، فلا يُسأل عنه."""
+    def size(d):
+        m = (d or {}).get("manifest") or {}
+        return [int(m.get("download_size") or 0), int(m.get("disk_size") or 0)]
+    d = _epic_ask(["info", app, "--json", "--platform", plat])
+    if not d:
+        raise StoreError("تعذر الوصول إلى Epic الآن. أعد المحاولة بعد قليل.")
+    ours, out = epic_ours(), {"base": size(d), "parts": {}, "names": {}, "keys": []}
+    for n, title in _epic_dlc(app, plat):
+        out["names"][n] = title
+        out["parts"][n] = [0, int(ours[n].get("install_size") or 0)] if n in ours else size(_epic_ask(["info", n, "--json", "--platform", plat]))
+    for x in (d.get("game") or {}).get("owned_dlc") or []:
+        if x.get("id") and x.get("title") and not x.get("app_name"):
+            out["names"][x["id"]] = x["title"]
+            out["keys"].append(x["id"])
+    return out
+
+
 def _epic_why(log, title):
     """سبب توقف الأداة بكلام اللاعب."""
     t = "\n".join(log[-200:])
@@ -32511,6 +32548,8 @@ def epic_arabic_on(app, dest):
                     b = os.path.join(r, BACKUP_DIR, x)
                     os.makedirs(os.path.dirname(b), exist_ok=True)
                     shutil.copy2(here, b)
+                elif os.path.isfile(os.path.join(r, BACKUP_DIR, x)):  # حُذف مع إضافته: لا يعود مع «استرجاع الأصل»
+                    os.remove(os.path.join(r, BACKUP_DIR, x))
                 for y in (x, x + "c") if x.endswith(".rpy") else (x,):
                     old = os.path.join(r, ORIG_STASH, "files", y)
                     if os.path.isfile(old):
@@ -32534,6 +32573,32 @@ def epic_arabic_on(app, dest):
 
 
 # ---------- التثبيت والتحديث والتحقق ----------
+def _epic_plat(works):
+    return "Mac" if sys.platform == "darwin" and "mac" in (works or []) else "Windows"
+
+
+def _epic_drop(j, app, names, stop):
+    """يزيل إضافات. يعيد هل استبدلت ملفات من اللعبة أو إضافة أخرى: الأداة تحذفها معها، فتُصلح اللعبة بعدها."""
+    def files(n):
+        r = ours[n]  # اسم القائمة عند الأداة. ‎list-files‎ باسم اللعبة يدخل إلى Epic وينزّل قائمة النسخة الجديدة
+        p = _epic_cfg("manifests", re.sub(r'[<>:"/\\|?*]', "", "%s_%s_%s" % (n, r.get("platform") or "Windows", r.get("version"))) + ".manifest")
+        d = _epic_ask(["list-files", "--manifest", p, "--json"], stop=stop, offline=True) if os.path.isfile(p) else None
+        return None if d is None else {x["filename"].lower() for x in d}
+    ours, hit = epic_ours(), False
+    gone = [files(n) for n in names]
+    rest = [files(n) for n in [app] + [n for n, _t in _epic_dlc(app, ours[app].get("platform") or "Windows") if n in ours and n not in names]]
+    if None in gone + rest or set().union(*gone) & set().union(*rest):
+        hit = True
+        j["part"] = "dlc"  # إن انقطع هنا: المرة التالية تفحص كل الملفات
+        dl_update(j["key"], part="dlc")
+    for n in names:
+        _rc, _out, err = epic_run(["-y", "uninstall", n, "--skip-uninstaller"], stop=stop, offline=True)
+        if n in epic_ours():
+            _diag("epic uninstall: " + "\n".join(err[-10:]))
+            raise StoreError("تعذرت إزالة الإضافة. أعد المحاولة.")
+    return hit
+
+
 def _epic_get(j, name, dest, plat, stop, progress, say, how, total=0):
     """يشغّل الأداة على لعبة أو إضافة. how: install (تثبيت، أو تحديث المثبت)، أو repair (يقرأ كل الملفات وينزّل ما اختلف).
     total: حجمها كاملة من محاولة سابقة: الأداة تحسب بعد الاستئناف ما بقي وحده. يعيد (سجلها، كم ملفاً ناقصاً أو تالفاً، نُزّل شيء؟)."""
@@ -32602,8 +32667,15 @@ def epic_files_run(j, stop, progress=None, log=print, say=None):
         if not os.path.isdir(dest) or not os.listdir(dest):
             dl_update(j["key"], dest=dest, fresh=True)
     os.makedirs(os.path.dirname(dest), exist_ok=True)
-    plat = (rec or {}).get("platform") or ("Mac" if sys.platform == "darwin" and "mac" in (j.get("works") or []) else "Windows")
+    plat = (rec or {}).get("platform") or _epic_plat(j.get("works"))
+    skip, picked = set(j.get("dlc_off") or []), j.get("dlc_was") is not None
     how = "install"
+
+    def recheck():  # نتيجة فحص قديم: الملفات قد تغيرت بعده
+        try:
+            os.remove(_epic_cfg("tmp", app + ".repair"))
+        except OSError:
+            pass
     if had:
         why = dl_game_busy[0](dest) if dl_game_busy[0] else None
         if why:
@@ -32615,11 +32687,8 @@ def epic_files_run(j, stop, progress=None, log=print, say=None):
                                        for x in gog_backup_roots(dest))
         if verify or signed or j.get("repair") or j.get("part") not in (None, "install:" + to):
             how = "repair"
-        if how == "repair" and j.get("part") != "repair:" + to:  # نتيجة فحص قديم: الملفات قد تغيرت بعده
-            try:
-                os.remove(_epic_cfg("tmp", app + ".repair"))
-            except OSError:
-                pass
+        if how == "repair" and j.get("part") != "repair:" + to:
+            recheck()
         epic_arabic_off(app, dest)
     elif j.get("repair") and rec:
         how = "repair"
@@ -32631,9 +32700,17 @@ def epic_files_run(j, stop, progress=None, log=print, say=None):
         progress(a, b)
     bad, changed = 0, False
     try:
+        drop = [n for n, _t in _epic_dlc(app, plat) if n in skip and n in epic_ours()] if had else []
+        if drop:
+            say("يزيل الإضافة")
+            if _epic_drop(j, app, drop, stop):
+                how = "repair"
+                recheck()
         got, bad, changed = _epic_get(j, app, dest, plat, stop, moved, say, how, j.get("full") or 0)
         plat = got.get("platform") or plat
         for name, sub in _epic_dlc(app, plat):
+            if name in skip:
+                continue
             mine = epic_ours().get(name)
             if mine and not verify and how != "repair" and epic_versions(plat).get(name) == mine.get("version"):
                 continue
@@ -32641,7 +32718,9 @@ def epic_files_run(j, stop, progress=None, log=print, say=None):
             try:
                 _g, n, c = _epic_get(j, name, dest, plat, stop, moved, say, "repair" if mine and how == "repair" else "install")
                 bad, changed = bad + n, changed or c
-            except StoreError as ex:  # اللعبة نفسها سليمة: إضافة تعذرت لا تمنع لعبها
+            except StoreError as ex:  # اللعبة نفسها سليمة: إضافة تعذرت لا تمنع لعبها. وما اختاره اللاعب الآن يُقال له
+                if picked:
+                    raise
                 _diag("epic dlc %s: %s" % (name, ex))
         if had:
             dl_update(j["key"], status="installing", net=None)
@@ -32658,6 +32737,8 @@ def epic_files_run(j, stop, progress=None, log=print, say=None):
     ver = got.get("version") or "1"
     if not had:
         msg = "✔ ثُبّتت اللعبة وأضيفت إلى مكتبتك."
+    elif picked and ver == rec.get("version"):
+        msg = "✔ طُبّق اختيارك للإضافات."
     elif not verify:
         msg = "✔ حُدّثت اللعبة."
     elif ver != rec.get("version"):
@@ -32667,7 +32748,7 @@ def epic_files_run(j, stop, progress=None, log=print, say=None):
     return dest, msg, {
         "installed_ver": ver, "ver": ver, "ver_name": ver, "epic_files": True, "files": [], "verify": None, "update_ver": None,
         "part": None, "repair": None, "did": ("verify" if verify else "update") if had else "install",
-        "os": "mac" if got.get("platform") == "Mac" else "windows", "full": None, "fresh": None,
+        "os": "mac" if got.get("platform") == "Mac" else "windows", "full": None, "fresh": None, "dlc_was": None,
         "changed": max(bad, 1) if had and changed else 0}
 
 
@@ -39513,7 +39594,8 @@ def gog_dlc_store(pid):
         k, name = str(x["id"]), dlc_short_name(x["title"], game)
         pr = (got.get(k) or {}).get("price") or {}
         price, off = _sar(pr.get("final")), int(re.sub(r"\D", "", pr.get("discount") or "") or 0)
-        free = bool(pr) and not float((pr.get("finalMoney") or {}).get("amount") or 0)
+        cost = (pr.get("finalMoney") or {}).get("amount")
+        free = cost is not None and not float(cost)  # بلا مبلغ: سعرها غير معروف، لا مجانية
         items.append({"id": k, "name": name, "kind": dlc_kind(name), "price": "" if free else price,
                       "was": _sar(pr.get("base")) if off else "", "off": off, "free": free, "shown": k in shown,
                       "url": (x.get("links") or {}).get("product_card") or ""})
@@ -39574,6 +39656,42 @@ def gog_dlc_local(j, store):
              "can": k in parts} for k in sorted(here | (set(parts) & owned))]
 
 
+def epic_dlc_fetch(j):
+    """إضافات لعبة Epic التي يملكها الحساب. متجر Epic يمنع القراءة الآلية، فلا أسعار ولا ما لا يملكه."""
+    d = epic_parts(str(j["id"]), (epic_ours().get(str(j["id"])) or {}).get("platform") or "Windows")
+    return {"t": time.time(), "owned": list(d["names"]), "parts": d["parts"], "items": [_epic_item(j, k, n) for k, n in d["names"].items()]}
+
+
+def _epic_item(j, k, name):
+    name = dlc_short_name(name, j.get("title"))
+    return {"id": k, "name": name, "kind": dlc_kind(name), "price": "", "was": "", "off": 0, "free": False, "shown": False, "url": ""}
+
+
+def epic_install_info(g):
+    """ما تعرضه نافذة التثبيت للعبة Epic (كما في steam_install_info)."""
+    d = epic_parts(str(g["id"]), _epic_plat(g.get("works")))
+    return {"info": None, "base": tuple(d["base"]), "branches": [], "more": 0, "dlc": [
+        {"id": k, "name": dlc_short_name(d["names"][k], g.get("title")), "down": x[0], "disk": x[1]} for k, x in d["parts"].items()]}
+
+
+def epic_dlc_local(j, store):
+    """إضافات لعبة Epic كما في gog_dlc_local."""
+    ours, parts = epic_ours(), dict((store or {}).get("parts") or {})
+    for k, _t in _epic_dlc(str(j["id"]), (ours.get(str(j["id"])) or {}).get("platform") or "Windows"):
+        parts.setdefault(k, [0, 0])
+    return [{"id": k, "name": dlc_short_name((ours.get(k) or {}).get("title") or "", j.get("title")), "down": n[0],
+             "disk": int((ours.get(k) or {}).get("install_size") or n[1]), "on": k in ours, "can": True} for k, n in sorted(parts.items())]
+
+
+def files_dlc_local(j, store):
+    return (epic_dlc_local if j["store"] == "epic" else gog_dlc_local)(j, store)
+
+
+def dlc_job_for(path):
+    """تنزيل لعبة يثبّت البرنامج إضافاتها بنفسه (GOG وEpic)، أو None."""
+    return files_job_for(path, ("gog",)) or epic_job_for(path)
+
+
 # ---------- القائمة المحفوظة ----------
 def _dlc_file(store, gid):
     return os.path.join(CACHE_DIR, "dlc", "%s_%s.json" % (store, re.sub(r"\W", "", str(gid))))
@@ -39604,16 +39722,18 @@ def dlc_old(data):
 def dlc_fetch(facts):
     if facts["store"] == "gog":
         return gog_dlc_fetch(facts["job"])
+    if facts["store"] == "epic":
+        return epic_dlc_fetch(facts["job"])
     return steam_dlc_fetch(facts["id"], [x["id"] for x in facts["local"]])
 
 
 def game_dlc_facts(path, entry):
     """ما يعرفه الجهاز عن إضافات اللعبة، أو None إن لم يعرف متجرها.
     {store، id، by: من يثبّت الإضافات ("win" البرنامج عبر Steam المخفي، "app" تطبيق Steam، "files" البرنامج نفسه، None لا أحد هنا)،
-     owned: أرقام ما يملكه الحساب أو None إن لم يُعرف، local: [{id, name, down, disk, on}]، job: تنزيلها في GOG}"""
-    e, j = entry or {}, files_job_for(path, ("gog",))
+     owned: أرقام ما يملكه الحساب أو None إن لم يُعرف، local: [{id, name, down, disk, on}]، job: تنزيلها في GOG أو Epic}"""
+    e, j = entry or {}, dlc_job_for(path)
     if j:
-        return {"store": "gog", "id": str(j["id"]), "by": "files" if store_account("gog") else None, "owned": None, "local": [],
+        return {"store": j["store"], "id": str(j["id"]), "by": "files" if store_account(j["store"]) else None, "owned": None, "local": [],
                 "job": j, "busy": j.get("status") != "done"}
     appid, by, local = str(e.get("appid") or ""), steam_verify_kind(e, path), []
     if not appid or not (by or e.get("steamcmd")):
@@ -39647,15 +39767,15 @@ def dlc_card(facts, store):
     يكن فيها شيء. الصف: {id, name, kind, own, on, can: يثبّتها البرنامج ويزيلها, down, disk, price, was, off, free, url}.
     own أو on = None: غير معروف."""
     local, owned = facts["local"], facts["owned"]
-    if facts["store"] == "gog":
-        local = gog_dlc_local(facts["job"], store)
-        owned = None if (store or {}).get("owned") is None else {int(x) for x in store["owned"]}
+    if facts.get("job"):
+        local = files_dlc_local(facts["job"], store)
+        owned = None if (store or {}).get("owned") is None else set(store["owned"])
     local = {x["id"]: x for x in local}
     items = {x["id"]: x for x in (store or {}).get("items") or []}
     rows = []
     for k in list(items) + [k for k in local if k not in items]:
         s, x = items.get(k) or {}, local.get(k) or {}
-        own = True if x else None if owned is None else int(k) in owned
+        own = True if x else None if owned is None else (k if facts.get("job") else int(k)) in owned
         name = s.get("name") or x.get("name")
         if not name or not (own or s.get("shown")):  # مخفية في المتجر ولا يملكها: لا تُشترى ولا تُثبَّت
             continue
@@ -62996,7 +63116,7 @@ def qt_gui():
                     tl.addAction("📦  إضافات اللعبة…", lambda *_: main.addons_show(p))
             if os.path.isdir(p) and main.store_game_job(p):
                 tl.addAction("🩺  التحقق من ملفات اللعبة وإصلاحها…", lambda *_: main.store_verify_ui(p))
-                if files_job_for(p, ("gog",)):
+                if dlc_job_for(p):
                     tl.addAction("📦  إضافات اللعبة…", lambda *_: main.addons_show(p))
             tl.addAction("📤  الإبلاغ عن مشكلة", lambda *_: main.report_ui(p))
             if it.get("engine") == "unity" and os.path.isdir(os.path.join(p, "BepInEx")):
@@ -67117,7 +67237,7 @@ def qt_gui():
                 self.set_row("ملفات اللعبة", "يفحصها البرنامج وينزّل التالف والناقص منها وحده.",
                              button("تحقق وأصلح…", "pillBtn", lambda: self.store_verify_ui(p)))] + ([self.set_row(
                     "إضافات اللعبة", "ما تملكه من إضافاتها، وتختار ما يبقى على جهازك.",
-                    button("إدارة الإضافات", "pillBtn", lambda: self.addons_show(p)))] if j["store"] == "gog" else []) + ([cloud] if cloud else [])))
+                    button("إدارة الإضافات", "pillBtn", lambda: self.addons_show(p)))] if j["store"] in ("gog", "epic") else []) + ([cloud] if cloud else [])))
 
 
         def store_updates_bg(self):
@@ -68132,20 +68252,22 @@ def qt_gui():
             gl.setSpacing(DS_SPACE[2])
             top = QtWidgets.QHBoxLayout()
             top.addWidget(ar_label("إضافات اللعبة (DLC)", "setGroup"), 1)
-            if data["mine"] is not None and data["all"]:
+            if data["mine"] is not None and data["all"] and data["store"] != "epic":
                 top.addWidget(ar_label("تملك %d من %d" % (data["mine"], data["all"]), "muted"))
             gl.addLayout(top)
             rows, by, store = data["rows"], data["by"], STORE_NAMES[data["store"]]
             notes = []
             if data["busy"]:
                 notes.append("اللعبة في التنزيلات الآن، وتتغير إضافاتها بعد اكتمالها.")
-            if data["mine"] is None and data["store"] != "steam" and not by:
+            if data["store"] != "steam" and not by:
                 notes.append("ادخل بحسابك من «%s» ليظهر ما تملكه منها." % settings_path(data["store"]))
-            elif data["mine"] is None:
+            elif data["mine"] is None and data["store"] != "epic":
                 notes.append("تعذر معرفة ما تملكه منها على هذا الجهاز.")
             if by == "app" and any(x["own"] for x in rows):
                 notes.append("تطبيق Steam يثبّت إضافات هذه اللعبة ويزيلها، من خصائص اللعبة فيه.")
-            if data.get("old"):
+            if data["store"] == "epic":
+                notes.append("هذه إضافاتك وحدها. متجر Epic Games لا يسمح للبرامج بقراءة أسعاره.")
+            if data.get("old") and data["store"] != "epic":
                 notes.append("تعذر الوصول إلى متجر %s الآن، فقد تكون الأسعار قديمة." % store if data["all"] else
                              "تعذر الوصول إلى متجر %s الآن، فهذه إضافاتك وحدها." % store)
             if notes:
@@ -68175,7 +68297,7 @@ def qt_gui():
                 if x["on"]:
                     bits.append("مثبتة" if x["disk"] or x["can"] else "مفعّلة، وملفاتها ضمن اللعبة")
                 else:
-                    bits.append("تملكها" if x["on"] is None else "تملكها، وغير مثبتة")
+                    bits.append(("تملكها، ولا ملفات لها تُنزَّل" if store == "epic" else "تملكها") if x["on"] is None else "تملكها، وغير مثبتة")
                 if size:
                     bits.append("\u2068%s\u2069" % (size if x["on"] or not x["down"] else fmt_size(x["down"])))
                 if x["can"]:
@@ -68239,7 +68361,7 @@ def qt_gui():
 
         def addons_set(self, p, x, on):
             """يثبّت إضافة تملكها أو يزيلها: عبر Steam المخفي، أو من ملفات المتجر. بقية الإضافات تبقى كما هي."""
-            e, j = lib_get(p) or {}, files_job_for(p, ("gog",))
+            e, j = lib_get(p) or {}, dlc_job_for(p)
             if j:
                 self.addons_set_files(p, j, x, on)
                 return
@@ -68276,13 +68398,15 @@ def qt_gui():
             more = []
             if j.get("update_ver"):
                 more.append("وللعبة نسخة أحدث، فتُحدَّث معها.")
+            if j["store"] == "epic" and not on:
+                more.append("إن كانت قد استبدلت ملفات من اللعبة فيفحص البرنامج ملفاتها كلها ويعيد الأصلية.")
             if not j.get(j["store"] + "_files"):  # ثبّتها مثبّت المتجر: أول مرة تُقارن كل ملفاتها
                 more.append("يقارن البرنامج ملفات اللعبة كلها أولاً. إعداداتك التي تحفظها اللعبة داخل مجلدها قد ترجع لأصلها.")
             if (not on or more) and QtWidgets.QMessageBox.question(self, title, "\n\n".join([text] + more)) \
                     != QtWidgets.QMessageBox.StandardButton.Yes:
                 return
             was = j.get("dlc_off") or []
-            off = {y["id"] for y in gog_dlc_local(j, dlc_saved(j["store"], j["id"])) if not y["on"]} | set(was)
+            off = {y["id"] for y in files_dlc_local(j, dlc_saved(j["store"], j["id"])) if not y["on"]} | set(was)
             dl_update(j["key"], dlc_off=sorted(off - {x["id"]} if on else off | {x["id"]}), dlc_was=was,
                       verify=None if j.get(j["store"] + "_files") else True)
             self.dl_resume(j["key"])
@@ -71695,7 +71819,7 @@ def qt_gui():
             steam = g["store"] == "steam"
             via_steam = steam and steamwin_installed() and bool(steamwin_logged_in())  # الفرع والإضافات يقرأها ستيم لويندوز
             read = (lambda: steam_install_info(g["id"])) if via_steam else (lambda: gog_install_info(g)) if g["store"] == "gog" and \
-                os.name != "nt" and store_account("gog") else None
+                os.name != "nt" and store_account("gog") else (lambda: epic_install_info(g)) if g["store"] == "epic" and store_account("epic") else None
 
             def field(title, *ws):
                 w = QtWidgets.QWidget()
@@ -80204,7 +80328,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 40), ('core/startup_guard.py', 931), ('core/telemetry.py', 1214), ('core/safe_archive.py', 1499), ('core/arabic_text.py', 1646), ('engines/formats_basic.py', 2132), ('engines/renpy_qsp_formats.py', 2763), ('engines/rgss_formats.py', 3503), ('engines/twine_tyrano_godot_formats.py', 4718), ('engines/more_engines.py', 5107), ('engines/web_story.py', 5912), ('engines/gamemaker.py', 6137), ('engines/system4.py', 6717), ('engines/electron_js.py', 7156), ('engines/pgmmv.py', 7642), ('translation/translator.py', 7982), ('engines/presets_detect.py', 9218), ('engines/html_unreal_wolf.py', 9743), ('engines/wolf_archive3.py', 11505), ('engines/godot_kirikiri.py', 11645), ('engines/artemis.py', 12503), ('engines/libgdx_java.py', 12829), ('platform/install_patches.py', 13516), ('engines/unity_infile.py', 14894), ('engines/fonts_live_hooks.py', 16885), ('engines/ue4ss_vtable_427.py', 19513), ('engines/ue4ss_compat.py', 20155), ('engines/ue_live_fonts.py', 20403), ('engines/ue_live_edit.py', 20661), ('engines/renpy_runtime.py', 20920), ('engines/renpy_web.py', 22510), ('translation/original_mode.py', 22614), ('translation/names_live_server.py', 22793), ('translation/controller.py', 23621), ('library/library.py', 24821), ('library/library_views.py', 25907), ('library/covers_sgdb.py', 26003), ('library/youtube.py', 27167), ('library/versions_discovery.py', 27309), ('library/store_secret.py', 27915), ('library/stores.py', 27996), ('library/settings_map.py', 29467), ('library/steam_agent.py', 29505), ('library/storage.py', 29735), ('library/downloads.py', 29927), ('library/steam_app.py', 30604), ('library/steamcmd.py', 30645), ('library/dl_engine.py', 30965), ('library/gog_files.py', 31400), ('library/epic_files.py', 32201), ('library/amazon_api.py', 32720), ('library/amazon_files.py', 32861), ('library/cloud_sync.py', 33194), ('library/gog_cloud.py', 33614), ('library/epic_cloud.py', 33800), ('library/gog_play.py', 34014), ('library/game_versions.py', 34092), ('library/shops.py', 34270), ('library/shop_front.py', 34851), ('runners/wine_nwjs.py', 34967), ('runners/rpgm_plugin_names.py', 35982), ('runners/wine_packages.py', 36089), ('runners/graphics.py', 36577), ('runners/wine_base.py', 36752), ('runners/steam_windows.py', 36870), ('runners/steam_library.py', 37725), ('runners/steam_verify.py', 37840), ('runners/steam_session.py', 37916), ('runners/steam_quiet.py', 38198), ('runners/steam_exit.py', 38243), ('runners/steam_offline.py', 38325), ('runners/steam_cloud.py', 38401), ('runners/steam_settings.py', 38495), ('library/steam_profile.py', 38723), ('library/store_card.py', 38904), ('library/itch_oauth.py', 38986), ('library/steam_local.py', 39065), ('library/install_options.py', 39221), ('library/game_facts.py', 39441), ('library/steam_uninstall.py', 39671), ('runners/qsp_mkxp.py', 39763), ('runners/godot_runner.py', 41110), ('runners/love_nw_runner.py', 41252), ('runners/electron_runner.py', 41433), ('support/report_clean.py', 41599), ('support/report_digest.py', 41922), ('support/reports.py', 42069), ('support/fd_watch.py', 42877), ('launch/plan.py', 42965), ('launch/needs.py', 43194), ('launch/session.py', 43252), ('launch/profile.py', 43326), ('launch/fallback.py', 43439), ('engines/renpy_sdk_xunity.py', 43477), ('translation/arabize_game.py', 43929), ('translation/chat_refine.py', 44579), ('translation/faithful_lines.py', 44737), ('translation/game_card.py', 44973), ('translation/game_world.py', 45051), ('translation/game_glossary.py', 45133), ('screen/screen_core.py', 45628), ('screen/screen_lang.py', 49220), ('screen/anti_cheat.py', 49428), ('screen/screen_translate.py', 49488), ('screen/screen_context.py', 49667), ('screen/screen_scroll.py', 49940), ('ui/cli.py', 50094), ('ui/tk_gui.py', 50164), ('ui/design_tokens.py', 50729), ('ui/nav_map.py', 50778), ('ui/qt_config.py', 50808), ('ui/qt_start.py', 51377), ('ui/widgets_basic.py', 51563), ('ui/widgets_pages.py', 53667), ('ui/widgets_shop.py', 55293), ('ui/lib_cards.py', 55702), ('ui/lib_grid.py', 56127), ('ui/lib_list.py', 56744), ('ui/lib_recent.py', 56893), ('ui/lib_view_panel.py', 57154), ('ui/widgets_platform.py', 57221), ('bigscreen/big_shelf.py', 57380), ('ui/screen_overlay.py', 57696), ('ui/web_portal.py', 59232), ('ui/main_window.py', 59284), ('bigscreen/main_bigscreen.py', 59657), ('ui/main_library.py', 59853), ('ui/main_lib_owned.py', 60554), ('ui/main_lib_views.py', 60694), ('ui/main_game_page.py', 60823), ('ui/main_game_sections.py', 61516), ('ui/main_game_layouts.py', 61782), ('ui/main_game_settings.py', 61997), ('ui/main_game_quality.py', 62108), ('ui/main_operations.py', 62275), ('ui/main_downloads.py', 63709), ('ui/main_dl_library.py', 64439), ('ui/main_dl_app.py', 64604), ('ui/main_game_update.py', 64691), ('ui/main_play.py', 64944), ('ui/main_steam.py', 65936), ('ui/main_platform.py', 66086), ('ui/main_steam_settings.py', 66430), ('ui/main_steam_card.py', 66611), ('ui/main_store_card.py', 66841), ('ui/main_store_game.py', 66982), ('ui/main_store_cloud.py', 67151), ('ui/main_epic.py', 67379), ('ui/main_amazon.py', 67429), ('ui/main_store_play.py', 67458), ('ui/main_platform_settings.py', 67487), ('ui/main_store_settings.py', 67590), ('ui/main_steam_chat.py', 67653), ('ui/main_steam_exit.py', 67738), ('ui/main_steam_game.py', 67775), ('ui/main_game_addons.py', 68055), ('ui/launch_panel.py', 68292), ('ui/main_screen.py', 68383), ('update/main_update.py', 69088), ('ui/main_accounts_media.py', 69216), ('ui/main_stores.py', 69917), ('ui/main_shops.py', 70812), ('ui/main_shop_front.py', 71344), ('ui/main_shop_game.py', 71478), ('ui/install_dialog.py', 71659), ('ui/main_web.py', 71934), ('ui/main_store_login.py', 72169), ('ui/main_pages.py', 72445), ('ui/main_settings.py', 72961), ('ui/main_dialogs.py', 73626), ('ui/main_settings_extra.py', 73672), ('ui/main_nav.py', 74225), ('ui/main_jobs.py', 74512), ('ui/main_chat_refine.py', 75341), ('ui/main_glossary.py', 75514), ('ui/main_editor.py', 75804), ('ui/main_shared.py', 76200), ('bigscreen/gamepad.py', 76515), ('ui/qt_run.py', 77749), ('update/runtime_update.py', 77924), ('update/web_login_head.py', 78255), ('update/web_helper.py', 78367), ('update/steam_chat.py', 78912), ('update/sync.py', 79100), ('library/shared_library.py', 79330), ('update/icons.py', 79746), ('update/launch.py', 80208)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 40), ('core/startup_guard.py', 935), ('core/telemetry.py', 1218), ('core/safe_archive.py', 1503), ('core/arabic_text.py', 1650), ('engines/formats_basic.py', 2136), ('engines/renpy_qsp_formats.py', 2767), ('engines/rgss_formats.py', 3507), ('engines/twine_tyrano_godot_formats.py', 4722), ('engines/more_engines.py', 5111), ('engines/web_story.py', 5916), ('engines/gamemaker.py', 6141), ('engines/system4.py', 6721), ('engines/electron_js.py', 7160), ('engines/pgmmv.py', 7646), ('translation/translator.py', 7986), ('engines/presets_detect.py', 9222), ('engines/html_unreal_wolf.py', 9747), ('engines/wolf_archive3.py', 11509), ('engines/godot_kirikiri.py', 11649), ('engines/artemis.py', 12507), ('engines/libgdx_java.py', 12833), ('platform/install_patches.py', 13520), ('engines/unity_infile.py', 14898), ('engines/fonts_live_hooks.py', 16889), ('engines/ue4ss_vtable_427.py', 19517), ('engines/ue4ss_compat.py', 20159), ('engines/ue_live_fonts.py', 20407), ('engines/ue_live_edit.py', 20665), ('engines/renpy_runtime.py', 20924), ('engines/renpy_web.py', 22514), ('translation/original_mode.py', 22618), ('translation/names_live_server.py', 22797), ('translation/controller.py', 23625), ('library/library.py', 24825), ('library/library_views.py', 25911), ('library/covers_sgdb.py', 26007), ('library/youtube.py', 27171), ('library/versions_discovery.py', 27313), ('library/store_secret.py', 27919), ('library/stores.py', 28000), ('library/settings_map.py', 29471), ('library/steam_agent.py', 29509), ('library/storage.py', 29739), ('library/downloads.py', 29931), ('library/steam_app.py', 30608), ('library/steamcmd.py', 30649), ('library/dl_engine.py', 30969), ('library/gog_files.py', 31404), ('library/epic_files.py', 32205), ('library/amazon_api.py', 32801), ('library/amazon_files.py', 32942), ('library/cloud_sync.py', 33275), ('library/gog_cloud.py', 33695), ('library/epic_cloud.py', 33881), ('library/gog_play.py', 34095), ('library/game_versions.py', 34173), ('library/shops.py', 34351), ('library/shop_front.py', 34932), ('runners/wine_nwjs.py', 35048), ('runners/rpgm_plugin_names.py', 36063), ('runners/wine_packages.py', 36170), ('runners/graphics.py', 36658), ('runners/wine_base.py', 36833), ('runners/steam_windows.py', 36951), ('runners/steam_library.py', 37806), ('runners/steam_verify.py', 37921), ('runners/steam_session.py', 37997), ('runners/steam_quiet.py', 38279), ('runners/steam_exit.py', 38324), ('runners/steam_offline.py', 38406), ('runners/steam_cloud.py', 38482), ('runners/steam_settings.py', 38576), ('library/steam_profile.py', 38804), ('library/store_card.py', 38985), ('library/itch_oauth.py', 39067), ('library/steam_local.py', 39146), ('library/install_options.py', 39302), ('library/game_facts.py', 39522), ('library/steam_uninstall.py', 39791), ('runners/qsp_mkxp.py', 39883), ('runners/godot_runner.py', 41230), ('runners/love_nw_runner.py', 41372), ('runners/electron_runner.py', 41553), ('support/report_clean.py', 41719), ('support/report_digest.py', 42042), ('support/reports.py', 42189), ('support/fd_watch.py', 42997), ('launch/plan.py', 43085), ('launch/needs.py', 43314), ('launch/session.py', 43372), ('launch/profile.py', 43446), ('launch/fallback.py', 43559), ('engines/renpy_sdk_xunity.py', 43597), ('translation/arabize_game.py', 44049), ('translation/chat_refine.py', 44699), ('translation/faithful_lines.py', 44857), ('translation/game_card.py', 45093), ('translation/game_world.py', 45171), ('translation/game_glossary.py', 45253), ('screen/screen_core.py', 45748), ('screen/screen_lang.py', 49340), ('screen/anti_cheat.py', 49548), ('screen/screen_translate.py', 49608), ('screen/screen_context.py', 49787), ('screen/screen_scroll.py', 50060), ('ui/cli.py', 50214), ('ui/tk_gui.py', 50284), ('ui/design_tokens.py', 50849), ('ui/nav_map.py', 50898), ('ui/qt_config.py', 50928), ('ui/qt_start.py', 51497), ('ui/widgets_basic.py', 51683), ('ui/widgets_pages.py', 53787), ('ui/widgets_shop.py', 55413), ('ui/lib_cards.py', 55822), ('ui/lib_grid.py', 56247), ('ui/lib_list.py', 56864), ('ui/lib_recent.py', 57013), ('ui/lib_view_panel.py', 57274), ('ui/widgets_platform.py', 57341), ('bigscreen/big_shelf.py', 57500), ('ui/screen_overlay.py', 57816), ('ui/web_portal.py', 59352), ('ui/main_window.py', 59404), ('bigscreen/main_bigscreen.py', 59777), ('ui/main_library.py', 59973), ('ui/main_lib_owned.py', 60674), ('ui/main_lib_views.py', 60814), ('ui/main_game_page.py', 60943), ('ui/main_game_sections.py', 61636), ('ui/main_game_layouts.py', 61902), ('ui/main_game_settings.py', 62117), ('ui/main_game_quality.py', 62228), ('ui/main_operations.py', 62395), ('ui/main_downloads.py', 63829), ('ui/main_dl_library.py', 64559), ('ui/main_dl_app.py', 64724), ('ui/main_game_update.py', 64811), ('ui/main_play.py', 65064), ('ui/main_steam.py', 66056), ('ui/main_platform.py', 66206), ('ui/main_steam_settings.py', 66550), ('ui/main_steam_card.py', 66731), ('ui/main_store_card.py', 66961), ('ui/main_store_game.py', 67102), ('ui/main_store_cloud.py', 67271), ('ui/main_epic.py', 67499), ('ui/main_amazon.py', 67549), ('ui/main_store_play.py', 67578), ('ui/main_platform_settings.py', 67607), ('ui/main_store_settings.py', 67710), ('ui/main_steam_chat.py', 67773), ('ui/main_steam_exit.py', 67858), ('ui/main_steam_game.py', 67895), ('ui/main_game_addons.py', 68175), ('ui/launch_panel.py', 68416), ('ui/main_screen.py', 68507), ('update/main_update.py', 69212), ('ui/main_accounts_media.py', 69340), ('ui/main_stores.py', 70041), ('ui/main_shops.py', 70936), ('ui/main_shop_front.py', 71468), ('ui/main_shop_game.py', 71602), ('ui/install_dialog.py', 71783), ('ui/main_web.py', 72058), ('ui/main_store_login.py', 72293), ('ui/main_pages.py', 72569), ('ui/main_settings.py', 73085), ('ui/main_dialogs.py', 73750), ('ui/main_settings_extra.py', 73796), ('ui/main_nav.py', 74349), ('ui/main_jobs.py', 74636), ('ui/main_chat_refine.py', 75465), ('ui/main_glossary.py', 75638), ('ui/main_editor.py', 75928), ('ui/main_shared.py', 76324), ('bigscreen/gamepad.py', 76639), ('ui/qt_run.py', 77873), ('update/runtime_update.py', 78048), ('update/web_login_head.py', 78379), ('update/web_helper.py', 78491), ('update/steam_chat.py', 79036), ('update/sync.py', 79224), ('library/shared_library.py', 79454), ('update/icons.py', 79870), ('update/launch.py', 80332)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)

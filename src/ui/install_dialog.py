@@ -38,7 +38,7 @@ def install_sheet(self, g, go, mac=None):
     steam = g["store"] == "steam"
     via_steam = steam and steamwin_installed() and bool(steamwin_logged_in())  # الفرع والإضافات يقرأها ستيم لويندوز
     read = (lambda: steam_install_info(g["id"])) if via_steam else (lambda: gog_install_info(g)) if g["store"] == "gog" and \
-        os.name != "nt" and store_account("gog") else None
+        os.name != "nt" and store_account("gog") else (lambda: epic_install_info(g)) if g["store"] == "epic" and store_account("epic") else None
 
     def field(title, *ws):
         w = QtWidgets.QWidget()

@@ -194,6 +194,39 @@ def _epic_dlc(app, plat):
     return sorted(out)
 
 
+def _epic_ask(args, **k):
+    """ما تقوله الأداة بصيغة JSON، أو None."""
+    _rc, out, err = epic_run(args, timeout=180, **k)
+    for t in out:
+        if t[:1] in "[{":
+            try:
+                return json.loads(t)
+            except ValueError:
+                pass
+    _diag("epic %s: %s" % (args[0], "\n".join(err[-5:])))
+    return None
+
+
+def epic_parts(app, plat):
+    """ما للعبة وإضافاتها التي يملكها الحساب: {base: [ما ينزل، ما يشغل]، parts: {إضافة لها ملفات: مثلها}، names، keys: إضافات بلا ملفات}.
+    السؤال عن اللعبة يجدّد ما تعرفه الأداة عن مشتريات الحساب. ما هو مثبت حجمه في سجله، فلا يُسأل عنه."""
+    def size(d):
+        m = (d or {}).get("manifest") or {}
+        return [int(m.get("download_size") or 0), int(m.get("disk_size") or 0)]
+    d = _epic_ask(["info", app, "--json", "--platform", plat])
+    if not d:
+        raise StoreError("تعذر الوصول إلى Epic الآن. أعد المحاولة بعد قليل.")
+    ours, out = epic_ours(), {"base": size(d), "parts": {}, "names": {}, "keys": []}
+    for n, title in _epic_dlc(app, plat):
+        out["names"][n] = title
+        out["parts"][n] = [0, int(ours[n].get("install_size") or 0)] if n in ours else size(_epic_ask(["info", n, "--json", "--platform", plat]))
+    for x in (d.get("game") or {}).get("owned_dlc") or []:
+        if x.get("id") and x.get("title") and not x.get("app_name"):
+            out["names"][x["id"]] = x["title"]
+            out["keys"].append(x["id"])
+    return out
+
+
 def _epic_why(log, title):
     """سبب توقف الأداة بكلام اللاعب."""
     t = "\n".join(log[-200:])
@@ -312,6 +345,8 @@ def epic_arabic_on(app, dest):
                     b = os.path.join(r, BACKUP_DIR, x)
                     os.makedirs(os.path.dirname(b), exist_ok=True)
                     shutil.copy2(here, b)
+                elif os.path.isfile(os.path.join(r, BACKUP_DIR, x)):  # حُذف مع إضافته: لا يعود مع «استرجاع الأصل»
+                    os.remove(os.path.join(r, BACKUP_DIR, x))
                 for y in (x, x + "c") if x.endswith(".rpy") else (x,):
                     old = os.path.join(r, ORIG_STASH, "files", y)
                     if os.path.isfile(old):
@@ -335,6 +370,32 @@ def epic_arabic_on(app, dest):
 
 
 # ---------- التثبيت والتحديث والتحقق ----------
+def _epic_plat(works):
+    return "Mac" if sys.platform == "darwin" and "mac" in (works or []) else "Windows"
+
+
+def _epic_drop(j, app, names, stop):
+    """يزيل إضافات. يعيد هل استبدلت ملفات من اللعبة أو إضافة أخرى: الأداة تحذفها معها، فتُصلح اللعبة بعدها."""
+    def files(n):
+        r = ours[n]  # اسم القائمة عند الأداة. ‎list-files‎ باسم اللعبة يدخل إلى Epic وينزّل قائمة النسخة الجديدة
+        p = _epic_cfg("manifests", re.sub(r'[<>:"/\\|?*]', "", "%s_%s_%s" % (n, r.get("platform") or "Windows", r.get("version"))) + ".manifest")
+        d = _epic_ask(["list-files", "--manifest", p, "--json"], stop=stop, offline=True) if os.path.isfile(p) else None
+        return None if d is None else {x["filename"].lower() for x in d}
+    ours, hit = epic_ours(), False
+    gone = [files(n) for n in names]
+    rest = [files(n) for n in [app] + [n for n, _t in _epic_dlc(app, ours[app].get("platform") or "Windows") if n in ours and n not in names]]
+    if None in gone + rest or set().union(*gone) & set().union(*rest):
+        hit = True
+        j["part"] = "dlc"  # إن انقطع هنا: المرة التالية تفحص كل الملفات
+        dl_update(j["key"], part="dlc")
+    for n in names:
+        _rc, _out, err = epic_run(["-y", "uninstall", n, "--skip-uninstaller"], stop=stop, offline=True)
+        if n in epic_ours():
+            _diag("epic uninstall: " + "\n".join(err[-10:]))
+            raise StoreError("تعذرت إزالة الإضافة. أعد المحاولة.")
+    return hit
+
+
 def _epic_get(j, name, dest, plat, stop, progress, say, how, total=0):
     """يشغّل الأداة على لعبة أو إضافة. how: install (تثبيت، أو تحديث المثبت)، أو repair (يقرأ كل الملفات وينزّل ما اختلف).
     total: حجمها كاملة من محاولة سابقة: الأداة تحسب بعد الاستئناف ما بقي وحده. يعيد (سجلها، كم ملفاً ناقصاً أو تالفاً، نُزّل شيء؟)."""
@@ -403,8 +464,15 @@ def epic_files_run(j, stop, progress=None, log=print, say=None):
         if not os.path.isdir(dest) or not os.listdir(dest):
             dl_update(j["key"], dest=dest, fresh=True)
     os.makedirs(os.path.dirname(dest), exist_ok=True)
-    plat = (rec or {}).get("platform") or ("Mac" if sys.platform == "darwin" and "mac" in (j.get("works") or []) else "Windows")
+    plat = (rec or {}).get("platform") or _epic_plat(j.get("works"))
+    skip, picked = set(j.get("dlc_off") or []), j.get("dlc_was") is not None
     how = "install"
+
+    def recheck():  # نتيجة فحص قديم: الملفات قد تغيرت بعده
+        try:
+            os.remove(_epic_cfg("tmp", app + ".repair"))
+        except OSError:
+            pass
     if had:
         why = dl_game_busy[0](dest) if dl_game_busy[0] else None
         if why:
@@ -416,11 +484,8 @@ def epic_files_run(j, stop, progress=None, log=print, say=None):
                                        for x in gog_backup_roots(dest))
         if verify or signed or j.get("repair") or j.get("part") not in (None, "install:" + to):
             how = "repair"
-        if how == "repair" and j.get("part") != "repair:" + to:  # نتيجة فحص قديم: الملفات قد تغيرت بعده
-            try:
-                os.remove(_epic_cfg("tmp", app + ".repair"))
-            except OSError:
-                pass
+        if how == "repair" and j.get("part") != "repair:" + to:
+            recheck()
         epic_arabic_off(app, dest)
     elif j.get("repair") and rec:
         how = "repair"
@@ -432,9 +497,17 @@ def epic_files_run(j, stop, progress=None, log=print, say=None):
         progress(a, b)
     bad, changed = 0, False
     try:
+        drop = [n for n, _t in _epic_dlc(app, plat) if n in skip and n in epic_ours()] if had else []
+        if drop:
+            say("يزيل الإضافة")
+            if _epic_drop(j, app, drop, stop):
+                how = "repair"
+                recheck()
         got, bad, changed = _epic_get(j, app, dest, plat, stop, moved, say, how, j.get("full") or 0)
         plat = got.get("platform") or plat
         for name, sub in _epic_dlc(app, plat):
+            if name in skip:
+                continue
             mine = epic_ours().get(name)
             if mine and not verify and how != "repair" and epic_versions(plat).get(name) == mine.get("version"):
                 continue
@@ -442,7 +515,9 @@ def epic_files_run(j, stop, progress=None, log=print, say=None):
             try:
                 _g, n, c = _epic_get(j, name, dest, plat, stop, moved, say, "repair" if mine and how == "repair" else "install")
                 bad, changed = bad + n, changed or c
-            except StoreError as ex:  # اللعبة نفسها سليمة: إضافة تعذرت لا تمنع لعبها
+            except StoreError as ex:  # اللعبة نفسها سليمة: إضافة تعذرت لا تمنع لعبها. وما اختاره اللاعب الآن يُقال له
+                if picked:
+                    raise
                 _diag("epic dlc %s: %s" % (name, ex))
         if had:
             dl_update(j["key"], status="installing", net=None)
@@ -459,6 +534,8 @@ def epic_files_run(j, stop, progress=None, log=print, say=None):
     ver = got.get("version") or "1"
     if not had:
         msg = "✔ ثُبّتت اللعبة وأضيفت إلى مكتبتك."
+    elif picked and ver == rec.get("version"):
+        msg = "✔ طُبّق اختيارك للإضافات."
     elif not verify:
         msg = "✔ حُدّثت اللعبة."
     elif ver != rec.get("version"):
@@ -468,7 +545,7 @@ def epic_files_run(j, stop, progress=None, log=print, say=None):
     return dest, msg, {
         "installed_ver": ver, "ver": ver, "ver_name": ver, "epic_files": True, "files": [], "verify": None, "update_ver": None,
         "part": None, "repair": None, "did": ("verify" if verify else "update") if had else "install",
-        "os": "mac" if got.get("platform") == "Mac" else "windows", "full": None, "fresh": None,
+        "os": "mac" if got.get("platform") == "Mac" else "windows", "full": None, "fresh": None, "dlc_was": None,
         "changed": max(bad, 1) if had and changed else 0}
 
 
