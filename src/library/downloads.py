@@ -101,7 +101,7 @@ def dl_save(d):
         tmp = DL_STATE + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(d, f, ensure_ascii=False, indent=1)
-        os.replace(tmp, DL_STATE)
+        replace_busy(tmp, DL_STATE)
         _dl_seen(d)
 
 

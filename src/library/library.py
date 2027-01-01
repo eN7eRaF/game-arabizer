@@ -95,6 +95,18 @@ def lib_save(items):
         _lib_save(items)
 
 
+def replace_busy(tmp, path):
+    """os.replace، ويعيد المحاولة نصف ثانية: ويندوز يرفض استبدال ملف مفتوح لحظتها (خيط يقرؤه، الحماية، المزامنة)،
+    وكان ما يُحفظ يضيع."""
+    for i in range(12):
+        try:
+            return os.replace(tmp, path)
+        except PermissionError:
+            if i == 11:
+                raise
+            time.sleep(0.05)
+
+
 def _lib_save(items):
     _LIB_CACHE[0] = None
     try:
@@ -102,14 +114,7 @@ def _lib_save(items):
         data = json.dumps(items, ensure_ascii=False, indent=1)
         with open(LIB_PATH + ".tmp", "w", encoding="utf-8") as f:
             f.write(data)
-        for i in range(12):  # ويندوز: برنامج آخر (الحماية، المزامنة) يفتح الملف لحظة فيُرفض الاستبدال، وكان التعديل يضيع
-            try:
-                os.replace(LIB_PATH + ".tmp", LIB_PATH)
-                break
-            except PermissionError:
-                if i == 11:
-                    raise
-                time.sleep(0.05)
+        replace_busy(LIB_PATH + ".tmp", LIB_PATH)
     except Exception as ex:  # noqa
         print("lib_save: لم تُحفظ المكتبة: %r" % (ex,))
 

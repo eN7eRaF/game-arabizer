@@ -1033,7 +1033,8 @@ def drive():
             _pn.opts[k_].click()
             yield 120
             a_ = g_.dele.art_rect(g_.visualRect(g_.model().index(0, 0)))
-            assert g_.view == k_ and _pn.isVisible() and app_mod.load_cfg().get("lib_view", "cover") == k_, k_
+            _got = g_.view, _pn.isVisible(), app_mod.load_cfg().get("lib_view", "cover")
+            assert _got == (k_, True, k_), (k_, _got)
             if k_ == "list":
                 assert g_.gridSize().height() == _LV[k_]["sizes"][1] and a_.height() < g_.gridSize().height() < 60, a_
             else:

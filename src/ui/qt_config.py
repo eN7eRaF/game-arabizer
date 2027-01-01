@@ -49,9 +49,9 @@ def save_cfg(cfg, path=None):
             f.write(data)
         if os.name != "nt":
             os.chmod(tmp, 0o600)  # ملف مؤقت بقي من حفظ سابق بصلاحيات أوسع: O_CREAT لا يغيّرها
-        os.replace(tmp, path)
-    except Exception:  # noqa
-        pass
+        replace_busy(tmp, path)
+    except Exception as ex:  # noqa
+        print("save_cfg: لم تُحفظ الإعدادات: %r" % (ex,))
 
 
 def _plex_path(weight):

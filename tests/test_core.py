@@ -4720,7 +4720,7 @@ class UiFreezeWatch(unittest.TestCase):
             ev = threading.Event()
 
             def freeze_here_for_test():
-                ev.wait(4)
+                ev.wait(30)
             t = threading.Thread(target=freeze_here_for_test)
             t.start()
             stop_busy = threading.Event()
@@ -4731,7 +4731,9 @@ class UiFreezeWatch(unittest.TestCase):
             bw = threading.Thread(target=busy_worker_for_test, name="job")
             bw.start()
             APP.ui_freeze_watch(hb, t.ident, limit=0.6, logp=logp)
-            time.sleep(2.0)  # لا نبضة: «الواجهة» متوقفة
+            t_end = time.monotonic() + 15  # لا نبضة: «الواجهة» متوقفة، حتى عيّنة ثانية (جهاز الماك في CI بطيء مع خيط مشغول)
+            while time.monotonic() < t_end and not (os.path.isfile(logp) and "-- بعد" in _read(logp)):
+                time.sleep(0.1)
             # «الواجهة» عادت: نبضات منتظمة حتى يسجّل المراقب نهاية التجمّد (جهاز الماك في CI بطيء مع خيط مشغول)
             t_end = time.monotonic() + 15
             while time.monotonic() < t_end:
@@ -4752,6 +4754,24 @@ class UiFreezeWatch(unittest.TestCase):
             self.assertIn("انتهى التجمّد", txt)
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
+
+
+class SettingsSaveWhileRead(unittest.TestCase):
+    """ويندوز يرفض استبدال ملف يقرؤه خيط آخر لحظتها، فكان الاختيار (شكل المكتبة مثلاً) لا يُحفظ بصمت (فحص 5.213.2 على ويندوز)."""
+
+    def test_retries_until_the_reader_is_done(self):
+        tmp = tempfile.mkdtemp(prefix="cfg-")
+        self.addCleanup(shutil.rmtree, tmp, True)
+        fp, real, left = os.path.join(tmp, "c.json"), os.replace, [3]
+
+        def busy(a, b):
+            if left[0]:
+                left[0] -= 1
+                raise PermissionError(13, "in use", b)
+            return real(a, b)
+        with mock.patch.object(os, "replace", busy):
+            APP.save_cfg({"lib_view": "wide"}, fp)
+        self.assertEqual(json.loads(_read(fp)), {"lib_view": "wide"})
 
 
 class DlStatusInMemory(unittest.TestCase):
