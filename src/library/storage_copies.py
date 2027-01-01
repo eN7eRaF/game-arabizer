@@ -208,7 +208,8 @@ def storage_ask_items(stop=None, kinds=None):
     if want("kept"):
         got += [("kept", x["path"], "%s: محفوظ في %s" % (iso % x.get("name"), iso % KEPT_DIR),
                  "نُقل إلى هنا قبل أكثر من %d يوماً لأن القرص بلا سلة. الحذف الآن نهائي" % KEPT_DAYS, [x["path"]]) for x in kept_old()]
-    out = [{"kind": k, "path": p, "name": name, "why": why, "size": disk_freed([r for x in ps for r in disk_rows(x, stop)])}
+    envs = storage_env_items(stop) if want("envs") else []
+    out = envs + [{"kind": k, "path": p, "name": name, "why": why, "size": disk_freed([r for x in ps for r in disk_rows(x, stop)])}
            for k, p, name, why, ps in got]
     return [x for x in out if x["size"]]
 
@@ -228,7 +229,7 @@ def storage_clean_ask(x, info):
             except OSError:
                 break
         return 0 if os.path.exists(p) else x["size"]
-    to = storage_put_away(p, x["name"])
+    to = (env_put_away if x["kind"] == "envs" else storage_put_away)(p, x["name"])
     if to and to != "trash":
         info["kept"] = to
     return x["size"] if to else 0

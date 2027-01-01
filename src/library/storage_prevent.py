@@ -7,8 +7,8 @@ LOW_DISK_BACK = 11 << 30  # تحسنت فعلاً: تذبذب حول الحد ل
 def storage_of_game(entry):
     """أين قد تبقى ملفات هذه اللعبة خارج مجلدها. تُسأل قبل إزالتها (بعدها لا تُعرف أداتها)، ثم يقرر storage_leftovers."""
     p = os.path.abspath(entry.get("path") or "")
-    out = {patch_copy_dir(p)}
-    profiles_mark(p)
+    out = {patch_copy_dir(p)} | {os.path.join(d, os.path.basename(builtin_game_prefix(p))) for d in env_roots()}
+    saves_mark(p)
     for j in dl_jobs():
         if os.path.abspath(j.get("dest") or os.sep) in (p, os.path.dirname(p)):
             out.add(dl_archive_dir(j["store"], j["title"]))

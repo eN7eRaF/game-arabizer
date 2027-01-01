@@ -589,6 +589,8 @@ _GOOGLE_BLOCK = {"until": 0.0, "wait": 60.0}
 def friendly_error(e):
     """رسالة خطأ مفهومة بالعربية بدل رسائل الشبكة التقنية."""
     t = str(e)
+    if isinstance(e, SaveError):  # فيها أسماء ملفات، وقد تحمل أرقاماً كرموز الشبكة
+        return t
     if isinstance(e, RateLimited) or "429" in t or "Too Many" in t or "google_429" in t:
         return ("الخدمة أوقفت الطلبات مؤقتاً لكثرتها (تعود خلال دقائق). "
                 "البرنامج يكمل بخدمة Microsoft المجانية تلقائياً حتى تعود.")

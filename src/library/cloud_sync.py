@@ -130,6 +130,8 @@ def cloud_where(entry, root, make=False):
     if k == "win":
         rk = plan["runner"]
         if rk == "proton":  # مستخدم Proton اسمه ثابت، والبيئة تُكمَل حول ما فيها
+            if make:
+                proton_ready(plan["tool"], path)
             home = os.path.join(proton_game_prefix(path), "pfx", "drive_c", "users", "steamuser")
         elif rk == "builtin":
             wine = (builtin_ready() or (None,))[0]

@@ -421,6 +421,8 @@ def wine_install_packages(wine, prefix, names, progress=None, step=print, root=N
     try:
         if os.path.abspath(prefix) != os.path.abspath(wine_base_dir() + ".tmp"):
             wine_seed_prefix(prefix, wine)
+    except SaveError:
+        raise
     except Exception as ex:  # noqa
         print("wine base seed:", ex)
     if not os.path.isfile(os.path.join(prefix, "system.reg")):
@@ -449,7 +451,7 @@ def builtin_package_needs(entry, wine, prefix):
     if not root or not os.path.isdir(root):
         return []
     try:  # لعبة جديدة: تبدأ من البيئة الأساسية، فما فيها لا يُطلب
-        if os.path.abspath(prefix) != os.path.abspath(steamwin_prefix()) and wine_seed_prefix(prefix, wine):
+        if os.path.abspath(prefix) != os.path.abspath(steamwin_prefix()) and wine_base_ready(wine) and wine_seed_prefix(prefix, wine):
             lib_set(root, wine_base=WINE_BASE_VER)
     except Exception as ex:  # noqa — بلاها تُجهَّز البيئة كالعادة
         print("wine base seed:", ex)

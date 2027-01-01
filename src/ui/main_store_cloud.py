@@ -33,6 +33,38 @@ def play_unhold(self, p):
         self.set_play_state(p, "idle")
 
 
+def save_return_before(self, p, then):
+    """لعبة عادت ولها حفظ نُقل من بيئتها المحذوفة: يرجع في الخلفية قبل أول تشغيل. True إن بدأ، وthen() يكمل التشغيل بعده."""
+    ok = self.__dict__.setdefault("_return_ok", set())
+    if p in ok:
+        ok.discard(p)
+        return False
+    if p in getattr(self, "launching", ()) or not env_return_waits(p):
+        return False
+    e, stop = lib_get(p) or {}, threading.Event()
+    self.play_hold(p, "يرجع حفظك السابق", stop)
+
+    def finish(err):
+        self.play_unhold(p)
+        if err:
+            QtWidgets.QMessageBox.warning(self, "حفظ اللعبة السابق", err)
+        elif stop.is_set():
+            self.statusBar().showMessage("أُلغي التشغيل.", 6000)
+        else:
+            ok.add(p)
+            then()
+
+    def job():
+        err = None
+        try:
+            env_return_now(e)
+        except Exception as ex:  # noqa — لا تُشغَّل بلا حفظها
+            err = friendly_error(ex)
+        self.bridge.ui.emit(lambda: finish(err))
+    threading.Thread(target=job, daemon=True).start()
+    return True
+
+
 def store_cloud_before(self, p, then):
     """ينزّل حفظ اللعبة قبل تشغيلها. True إن بدأت المزامنة، وthen() يكمل التشغيل بعدها."""
     ok = self.__dict__.setdefault("_cloud_ok", {})
