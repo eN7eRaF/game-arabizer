@@ -1038,8 +1038,9 @@ def play_step(self, p, text):
         except RuntimeError:
             pass
 
-def install_patch_ui(self, p, archive=None, saved_name=None):
-    """تركيب باتش: نفكه، نعرض أين ستوضع ملفاته، نركّبه بنسخ احتياطية، ثم نعرّب الجديد تلقائياً."""
+def install_patch_ui(self, p, archive=None, saved=None, source=None):
+    """تركيب باتش: نفكه، نعرض أين ستوضع ملفاته، نركّبه بنسخ احتياطية، ثم نعرّب الجديد تلقائياً.
+    saved: سجل نسخته المحفوظة (إعادة تركيب). source: {site, url, official} إن نُزّل من صفحة."""
     if not archive:
         m = QtWidgets.QMenu(self)
         a_file = m.addAction("🗜  ملف باتش (zip / 7z / rar / exe / rpa)…")
@@ -1058,7 +1059,7 @@ def install_patch_ui(self, p, archive=None, saved_name=None):
         return
     e = lib_get(p) or {}
     name = os.path.basename(archive.rstrip("/")) if os.path.isdir(archive) else os.path.splitext(os.path.basename(archive))[0]
-    name = saved_name or name
+    name, source = (saved["name"], saved.get("src")) if saved else (name, source or {"site": "file"})
     self.statusBar().showMessage("⏳ فك الباتش «%s»…" % name)
 
     def job():
@@ -1068,14 +1069,14 @@ def install_patch_ui(self, p, archive=None, saved_name=None):
             res = (plan, None)
         except PatchNeedsRun as nr:  # الباتش برنامج يعدّل اللعبة بنفسه: يُشغَّل بدل أن يُفك
             self.bridge.ui.emit(lambda k=nr.kind: (self.statusBar().clearMessage(),  # nr يُمحى بعد except
-                                                   self._patch_exe_run(p, archive, name, k)))
+                                                   self._patch_exe_run(p, archive, name, k, source, saved)))
             return
         except Exception as ex:  # noqa
             res = (None, ex)
-        self.bridge.ui.emit(lambda: self._patch_confirm(p, name, *res, from_copy=bool(saved_name)))
+        self.bridge.ui.emit(lambda: self._patch_confirm(p, name, *res, source, saved))
     threading.Thread(target=job, daemon=True).start()
 
-def _patch_confirm(self, p, name, plan, err, from_copy=False):
+def _patch_confirm(self, p, name, plan, err, source, saved=None):
     self.statusBar().clearMessage()
     if err is not None:
         QtWidgets.QMessageBox.warning(self, "تركيب باتش", "تعذر قراءة الباتش:\n" + friendly_error(err))
@@ -1104,11 +1105,15 @@ def _patch_confirm(self, p, name, plan, err, from_copy=False):
 
     def job():
         try:
-            man = patch_install(p, plan, name)
+            if saved:
+                patch_drop_old(p, saved["pid"])
+            man = patch_install(p, plan, name, src_info=source)
             res = (man, None)
-            if not from_copy:
-                try:  # نسخة محفوظة: إن حُذفت اللعبة وأُعيد تنزيلها يُعاد تركيبه بضغطة
-                    patch_save_copy(p, plan, name, man["id"])
+            if saved:
+                patch_copy_set(p, saved["pid"], man["id"], off=None)
+            else:
+                try:  # نسخة محفوظة: إن مسحه تحديث اللعبة أو أُعيد تنزيلها يُعاد تركيبه بضغطة
+                    patch_save_copy(p, plan, name, man["id"], src_info=source)
                 except Exception as ex2:  # noqa
                     print("patch copy:", ex2)
         except Exception as ex:  # noqa
@@ -1154,7 +1159,7 @@ def patch_copy_offer(self, p):
     asked = getattr(self, "_patch_offered", set())
     self._patch_offered = asked
     try:
-        pend = [m for m, ok in patch_copies(p) if not ok and m.get("pid") not in asked]
+        pend = [x["copy"] for x in patches_state(p) if x["state"] == "gone" and x["copy"] and x["id"] not in asked]
     except Exception:  # noqa
         return
     if not pend or self.busy:
@@ -1164,11 +1169,11 @@ def patch_copy_offer(self, p):
         asked.add(x.get("pid"))
     r = QtWidgets.QMessageBox.question(
         self, "باتش محفوظ",
-        "«%s» كان مركّباً عليها الباتش «%s» (%s)، وهو غير موجود الآن.\n\nأركّبه من النسخة المحفوظة؟"
+        "«%s» كان مركّباً عليها الباتش «%s» (%s)، ومسحه تحديث اللعبة أو إعادة تنزيلها.\n\nأركّبه من النسخة المحفوظة؟"
         % ((lib_get(p) or {}).get("name") or game_name(p), m.get("name"),
            time.strftime("%Y-%m-%d", time.localtime(m.get("time") or 0))))
     if r == QtWidgets.QMessageBox.StandardButton.Yes:
-        self.install_patch_ui(p, os.path.join(patch_copy_dir(p), m.get("zip", "")), saved_name=m.get("name"))
+        self.install_patch_ui(p, os.path.join(patch_copy_dir(p), m.get("zip", "")), saved=m)
 
 def patch_copy_forget(self, p, m):
     if QtWidgets.QMessageBox.question(self, "باتش محفوظ", "أحذف النسخة المحفوظة من «%s»؟" % m.get("name")) \
@@ -1215,12 +1220,12 @@ def patch_autofix(self, p, pats, engine):
         self.bridge.ui.emit(done)
     threading.Thread(target=job, daemon=True).start()
 
-def _patch_exe_run(self, p, exe, name, kind, size=None):
+def _patch_exe_run(self, p, exe, name, kind, source, saved=None, size=None):
     """باتش ‎.exe‎ يعدّل ملفات اللعبة بنفسه: نشغّله على مجلدها (مباشرة على ويندوز، وعبر Proton / Wine / CrossOver
-    على غيره)، بعد سؤال المستخدم عن نسخة احتياطية كاملة (تُختصر بعد انتهائه إلى أصول ما تغيّر فقط)."""
+    على غيره)، بعد موافقة اللاعب. تسبقه دائماً نسخة احتياطية كاملة، تُختصر بعد انتهائه إلى أصول ما تغيّر فقط."""
     if size is None:  # حجم اللعبة في الخلفية (مجلدات كبيرة)
         threading.Thread(target=lambda: self.bridge.ui.emit(
-            lambda s=dir_size(p): self._patch_exe_run(p, exe, name, kind, s)), daemon=True).start()
+            lambda s=dir_size(p): self._patch_exe_run(p, exe, name, kind, source, saved, s)), daemon=True).start()
         return
     e = lib_get(p) or {}
     rk = tool = None
@@ -1241,28 +1246,26 @@ def _patch_exe_run(self, p, exe, name, kind, size=None):
     box.setWindowTitle("تركيب باتش")
     box.setIcon(QtWidgets.QMessageBox.Icon.Question)
     box.setText("«%s» %s يعدّل ملفات اللعبة بنفسه، فلا يُفك كأرشيف. سأشغّله%s على مجلد اللعبة." % (name, what, via))
+    risk = "" if (source or {}).get("official") else \
+        "⚠ هذا برنامج من مصدر غير رسمي، ويعمل على جهازك كأي برنامج. لا تشغّله إلا إن كنت تثق بمن نشره.\n\n"
     box.setInformativeText(
-        "إن سألك عن مكان اللعبة فاختر:\n%s\n\nنسخة احتياطية كاملة من اللعبة (%s) تمكّنك من إزالة الباتش لاحقاً؛ "
-        "بعد انتهائه أحتفظ فقط بأصول الملفات التي غيّرها. بدونها لا يمكن إزالته إلا بإعادة تثبيت اللعبة."
-        % (p, fmt_size(size)))
-    b_bak = box.addButton("نسخة احتياطية ثم تشغيل", QtWidgets.QMessageBox.ButtonRole.AcceptRole)
-    b_run = box.addButton("تشغيل بلا نسخة", QtWidgets.QMessageBox.ButtonRole.ActionRole)
-    box.addButton("إلغاء", QtWidgets.QMessageBox.ButtonRole.RejectRole)
+        "%sإن سألك عن مكان اللعبة فاختر:\n%s\n\nيأخذ البرنامج قبله نسخة احتياطية كاملة من اللعبة (%s)، "
+        "ويُبقي منها بعد انتهائه أصول الملفات التي غيّرها، فتزيله متى شئت." % (risk, p, fmt_size(size)))
+    b_go = box.addButton("نسخة احتياطية ثم تشغيل", QtWidgets.QMessageBox.ButtonRole.AcceptRole)
+    box.setDefaultButton(box.addButton("إلغاء", QtWidgets.QMessageBox.ButtonRole.RejectRole))
     box.exec()
-    backup = box.clickedButton() is b_bak
-    if box.clickedButton() not in (b_bak, b_run) or not self.game_closed_ok(p):
+    if box.clickedButton() is not b_go or not self.game_closed_ok(p):
         return
-    if backup:
-        import shutil
-        try:
-            free = shutil.disk_usage(CACHE_DIR if os.path.isdir(CACHE_DIR) else os.path.expanduser("~")).free
-        except OSError:
-            free = None
-        if free is not None and free < size * 1.1:
-            QtWidgets.QMessageBox.warning(self, "تركيب باتش", "لا توجد مساحة كافية للنسخة الاحتياطية (تحتاج %s، المتاح %s)."
-                                          % (fmt_size(size), fmt_size(free)))
-            return
-    self.statusBar().showMessage("⏳ " + ("نسخة احتياطية ثم " if backup else "") + "تشغيل الباتش «%s»…" % name)
+    import shutil
+    try:
+        free = shutil.disk_usage(CACHE_DIR if os.path.isdir(CACHE_DIR) else os.path.expanduser("~")).free
+    except OSError:
+        free = None
+    if free is not None and free < size * 1.1:
+        QtWidgets.QMessageBox.warning(self, "تركيب باتش", "لا توجد مساحة كافية للنسخة الاحتياطية (تحتاج %s، المتاح %s). "
+                                      "لا يُشغَّل الباتش بلا نسخة، لأن إزالته لا تكون إلا منها." % (fmt_size(size), fmt_size(free)))
+        return
+    self.statusBar().showMessage("⏳ نسخة احتياطية ثم تشغيل الباتش «%s»…" % name)
     finished = threading.Event()
 
     def job():
@@ -1270,8 +1273,10 @@ def _patch_exe_run(self, p, exe, name, kind, size=None):
         import subprocess
         full = staged = None
         try:
+            if saved:
+                patch_drop_old(p, saved["pid"])
             before = patch_snapshot(p)
-            full = patch_full_backup(p) if backup else None
+            full = patch_full_backup(p)
             staged = os.path.join(p, os.path.basename(exe))  # بجانب ملفات اللعبة: أغلب الباتشات تبحث عنها حولها
             if os.path.exists(staged):
                 staged = os.path.join(p, "_arabizer_patch_" + os.path.basename(exe))
@@ -1285,9 +1290,13 @@ def _patch_exe_run(self, p, exe, name, kind, size=None):
                 finished.wait()
             os.remove(staged)
             staged = None
-            man = patch_exe_finalize(p, before, name, full)
+            man = patch_exe_finalize(p, before, name, full, src_info=source)
             full = None
             res = (man, None)
+            if saved:
+                patch_copy_set(p, saved["pid"], man["id"], off=None)
+            elif man["files"]:
+                patch_save_exe_copy(p, man, exe, source)
         except Exception as ex:  # noqa
             res = (None, ex)
         finally:
@@ -1306,8 +1315,7 @@ def _patch_exe_run(self, p, exe, name, kind, size=None):
                 QtWidgets.QMessageBox.warning(self, "تركيب باتش", "تعذر تشغيل الباتش:\n" + friendly_error(ex))
                 return
             n = len(man["files"])
-            self.statusBar().showMessage("✔ انتهى الباتش «%s»: %d ملف تغيّر%s" % (
-                name, n, "" if backup else " (بلا نسخة احتياطية)"), 10000)
+            self.statusBar().showMessage("✔ انتهى الباتش «%s»: %d ملف تغيّر" % (name, n), 10000)
             if self.game_path == p:
                 self.open_game(p)
             en = lib_get(p) or {}
@@ -1317,8 +1325,11 @@ def _patch_exe_run(self, p, exe, name, kind, size=None):
     threading.Thread(target=job, daemon=True).start()
 
 def remove_patch_ui(self, p, pid, name):
+    e = lib_get(p) or {}
+    auto = e.get("engine") != "unity" and (e.get("done") or 0) > 0
     if QtWidgets.QMessageBox.question(
-            self, "إزالة باتش", "إزالة الباتش «%s» وإرجاع ملفات اللعبة كما كانت قبله؟" % name) \
+            self, "إزالة باتش", "إزالة الباتش «%s» وإرجاع ملفات اللعبة كما كانت قبله؟%s" % (
+                name, "\n\nبعدها يُعرَّب ما رجع من نصوصها، وتبقى ترجماتك وتعديلاتك." if auto else "")) \
             != QtWidgets.QMessageBox.StandardButton.Yes or not self.game_closed_ok(p):
         return
     self.statusBar().showMessage("⏳ إزالة الباتش «%s»…" % name)
@@ -1342,6 +1353,8 @@ def remove_patch_ui(self, p, pid, name):
                 self.statusBar().showMessage("✔ أزلت الباتش «%s»" % name, 8000)
             if self.game_path == p:
                 self.open_game(p)
+            if auto and err is None:
+                self.start_job(p)  # الملفات التي رجعت بلغتها: تُعرَّب من الذاكرة، ولا يُترجم إلا الجديد
         self.bridge.ui.emit(done)
     threading.Thread(target=job, daemon=True).start()
 

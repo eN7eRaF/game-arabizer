@@ -230,7 +230,7 @@ def drive():
         return staticmethod(f)
     for kind in ("information", "warning", "critical", "question"):
         setattr(MB, kind, _rec(kind))
-    MB.exec = lambda self: (boxes.append(("box", self.text())), print("[box] " + self.text(), flush=True), 0)[2]
+    MB.exec = lambda self: (boxes.append(("box", self.text() + "\n" + self.informativeText())), print("[box] " + self.text(), flush=True), 0)[2]
     QtWidgets.QDialog.exec = lambda self: (boxes.append(("dialog", self.windowTitle())), 0)[1]
 
     results = {}
@@ -5502,6 +5502,24 @@ def drive():
         ok("✔ باتش rpa: يُركّب في مجلد game مع تنبيه حين يذكر اسمه إصداراً غير إصدار اللعبة")
         with open(os.path.join(rg, "game", "ipatch 0.20.16.rpa"), "ab") as f:
             f.write(b"game update")  # تحديث اللعبة كتب فوق ملف الباتش: إزالته تبقيه وتقول ذلك
+        _pt = lambda: w.patch_row(rg, app_mod.patches_state(rg)[0])
+        _pb = lambda r_: {b_.text(): b_ for b_ in r_.findChildren(QtWidgets.QPushButton)}
+        t_end = time.time() + 20
+        while not app_mod.patches_state(rg)[0]["copy"]:  # تُحفظ نسخته بعد تركيبه
+            assert time.time() < t_end, "لم تُحفظ نسخة الباتش"
+            yield 100
+        r_ = _pt()
+        assert set(_pb(r_)) == {"أعد تركيبه", "إزالة"} and "مسحه تحديث اللعبة" in " ".join(
+            l_.text() for l_ in r_.findChildren(QtWidgets.QLabel)), list(_pb(r_))
+        _pb(r_)["أعد تركيبه"].click()
+        t_end = time.time() + 20
+        while app_mod.patches_state(rg)[0]["state"] != "on" or not app_mod.patches_state(rg)[0]["copy"]:
+            assert time.time() < t_end, app_mod.patches_state(rg)
+            yield 200
+        assert len(app_mod.patch_list(rg)) == 1 and set(_pb(_pt())) == {"إزالة"}, app_mod.patches_state(rg)
+        ok("✔ باتش مسحه تحديث اللعبة: يقول ذلك، ويُعاد تركيبه من نسخته")
+        with open(os.path.join(rg, "game", "ipatch 0.20.16.rpa"), "ab") as f:
+            f.write(b"game update 2")
         n_box = len(boxes)
         w.remove_patch_ui(rg, app_mod.patch_list(rg)[0]["id"], "ipatch 0.20.16")
         t_end = time.time() + 20
@@ -5554,6 +5572,8 @@ def drive():
             while not any(b_[0] == "box" and "برنامج باتش" in b_[1] for b_ in boxes[n_box:]):
                 assert time.time() < t_end, "سؤال تشغيل باتش البرنامج لم يظهر: %s" % boxes[n_box:]
                 yield 200
+            _bx = next(b_[1] for b_ in boxes[n_box:] if b_[0] == "box" and "برنامج باتش" in b_[1])
+            assert "غير رسمي" in _bx, _bx
             assert app_mod.patch_list(rpgm) == [], "رُكّب باتش مع أن المستخدم لم يوافق"
             ok("✔ باتش exe: يُعرف أنه برنامج، ويُسأل عن النسخة الاحتياطية قبل تشغيله عبر Proton")
 

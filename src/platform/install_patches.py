@@ -394,6 +394,7 @@ def patch_list(root):
 
 
 # ---------------- نسخ محفوظة من الباتشات (لإعادة تركيبها إن أُعيد تنزيل اللعبة) ----------------
+PATCH_COPY_MAX = 3 * 1024 ** 3
 _PATCH_TEXT_EXT = (".json", ".txt", ".rpy", ".rpyc", ".qsp", ".gam", ".js", ".csv", ".tsv", ".xml", ".ks", ".po",
                    ".ini", ".cfg", ".yml", ".yaml", ".lua", ".rxdata", ".rvdata", ".rvdata2", ".tjs", ".html", ".css")
 
@@ -402,7 +403,7 @@ def patch_copy_dir(root):
     return os.path.join(CACHE_DIR, "patch_copies", tr_game_key(root))
 
 
-def patch_save_copy(root, plan, name, pid, log=print):
+def patch_save_copy(root, plan, name, pid, log=print, src_info=None):
     """يحفظ نسخة مضغوطة من الباتش في مجلد البرنامج + عيّنة ملفات نعرف منها هل هو مركّب في اللعبة."""
     import zipfile
     src = plan["src"]
@@ -413,7 +414,7 @@ def patch_save_copy(root, plan, name, pid, log=print):
                 total += os.path.getsize(os.path.join(dp, fn))
             except OSError:
                 pass
-    if total > 3 * 1024 ** 3:
+    if total > PATCH_COPY_MAX:
         log("الباتش كبير جداً (%.1f GB) — لم أحفظ نسخة منه" % (total / 1024 ** 3))
         return None
     d = patch_copy_dir(root)
@@ -425,17 +426,109 @@ def patch_save_copy(root, plan, name, pid, log=print):
                 fp = os.path.join(dp, fn)
                 z.write(fp, os.path.relpath(fp, src))
     os.replace(zp + ".tmp", zp)
+    return _patch_copy_meta(root, pid, name, zp, total, plan["files"], src_info)
+
+
+def patch_save_exe_copy(root, man, exe, src_info=None):
+    """نسخة من باتش ‎.exe‎ نفسه: إن مسحه تحديث اللعبة يُشغَّل من جديد. يعيد سجلها أو None إن كان أكبر من أن يُحفظ."""
+    import shutil
+    size = os.path.getsize(exe)
+    if size > PATCH_COPY_MAX:
+        return None
+    d = patch_copy_dir(root)
+    os.makedirs(d, exist_ok=True)
+    to = os.path.join(d, man["id"] + ".exe")
+    shutil.copy2(exe, to + ".tmp")
+    os.replace(to + ".tmp", to)
+    here = [os.path.join(root, it["rel"]) for it in man["files"] if not it.get("gone")]
+    return _patch_copy_meta(root, man["id"], man["name"], to, size, [(f, f) for f in here], src_info)
+
+
+def _patch_copy_meta(root, pid, name, path, total, pairs, src_info):
     sample = []
-    files = sorted(plan["files"], key=lambda sd: sd[1].lower().endswith(_PATCH_TEXT_EXT))  # الصور والأصوات أولاً
+    files = sorted(pairs, key=lambda sd: sd[1].lower().endswith(_PATCH_TEXT_EXT))  # الصور والأصوات أولاً
     for s_, d_ in files[:30]:
         try:
             sample.append([os.path.relpath(d_, root), os.path.getsize(s_), d_.lower().endswith(_PATCH_TEXT_EXT)])
         except OSError:
             pass
-    meta = {"pid": pid, "name": name, "time": time.time(), "zip": os.path.basename(zp), "size": total,
+    meta = {"pid": pid, "name": name, "time": time.time(), "zip": os.path.basename(path), "size": total, "src": src_info,
             "game": (lib_get(root) or {}).get("name") or game_name(root), "sample": sample}
-    _write_text(os.path.join(d, pid + ".json"), json.dumps(meta, ensure_ascii=False))
+    _write_text(os.path.join(patch_copy_dir(root), pid + ".json"), json.dumps(meta, ensure_ascii=False))
     return meta
+
+
+def patch_copy_set(root, pid, new_pid=None, **fields):
+    """يغيّر سجل نسخة محفوظة: fields، أو رقم سجلها في اللعبة بعد إعادة تركيبها (new_pid)."""
+    d = patch_copy_dir(root)
+    p = os.path.join(d, pid + ".json")
+    try:
+        with open(p, encoding="utf-8") as f:
+            m = json.load(f)
+        m.update(fields)
+        new_pid = new_pid if new_pid != pid else None
+        if new_pid:
+            z = new_pid + os.path.splitext(m["zip"])[1]
+            os.replace(os.path.join(d, m["zip"]), os.path.join(d, z))
+            m.update(pid=new_pid, zip=z)
+        _write_text(os.path.join(d, m["pid"] + ".json"), json.dumps(m, ensure_ascii=False))
+        if new_pid:
+            os.remove(p)
+    except (OSError, ValueError, KeyError) as ex:
+        _diag("patch copy %s: %r" % (pid, ex))
+
+
+# ---------------- حالة الباتشات: المركّب، وما مسحه تحديث اللعبة، وما أزاله اللاعب ----------------
+def _patch_alive(it, man, root, ours):
+    """فحص سريع بلا قراءة ملفات كبيرة: هل بقي ملف الباتش (أو تعريبنا له) في اللعبة؟"""
+    path, orig = os.path.join(root, it["rel"]), os.path.join(root, BACKUP_DIR, it["rel"])
+    if it.get("gone"):
+        return not os.path.exists(path)
+    if not os.path.isfile(path):
+        return False
+    size = (it.get("sum") or [None])[0]
+    if size is None:  # سجل قديم بلا بصمات
+        return _patch_is(it, man.get("time") or 0, path) or _patch_is(it, man.get("time") or 0, orig) or _has_arabic_file(path)
+    if os.path.getsize(path) == size:
+        return True
+    if not (os.path.isfile(orig) and os.path.getsize(orig) == size):
+        return False
+    return (ours.get(it["rel"]) or 0) == _fp_stat(path) or _has_arabic_file(path)
+
+
+def patches_state(root):
+    """كل باتشات اللعبة: [{id, name, time, files: عددها، src: مصدره، undo: تمكن إزالته، copy: نسخته المحفوظة أو None،
+    state: "on" مركّب، "part" بقي بعضه، "gone" مسحه تحديث اللعبة أو إعادة تنزيلها، "off" أزاله اللاعب وبقيت نسخته}]."""
+    mans, copies = patch_list(root), {m.get("pid"): (m, ok) for m, ok in patch_copies(root)}
+    try:
+        with open(os.path.join(root, BACKUP_DIR, FP_NAME), encoding="utf-8") as f:
+            ours = json.load(f).get("files") or {}
+    except (OSError, ValueError):
+        ours = {}
+    out, over = [], set()
+    for man in reversed(mans):  # الأحدث أولاً: ملف استبدله باتش بعده لا يُحسب مفقوداً
+        copy = copies.pop(man["id"], (None, None))[0]
+        its = [it for it in man.get("files") or [] if it["rel"] not in over]
+        over.update(it["rel"] for it in man.get("files") or [])
+        its = sorted(its, key=lambda it: it["rel"].lower().endswith(_PATCH_TEXT_EXT))[:40]
+        n = sum(_patch_alive(it, man, root, ours) for it in its)
+        out.append({"id": man["id"], "name": man.get("name") or man["id"], "time": man.get("time") or 0, "files": len(man.get("files") or []),
+                    "src": man.get("src") or (copy or {}).get("src"), "undo": not man.get("no_undo"), "copy": copy,
+                    "state": "on" if n >= 0.8 * len(its) else "part" if n else "gone"})
+    for m, ok in copies.values():  # نسخ بلا سجل في اللعبة: أُعيد تنزيلها في مكان آخر، أو أزالها اللاعب
+        out.append({"id": m.get("pid"), "name": m.get("name"), "time": m.get("time") or 0, "files": 0, "src": m.get("src"), "undo": False,
+                    "copy": m, "state": "off" if m.get("off") else "on" if ok else "gone"})
+    return sorted(out, key=lambda x: x["id"] or "")
+
+
+def patch_drop_old(root, pid):
+    """قبل إعادة تركيب باتش مسحه تحديث اللعبة: يزول سجله القديم وما بقي من ملفاته، وإلا ظهر مرتين."""
+    import shutil
+    man = next((m for m in patch_list(root) if m["id"] == pid), None)
+    if man and man.get("no_undo"):
+        shutil.rmtree(os.path.join(patch_store(root), pid), ignore_errors=True)
+    elif man:
+        patch_uninstall(root, pid)
 
 
 def patch_copy_installed(root, meta):
@@ -479,6 +572,8 @@ def patch_backfill_copy(root, man, log=print):
     tmp = tempfile.mkdtemp(prefix="arabizer_pcopy_")
     files = []
     try:
+        if sum((it.get("sum") or [0])[0] for it in man.get("files") or []) > PATCH_COPY_MAX:
+            return None
         for it in man.get("files") or []:
             rel = it["rel"]
             src = os.path.join(root, BACKUP_DIR, rel) if it.get("had_orig") else os.path.join(root, rel)
@@ -492,14 +587,27 @@ def patch_backfill_copy(root, man, log=print):
             files.append((dst, os.path.join(root, rel)))
         if not files:
             return None
-        return patch_save_copy(root, {"src": tmp, "files": files}, man.get("name") or man.get("id"), man["id"], log)
+        return patch_save_copy(root, {"src": tmp, "files": files}, man.get("name") or man.get("id"), man["id"], log,
+                               man.get("src"))
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
 
-def patch_install(root, plan, name, log=print):
+def patch_install(root, plan, name, log=print, src_info=None):
     """يركّب الباتش: يحفظ كل ملف سيستبدله (ونسخته الأصلية المستخدمة للتعريب)، ثم ينسخ الملفات.
-    الملف الذي له نسخة أصلية للتعريب: نسخة الباتش تصير هي الأصل الجديد، فالتعريب القادم يترجمها هي."""
+    الملف الذي له نسخة أصلية للتعريب: نسخة الباتش تصير هي الأصل الجديد، فالتعريب القادم يترجمها هي.
+    src_info: {site, url, official} من أين جاء."""
+    off = orig_mode_on(root)
+    if off:  # «العب بدون تعريب»: ملفات التعريب جانباً، وترجع فوق الباتش لو رُكّب الآن
+        orig_mode_set(root, False)
+    try:
+        return _patch_put(root, plan, name, log, src_info)
+    finally:
+        if off:
+            orig_mode_set(root, True)
+
+
+def _patch_put(root, plan, name, log, src_info):
     import shutil
     pid = _patch_new_id(root)
     bak = os.path.join(patch_store(root), pid)
@@ -522,7 +630,7 @@ def patch_install(root, plan, name, log=print):
         shutil.copy2(src, dst)
         items.append(it)
     man = {"id": pid, "name": name, "time": time.time(), "files": items,
-           "new": plan["new"], "replace": plan["replace"]}
+           "new": plan["new"], "replace": plan["replace"], "src": src_info}
     os.makedirs(bak, exist_ok=True)
     json.dump(man, open(os.path.join(bak, "manifest.json"), "w", encoding="utf-8"), ensure_ascii=False)
     log("ركّبت %d ملف (%d جديد، %d مستبدل)" % (len(items), plan["new"], plan["replace"]))
@@ -561,9 +669,9 @@ def patch_full_backup(root, log=print):
     return dst
 
 
-def patch_exe_finalize(root, before, name, full=None, log=print):
+def patch_exe_finalize(root, before, name, full=None, log=print, src_info=None):
     """بعد انتهاء باتش برنامج: يقارن الملفات بما قبله ويسجّله كباتش. مع النسخة الكاملة تُحفظ أصول ما تغيّر
-    أو حُذف فقط (فتمكن إزالته كأي باتش) ثم تُحذف بقيتها؛ وبدونها يُسجَّل بلا إمكانية إزالة."""
+    أو حُذف فقط (فتمكن إزالته كأي باتش) ثم تُحذف بقيتها."""
     import shutil
     after = patch_snapshot(root)
     changed = sorted(r for r in after if r in before and after[r] != before[r])
@@ -582,7 +690,7 @@ def patch_exe_finalize(root, before, name, full=None, log=print):
         items.append(it)
     items += [{"rel": rel, "had_game": False, "had_orig": False, "sum": _file_sum(os.path.join(root, rel))} for rel in added]
     man = {"id": pid, "name": name, "time": time.time(), "files": items, "new": len(added),
-           "replace": len(changed) + len(removed), "exe": True, "no_undo": not full}
+           "replace": len(changed) + len(removed), "exe": True, "no_undo": not full, "src": src_info}
     os.makedirs(bak, exist_ok=True)
     with open(os.path.join(bak, "manifest.json"), "w", encoding="utf-8") as f:
         json.dump(man, f, ensure_ascii=False)
@@ -722,6 +830,8 @@ def _patch_undo(root, man, bak):
         elif stale:
             os.remove(orig)
     shutil.rmtree(bak, ignore_errors=True)
+    if os.path.isfile(os.path.join(patch_copy_dir(root), man["id"] + ".json")):  # أزاله اللاعب: لا يُعرض عليه «باتش مفقود»
+        patch_copy_set(root, man["id"], off=True)
 
 
 def patch_misplaced(root, man, engine=None):

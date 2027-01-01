@@ -340,7 +340,7 @@ def dl_patch_ready(self, key, path):
         dl_save(d)
     self.dl_page_refresh(True)
     if game and os.path.isdir(game):
-        self.install_patch_ui(game, path)
+        self.install_patch_ui(game, path, source={"site": j.get("store"), "url": j.get("ext_url") or j.get("url")})
         return
     dst = os.path.join(downloads_dir(), os.path.basename(path))
     try:
