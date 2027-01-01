@@ -512,9 +512,9 @@ def toggle_renpy_script(self, p, enable):
         QtWidgets.QMessageBox.warning(self, "التعريب", "تعذر تغيير حالة التعريب في هذه اللعبة.")
     self.refresh_library()
 
-def report_ui(self, p, note=None, after=None):
+def report_ui(self, p, note=None, after=None, ready=None):
     """تقرير مشكلة: بدون وصف (من قائمة اللعبة) يفتح نموذج «الإبلاغ عن مشكلة» في الإعدادات بهذه اللعبة؛
-    في الشاشة الكبيرة (يد التحكم بلا لوحة مفاتيح) أو مع وصف جاهز يُنشأ التقرير ويُرفع مباشرة."""
+    في الشاشة الكبيرة (يد التحكم بلا لوحة مفاتيح) أو مع وصف جاهز يُنشأ التقرير ويُرفع مباشرة. ready: تقرير عرضناه على اللاعب فيُرسل هو."""
     if note is None and not BIGMODE["on"] and "help" in getattr(self, "set_secs", {}) \
             and getattr(self, "rep_ui", None):
         self.show_settings("help")
@@ -533,7 +533,7 @@ def report_ui(self, p, note=None, after=None):
     def job():  # التجهيز والتنظيف والرفع خارج الواجهة: تقرير لعبة كبيرة يأخذ ثواني
         out = None
         try:
-            out = make_report(entry, note)
+            out = report_keep_preview(ready) if ready else make_report(entry, note)
             if tok:  # رفع تلقائي إلى مستودع التقارير الخاص على GitHub
                 github_upload_report(out, tok, cfg.get("gh_report_repo") or REPORT_REPO)
             res = (True, "")

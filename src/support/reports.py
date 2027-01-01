@@ -285,14 +285,36 @@ def game_shots(entry, since=None, limit=4):
 REPORT_SKIP_LOGS = ("last_page.html",)  # صفحة من متصفح اللاعب بحسابه: لا تدخل تقريراً أبداً
 
 
-def make_report(entry=None, note=None):
+def report_parts(path):
+    """[(اسم، نص)] لكل ما في ملف تقرير، لعرضه على صاحبه. الصورة باسمها وحجمها."""
+    out = []
+    with zipfile.ZipFile(path) as z:
+        for i in sorted(z.infolist(), key=lambda i: (i.filename != "user_note.txt", i.filename.count("/"), i.filename)):
+            d = z.read(i)
+            out.append((i.filename, "صورة أرفقتها أنت، %s" % fmt_size(len(d)) if i.filename.startswith("user/") else
+                        "ملف غير نصي، %s" % fmt_size(len(d)) if b"\0" in d[:4000] else d.decode("utf-8", "replace")))
+    return out
+
+
+def report_keep_preview(path):
+    """التقرير المعروض صار مُرسلاً: ينتقل إلى مجلد التقارير."""
+    out = os.path.join(CACHE_DIR, "reports", os.path.basename(path))
+    os.replace(path, out)
+    return out
+
+
+def make_report(entry=None, note=None, preview=False):
     """ينشئ ملف zip واحداً فيه كل ما يلزم لتشخيص المشكلة، بلا بيانات شخصية (CleanZip ينظف كل ما يُكتب فيه). يعيد مساره.
     note (اختياري): {"kind", "text", "images": [مسارات]} — وصف المستخدم وصوره، تُحفظ في user_note.txt و user/.
-    الصور هي ما أرفقه اللاعب بنفسه فقط."""
+    الصور هي ما أرفقه اللاعب بنفسه فقط. preview: للعرض قبل الإرسال، في مجلد يُفرَّغ كل مرة."""
     import platform
-    os.makedirs(os.path.join(CACHE_DIR, "reports"), exist_ok=True)
+    import shutil
+    folder = os.path.join(CACHE_DIR, "reports", *(["preview"] if preview else []))
+    if preview:
+        shutil.rmtree(folder, True)
+    os.makedirs(folder, exist_ok=True)
     name = re.sub(r"[^\w.-]+", "_", (entry or {}).get("name") or "general")[:40]
-    out = os.path.join(CACHE_DIR, "reports", "GameArabizer-report-%s-%s.zip" % (name, time.strftime("%Y%m%d-%H%M%S")))
+    out = os.path.join(folder, "GameArabizer-report-%s-%s.zip" % (name, time.strftime("%Y%m%d-%H%M%S")))
 
     def tail(p, n=200000, keep_head=8000):
         """آخر n بايت؛ والملف الأطول يحتفظ ببدايته أيضاً: أول السجل فيه أمر التشغيل وإعداداته

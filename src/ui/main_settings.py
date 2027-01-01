@@ -335,7 +335,6 @@ def settings_help(self):
     tok.setMinimumWidth(200)
     tok.editingFinished.connect(lambda: (cfg.__setitem__("gh_report_token", tok.text().strip()), save_cfg(cfg),
                                          self.statusBar().showMessage("✔ حُفظ مفتاح رفع التقارير", 5000)))
-    self.tel_cb = self.cfg_switch("telemetry", True)
     # الشاشة الكبيرة بيد التحكم: النموذج يحتاج لوحة مفاتيح، فيبقى الإرسال بضغطة
     self.report_now = group("إرسال سريع", [srow(
         "إرسال تقرير بلا كتابة", "تقرير فيه السجلات ومعلومات النظام، بلا اسمك ولا حساباتك ولا مفاتيحك.",
@@ -344,10 +343,7 @@ def settings_help(self):
     return [self.report_now] + self.build_support_section() + [
         group("السجلات", [srow("سجلات البرنامج", "مجلد السجلات وتقارير الرجوع التلقائي.", button(
             "فتح", "pillBtn", lambda: self.open_folder(os.path.join(CACHE_DIR, "logs"))))]),
-        group("الخصوصية", [
-            srow("إرسال تقارير الأخطاء تلقائياً",
-                 "حين يتعطل البرنامج أو يتعذر تعريب يصل الخطأ للمطوّر: نوعه ومكانه، والإصدار والنظام واسم اللعبة. "
-                 "بلا مفاتيحك ولا كلمات مرورك، ومسارات جهازك تُخفى.", self.tel_cb),
+        group("الخصوصية", self.report_rows() + [
             srow("رفع التقارير إلى GitHub",
                  "ضع مفتاحاً يكتب على مستودع التقارير الخاص (%s) فقط، فيرتفع كل تقرير وحده." % REPORT_REPO, tok)])]
 
@@ -568,6 +564,7 @@ def settings_open(self, key):
         set_off(self.report_now, "mode", not BIGMODE["on"])
         self.report_form_games()
         self.report_history()
+        self.report_row_sync()
 
 def show_settings(self, key):
     self.go(3)

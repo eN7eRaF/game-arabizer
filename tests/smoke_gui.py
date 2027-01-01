@@ -4928,9 +4928,61 @@ def drive():
         yield 100
         assert [b_ for b_ in w.findChildren(QtWidgets.QPushButton) if b_.objectName() == "dangerPill"], \
             "مسح المؤقت وإعادة الضبط غير موجودين في الإعدادات"
-        # مفتاح «إرسال تقارير الأخطاء تلقائياً»: مفعّل افتراضياً، وإيقافه يوقف الإرسال فعلاً
-        assert w.tel_cb.isChecked(), "تقارير الأخطاء يجب أن تكون مفعّلة افتراضياً"
-        w.tel_cb.setChecked(False)
+        # الإرسال التلقائي مغلق حتى يوافق اللاعب. أول مشكلة تسأله، و«اعرض ما سيُرسل» فيها، والجواب يُحفظ
+        assert not w.tel_cb.isChecked(), "الإرسال مفعّل قبل الموافقة"
+        app_mod.outbox_put({"event_id": "0123456789abcdef", "message": {"formatted": "مشكلة للتجربة"}}, "smoke")
+        _seen, _post = [], app_mod._tel_post
+        app_mod._tel_post = lambda ev, timeout=4: _seen.append(ev) or 200
+
+        def _press(d_, text):
+            [b_ for b_ in d_.findChildren(QtWidgets.QPushButton) if b_.text() == text][0].click()
+
+        def _dialogs(*steps):
+            """كل نافذة تُفتح تُعرض ويعمل فيها اللاعب خطوتها التالية، بدل exec."""
+            left = list(steps)
+
+            def run(d_):
+                name_, act_ = left.pop(0)
+                d_.show()
+                QtWidgets.QApplication.processEvents()
+                shot(d_, name_)
+                act_(d_)
+                d_.hide()
+                return d_.result()
+            return run
+
+        def _consent(d_):
+            a_, b_ = [x for x in d_.findChildren(QtWidgets.QPushButton) if x.text() in ("نعم، أرسل", "لا ترسل")]
+            assert abs(a_.width() - b_.width()) <= 1 and a_.objectName() == b_.objectName(), "الزران غير متساويين"
+            assert d_.height() <= 720, "النافذة أطول من شاشة Steam Deck: %d" % d_.height()
+            _press(d_, "اعرض ما سيُرسل")
+            assert not _seen, "أُرسل تقرير قبل الجواب"
+            _press(d_, "نعم، أرسل")
+
+        def _view(d_):
+            assert "مشكلة للتجربة" in d_.findChild(QtWidgets.QPlainTextEdit).toPlainText()
+        from unittest import mock as _mock
+        _env = _mock.patch.dict(os.environ)  # الفحوص توقف الإرسال كله: يُفتح هنا وحده، و_tel_post وهمي
+        _env.start()
+        for k_ in ("ARABIZER_NO_TELEMETRY", "CI", "GITHUB_ACTIONS"):
+            os.environ.pop(k_, None)
+        _ex = QtWidgets.QDialog.exec
+        QtWidgets.QDialog.exec = _dialogs(("report-consent", _consent), ("report-consent-view", _view),
+                                          ("report-consent-again", lambda d_: d_.reject()))
+        try:
+            assert w.report_consent(), "«نعم، أرسل» لم تُحسب موافقة"
+            yield 400
+            assert w.tel_cb.isChecked() and len(_seen) == 1 and app_mod.tel_answer() == "yes", (_seen, app_mod.tel_answer())
+            assert "أُرسل في آخر 30 يوماً" in w.tel_lbl.text()
+            # الإغلاق بلا اختيار «لا»، والمفتاح يرجع مغلقاً
+            w.tel_cb.setChecked(False)
+            w.tel_cb.setChecked(True)
+            assert not w.tel_cb.isChecked() and app_mod.tel_answer() == "no", "الإغلاق بلا اختيار حُسب موافقة"
+        finally:
+            QtWidgets.QDialog.exec = _ex
+            _env.stop()
+        app_mod._tel_post = _post
+        ok("✔ الموافقة على إرسال التقارير، و«اعرض ما سيُرسل»")
         yield 100
         _ne = os.environ.pop("ARABIZER_NO_TELEMETRY", None)
         _ci = {k_: os.environ.pop(k_, None) for k_ in ("CI", "GITHUB_ACTIONS")}
@@ -4940,8 +4992,6 @@ def drive():
             os.environ.update({k_: v_ for k_, v_ in _ci.items() if v_ is not None})
             if _ne is not None:
                 os.environ["ARABIZER_NO_TELEMETRY"] = _ne
-        w.tel_cb.setChecked(True)
-        yield 100
         # ملاحظات التحديث: قسم بعد «التحديثات»، فيه الإصدار الحالي بنوعه
         w.show_settings("notes")
         yield 300
@@ -4992,8 +5042,7 @@ def drive():
                        ("مزامنة التعريبات بين أجهزتك", "tr_sync"), ("حذف التشكيل", "strip"), ("ترجمة سريعة ثم تحسين", "fast_first"),
                        ("Google أثناء اللعب", "live_fast"), ("ترجمة ملفات Unity مسبقاً", "unity_prefill"),
                        ("صف «آخر ما لعبت»", "lib_recent"), ("تشغيل المقطع تلقائياً", "media_autoplay"), ("إضاءة الغلاف", "ambient"),
-                       ("تمديد الشريط الجانبي", "rail_hover"), ("أصوات الواجهة", "ui_sounds"), ("التحديث التلقائي", "auto_update"),
-                       ("إرسال تقارير الأخطاء تلقائياً", "telemetry")):
+                       ("تمديد الشريط الجانبي", "rail_hover"), ("أصوات الواجهة", "ui_sounds"), ("التحديث التلقائي", "auto_update")):
             sw_ = _rows[t_].findChild(QtWidgets.QCheckBox)
             was_ = sw_.isChecked()
             sw_.setChecked(not was_)
@@ -5237,6 +5286,22 @@ def drive():
             w.report_form_shot()
         assert len(w.rep_ui["imgs"]) == 1, "«صوّر اللعبة الآن» من النموذج لم يرفق الصورة"
         w.report_form_clear_images()
+        # «اعرض ما سيُرسل» في النموذج: كل أجزاء التقرير، ثم «إرسال التقرير» يرسل الملف نفسه
+        w.rep_ui["desc"].setPlainText("وصف للتجربة في الفحص")
+        w.rep_ui["kind"].setCurrentIndex(1)
+        _views = []
+        w.report_view = lambda t_, i_, items_, e_: _views.append(items_)
+        w.rep_ui["show"].click()
+        for _ in range(300):
+            yield 100
+            if _views:
+                break
+        del w.report_view
+        assert _views and any("وصف للتجربة في الفحص" in t_ for _n, t_ in _views[0]), "لم يُعرض التقرير: %s" % _views
+        _pv = w.rep_ui["ready"][2]
+        assert w.report_form_ready(*w.report_form_note()) == _pv, "التقرير المعروض لا يُستخدم للإرسال"
+        w.rep_ui["desc"].clear()
+        w.rep_ui["kind"].setCurrentIndex(0)
         w.go(0)
         yield 300
         ok("✔ الإعدادات: الأقسام المجمّعة، «التخزين» (%s) و«حول»" % app_mod.fmt_size(w.stor_ui["data"]["total"]))

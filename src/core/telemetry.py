@@ -5,7 +5,7 @@
 # كل خطأ غير معالج، أو انهيار في الجلسة السابقة، أو رجوع تلقائي لإصدار سابق، أو تعريب فشل، يُرسل إلى Sentry
 # مع رقم الإصدار والنظام ومحركات اللعبة، فتصل أخطاء كل المستخدمين لا من يرفع تقريراً فقط.
 # بلا أسماء ملفات شخصية: مسار البيت ← ~ واسم المستخدم يُحذف، والمفاتيح والكوكيز تُمسح قبل الإرسال.
-# يُعطَّل من الإعدادات («إرسال تقارير الأخطاء تلقائياً») أو بالمتغير ARABIZER_NO_TELEMETRY=1، ولا يعمل في الفحوص.
+# لا يُرسل شيء قبل موافقة اللاعب (outbox.py). ARABIZER_NO_TELEMETRY=1 يعطّل التسجيل نفسه، ولا يعمل في الفحوص.
 SENTRY_DSN = "https://27613ebfbb6b2e1a1cb4b0ab26016c64@o4512595589726208.ingest.de.sentry.io/4512595592675408"
 _TEL = {"sent": 0, "seen": set(), "max": 25}
 _TEL_SECRET_RE = re.compile(
@@ -15,13 +15,10 @@ _TEL_SECRET_RE = re.compile(
 
 
 def telemetry_enabled():
+    """هل تُسجَّل المشاكل؟ من لم يُسأل بعد تُسجَّل عنده وتنتظر جوابه، ومن رفض لا يُسجَّل شيء."""
     if os.environ.get("ARABIZER_NO_TELEMETRY") or os.environ.get("CI") or os.environ.get("GITHUB_ACTIONS"):
         return False
-    try:
-        with open(os.path.join(os.path.expanduser("~"), ".game_arabizer.json"), encoding="utf-8") as f:
-            return json.load(f).get("telemetry", True) is not False
-    except Exception:  # noqa
-        return True
+    return tel_answer() != "no"
 
 
 def _tel_scrub(s):
@@ -113,14 +110,12 @@ def _tel_log_tail(n=60):
     return []
 
 
-def _tel_send(event, wait=False, timeout=4):
+def _tel_post(event, timeout=4):
+    """يرسل تقريراً إلى Sentry كما هو. يعيد رمز الجواب، و0 إن لم يصل."""
+    import urllib.error
     import urllib.request
-    import uuid
     m = re.match(r"https://([^@]+)@([^/]+)/(\d+)", SENTRY_DSN)
-    if not m:
-        return False
     key, host, pid = m.groups()
-    event.setdefault("event_id", uuid.uuid4().hex)
     env = json.dumps({"event_id": event["event_id"], "dsn": SENTRY_DSN}) + "\n" + \
         json.dumps({"type": "event"}) + "\n" + json.dumps(event, ensure_ascii=False, default=str) + "\n"
     req = urllib.request.Request(
@@ -128,21 +123,40 @@ def _tel_send(event, wait=False, timeout=4):
         headers={"Content-Type": "application/x-sentry-envelope",
                  "X-Sentry-Auth": "Sentry sentry_version=7, sentry_client=game-arabizer/%s, sentry_key=%s"
                                   % (VERSION, key)})
+    try:
+        urllib.request.urlopen(req, timeout=timeout).read()
+        return 200
+    except urllib.error.HTTPError as e:
+        return e.code
+    except Exception:  # noqa — بلا إنترنت
+        return 0
 
-    def go():
-        try:
-            urllib.request.urlopen(req, timeout=timeout).read()
-            return True
-        except Exception:  # noqa — لا نزعج المستخدم أبداً بسبب التقارير
-            return False
+
+def _tel_sig(event):
+    """ما يعرّف المشكلة نفسها: بصمتها، أو نوع الخطأ ومكانه بلا رقم السطر."""
+    if event.get("fingerprint"):
+        return event["fingerprint"][0]
+    ex = ((event.get("exception") or {}).get("values") or [{}])[0]
+    fr = (ex.get("stacktrace") or {}).get("frames") or [{}]
+    top = next((f for f in reversed(fr) if f.get("in_app")), fr[-1])
+    return "%s:%s:%s:%s" % (ex.get("type"), top.get("filename"), top.get("function"), (event.get("message") or {}).get("formatted"))
+
+
+def _tel_send(event, wait=False, timeout=4):
+    """التقرير يدخل صندوق الإرسال، ويخرج منه الآن إن وافق اللاعب من قبل ولا لعبة تعمل."""
+    import uuid
+    event.setdefault("event_id", uuid.uuid4().hex)
+    if not outbox_put(event, _tel_sig(event)):
+        return False
     if wait:
-        return go()
-    import threading
-    threading.Thread(target=go, daemon=True).start()
+        outbox_flush(timeout)
+    else:
+        threading.Thread(target=outbox_flush, daemon=True).start()
     return True
 
 
 def _tel_base(level, tags, extra):
+    import hashlib
     import platform
     osname = {"darwin": "macOS", "win32": "Windows"}.get(sys.platform, platform.system() or sys.platform)
     osver = platform.mac_ver()[0] if sys.platform == "darwin" else platform.release()
@@ -150,7 +164,7 @@ def _tel_base(level, tags, extra):
     t.update({k: _tel_scrub(str(v))[:190] for k, v in (tags or {}).items() if v is not None})
     return {"platform": "python", "level": level, "timestamp": time.time(), "logger": "arabizer",
             "release": "game-arabizer@%s" % VERSION, "environment": "production",
-            "user": {"id": _tel_install_id()}, "tags": t,
+            "user": {"id": hashlib.sha256(("sentry:" + _tel_install_id()).encode()).hexdigest()[:16]}, "tags": t,
             "contexts": {"os": {"name": osname, "version": osver},
                          "runtime": {"name": "CPython", "version": sys.version.split()[0]}},
             "extra": _tel_scrub(extra or {}),

@@ -12832,6 +12832,106 @@ class Telemetry(unittest.TestCase):
                                                    "AttributeError: 'bool' object has no attribute 'cancel'\n"))
 
 
+class ReportConsent(unittest.TestCase):
+    """لا يخرج تقرير قبل الموافقة ولا بعد الرفض ولا أثناء اللعب، ولا يضيع بلا إنترنت، والمشكلة مرة لكل إصدار."""
+
+    def setUp(self):
+        self.cfgp = os.path.join(os.path.expanduser("~"), ".game_arabizer.json")
+        self.old = _read(self.cfgp) if os.path.exists(self.cfgp) else None
+        shutil.rmtree(APP.outbox_dir(), True)
+        self.posted, self.code = [], 200
+        for a in (mock.patch.object(APP, "_tel_post", lambda ev, timeout=4: self.posted.append(ev) or self.code),
+                  mock.patch.dict(APP._TEL, {"seen": set(), "sent": 0}), mock.patch.dict(APP._OUTBOX, {"playing": lambda: False}),
+                  mock.patch.dict(os.environ)):
+            a.start()
+            self.addCleanup(a.stop)
+        for k in ("ARABIZER_NO_TELEMETRY", "CI", "GITHUB_ACTIONS"):
+            os.environ.pop(k, None)
+
+    def tearDown(self):
+        shutil.rmtree(APP.outbox_dir(), True)
+        if self.old is not None:
+            _write(self.cfgp, self.old)
+        elif os.path.exists(self.cfgp):
+            os.remove(self.cfgp)
+
+    def answer(self, **kw):
+        _write(self.cfgp, json.dumps(kw))
+
+    def yes(self):
+        self.answer(telemetry=True, telemetry_ok={"terms": APP.TEL_TERMS})
+
+    def problem(self, name):
+        APP._TEL["seen"].clear()
+        APP._TEL["sent"] = 0
+        return APP.tel_capture_msg(name, fingerprint=name, wait=True)
+
+    def test_nothing_leaves_before_the_answer(self):
+        for cfg_ in ({}, {"telemetry": True}, {"telemetry": True, "telemetry_ok": {"terms": APP.TEL_TERMS - 1}}):
+            self.answer(**cfg_)
+            self.assertEqual(APP.tel_answer(), "")
+            self.assertTrue(self.problem("q%r" % cfg_))
+        self.assertEqual((self.posted, APP.outbox_waiting()), ([], 3))
+        shown = [ev for _p, _t, ev in APP.outbox_read()]
+        self.yes()
+        self.assertEqual(APP.outbox_flush(), 3)
+        self.assertEqual(self.posted, shown, "ما أُرسل ليس ما عُرض")
+        self.assertEqual((APP.outbox_waiting(), len(APP.outbox_read("sent"))), (0, 3))
+
+    def test_no_means_no(self):
+        self.answer()
+        self.problem("a")
+        self.answer(telemetry=False)
+        APP.outbox_drop()
+        self.assertFalse(self.problem("b"))
+        self.assertEqual((APP.outbox_flush(), APP.outbox_waiting(), self.posted), (0, 0, []))
+
+    def test_waits_for_network_and_for_the_game(self):
+        self.yes()
+        self.code = 0
+        self.assertTrue(self.problem("net"))
+        self.assertEqual(APP.outbox_waiting(), 1)
+        self.code = 200
+        APP._OUTBOX["playing"] = lambda: True
+        self.assertEqual(APP.outbox_flush(), 0)
+        APP._OUTBOX["playing"] = lambda: False
+        self.assertEqual(APP.outbox_flush(), 1)
+        self.code = 400  # مرفوض لشكله: لا يبقى إلى الأبد
+        self.problem("bad")
+        self.assertEqual(APP.outbox_waiting(), 0)
+
+    def test_once_per_version(self):
+        self.yes()
+        self.assertEqual([self.problem("same"), self.problem("same")], [True, False])
+        with mock.patch.object(APP, "VERSION", "99.0.0"):
+            self.assertTrue(self.problem("same"))
+
+    def test_limits(self):
+        self.answer()
+        for i in range(APP.OUTBOX_MAX + 5):
+            self.problem("m%d" % i)
+        self.assertEqual(APP.outbox_waiting(), APP.OUTBOX_MAX)
+        old = os.path.join(APP.outbox_dir(), "%d-abcdef12.json" % ((time.time() - 15 * 86400) * 1000))
+        _write(old, "{}")
+        self.problem("new")
+        self.assertFalse(os.path.exists(old))
+
+    def test_install_id_never_leaves(self):
+        self.yes()
+        self.problem("id")
+        self.assertNotIn(APP._tel_install_id()[:8], json.dumps(self.posted))
+
+    def test_shown_report_is_the_sent_one(self):
+        out = APP.make_report(None, {"kind": "other", "text": "وصف المشكلة هنا", "images": []}, preview=True)
+        parts = APP.report_parts(out)
+        self.assertEqual(parts[0][0], "user_note.txt")
+        self.assertIn("وصف المشكلة هنا", parts[0][1])
+        self.assertIn("digest.json", [n for n, _t in parts])
+        kept = APP.report_keep_preview(out)
+        self.assertEqual((os.path.dirname(kept), APP.report_parts(kept)), (os.path.join(APP.CACHE_DIR, "reports"), parts))
+        os.remove(kept)
+
+
 class DownloadSpeed(unittest.TestCase):
     """«قيم التحميل غير واقعية»: 78.2 GB/ث وباقٍ 7 ث لتنزيل F95 — أحداث تصل دفعة واحدة."""
 
@@ -20784,7 +20884,7 @@ class SettingsMap(unittest.TestCase):
         "تمديد الشريط الجانبي عند الوقوف عليه": "تمديد الشريط الجانبي", "الصفحة عند فتح البرنامج": None,
         "صف «آخر ما لعبت»": None, "شكل صفحة اللعبة": None, "تشغيل المقطع تلقائياً": None, "جولة الترحيب": None, "الإصدار": None,
         "التحديث التلقائي": None, "إعادة التعريب بعد تحديث اللعبة": None, "مجلد بيانات البرنامج": None,
-        "إرسال تقارير الأخطاء تلقائياً": None, "رفع التقارير إلى GitHub": None, "مزامنة التعريبات بين أجهزتك": None,
+        "إرسال تقارير الأخطاء تلقائياً": "إرسال تقارير المشاكل تلقائياً", "رفع التقارير إلى GitHub": None, "مزامنة التعريبات بين أجهزتك": None,
         "الحفظ السحابي": None, "منطقة التنزيل": None, "تفعيل مفتاح لعبة": None, "إخفاء ألعابك المخفية": None,
         "إصلاح بيانات Steam": None, "حسابك في ": None, "مكان التثبيت": None, "لغة الألعاب": None, "إصلاح بيانات ": None,
         "فحص التحديث": None, "صفحة المشروع": None, "الإبلاغ عن مشكلة": None, "سجلات البرنامج": None, "حالة Steam": None,

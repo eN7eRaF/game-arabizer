@@ -85,6 +85,8 @@ def build_support_section(self):
     hint = label("يُرفق تلقائياً: سجلات البرنامج ومعلومات النظام واللعبة. يُحذف منها اسمك واسم جهازك وحساباتك ومفاتيحك، "
                  "ولا تُرفق صورة إلا بضغطتك.", "setDesc", True)
     srow_.addWidget(hint, 1)
+    show = button("اعرض ما سيُرسل", "link", lambda: self.report_form_preview())
+    srow_.addWidget(show)
     send = button("إرسال التقرير", "white", lambda: self.report_form_send())
     send.setEnabled(False)
     srow_.addWidget(send)
@@ -107,7 +109,7 @@ def build_support_section(self):
     desc.textChanged.connect(_changed)
     kind_cb.currentIndexChanged.connect(lambda *_: _changed())
     self.rep_ui = dict(game=game_cb, kind=kind_cb, desc=desc, imgs=[], imgs_lbl=imgs_lbl, send=send, hist=hl,
-                       shot=shot_btn, shots=shots_btn)
+                       shot=shot_btn, shots=shots_btn, show=show)
     game_cb.currentIndexChanged.connect(lambda *_: self.report_form_new_game())
     self.report_form_games()
     self.report_history()
@@ -198,8 +200,7 @@ def report_form_imgs_label(self):
 
 def report_form_send(self):
     ui = self.rep_ui
-    p = ui["game"].currentData() or None
-    note = {"kind": ui["kind"].currentData(), "text": ui["desc"].toPlainText(), "images": list(ui["imgs"])}
+    p, note = self.report_form_note()
     ui["send"].setEnabled(False)
     ui["send"].setText("جارٍ الإرسال…")
 
@@ -216,7 +217,7 @@ def report_form_send(self):
             self.report_history()
         except RuntimeError:
             pass
-    self.report_ui(p, note, after)
+    self.report_ui(p, note, after, self.report_form_ready(p, note))
 
 
 def report_history(self):
@@ -297,7 +298,7 @@ def lib_reset_view(self):
     self.refresh_library()
 
 
-SETTINGS_KEEP = ("glossary", "notes", "notes_seen", "onboarded", "search_hist", "f95_user", "shared_gh_login",
+SETTINGS_KEEP = ("telemetry", "telemetry_ok", "glossary", "notes", "notes_seen", "onboarded", "search_hist", "f95_user", "shared_gh_login",
                  "gh_report_repo", "keys", "models", "bases", "ai_order", "ai_skip", "chat_batch", "win_runner", "win_runner_app", "win_proton")
 
 
