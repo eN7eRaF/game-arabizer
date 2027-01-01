@@ -95,7 +95,7 @@ def patch_row(self, p, x):
     site = src.get("name") or ("ملف من جهازك" if src.get("site") == "file" else STORE_NAMES.get(src.get("site")))
     what = {"on": "مركّب", "part": "مسح تحديث اللعبة بعض ملفاته", "gone": "مسحه تحديث اللعبة أو إعادة تنزيلها",
             "off": "أزلته، ونسخته محفوظة"}[x["state"]]
-    what = {"stale": "مركّب، وحُدّثت اللعبة بعده فقد لا يناسب إصدارها الجديد", "unfit": "مركّب، ولم يعد يناسب نسختك"}.get(x.get("why"), what)
+    what = {"stale": "مركّب، وحُدّثت اللعبة بعده فقد لا يناسب إصدارها الجديد", "unfit": "مركّب، ولا يناسب نسختك"}.get(x.get("why"), what)
     bits = [what, "%s %s" % ("بتاريخ", when)] + (["من \u2068%s\u2069" % site if src.get("site") != "file" else site] if site else [])
     ctl, m = [], x["copy"]
     if m and x["state"] != "on":
@@ -113,7 +113,9 @@ def patch_row(self, p, x):
         bits.append("شُغّل بلا نسخة احتياطية، فلا يُزال إلا بإعادة تثبيت اللعبة")
     elif m and x["state"] != "on":
         ctl.append(button("حذف النسخة", "pillBtn", lambda: self.patch_copy_forget(p, m)))
-    return self.set_row("\u2068%s\u2069" % x["name"], " · ".join(bits), self.set_ctl(*ctl) if ctl else None)
+    r = self.set_row("\u2068%s\u2069" % x["name"], " · ".join(bits), self.set_ctl(*ctl) if ctl else None)
+    r.key = x["id"]
+    return r
 
 def game_sec_text(self, p, e, sec):
     """عرض العربي داخل اللعبة: الطريقة وطول السطر."""

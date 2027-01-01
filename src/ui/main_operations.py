@@ -711,7 +711,7 @@ def build_game_menu(self, p, it):
         m.addAction("⬆  تحديث إلى v%s" % _ue["new_ver"], lambda *_: main.game_update_start(p))
     tl = m.addMenu("🛠  أدوات")
     if os.path.isdir(p):
-        tl.addAction("📦  تركيب باتش…", lambda *_: main.install_patch_ui(p))
+        tl.addAction("📦  الباتشات والمودات…", lambda *_: main.patches_show(p))
     tl.addAction("📂  فتح مجلد اللعبة", lambda *_: main.open_folder(p))
     if "f95zone.to" in (it.get("page_url") or "") or ".itch.io/" in (it.get("page_url") or ""):
         tl.addAction("⬆  فحص وجود نسخة جديدة", lambda *_: (lib_set(p, ver_chk=0, ver_dismiss=None),
@@ -719,12 +719,10 @@ def build_game_menu(self, p, it):
                                                             main.new_versions_bg()))
     if os.path.isdir(p) and steam_verify_kind(it, p):
         tl.addAction("🩺  التحقق من ملفات اللعبة وإصلاحها…", lambda *_: main.steam_verify_ui(p))
-        if steam_verify_kind(it, p) == "win":
-            tl.addAction("📦  إضافات اللعبة…", lambda *_: main.addons_show(p))
     if os.path.isdir(p) and main.store_game_job(p):
         tl.addAction("🩺  التحقق من ملفات اللعبة وإصلاحها…", lambda *_: main.store_verify_ui(p))
-        if dlc_job_for(p):
-            tl.addAction("📦  إضافات اللعبة…", lambda *_: main.addons_show(p))
+    if os.path.isdir(p) and (steam_verify_kind(it, p) or dlc_job_for(p)):
+        tl.addAction("📦  إضافات اللعبة…", lambda *_: main.addons_show(p))
     tl.addAction("📤  الإبلاغ عن مشكلة", lambda *_: main.report_ui(p))
     if it.get("engine") == "unity" and os.path.isdir(os.path.join(p, "BepInEx")):
         tl.addAction("🔤  مربعات بدل الحروف؟ اختر الخط…", lambda *_: main.tmp_font_cycle_ui(p))
@@ -1255,7 +1253,8 @@ def _patch_exe_run(self, p, exe, name, kind, source, saved=None, size=None):
         "⚠ هذا برنامج من مصدر غير رسمي، ويعمل على جهازك كأي برنامج. لا تشغّله إلا إن كنت تثق بمن نشره.\n\n"
     box.setInformativeText(
         "%sإن سألك عن مكان اللعبة فاختر:\n%s\n\nيأخذ البرنامج قبله نسخة احتياطية كاملة من اللعبة (%s)، "
-        "ويُبقي منها بعد انتهائه أصول الملفات التي غيّرها، فتزيله متى شئت." % (risk, p, fmt_size(size)))
+        "ويُبقي منها بعد انتهائه أصول الملفات التي غيّرها، فتزيله متى شئت.%s" % (risk, p, fmt_size(size), (
+            "\n\nنافذته تحتاج مؤشراً: استعمل اللمس أو لوحة اللمس. وإن لم تظهر فركّبه من وضع سطح المكتب." if gamescope_session() else "")))
     b_go = box.addButton("نسخة احتياطية ثم تشغيل", QtWidgets.QMessageBox.ButtonRole.AcceptRole)
     box.setDefaultButton(box.addButton("إلغاء", QtWidgets.QMessageBox.ButtonRole.RejectRole))
     box.exec()

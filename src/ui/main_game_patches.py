@@ -3,6 +3,7 @@
 # المركّب وحاله، ثم صفحة الناشر الرسمية، ثم صفحة اللعبة في F95zone. كل صفحة يفتحها اللاعب بنفسه، والبرنامج يلتقط ما يضغط تنزيله.
 def patches_load(self, host):
     p, e = host.root, lib_get(host.root) or {}
+    host.ready = False
 
     def job():
         data = None
@@ -33,6 +34,8 @@ def patches_card(self, p, data):
     gl.addLayout(top)
     if data["guard"]:
         gl.addWidget(ar_label("في هذه اللعبة حماية ضد الغش (\u2068%s\u2069)، فلا يُركَّب عليها إلا باتش ناشرها." % data["guard"], "muted", True))
+    elif gamescope_session() and (data["official"] or data["page"] or data.get("site")):
+        gl.addWidget(ar_label("صفحات المواقع تُفتح في نافذة تحتاج مؤشراً: استعمل اللمس أو لوحة اللمس. وإن لم تظهر فركّب الباتش من وضع سطح المكتب.", "muted", True))
     self.patch_dl = QtWidgets.QWidget()  # ما يتنزّل منها الآن
     self.patch_dl._root, self.patch_dl._sig, self.patch_dl._rows = p, None, []
     dv = QtWidgets.QVBoxLayout(self.patch_dl)
@@ -100,7 +103,7 @@ def patch_page_row(self, p, x):
         bits.append("إن تكرر طلب التحقق فافتحها في متصفح جهازك، ثم «أضف من ملف»")
         ctl.insert(0, button("في متصفح جهازك", "pillBtn", lambda: self.open_url(x["page"])))
     r = self.card_row("باتش \u2068%s\u2069" % x["name"], " · ".join(bits), self.set_ctl(*ctl))
-    r.pub = x["pub"]
+    r.pub = r.key = x["pub"]
     return r
 
 
@@ -138,7 +141,7 @@ def patches_told(self, p, got):
         return
     x, why = got[-1]
     text = {"gone": "مسح تحديث اللعبة الباتش «%s».", "part": "مسح تحديث اللعبة بعض ملفات الباتش «%s».",
-            "stale": "حُدّثت اللعبة بعد تركيب الباتش «%s»، وقد لا يناسب إصدارها الجديد.", "unfit": "الباتش «%s» لم يعد يناسب نسختك."}[why]
+            "stale": "حُدّثت اللعبة بعد تركيب الباتش «%s»، وقد لا يناسب إصدارها الجديد.", "unfit": "الباتش «%s» لا يناسب نسختك الآن."}[why]
     again = why in ("gone", "part") and x["copy"]
     act = ("أعد تركيبه", lambda: self.install_patch_ui(p, os.path.join(patch_copy_dir(p), x["copy"]["zip"]), saved=x["copy"])) if again \
         else ("افتح اللعبة", lambda: self.open_game(p))

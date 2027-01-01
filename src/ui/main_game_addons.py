@@ -67,9 +67,12 @@ def addons_load(self, host):
 
 def addons_fill(self, host, data, last):
     if data != host.data:
-        old = host.layout().takeAt(0)
+        old, was = host.layout().takeAt(0), None
         if old:
             gone = old.widget()
+            cur = self.pad.cur if BIGMODE["on"] and getattr(self, "pad", None) else None
+            if cur is not None and self.pad._alive(cur) and gone.isAncestorOf(cur):  # يد التحكم على زر فيها: يبقى عليه
+                was = (self.card_row_key(cur, host), cur.text())
             gone.hide()
             gone.setParent(None)  # يخرج الآن لا حين يُحذف: بطاقتان معاً في الصفحة لحظة التحديث
             gone.deleteLater()
@@ -77,9 +80,12 @@ def addons_fill(self, host, data, last):
         if data:
             host.layout().addWidget(host.make(host.root, data))
         host.setVisible(bool(data))
+        if was:  # بعد أن تظهر البطاقة الجديدة: أزرارها قبل ذلك مخفية
+            QtCore.QTimer.singleShot(0, host, lambda: self.card_focus(host, was))
     host.ready = last
-    if last and host is self.addons_host and getattr(self, "addons_go", None) == host.root:
-        self.addons_show(host.root)
+    p, name, empty = getattr(self, "card_goto", None) or (None, None, None)
+    if last and p == host.root and host is getattr(self, name or "", None):
+        self.card_show(p, name, empty)
 
 
 def addons_card(self, p, data):
@@ -177,7 +183,7 @@ def addons_row(self, p, x, store):
     if x["kind"] != "play":
         bits.append(self.ADDONS_EXTRA[x["kind"]])
     r = self.card_row("\u2068%s\u2069" % x["name"], " · ".join(bits), self.set_ctl(*ctl) if ctl else None)
-    r.addon = x["id"]
+    r.addon = r.key = x["id"]
     return r
 
 
@@ -192,26 +198,57 @@ def addons_page(self, p, url):
 
 def addons_show(self, p):
     """«إدارة الإضافات» من إعدادات اللعبة وقائمتها: صفحة اللعبة على بطاقة إضافاتها."""
-    self.addons_go = p
-    host = getattr(self, "addons_host", None)
+    self.card_show(p, "addons_host", lambda: self.toast("لا إضافات لهذه اللعبة", "لم نجد لها إضافات عندك ولا في متجرها.", "info"))
+
+
+def patches_show(self, p):
+    """«الباتشات والمودات» من قائمة اللعبة: بطاقتها، أو اختيار ملف باتش إن لم يكن فيها شيء بعد."""
+    self.card_show(p, "patches_host", lambda: self.install_patch_ui(p))
+
+
+def card_show(self, p, name, empty):
+    """صفحة اللعبة على بطاقة من بطاقتيها، وفي الشاشة الكبيرة يصير التحديد على أول زر فيها. empty() إن لم يكن فيها شيء."""
+    host = getattr(self, name, None)
     if getattr(self, "game_path", None) != p or host is None or host.root != p:
         self.open_game(p)
-        host = self.addons_host
+        host = getattr(self, name)
     self.go(4)
+    self.card_goto = None if host.ready else (p, name, empty)
     if not host.ready:  # addons_fill يعود إلى هنا حين تكتمل
         return
-    self.addons_go = None
     if not host.data:
-        self.toast("لا إضافات لهذه اللعبة", "لم نجد لها إضافات عندك ولا في متجرها.", "info")
+        empty()
         return
 
     def scroll():
         try:
             self.game_scroll.widget().layout().activate()
             self.game_scroll.verticalScrollBar().setValue(host.mapTo(self.game_scroll.widget(), QtCore.QPoint(0, 0)).y() - DS_SPACE[4])
+            if BIGMODE["on"]:
+                self.card_focus(host)
         except RuntimeError:
             pass
     QtCore.QTimer.singleShot(60, scroll)
+
+
+def card_focus(self, host, was=None):
+    """التحديد على زر في البطاقة: was (صفه، نصه) كما كان قبل أن تُملأ من جديد، أو الزر الذي صار مكانه في صفه، أو أول زر."""
+    row, text = was or (None, None)
+    bs = [b for b in host.findChildren(QtWidgets.QAbstractButton) if b.isVisibleTo(host) and b.isEnabled()]
+    mine = [b for b in bs if row and self.card_row_key(b, host) == row]
+    b = next((b for b in mine if b.text() == text), None) or next(iter(mine or bs), None)
+    if b is not None:
+        self.pad._set(b)
+
+
+def card_row_key(self, w, host):
+    """مفتاح الصف الذي فيه العنصر (رقم الإضافة أو الباتش أو ناشره)، أو اسم الزر نفسه إن كان خارج الصفوف."""
+    b = w
+    while w is not None and w is not host:
+        if getattr(w, "key", None):
+            return w.key
+        w = w.parentWidget()
+    return b.text()
 
 
 def addons_set(self, p, x, on):
