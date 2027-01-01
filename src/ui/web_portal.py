@@ -31,13 +31,13 @@ DL_THUMB_W, DL_THUMB_H = 80, 45  # صورة صف التنزيل (16:9)
 
 
 class _WebDl:
-    """تنزيل يجري داخل نافذة F95zone (عملية منفصلة): أوامر صفحة التنزيلات تُرسل لها عبر stdin."""
+    """تنزيل يجري داخل نافذة F95zone أو صفحة ناشر (عملية منفصلة): أوامر صفحة التنزيلات تُرسل لها عبر stdin."""
 
-    def __init__(self, win, key):
-        self.win, self.key = win, key
+    def __init__(self, win, key, proc="f95_proc"):
+        self.win, self.key, self.proc = win, key, proc
 
     def _send(self, cmd):
-        pr = getattr(self.win, "f95_proc", None)
+        pr = getattr(self.win, self.proc, None)
         if pr is not None and pr.state() == QtCore.QProcess.ProcessState.Running:
             self.win.web_send(pr, cmd=cmd, key=self.key)
             return True

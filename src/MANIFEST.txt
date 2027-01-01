@@ -79,6 +79,7 @@ library/itch_oauth.py
 library/steam_local.py
 library/install_options.py
 library/game_facts.py
+library/patch_index.py
 library/steam_uninstall.py
 runners/qsp_mkxp.py
 runners/godot_runner.py
@@ -156,6 +157,7 @@ ui/main_steam_chat.py
 ui/main_steam_exit.py
 ui/main_steam_game.py
 ui/main_game_addons.py
+ui/main_game_patches.py
 ui/launch_panel.py
 ui/main_screen.py
 update/main_update.py

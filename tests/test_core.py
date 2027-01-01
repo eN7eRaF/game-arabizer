@@ -4,6 +4,7 @@
     python3 tests/test_core.py
 """
 import ast
+import importlib.util
 import io
 import json
 import os
@@ -15939,6 +15940,77 @@ class PatchStates(PatchGame, unittest.TestCase):
         self.assertEqual((self.get("game/a.txt"), APP.orig_mode_on(self.g)), ("a patch!", True))
         APP.orig_mode_set(self.g, False)
         self.assertEqual(self.get("game/a.txt"), "a patch!")
+
+
+class PatchIndex(PatchGame, unittest.TestCase):
+    """فهرس صفحات الناشرين: صفحة كل سطر في موقع ناشره، ويُجلب مرة في اليوم، وما رُكّب لا يُعرض ثانية."""
+
+    def setUp(self):
+        super().setUp()
+        self.net = []
+        self.d = {"v": 1, "publishers": {"p": {"name": "Pub", "site": "pub.com", "files": ["mega.nz"], "account": True}},
+                  "patches": [{"steam": 5, "title": "G", "by": "p", "page": "https://www.pub.com/g/", "kind": "adult"}]}
+
+        def raw(url, **k):
+            self.net.append(url)
+            if self.d is None:
+                raise OSError("offline")
+            return json.dumps(self.d).encode()
+        for n, v in (("_http_raw", raw), ("CACHE_DIR", self.g)):
+            q = mock.patch.object(APP, n, v)
+            q.start()
+            self.addCleanup(q.stop)
+
+    def test_the_file_itself(self):
+        with open(os.path.join(H.REPO, "patches", "publishers.json"), encoding="utf-8") as f:
+            d = json.load(f)
+        got = APP.patch_index_clean(d)
+        self.assertEqual(sum(map(len, got.values())), len(d["patches"]))  # لا سطر صفحته خارج موقع ناشره
+        self.assertEqual(len({x["steam"] for x in d["patches"]}), len(d["patches"]))
+        self.assertEqual(got["1150730"][0]["page"], "https://remtairy.com/patch/")
+
+    def test_weekly_page_check(self):
+        """صفحة محذوفة أو محوّلة إلى الرئيسية مرتين = معطلة. المنع والانقطاع وصفحة التحقق = غير معروف."""
+        spec = importlib.util.spec_from_file_location("check_patch_pages", os.path.join(H.REPO, "tools", "check_patch_pages.py"))
+        m = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(m)
+        u = "https://a.com/p/"
+        for answers, want in (([(200, u)], "ok"), ([(404, u), (404, u)], "dead"), ([(200, "https://a.com/"), (200, "https://a.com/")], "dead"),
+                              ([(404, u), (200, u)], "ok"), ([(403, u)], "unknown"), ([(None, None)], "unknown"), ([], "unknown")):
+            d = {"publishers": {"a": {"verify": not answers}}, "patches": [{"by": "a", "page": u}]}
+            left = list(answers)
+            self.assertEqual(m.check(d, lambda _u: left.pop(0), lambda: None), {u: want}, answers)
+            self.assertEqual(left, [])
+
+    def test_bad_lines_are_dropped(self):
+        for page in ("https://evil.com/pub.com", "http://pub.com/g", "https://pub.com.evil.com/g", "https://notpub.com/g"):
+            self.d["patches"][0]["page"] = page
+            self.assertEqual(APP.patch_index_clean(self.d), {}, page)
+
+    def test_once_a_day_and_offline(self):
+        self.assertEqual([x["name"] for x in APP.patch_index()["5"]], ["Pub"])
+        APP.patch_index()
+        self.assertEqual(len(self.net), 1)
+        p = os.path.join(self.g, "patch_index.json")
+        old = json.loads(_read(p))
+        _write(p, json.dumps(dict(old, t=old["t"] - 90000)))
+        self.d = None
+        self.assertEqual(list(APP.patch_index()), ["5"])
+        self.assertEqual(len(self.net), 2)
+
+    def test_card(self):
+        self.assertIsNone(APP.game_patch_facts(self.g, {}))
+        e = {"appid": "5", "page_url": "https://f95zone.to/threads/g.77/"}
+        f = APP.game_patch_facts(self.g, e)
+        self.assertEqual(([x["pub"] for x in f["official"]], f["page"], f["guard"], f["items"]), (["p"], e["page_url"], "", []))
+        man = self.install({"game/a.txt": "a patch!"}, "Official", copy=True, src_info=APP.patch_source("pub", "https://www.pub.com/g/", pub="p"))
+        f = APP.game_patch_facts(self.g, e)
+        self.assertEqual((f["official"], [x["state"] for x in f["items"]]), ([], ["on"]))
+        self.remove(man)
+        self.assertEqual(len(APP.game_patch_facts(self.g, e)["official"]), 1)
+        self.put("start_protected_game.exe", "x")  # لعبة بحماية ضد الغش: لا صفحة مودات
+        f = APP.game_patch_facts(self.g, e)
+        self.assertEqual((f["page"], f["guard"]), (None, "Easy Anti-Cheat"))
 
 
 class PatchRemoveAfterUpdate(PatchGame, unittest.TestCase):

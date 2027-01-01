@@ -3248,6 +3248,49 @@ def drive():
         app_mod.patch_uninstall(pg, app_mod.patch_list(pg)[0]["id"], log=lambda m: None)
         ok("✔ محرك التنزيل: «بانتظار الإنترنت»، تجديد الرابط، وباتش من صفحة اللعبة يُركَّب للعبة في المكتبة")
 
+        state["step"] = "patches card"  # بطاقة الباتشات: صفحة الناشر تُفتح في نافذة البرنامج، وما يُنزَّل منها يُركَّب للعبة ومصدره رسمي
+        _idx = app_mod.patch_index
+        app_mod.patch_index = lambda: {"4242": [{"pub": "p", "name": "Pub", "page": "https://pub.com/g/", "kind": "adult", "title": "G",
+                                                 "account": True, "verify": True, "hosts": ["pub.com"]}]}
+        app_mod.lib_set(pg, appid="4242")
+        w.web_ready = lambda: True
+        w.web_spawn = lambda args, on_event, on_exit, safe=False: (_cb.update(ev=on_event, ex=on_exit, args=args), _FakeProc())[1]
+        _ofs, _f95u = w.open_f95_store, []
+        w.open_f95_store = lambda url=None, pick=False: _f95u.append(url)
+        try:
+            w.open_game(pg)
+            yield from until(lambda: w.patches_host.ready and w.patches_host.data)
+            _ptx = lambda: " ".join(l_.text() for l_ in w.patches_host.findChildren(QtWidgets.QLabel))
+            _pbs = lambda: {b_.text(): b_ for b_ in w.patches_host.findChildren(QtWidgets.QPushButton)}
+            assert "رسمي" in _ptx() and "يطلب حساباً" in _ptx() and {"افتح صفحته", "في متصفح جهازك", "أضف من ملف…", "افتح الصفحة"} <= set(_pbs()), (_ptx(), list(_pbs()))
+            shot(w, "patches_card")
+            _pbs()["افتح الصفحة"].click()
+            assert _f95u == ["https://f95zone.to/threads/f95-patch-game.997/"], _f95u
+            _pbs()["افتح صفحته"].click()
+            assert _cb["args"]["mode"] == "patch" and _cb["args"]["patch"]["game"] == pg, _cb["args"]
+            _ps = {"key": "pub:p:1", "id": "p", "title": "G — patch", "url": "https://pub.com/g/", "patch": True, "store": "patch", "game": pg,
+                   "src": app_mod.patch_source("pub", "https://pub.com/g/", pub="p", name="Pub", official=True)}
+            _cb["ev"](dict(_ps, dl="start"))
+            assert app_mod.dl_load()["pub:p:1"]["patch_for"] == pg
+            _cb["ev"]({"dl": "done", "key": "pub:p:1", "path": prpa})
+            t_end = time.time() + 20
+            while not app_mod.patch_list(pg):
+                assert time.time() < t_end, "باتش الناشر لم يُركّب"
+                yield 200
+            assert app_mod.patch_list(pg)[0]["src"]["official"] is True
+            w.open_game(pg)
+            yield from until(lambda: w.patches_host.ready and "افتح صفحته" not in _pbs() and "إزالة" in _pbs())
+            assert "مركّب" in _ptx() and "Pub" in _ptx(), _ptx()
+            shot(w, "patches_card_on")
+        finally:
+            app_mod.patch_index, w.open_f95_store = _idx, _ofs
+            w.web_spawn, w.web_ready = _ws, _wr
+            w.patch_proc = None
+            w.web_dls.clear()
+        app_mod.patch_uninstall(pg, app_mod.patch_list(pg)[0]["id"], log=lambda m: None)
+        w.open_game(renpy)
+        ok("✔ بطاقة الباتشات: الرسمي من صفحة ناشره، وF95zone، والمركّب ومصدره")
+
         state["step"] = "web login + f95 store"  # الدخول من الموقع الرسمي، ومتجر F95zone داخل البرنامج
         _c = app_mod.load_cfg()
         _had = _c.get("f95_cookie")

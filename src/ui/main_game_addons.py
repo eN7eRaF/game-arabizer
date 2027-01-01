@@ -6,20 +6,27 @@ ADDONS_EXTRA = {"music": "موسيقى، لا تغيّر اللعبة", "art": "
 
 
 def game_addons(self, p, v):
-    """مكان البطاقة في آخر الصفحة. يبقى مخفياً حتى يصل محتواها."""
+    """مكان البطاقتين في آخر الصفحة: الإضافات ثم الباتشات."""
+    self.card_host(p, v, "addons_host", self.addons_card, self.addons_load)
+    self.card_host(p, v, "patches_host", self.patches_card, self.patches_load)
+
+
+def card_host(self, p, v, name, make, load):
+    """مكان بطاقة يبقى مخفياً حتى يصل محتواها من load(host)."""
     host = QtWidgets.QWidget()
     hl = QtWidgets.QVBoxLayout(host)
     hl.setContentsMargins(0, 0, 0, 0)
     host.hide()
     host.data = host.root = None
-    host.ready = True
+    host.ready, host.make = True, make
     v.addWidget(host)
-    old, self.addons_host = getattr(self, "addons_host", None), host
+    old = getattr(self, name, None)
+    setattr(self, name, host)
     if os.path.isdir(p):
         host.root = p
         if old is not None and old.root == p and old.data:  # الصفحة نفسها تُبنى من جديد: بطاقتها كما كانت، بلا قفزة
             self.addons_fill(host, old.data, False)
-        self.addons_load(host)
+        load(host)
 
 
 def addons_load(self, host):
@@ -63,10 +70,10 @@ def addons_fill(self, host, data, last):
             gone.deleteLater()
         host.data = data
         if data:
-            host.layout().addWidget(self.addons_card(host.root, data))
+            host.layout().addWidget(host.make(host.root, data))
         host.setVisible(bool(data))
     host.ready = last
-    if last and getattr(self, "addons_go", None) == host.root:
+    if last and host is self.addons_host and getattr(self, "addons_go", None) == host.root:
         self.addons_show(host.root)
 
 

@@ -1057,9 +1057,14 @@ def install_patch_ui(self, p, archive=None, saved=None, source=None):
             return
     if not archive or not self.game_closed_ok(p):
         return
+    guard = "" if (source or (saved or {}).get("src") or {}).get("official") else anti_cheat(p)
+    if guard:
+        QtWidgets.QMessageBox.information(self, "تركيب باتش", "في هذه اللعبة حماية ضد الغش (%s)، وتعديل ملفاتها قد يحظر حسابك. "
+                                          "لا يركّب البرنامج عليها إلا باتش ناشرها." % guard)
+        return
     e = lib_get(p) or {}
     name = os.path.basename(archive.rstrip("/")) if os.path.isdir(archive) else os.path.splitext(os.path.basename(archive))[0]
-    name, source = (saved["name"], saved.get("src")) if saved else (name, source or {"site": "file"})
+    name, source = (saved["name"], saved.get("src")) if saved else (name, source or patch_source("file", None))
     self.statusBar().showMessage("⏳ فك الباتش «%s»…" % name)
 
     def job():
