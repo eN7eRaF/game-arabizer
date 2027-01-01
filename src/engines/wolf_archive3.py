@@ -78,9 +78,12 @@ def wolf3_whole(path):
 
 def dxa8_read(path, names_only=False):
     """يفك أرشيف WOLF 3.x: ‎{المسار: بايتات}‎، أو None إن كانت كلمته غير معروفة."""
+    with _dxa_open(path, names_only) as raw:
+        return _dxa8_parse(raw, names_only)
+
+
+def _dxa8_parse(raw, names_only):
     import struct
-    with open(path, "rb") as fh:
-        raw = fh.read()
     if raw[:4] != b"DX\x08\x00" or len(raw) < 64:
         return None
     _hd, _v, hsize, dstart, ntab, ftab, dtab, _cp, flags, hkb = struct.unpack_from("<HHIQQQQIIB", raw, 0)

@@ -53,6 +53,13 @@ def s4_has_arabic(b):
     return bool(S4_RUN_RE.search(b))
 
 
+def s4_clean_memory(mem):
+    """ذاكرة الترجمة بلا ما مصدره عربي مرموز: ملف معرّب قُرئ كانجي وتُرجم هذياناً (Leanna's Slice of Life)."""
+    def ours(t):
+        return isinstance(t, str) and s4_has_arabic(t.encode("cp932", "replace"))
+    return {k: v for k, v in mem.items() if not ours(k)} if isinstance(mem, dict) else mem
+
+
 def s4_encode(text):
     """نص مشكّل (بترتيب العرض) ← بايتات Shift-JIS، والحروف العربية برموزها المحجوزة."""
     out = bytearray()
