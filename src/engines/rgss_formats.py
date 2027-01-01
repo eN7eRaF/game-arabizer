@@ -716,7 +716,7 @@ def _rgss_font(log=print):
                 dst = os.path.join(CACHE_DIR, "fonts", os.path.basename(src))
                 if not os.path.isfile(dst):
                     os.makedirs(os.path.dirname(dst), exist_ok=True)
-                    shutil.copy2(src, dst)
+                    shutil.copyfile(src, dst)  # لا copy2: Mac يرفض نسخ خصائص ملفات النظام
                 log("خط RPG Maker: %s" % fam)
                 return dst, fam
             except OSError:

@@ -234,9 +234,9 @@ def _wolf_img_draw(im, ink, text, ttf, size, centered, cap):
     from PIL import Image, ImageDraw
     x0, y0, x1, _y1 = ink["box"]
     f = _wolf_img_font(ttf, size)
-    bb, alef = f.getbbox(text, anchor="ls"), -f.getbbox("\ufe8d", anchor="ls")[1]
+    bb = f.getbbox(text, anchor="ls")
     x = (x0 + x1) / 2 - (bb[0] + bb[2]) / 2 if centered else x0 - bb[0]
-    y = y0 + cap / 2 + alef / 2
+    y = y0 + cap / 2 - (bb[1] + bb[3]) / 2  # وسط الكلمة كلها: «خروج» تنزل حروفها تحت السطر
     y = min(max(y, -bb[1]), im.height - bb[3])
     for color, sw in ((ink["stroke"], max(1, round(size / 16))), (ink["fill"], 0)):
         if color:

@@ -15810,6 +15810,29 @@ class WolfV2Archive(unittest.TestCase):
         self.assertIn("ترجمة الشاشة", APP.wolf_files(g2)[1])
 
 
+class SystemFontCopy(unittest.TestCase):
+    """خط النظام على Mac محمي: نسخ خصائصه يُرفض بعد نسخ محتواه، فكان البرنامج ينزّل خطاً آخر في أول تعريب."""
+
+    def test_protected_system_font_is_used_the_first_time(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        src = "/System/Library/Fonts/Supplemental/Tahoma.ttf"
+        real = os.path.join(d, "sys.ttf")
+        with open(real, "wb") as f:
+            f.write(b"x" * 200000)
+        isfile, getsize, copyfile = os.path.isfile, os.path.getsize, shutil.copyfile
+
+        def denied(*_a, **_k):
+            raise PermissionError(1, "Operation not permitted")
+        with mock.patch.object(APP, "CACHE_DIR", d), mock.patch.object(APP, "download", denied), \
+                mock.patch.object(os.path, "isfile", lambda p: p == src or (not str(p).startswith(("/System", "/Library", "C:")) and isfile(p))), \
+                mock.patch.object(os.path, "getsize", lambda p: getsize(real if p == src else p)), \
+                mock.patch.object(shutil, "copystat", denied), \
+                mock.patch.object(shutil, "copyfile", lambda a, b, **k: copyfile(real if a == src else a, b)):
+            path, fam = APP._rgss_font(lambda *_: None)
+        self.assertEqual((fam, os.path.basename(path), getsize(path)), ("Tahoma", "Tahoma.ttf", 200000))
+
+
 class WolfImageText(unittest.TestCase):
     """أزرار البداية والقائمة في ألعاب WOLF صور مكتوب عليها: تُقرأ، ويُمسح ما كُتب، ويُرسم العربي مكانه داخل الأرشيف."""
 
@@ -15833,6 +15856,15 @@ class WolfImageText(unittest.TestCase):
             m = mock.patch.object(APP, name, val)
             m.start()
             self.addCleanup(m.stop)
+
+    def test_word_with_low_letters_is_in_the_middle(self):
+        """«خروج»: الجيم والواو تنزلان تحت السطر، فكانت الكلمة تظهر أسفل وسط الزر بنحو 10 نقاط."""
+        from PIL import Image
+        im = Image.new("RGBA", (300, 90), (20, 20, 60, 255))
+        ink = {"box": (110, 28, 190, 62), "stroke": None, "fill": (255, 255, 255)}
+        APP._wolf_img_draw(im, ink, "gjpgj", self.ttf, 40, True, 34)
+        rows = [y for y in range(90) if any(im.getpixel((x, y))[0] > 130 for x in range(300))]
+        self.assertAlmostEqual((rows[0] + rows[-1]) / 2, 45, delta=2)
 
     def _ocr(self, png):
         """قارئ وهمي: الزر العريض مكتوب عليه New Game (كلمتان)، والمربع بلا كتابة."""
