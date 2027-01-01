@@ -93,7 +93,7 @@ def stores_status(self, g):
         return tile_state(self, g["entry"])[:2]
     if g.get("path"):
         return "على جهازك", "text"
-    app = (dl_load().get(g["key"]) or {}).get("status") == "app"
+    app = dl_status(g["key"]) == "app"
     if app or g["key"] in self.stores_pending:
         pr = (getattr(self, "dl_prog", None) or {}).get(g["key"]) if app else None
         if pr:

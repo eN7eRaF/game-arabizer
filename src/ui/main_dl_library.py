@@ -48,7 +48,7 @@ def dl_card_state(self, j):
 
 def dl_actions(self, key):
     """ما يمكن فعله بتنزيل الآن: [(النص، الدالة)]، الأساسي أولاً ثم الإلغاء."""
-    st = self.dl_state(dl_load().get(key) or {"key": key})
+    st = self.dl_state({"key": key, "status": dl_status(key)})
     if st == "app":
         return [("افتح Steam", lambda: self.dl_app_open(key)), ("إزالة من القائمة", lambda: self.dl_forget(key))]
     first = {"downloading": ("إيقاف مؤقت", self.dl_pause), "queued": ("إيقاف مؤقت", self.dl_pause),

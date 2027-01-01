@@ -266,14 +266,7 @@ def live_memory_add(new):
         os.makedirs(CACHE_DIR, exist_ok=True)
         with open(p + ".tmp", "w", encoding="utf-8") as f:
             json.dump(d, f, ensure_ascii=False)
-        for i in range(12):
-            try:
-                os.replace(p + ".tmp", p)
-                break
-            except PermissionError:  # ويندوز: برنامج آخر يفتح الملف لحظة
-                if i == 11:
-                    raise
-                time.sleep(0.05)
+        replace_busy(p + ".tmp", p)
         st = os.stat(p)
         return d, (st.st_mtime_ns, st.st_size)
 
