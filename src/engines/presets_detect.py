@@ -105,7 +105,7 @@ class Project:
 
     def _namebox_ar(self, text, mode, strip_harakat):
         def rep(m):
-            t = self.memory.get(m.group(2))
+            t = box_name(m.group(2).strip(), self.memory.get(m.group(2)))
             if not t or not has_arabic(t) or TOKEN_RE.search(t):
                 return m.group(0)
             t = re.sub(r"[<>\n\\]", "", t).strip()

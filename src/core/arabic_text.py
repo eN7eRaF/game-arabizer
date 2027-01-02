@@ -427,7 +427,7 @@ _LIT_NL = re.compile(r"\\n(?![<\[]|[clrCLR]<(?!/?(?:b|i|u|s|color|size)\b))")
 
 
 # محاذاة السطر وحده (MessageAlignmentEC وYanfly): سطر لُفّ إلى اثنين يحتاجها في الثاني أيضاً، وإلا قفز إلى اليسار وحده
-_LINE_ALIGN = re.compile(r"\s*(?:(?:\\[A-Za-z]{2,8}(?![A-Za-z\[])|\\[A-Za-z]{1,8}\[[^\]\n]*\]|\\[{}])\s*)*?(\\(?:a[clr]|p[cr])(?![A-Za-z\[])|<(?:center|right)>(?!.*</))", re.I)
+_LINE_ALIGN = re.compile(r"\s*(?:(?:\\[A-Za-z]{2,8}(?![A-Za-z\[])|\\[A-Za-z]{1,8}\[[^\]\n]*\]|\\[{}])\s*)*?(\\(?:a[clr]|p[cr]|center)(?![A-Za-z\[])|\\(?:ta|align)\[[^\]\n]*\]|<(center|right)>)", re.I)
 
 
 def arabize(text, mode="reshape_reverse", wrap=0, strip_harakat=False):
@@ -447,6 +447,9 @@ def arabize(text, mode="reshape_reverse", wrap=0, strip_harakat=False):
         side = _LINE_ALIGN.match(part) if len(lines) > 1 else None
         if side:
             lines = lines[:1] + [side.group(1) + ln for ln in lines[1:]]
+            end = side.group(2) and re.search("</%s>" % side.group(2), lines[-1], re.I)
+            if end:   # وسم يُغلق (<center>…</center>): زوج كامل لكل سطر
+                lines = [ln + end.group(0) for ln in lines[:-1]] + lines[-1:]
         done = []
         for ln in lines:
             mw = DIALOG_WRAP_RE.match(ln)

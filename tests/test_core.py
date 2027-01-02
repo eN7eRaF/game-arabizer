@@ -9,6 +9,7 @@ import importlib.util
 import io
 import json
 import os
+import queue
 import re
 import shutil
 import struct
@@ -8376,6 +8377,26 @@ label start:
         self.assertEqual([(t[-10:], w) for t, w in APP.talk_rpgm(p) if w], [("I'm glad.", "Lena"), ("I'm tired.", "Mark")])
         self.assertIn("Mark", p.sources())
 
+    def test_namebox_name_as_written(self):
+        """اسم في صندوق المتحدث بحروفه لا بمعناه عند Google («Rio» ← «نهر»)، ويُطلب مع رسالته. و«Get up،» لم يُترجم."""
+        srv = APP.LiveServer(lambda: None)
+        srv.memory = {"Rio": "نهر", "Hana": "هنا", "Man": "رجل", "Woman": "امرأة"}
+        for en, ar in (("Rio", "ريو"), ("Hana", "هنا"), ("Man", "رجل"), ("Woman", "امرأة")):
+            self.assertEqual(srv._namebox("\\n<%s>نعم" % en, "none"), "\\n<%s>نعم" % ar)
+        p = APP.Project()
+        p.memory = srv.memory
+        self.assertEqual(p._namebox_ar("\\n<Rio>نعم", "none", False), "\\n<ريو>نعم")
+        srv.q = queue.Queue()
+        srv.reload = lambda: None
+        with self.assertRaises(RuntimeError):
+            srv.translate("\\n<Guard>Who goes there?", wait=0)
+        self.assertEqual(sorted(srv.q.queue), sorted(["\\n<Guard>Who goes there?", "Guard"]))
+        srv.remember({"Get up,": "Get up،", "Stand.": "قف."})
+        self.assertNotIn("Get up,", srv.memory)
+        self.assertEqual(srv.memory["Stand."], "قف.")
+        self.assertTrue(APP.english_redo("Get up,", "Get up،"))
+        self.assertFalse(APP.english_redo("HP, MP", "HP، نقاط"))
+
     def test_wrapped_line_keeps_its_side(self):
         """جملة في وسط الشاشة (\\\\ac) لُفّت إلى سطرين: الثاني في الوسط أيضاً، لا في اليسار."""
         for code, n in (("\\ac", 3), ("\\fs[30]\\AC", 3), ("<center>", 3), ("\\c[3]", 0), ("", 0)):
@@ -8385,6 +8406,8 @@ label start:
                 self.assertEqual(sum(bool(re.match(r"(?i)(\\fs\[30\])?(\\ac|<center>)", x)) for x in out), n, out)
             else:
                 self.assertFalse(any("\\ac" in x for x in out))
+        out = APP.arabize("<center>هذه جملة طويلة في وسط الشاشة وتحتاج إلى أسطر</center>", "reshape_reverse_lro", 18).split("\n")
+        self.assertEqual([(x.count("<center>"), x.count("</center>"), x.index("<center>") < x.index("</center>")) for x in out], [(1, 1, True)] * 3, out)
 
     def test_marks_drawn_with_their_letter(self):
         """RPG Maker MV يرسم حرفاً حرفاً: التنوين كان يُرسم وحده فوق الحرف التالي («عاًما»)."""
