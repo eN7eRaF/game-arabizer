@@ -12,7 +12,5 @@ jobs:
     timeout-minutes: 5
     steps:
       - run: |
-          for u in https://silversecond.com/WolfRPGEditor/ https://silversecond.com/WolfRPGEditor/Help/ https://silversecond.com/WolfRPGEditor/download.html https://silversecond.com/WolfRPGEditor/Download.shtml; do
-            echo "== $u"; curl -sSL -m 30 -w '%{http_code} %{url_effective}\n' "$u" -o p.html || true
-            grep -oiE '(href|src)="[^"]+"' p.html | sort -u | head -80
-          done
+          curl -sSL https://silversecond.com/WolfRPGEditor/Download.shtml -o p.html; file p.html; wc -c p.html
+          (iconv -f cp932 -t utf-8 -c p.html; cat p.html) | grep -iE 'zip|exe|Ver ?[23]|2\.2[0-9]|freem|vector|form|drive' | cut -c1-400 | sort -u | head -90
