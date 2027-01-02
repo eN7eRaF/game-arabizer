@@ -6499,7 +6499,7 @@ class SteamForWindows(unittest.TestCase):
         reg = APP.steamwin_reg_text()
         self.assertTrue(reg.startswith("REGEDIT4") or reg.startswith("Windows Registry Editor"), reg[:40])
         glob_ = reg.split("[HKEY_CURRENT_USER\\Software\\Wine\\DllOverrides]")[1].split("[")[0]
-        for n in ("dxgi", "d3d11", "d3d10core", "winhttp", "dwmapi"):
+        for n in ("dxgi", "d3d11", "d3d10core", "winhttp", "dwmapi", "winmm"):
             self.assertIn('"%s"="native,builtin"' % n, glob_)  # الألعاب: DXVK وإضافات التعريب
         for exe in ("steam.exe", "steamwebhelper.exe", "steamsysinfo.exe"):
             sec = reg.split("[HKEY_CURRENT_USER\\Software\\Wine\\AppDefaults\\%s\\DllOverrides]" % exe)[1].split("[")[0]
@@ -16643,9 +16643,6 @@ class WolfLiveServer(unittest.TestCase):
         return root
 
     def test_where_it_is_installed(self):
-        if os.name == "nt":
-            self.assertTrue(APP.wolf_live_why_not(self.game()))
-            return
         root = self.game()
         self.assertEqual(APP.wolf_live_why_not(root), "")
         Path(root, "winmm.dll").write_bytes(b"MZ")
@@ -16748,7 +16745,6 @@ class WolfLiveServer(unittest.TestCase):
             APP.speakers_apply({"engine": "wolf", "root": root}, proj, {}, [])
         self.assertEqual(proj.memory, {"Master": "السيد", "Unheard": "غير مسموع"})
 
-    @unittest.skipIf(os.name == "nt", "المرحلة 4")
     def test_install_run_guard_restore(self):
         root = self.game()
         before = {p: p.read_bytes() for p in Path(root).rglob("*") if p.is_file()}
@@ -16756,9 +16752,11 @@ class WolfLiveServer(unittest.TestCase):
         Path(dll).write_bytes(b"MZ plugin")
         with mock.patch.object(APP, "_fresh_file", lambda *_a: dll), mock.patch.object(APP, "_rgss_font", lambda _l: ("f", "F")), \
                 mock.patch.object(APP, "_ensure_module", lambda *_a: True), \
-                mock.patch.object(APP, "_ttf_rename", lambda _s, d, _n: Path(d).write_bytes(b"ttf")):
+                mock.patch.object(APP, "_ttf_rename", lambda _s, d, _n: Path(d).write_bytes(b"ttf")), \
+                mock.patch.object(APP, "proton_dll_override") as override:
             self.assertTrue(APP.install_engine_live({"engine": "wolf", "root": root}, lambda *_: None))
         self.assertTrue(APP.live_tips({"engine": "wolf", "root": root}))
+        self.assertEqual(override.call_args[0][:2], (root, ["winmm"]))  # Proton يُضبط مع التركيب، لا عند التشغيل من البرنامج وحده
         self.assertEqual(APP.proton_overrides_for(root), ["winmm"])
         ini = Path(root, APP.WOLF_LIVE_INI)
         self.assertIn("port=%d\n" % APP.LIVE_PORT, ini.read_text())
@@ -16780,6 +16778,13 @@ class WolfLiveServer(unittest.TestCase):
         APP.restore_original(root)
         after = {p: p.read_bytes() for p in Path(root).rglob("*") if p.is_file() and "_arabizer_backup" not in str(p)}
         self.assertEqual(after, before)
+
+    def test_first_run_tip_on_linux(self):
+        """Steam Deck: مجلد Proton لا يُنشأ قبل أول تشغيل، فلا مكان للإعداد."""
+        steam = os.path.join(self.d, "steamapps", "common", "Game")
+        with mock.patch.object(APP, "wolf_live_roots", lambda r: [r]), mock.patch.object(APP, "IS_LINUX", True):
+            self.assertIn("المرة الثانية", APP.live_tips({"engine": "wolf", "root": steam}))
+            self.assertNotIn("المرة الثانية", APP.live_tips({"engine": "wolf", "root": self.d}))
 
     def test_server_route(self):
         """الطلب كما ترسله الإضافة، والرد كما تقرؤه."""

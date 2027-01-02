@@ -480,6 +480,8 @@ def live_tips(info):
             msg += "\nعلى Mac: شغّلها من المكتبة عبر CrossOver أو Wine ويُضبط التشغيل تلقائياً."
     if info.get("engine") == "wolf" and sys.platform == "darwin":
         msg += "\n\nعلى Mac: شغّل اللعبة من المكتبة."
+    if info.get("engine") == "wolf" and IS_LINUX and _steamapps_of(info.get("root") or "")[0]:
+        msg += "\n\nلعبة Steam لم تُشغَّل من قبل على هذا الجهاز: شغّلها مرة، وتظهر الترجمة أثناء اللعب من المرة الثانية."
     return msg
 
 
