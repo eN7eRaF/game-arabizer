@@ -8376,6 +8376,16 @@ label start:
         self.assertEqual([(t[-10:], w) for t, w in APP.talk_rpgm(p) if w], [("I'm glad.", "Lena"), ("I'm tired.", "Mark")])
         self.assertIn("Mark", p.sources())
 
+    def test_wrapped_line_keeps_its_side(self):
+        """جملة في وسط الشاشة (\\\\ac) لُفّت إلى سطرين: الثاني في الوسط أيضاً، لا في اليسار."""
+        for code, n in (("\\ac", 3), ("\\fs[30]\\AC", 3), ("<center>", 3), ("\\c[3]", 0), ("", 0)):
+            out = APP.arabize(code + "هذه جملة طويلة في وسط الشاشة وتحتاج إلى أسطر", "reshape_reverse_lro", 18).split("\n")
+            self.assertEqual(len(out), 3, out)
+            if n:
+                self.assertEqual(sum(bool(re.match(r"(?i)(\\fs\[30\])?(\\ac|<center>)", x)) for x in out), n, out)
+            else:
+                self.assertFalse(any("\\ac" in x for x in out))
+
     def test_namebox_side_letter(self):
         """‎\\nl<Man>‎ صندوق اسم لا سطر جديد: كان الاسم يظهر وسط الجملة ولونه يمتد. واسمه يُترجم أثناء اللعب."""
         tag = "\\nl<\\fb\\cc[#ffdd46]Man>"

@@ -426,6 +426,10 @@ _SHOWN_TOKEN = re.compile(r"\\(?:[NnPpVv]|c?self|[vsucn]db|sys)\[|\{\d+[^{}]*\}$
 _LIT_NL = re.compile(r"\\n(?![<\[]|[clrCLR]<(?!/?(?:b|i|u|s|color|size)\b))")
 
 
+# محاذاة السطر وحده (MessageAlignmentEC وYanfly): سطر لُفّ إلى اثنين يحتاجها في الثاني أيضاً، وإلا قفز إلى اليسار وحده
+_LINE_ALIGN = re.compile(r"\s*(?:(?:\\[A-Za-z]{2,8}(?![A-Za-z\[])|\\[A-Za-z]{1,8}\[[^\]\n]*\]|\\[{}])\s*)*?(\\(?:a[clr]|p[cr])(?![A-Za-z\[])|<(?:center|right)>(?!.*</))", re.I)
+
+
 def arabize(text, mode="reshape_reverse", wrap=0, strip_harakat=False):
     """يجهّز النص العربي ليظهر صحيحاً داخل اللعبة."""
     if not text or mode == "none" or not has_arabic(text):
@@ -440,6 +444,9 @@ def arabize(text, mode="reshape_reverse", wrap=0, strip_harakat=False):
             out.append(part)
             continue
         lines = _wrap(part, wrap) if wrap and wrap > 0 else [part]
+        side = _LINE_ALIGN.match(part) if len(lines) > 1 else None
+        if side:
+            lines = lines[:1] + [side.group(1) + ln for ln in lines[1:]]
         done = []
         for ln in lines:
             mw = DIALOG_WRAP_RE.match(ln)
