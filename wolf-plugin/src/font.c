@@ -31,29 +31,53 @@ int font_is_ours(WORD sjis) {
     return set[sjis >> 3] >> (sjis & 7) & 1;
 }
 
+static struct { LOGFONTW want; HFONT font; int cell, em; } made[32];
+static int n_made;
+
 /* خطنا بحجم خط اللعبة الحالي وسماكته */
 static HFONT ours(HDC d) {
-    static struct { LOGFONTW want; HFONT font; } made[32];
-    static int n, next;
+    static int next;
     LOGFONTW l;
+    TEXTMETRICW t = {0};
+    HGDIOBJ was;
+    HFONT font;
     int i;
     memset(&l, 0, sizeof l);
     GetObjectW(GetCurrentObject(d, OBJ_FONT), sizeof l, &l);
-    for (i = 0; i < n; i++) if (!memcmp(&made[i].want, &l, sizeof l)) return made[i].font;
-    if (n < 32) i = n++;
+    for (i = 0; i < n_made; i++) if (!memcmp(&made[i].want, &l, sizeof l)) return made[i].font;
+    if (n_made < 32) i = n_made++;
     else { i = next; next = (next + 1) & 31; DeleteObject(made[i].font); }
     made[i].want = l;
     l.lfCharSet = DEFAULT_CHARSET;
     lstrcpyW(l.lfFaceName, our_face);
-    return made[i].font = CreateFontIndirectW(&l);
+    made[i].font = font = CreateFontIndirectW(&l);
+    GetTextMetricsW(d, &t);
+    made[i].em = t.tmHeight - t.tmInternalLeading;
+    was = SelectObject(d, font);
+    GetTextMetricsW(d, &t);
+    SelectObject(d, was);
+    made[i].cell = t.tmHeight;
+    return font;
+}
+
+/* ارتفاع خطنا حين تكتب اللعبة بهذا الحجم. المحرك يكبّر الخط بقدر فراغ أعلى خط اللعبة، ويرسمه مضاعفاً (8 عادة) للتنعيم،
+   فالمهم النسبة بين الارتفاعين. الخط المصنوع لهذا الحجم أولاً، وإلا فأكبر خط. */
+int font_cell(int size) {
+    int i, times, big = -1;
+    for (times = 8; size > 0 && times; times /= 2)
+        for (i = 0; i < n_made; i++)
+            if (made[i].em > 0 && abs(made[i].em - size * times) <= times / 4) return (made[i].cell * size + made[i].em - 1) / made[i].em;
+    for (i = 0; i < n_made; i++) if (made[i].em > 0 && (big < 0 || made[i].em > made[big].em)) big = i;
+    return big < 0 ? size : (made[big].cell * size + made[big].em - 1) / made[big].em;
 }
 
 static DWORD WINAPI my_outline(HDC d, UINT c, UINT f, LPGLYPHMETRICS g, DWORD z, LPVOID b, const MAT2 *m) {
     WCHAR w = f & GGO_GLYPH_INDEX ? 0 : form(c);
     HGDIOBJ was;
     DWORD r;
+    HFONT font = ours(d);
     if (!w) return real_outline(d, c, f, g, z, b, m);
-    was = SelectObject(d, ours(d));
+    was = SelectObject(d, font);
     r = real_outline(d, w, f, g, z, b, m);
     SelectObject(d, was);
     return r;
@@ -77,8 +101,9 @@ static BOOL WINAPI my_extent(HDC d, LPCWSTR s, int n, LPSIZE z) {
     WCHAR w = one(s, n);
     HGDIOBJ was;
     BOOL r;
+    HFONT font = ours(d);
     if (!w) return real_extent(d, s, n, z);
-    was = SelectObject(d, ours(d));
+    was = SelectObject(d, font);
     r = real_extent(d, &w, 1, z);
     SelectObject(d, was);
     return r;

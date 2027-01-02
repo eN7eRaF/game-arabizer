@@ -11,6 +11,8 @@ typedef char str_is_28_bytes[sizeof(Str) == 28 ? 1 : -1];
 #define SOURCE(o) ((Str *)((o) + 0x1c))
 #define DRAWN(o) ((Str *)((o) + 0x38))
 #define WIDTH(o) (*(int *)((o) + 0xf4))     /* عرض النص كله، ومنه تُحسب المحاذاة */
+#define WAIT(o) (*(int *)((o) + wait_at))
+#define TYPED(o) (*(double *)((o) + typed_at))
 #define THISCALL __attribute__((thiscall))
 
 static void(THISCALL *real_prepare)(DWORD);
@@ -19,6 +21,8 @@ static int(THISCALL *real_draw_220)(DWORD, DWORD, double, double);
 static void *(THISCALL *copy_str)(Str *, const Str *);
 static void(THISCALL *measure)(DWORD, int *, int *);   /* قياس النص كما تقيسه اللعبة حين تضعه في صورة */
 static DWORD at_prepare, at_draw, at_copy;
+static DWORD wide_at, high_at;               /* عروض الأسطر وارتفاعاتها (vector<int>). 0: لم يُعرف */
+static DWORD wait_at, typed_at;              /* انتظار ‎\.‎ وسط الجملة (int)، وكم حرفاً كشفت اللعبة منها (double). 0: لم يُعرف */
 static DWORD size_at[2];                    /* مكان عرض الصورة وارتفاعها من كائن النص، وكل منهما مرتان: بداية الحركة ونهايتها */
 static int draw_args;                       /* بايت: 0x1c في 2.23 و2.24، و0x14 في 2.20 */
 
@@ -111,30 +115,76 @@ static int pass(DWORD o, DWORD paint, double x, double y, double z) {
     return draw_args == 0x1c ? real_draw(o, paint, x, y, z) : real_draw_220(o, paint, x, y);
 }
 
-/* اللعبة تحسب مكان الصورة من مقاس نصها المحفوظ، وتقيسه من جديد كلما أعادت وضعها: لو بقي مقاس الأصل تحت العربي
-   لانزلقت الصورة بين مكانين بلا توقف. النص خارج الصور لا مقاس له هنا، فلا يُلمس */
-static void new_size(DWORD o, int width) {
-    int i, k, is[2], old[2], *at;
-    measure(o, &is[0], &is[1]);
-    for (i = 0; i < 2; i++) old[i] = *(int *)(o + size_at[i]);
-    if (width <= 0 || old[0] != width) return;
-    for (i = 0; i < 2; i++) for (at = (int *)(o + size_at[i]), k = 0; k < 2; k++) if (at[k] == old[i]) at[k] = is[i];
+/* اللعبة تحسب مكان الصورة من مقاس نصها المحفوظ (بداية الحركة ونهايتها)، وتعيد وضعها كل إطار أحياناً فتكتب النهاية وحدها:
+   لو بقي مقاس الأصل w×h في أي منهما تحت العربي لانزلقت الصورة بين مكانين بلا توقف. النص خارج الصور لا مقاس له هنا، فلا يُلمس */
+static void new_size(DWORD o, int w, int h) {
+    int k, is_w, is_h, *at_w = (int *)(o + size_at[0]), *at_h = (int *)(o + size_at[1]);
+    if (w <= 0 || (at_w[0] != w && at_w[1] != w)) return;
+    measure(o, &is_w, &is_h);
+    for (k = 0; k < 2; k++) if (at_w[k] == w) { at_w[k] = is_w; if (at_h[k] == h) at_h[k] = is_h; }
+}
+
+typedef struct { DWORD proxy; int *at, *end, *cap; } Ints;      /* std::vector<int> في المحرك */
+
+/* كيف رُسم الأصل الآن: يُرسل مع الطلب ليعرف البرنامج ما يسع العربي */
+static void how_drawn(DWORD o, int lead_n, Box *b) {
+    const char *t = CHARS(SOURCE(o));
+    int i;
+    memset(b, 0, sizeof *b);
+    b->width = WIDTH(o);
+    if (measure && *(int *)(o + size_at[0]) == b->width) { b->pic_w = b->width; b->pic_h = *(int *)(o + size_at[1]); }
+    for (i = 0; i + 2 < lead_n; i++) if (t[i] == 1) {           /* ‎<L>‎ و<C> و<R> */
+        if (t[i + 1] == 2 && t[i + 2] >= 0x13 && t[i + 2] <= 0x15) b->align = t[i + 2] - 0x13;
+        i += (BYTE)t[i + 1];
+    }
+    for (i = 0; i < lead_n && i < 64; i++) wsprintfA(b->lead + 2 * i, "%02x", (BYTE)t[i]);
+    if (draw_args == 0x1c) { b->x = (int)*(float *)(o + 0x54); b->y = (int)*(float *)(o + 0x58); }
+    else { b->x = *(int *)(o + 0x54); b->y = *(int *)(o + 0x58); }
+    if (wide_at) {
+        Ints *w = (Ints *)(o + wide_at), *h = (Ints *)(o + high_at);
+        int n = (int)(w->end - w->at);
+        if (w->at && h->at && n > 0 && n < 100 && h->end - h->at >= n) {
+            for (b->width = i = 0; i < n; i++) {
+                if (w->at[i] > b->width) b->width = w->at[i];
+                if (h->at[i] > b->size) b->size = h->at[i];
+            }
+            for (b->lines = n, i = 0; i < lead_n; i++) if (t[i] == 1) i += (BYTE)t[i + 1]; else if (t[i] == '\n') b->lines--;
+        }
+    }
+    b->cell = font_cell(b->size);
 }
 
 /* المحرك ينقل كائن النص في الذاكرة بين تجهيزه ورسمه (2.20)، فلا يُحفظ عنوانه: يُعرف من محتواه هل تأخرت ترجمته */
 static int draw(DWORD o, DWORD paint, double x, double y, double z) {
-    int n, width;
-    const char *t;
-    if (store_version() && (t = key(o, &n)) && store_ready(t, n) && !arabic_shown(o)) {
+    int n = 0, width, wide = 0, state = ASKED, r, wait = 0, whole;
+    double typed = 0;
+    Box was = {0};
+    const char *t = key(o, &n);
+    if (t) state = store_state(t, n, &wide, &was);
+    if (state == READY_NOW && !arabic_shown(o)) {
         width = WIDTH(o);
         DRAWN(o)->n = 0;                    /* يُجهَّز من جديد في هذا الإطار نفسه */
         CHARS(DRAWN(o))[0] = 0;
         if (paint & 255) {                  /* يُقاس العربي قبل رسمه */
-            if (measure) new_size(o, width);
-            else pass(o, 0, 1.0, 1.0, z);
+            int h = measure ? *(int *)(o + size_at[1]) : 0;
+            pass(o, 0, 1.0, 1.0, z);
+            if (measure) new_size(o, width, h);
         }
     }
-    return pass(o, paint, x, y, z);
+    if (state == READY_NOW && measure && (paint & 255) && was.pic_w != WIDTH(o)) new_size(o, was.pic_w, was.pic_h);
+    if (state == READY_NOW && wide > WIDTH(o)) WIDTH(o) = wide;
+    /* العربي مكتوب بترتيب العرض، فالكشف حرفاً حرفاً يبدأ من آخر الجملة: يظهر كاملاً */
+    whole = typed_at && (paint & 255) && (state == READY_NOW || arabic_shown(o));
+    if (whole) { wait = WAIT(o); WAIT(o) = 0; typed = TYPED(o); TYPED(o) = 1e6; }
+    r = pass(o, paint, x, y, z);
+    if (whole) { if (!WAIT(o)) WAIT(o) = wait; if (TYPED(o) >= 1e5) TYPED(o) = typed; }
+    if (state == READY_NOW && wide > WIDTH(o)) WIDTH(o) = wide;
+    if (state == NEW && (paint & 255) && !arabic_shown(o)) {
+        Box b;
+        how_drawn(o, SOURCE(o)->n - n, &b);
+        store_ask(t, n, &b);
+    }
+    return r;
 }
 static int THISCALL my_draw(DWORD o, DWORD paint, double x, double y, double z) { return draw(o, paint, x, y, z); }
 static int THISCALL my_draw_220(DWORD o, DWORD paint, double x, double y) { return draw(o, paint, x, y, 1.0); }
@@ -152,6 +202,11 @@ static void find_measure(BYTE *t, BYTE *end) {
         at = (DWORD)q;
     }
     if (!at) return;
+    for (p = (BYTE *)at, n = 0; p < (BYTE *)at + 0x140; p++) if (p[0] == 0x81 && p[1] == 0xc1 && *(DWORD *)(p + 2) < 0x200) {
+        if (!n++) wide_at = *(DWORD *)(p + 2);              /* أول قائمة فيها عروض الأسطر، وآخرها ارتفاعاتها */
+        high_at = *(DWORD *)(p + 2);
+    }
+    if (high_at != wide_at + 0x20) wide_at = high_at = 0;
     for (p = t + 64; p < end; p++) {
         if (*p != 0xe8 || (DWORD)p + 5 + *(int *)(p + 1) != at || memcmp(p - 3, "\x83\xc1\x08", 3)) continue;
         for (n = 0, q = p + 5; n < 2 && (*q == 0x8b || *q == 0x89); q += q[1] >> 6 == 1 ? 3 : 6) {
@@ -197,11 +252,19 @@ int engine_find(void) {
     }
     if (draw_args != 0x1c && draw_args != 0x14) return 0;
     find_measure(t, end);
+    /* الرسم يتوقف عند موضعين: انتظار يعمل (wait > 0)، وموضع حرف زاد على (int)typed + بدايته */
+    for (p = (BYTE *)at_draw; p < (BYTE *)at_draw + 0x1800 && p < end; p++) {
+        if (p[0] == 0x83 && p[1] >= 0xb8 && p[1] <= 0xbb && !p[6] && p[7] == 0x7e && p[15] == 0x8b
+            && *(DWORD *)(p + 17) == *(DWORD *)(p + 2) - 4) wait_at = *(DWORD *)(p + 2);
+        if (wait_at && p[0] == 0xdd && p[1] >> 3 == 0x10 && p[6] == 0xe8 && *(DWORD *)(p + 2) < wait_at)
+            for (q = p + 11; q < p + 24; q++) if (q[0] == 3 && q[1] >> 6 == 2 && *(DWORD *)(q + 2) == wait_at + 0x10) typed_at = *(DWORD *)(p + 2);
+    }
     return 1;
 }
 
 int engine_start(void) {
-    logf_("prepare %lx draw %lx args %x size %lx", at_prepare, at_draw, draw_args, measure ? size_at[0] : 0);
+    logf_("prepare %lx draw %lx args %x size %lx lines %lx typed %lx", at_prepare, at_draw, draw_args,
+          measure ? size_at[0] : 0, wide_at, typed_at);
     copy_str = (void *)at_copy;
     if (!(real_prepare = hook_code(at_prepare, my_prepare, 6))) return 0;
     if (draw_args == 0x1c) return (real_draw = hook_code(at_draw, my_draw, 5)) != 0;

@@ -354,7 +354,7 @@ class Main(QtWidgets.QMainWindow):
                         pass
         threading.Thread(target=_clean_unity_all, daemon=True).start()
         if self.live.start():
-            self.live_lbl.setText("جاهزة لألعاب Unity وRen'Py وRPG Maker وGodot وUnreal.")
+            self.live_lbl.setText("جاهزة لألعاب Unity وRen'Py وRPG Maker وGodot وUnreal وWOLF.")
         else:
             self.live_lbl.setText("تعمل في نافذة أخرى من البرنامج.")
         self.go(0)

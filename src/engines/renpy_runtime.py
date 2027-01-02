@@ -1539,7 +1539,7 @@ def live_apply_flag(root, log=print):
     n = 0
     targets = {"Arabizer_Live.js": r"(var PORT = )\d+", "zz_arabizer.rpy": r"(127\.0\.0\.1:)\d+",
                "AutoTranslatorConfig.ini": r"(127\.0\.0\.1:)\d+", "arabizer_live.gd": r"(const PORT = )\d+",
-               "main.lua": r"(local PORT = )\d+"}
+               "main.lua": r"(local PORT = )\d+", WOLF_LIVE_INI: r"(port=)\d+"}
     for dp, dns, fns in os.walk(root):
         if os.path.relpath(dp, root).count(os.sep) >= 8:
             dns[:] = []
@@ -1556,6 +1556,8 @@ def live_apply_flag(root, log=print):
                     with open(fp, "w", encoding="utf-8") as f:
                         f.write(t2)
                     n += 1
+                if fn == WOLF_LIVE_INI:
+                    wolf_live_reset(dp)
             except OSError as ex:
                 log("تعذر تعديل %s: %s" % (fn, ex))
     return n

@@ -374,6 +374,20 @@ def _has_words(s):
 COLOR_RE = re.compile(r"\\[Cc]\[(\d+)\]")
 
 
+def _visual_edges(s):
+    """جزء بلا عربية وسط سطر عربي: رموز طرفيه تتبع السطر، فـ «: 1000G» بعد «المال» تُرسم «1000G :» والنقطتان بجانب الكلمة."""
+    a, b = 0, len(s)
+    tok = [m.span() for m in TOKEN_RE.finditer(s)]
+    while a < b and _char_class(s[a]) == "O" and not any(x <= a < y for x, y in tok):
+        a += 1
+    while b > a and _char_class(s[b - 1]) == "O" and not any(x < b <= y for x, y in tok):
+        b -= 1
+
+    def turn(t):
+        return "".join(_MIRROR.get(c, c) for c in reversed(t))
+    return turn(s[b:]) + s[a:b] + turn(s[:a])
+
+
 def _visual_colored(line, lead=""):
     """عكس سطر فيه ألوان (\\C[n] في RPG Maker، \\c[n] في WOLF) مع إبقاء كل لون على كلماته بعد العكس.
     الرمز يُكتب بالحرف الذي كتبته اللعبة: WOLF لا يفهم الحرف الكبير فيعرضه نصاً."""
@@ -397,7 +411,7 @@ def _visual_colored(line, lead=""):
         if want != shown:
             out.append(code % want)
             shown = want
-        out.append(_visual_line(txt))
+        out.append(_visual_line(txt) if has_arabic(txt) else _visual_edges(txt))
     if final is not None and final != shown:
         out.append(code % final)  # نعيد اللون الذي يتوقعه ما بعد السطر
     return "".join(out)

@@ -525,6 +525,7 @@ class LiveServer:
         self.q = queue.Queue()
         self.pre = set()  # نصوص في صف الترجمة المسبقة لم تُطلب بعد
         self.pq = queue.Queue()  # ترجمة مسبقة لكل نصوص اللعبة (Godot: ملف الترجمة الإنجليزي كاملاً)
+        self.wolf = WolfLive(self)
         self.inflight = {}  # نص -> حدث الانتظار (نص واحد لا يُترجم مرتين)
         threading.Thread(target=self._worker, daemon=True).start()
 
@@ -758,6 +759,8 @@ class LiveServer:
                 body, code = b"0", 200
                 try:
                     n = int(self.headers.get("Content-Length") or 0)
+                    if u.path == "/wolf":
+                        return self.wolf(u, self.rfile.read(min(n, 1 << 16)))
                     data = json.loads(self.rfile.read(min(n, 8 << 20)).decode("utf-8", "replace") or "[]")
                     if u.path == "/prefill" and isinstance(data, list):
                         body = str(srv.prefill(data[:20000])).encode()
@@ -769,6 +772,26 @@ class LiveServer:
                     self.send_response(code)
                     self.send_header("Content-Type", "text/plain; charset=utf-8")
                     self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
+
+            def wolf(self, u, text):
+                """إضافة WOLF: النص كما جهّزه المحرك ← العربي جاهزاً للرسم، أو 204 إن لم يكن فيه ما يُترجم."""
+                try:
+                    body, wide = srv.wolf.post(text, (urllib.parse.parse_qs(u.query).get("g") or [""])[0], self.headers.get("X-Box"),
+                                               self.headers.get("X-Lead"))
+                    code = 200 if body else 204
+                    if body:
+                        srv.on_event("ok", "")
+                except Exception as e:  # noqa
+                    body, code, wide = b"", 500, 0
+                    srv.on_event("err", str(e))
+                try:
+                    self.send_response(code)
+                    self.send_header("Content-Length", str(len(body)))
+                    self.send_header("X-Width", str(wide))
                     self.end_headers()
                     self.wfile.write(body)
                 except (BrokenPipeError, ConnectionResetError):

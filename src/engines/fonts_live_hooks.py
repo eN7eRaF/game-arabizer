@@ -2055,6 +2055,8 @@ def proton_overrides_for(root):
         if os.path.isfile(os.path.join(b, "dwmapi.dll")) and _ue4ss_dll_dir(b):
             out.append("dwmapi")
             break
+    if wolf_live_roots(root):
+        out.append("winmm")
     return out
 
 
@@ -2069,7 +2071,7 @@ def proton_ensure_library(log=lambda m: None):
     n = 0
     for e in lib_load():
         r = e.get("path") or ""
-        if e.get("engine") not in ("unreal", "unity") or not os.path.isdir(r):
+        if e.get("engine") not in ("unreal", "unity", "wolf") or not os.path.isdir(r):
             continue
         try:
             if e.get("engine") == "unreal":
@@ -2494,7 +2496,7 @@ def install_unreal_live(info, log=print):
 
 
 def install_engine_live(info, log=print):
-    """الترجمة الاحتياطية أثناء اللعب لمحركي Godot و Unreal (حسب إعداد live_godot / live_unreal)."""
+    """الترجمة الاحتياطية أثناء اللعب لمحركات Godot و Unreal و WOLF (حسب إعداد live_godot / live_unreal / live_wolf)."""
     eng = info.get("engine")
     cfg = load_cfg()
     try:
@@ -2502,6 +2504,8 @@ def install_engine_live(info, log=print):
             return install_godot_live(info, log)
         if eng == "unreal" and cfg.get("live_unreal", True):
             return install_unreal_live(info, log)
+        if eng == "wolf" and cfg.get("live_wolf", True):
+            return install_wolf_live(info, log)
     except Exception as ex:  # noqa
         log("تعذر إضافة الترجمة أثناء اللعب: %s" % friendly_error(ex))
     return False
