@@ -25,6 +25,8 @@ def go(self, i):
         self.ops_refresh()
     if i == 7:
         self.shop_shown()
+    if i == PAGE_FREE:
+        self.free_load()
     if i == 0:
         self.refresh_library()
         self.stores_scan()
@@ -67,14 +69,16 @@ def build_shop_switch(self):
             h.setContentsMargins(m, DS_SPACE[5], m, 0)
     f = ShopSwitch()
     h = QtWidgets.QHBoxLayout(f)
-    self.shop_seg = segment([(k, STORE_NAMES[k]) for k in SHOP_KINDS], self.shop_switch_to)
+    self.shop_seg = segment([("free", "مجانية الآن")] + [(k, STORE_NAMES[k]) for k in SHOP_KINDS], self.shop_switch_to)
     h.addWidget(self.shop_seg)
     h.addStretch(1)
     return f
 
 def shop_switch_to(self, k):
     """ضغطة على متجر: يُفتح مباشرة. وعلى المتجر المفتوح نفسه: ترجع من الشبكة إلى واجهته."""
-    if self.pages.currentIndex() == 7 and k == self.shop:
+    if k == "free":
+        self.go(PAGE_FREE)
+    elif self.pages.currentIndex() == 7 and k == self.shop:
         self.shop_to_front()
     else:
         self.open_shop(k)
@@ -83,12 +87,13 @@ def shop_switch_sync(self, i=None):
     if getattr(self, "shop_seg", None) is None:
         return
     i = self.pages.currentIndex() if i is None else i
-    self.shop_bar_top.setVisible(i == 7)
+    self.shop_bar_top.setVisible(i in (7, PAGE_FREE))
     self.shop_seg.btns["f95"].setVisible(bool(store_account("f95")))  # متجره لا يُقرأ بلا حساب
-    if i != 7:  # يُنادى أيضاً وصفحات البرنامج تُبنى، قبل أن يوجد متجر مختار
+    if i not in (7, PAGE_FREE):  # يُنادى أيضاً وصفحات البرنامج تُبنى، قبل أن يوجد متجر مختار
         return
-    self.shop_seg.last = self.shop  # تبديل من البرنامج لا ضغطة: لا يفتح شيئاً
-    self.shop_seg.btns[self.shop].setChecked(True)
+    k = self.shop if i == 7 else "free"
+    self.shop_seg.last = k  # تبديل من البرنامج لا ضغطة: لا يفتح شيئاً
+    self.shop_seg.btns[k].setChecked(True)
 
 def fade_in(self, w, ms=None, slide=True):
     """انتقال الصفحات: ظهور تدريجي (وانزلاق خفيف للأعلى إن slide). تبدأ الحركة بعد أن تجهز الصفحة: لو بدأ عدّها

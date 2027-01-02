@@ -7380,7 +7380,7 @@ class OpenFiles(unittest.TestCase):
         logp = os.path.join(d, "fd.log")
         APP.fd_watch(every=0.05, warn=n0 + 20, logp=logp)
         for _ in range(60):
-            if os.path.isfile(logp):
+            if os.path.isfile(logp) and _read(logp):  # يُنشأ الملف فارغاً ثم يُكتب: وجوده وحده لا يكفي (فشل على Mac في GitHub)
                 break
             time.sleep(0.05)
         for f in fs:
@@ -22334,6 +22334,48 @@ class AmazonFiles(AmazonBase):
             c.commit()
             c.close()
             self.assertEqual(APP._amazon_installed(), {"p7": self.tmp, "p9": self.tmp})
+
+
+class EpicFreeGames(unittest.TestCase):
+    """«مجانية الآن»: بشكل رد Epic Games الحقيقي (قُرئ في 2027-01-02)."""
+    NOW = 1798900000  # 2027-01-02
+
+    def offer(self, pct=0, start="2026-12-31T16:00:00.000Z", end="2027-01-07T16:00:00.000Z", box="promotionalOffers", **kw):
+        el = {"title": "PAYDAY 3", "id": "bc46", "namespace": "d524", "description": "PAYDAY 3", "offerType": "OTHERS", "productSlug": "payday-3",
+              "urlSlug": "b1f0", "keyImages": [{"type": "OfferImageWide", "url": "https://cdn1.epicgames.com/a b.jpg"}],
+              "catalogNs": {"mappings": []}, "offerMappings": [], "price": {"totalPrice": {"discountPrice": 2999}},
+              "promotions": {"promotionalOffers": [], "upcomingPromotionalOffers": [],
+                             box: [{"promotionalOffers": [{"startDate": start, "endDate": end, "discountSetting": {"discountPercentage": pct}}]}]}}
+        return dict(el, **kw)
+
+    def games(self, *els):
+        old = APP._sreq
+        APP._sreq = lambda url, **k: json.dumps({"data": {"Catalog": {"searchStore": {"elements": list(els)}}}})
+        try:
+            return APP.epic_free_games(self.NOW)
+        finally:
+            APP._sreq = old
+
+    def test_only_free_now(self):
+        g = self.games(self.offer(), self.offer(pct=50, title="Half"), self.offer(title="Next", box="upcomingPromotionalOffers"),
+                       self.offer(title="Over", end="2027-01-01T16:00:00.000Z"), self.offer(title="None", promotions=None))
+        self.assertEqual([x["title"] for x in g], ["PAYDAY 3"])
+        self.assertEqual((g[0]["ns"], g[0]["until"], g[0]["short"], g[0]["url"], g[0]["image"]),
+                         ("d524", 1799337600, "", "https://store.epicgames.com/p/payday-3", "https://cdn1.epicgames.com/a%20b.jpg"))
+
+    def test_page_address(self):
+        url = lambda **k: self.games(self.offer(**k))[0]["url"].split(".com/")[1]  # noqa: E731
+        self.assertEqual(url(catalogNs={"mappings": [{"pageSlug": "x-1", "pageType": "productHome"}]}), "p/x-1")
+        self.assertEqual(url(offerMappings=[{"pageSlug": "y-2"}]), "p/y-2")
+        self.assertEqual(url(productSlug="old/home"), "p/old")
+        self.assertEqual(url(offerType="BUNDLE"), "bundles/payday-3")
+        for bad in (None, "", "[]"):  # بلا صفحة معروفة: صفحة الألعاب المجانية، لا رابط مخترع
+            self.assertEqual(url(productSlug=bad, catalogNs=None, offerMappings=None), "free-games")
+
+    def test_until_text(self):
+        self.assertIn("حتى 7 يناير", APP.free_until_text(1799337600 - 3600 * 5, self.NOW))
+        self.assertEqual(APP.free_until_text(self.NOW + 7300, self.NOW), "بقيت ساعتان")
+        self.assertEqual(APP.free_until_text(self.NOW + 60, self.NOW), "بقي أقل من ساعة")
 
 
 class UIText(unittest.TestCase):
