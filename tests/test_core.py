@@ -8204,6 +8204,24 @@ class MisreadWords(unittest.TestCase):
                         ("He practices his job, fuck", "يمارس عمله، اللعنة"), ("Fuck off, kid", "مارس الجنس، يا طفل")):
             self.assertEqual(APP.saved_fix(src, tr), tr, src)
 
+    def test_slang(self):
+        for src, old, new in (("That was fun. Right?", "كان ذلك ممتعا. يمين؟", "كان ذلك ممتعا. صحيح؟"), ("Miss Ross is here.", "ملكة جمال روس هنا.", "الآنسة روس هنا."), ("Yes, Miss!", "نعم، ملكة جمال!", "نعم، آنستي!"),
+                              ("What the heck was that?!", "ما هيك كان ذلك؟!", "ماذا كان ذلك بحق الجحيم؟!"), ("What the fuck!", "ما هي اللعنة!", "ما هذا بحق الجحيم!"), ("Holy crap!", "حماقة المقدسة!", "يا للهول!"),
+                              ("Dude, I'm serious.", "المتأنق، أنا جاد.", "يا صاح، أنا جاد."), ("Screw you!", "المسمار لك!", "تبًا لك!"), ("Screw it!", "المسمار!", "تبًا لهذا!"), ("No freaking way!", "لا توجد طريقة ينقط!", "مستحيل!"),
+                              ("It's freaking huge!", "انها ينقط ضخمة!", "انها ضخمة!"), ("Fine, let's go.", "غرامة، دعنا نذهب.", "حسنًا، دعنا نذهب."), ("You’re all mine.", "أنت كل الألغام.", "أنت لي وحدي."), ("Mine too.", "الألغام أيضا.", "خاصتي أيضا."),
+                              ("The floor is wet.", "الكلمة مبللة.", "الأرض مبللة."), ("Floor Record: 3", "سجل الكلمة: 3", "سجل الطابق: 3"), ("Our first date", "التاريخ الأول", "الموعد الأول"), ("Here you go!", "هنا تذهب!", "تفضل!"),
+                              ("The orcs attack!", "العفاريت تهاجم!", "الأورك تهاجم!"), ("Buffs: None", "هواة: لا شيء", "تعزيزات: لا شيء"), ("Potion", "بوتيون", "جرعة"), ("Good for forging weapons", "جيدة لتزوير الأسلحة", "جيدة لصنع الأسلحة"),
+                              ("Ctrl", "السيطرة", "Ctrl"), ("You know it.", "يو تعلم ذلك.", "أنت تعلم ذلك."), ("You said it.", "يو قال ذلك.", "قلت ذلك."), ("You have to go", "يو يمكنه الذهاب", "يمكنك الذهاب"),
+                              ("*Stroke* *Rub*", "*السكتة الدماغية* *فرك*", "*مداعبة* *فرك*"), ("Harder! Harder!", "أصعب! أصعب!", "أقوى! أقوى!"), ("The butt plug is in.", "المكونات بعقب موجودة.", "سدادة المؤخرة موجودة."),
+                              ("She is horny.", "إنها متحمسة.", "إنها هائجة."), ("Don't tease me!", "لا ندف لي!", "لا تغظني!")):
+            self.assertEqual(APP.saved_fix(src, old), new, src)
+            self.assertEqual(APP.saved_fix(src, new), new, src)
+        for src, tr in (("Left or right?", "يسار أم يمين؟"), ("Turn right", "انعطف يمين"), ("Miss World", "ملكة جمال العالم"), ("You must pay a fine.", "عليك دفع غرامة."), ("The old mine is full of ores", "المنجم القديم مليء بالخامات"),
+                        ("Enter your birth date", "أدخل تاريخ ميلادك"), ("Two goblins and an orc", "عفاريت وأورك"), ("History buffs love it", "هواة التاريخ يحبونه"), ("He forged the documents", "وثائق مزورة"), ("This level is harder", "هذا المستوى أصعب"),
+                        ("He had a heart stroke", "السكتة الدماغية"), ("Plug in the cable", "القابس"), ("Yo, what's up, you?", "يو، ما الأخبار؟"), ("The donkey moved its ass", "الحمار"), ("My company hired you", "شركتي وظفتك"),
+                        ("The child sat on his ass", "حمار"), ("Holy water", "الماء المقدس"), ("Don't screw this up", "لا المسمار هذا")):
+            self.assertEqual(APP.saved_fix(src, tr), tr, src)
+
     def test_load(self):
         for src, old, new in (("So good you'll shoot a big fat load...", "ستطلق كمية كبيرة من الدهون...", "ستطلق كمية كبيرة من المني..."), ("Ready for my load, slut?", "على استعداد لتحميل بلدي، وقحة؟", "على استعداد لسائلي، وقحة؟"),
                               ("It’s a fat stack.", "فهي كومة من الدهون.", "فهي كومة كبيرة."), ("Swallow my load.", "ابتلع حملي.", "ابتلع سائلي.")):

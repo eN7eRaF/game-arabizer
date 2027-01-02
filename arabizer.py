@@ -34,7 +34,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.225.6"
+VERSION = "5.225.7"
 
 PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل عند الفتح، ويُغلق البرنامج بعد انتهائها (اختصار Steam)
 # ---------------- ملاحظات التحديث (قسم «ملاحظات التحديث» في الإعدادات) ----------------
@@ -43,6 +43,12 @@ PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل ع
 # النوع من رقم الإصدار: آخر رقم 0 ← «تحديث كبير»، وغيره ← «إصلاح سريع» (يُغيَّر بـ "kind" عند الحاجة).
 
 PATCH_NOTES = [
+    {"v": "5.225.7", "date": "2027-01-02", "rearabize": True, "items": [
+        "نحو 70 كلمة وعبارة كان المترجم يقرؤها بمعنى آخر صارت صحيحة في كل الألعاب: Right? «صحيح؟» لا «يمين؟»، وMiss «الآنسة» لا «ملكة جمال»، وDude «يا صاح» لا «المتأنق»، وWhat the heck بلا «هيك»",
+        "كلمات ألعاب المغامرات: Orc «أورك» لا «شركة مصفاة نفط عمان» ولا «عفريت»، وBuffs «تعزيزات» لا «هواة»، وPotion «جرعة»، وDamage «ضرر»",
+        "الكلمات الجنسية بلفظها الصريح لا بترجمتها الحرفية (كالسكتة الدماغية مكان stroke، والمكونات مكان plug)",
+        "كلمة You التي بقيت «يو» صارت «أنت» أو فعلاً للمخاطب",
+        "الترجمات المحفوظة تُصحَّح وحدها، ولا يُمس ما عدّلته بيدك"]},
     {"v": "5.225.6", "date": "2027-01-02", "rearabize": True, "items": [
         "كلمة fuck ومشتقاتها تأخذ معناها من السطر: الشتيمة «لعين» و«بحق الجحيم» لا «سخيف»، وfucked up «أفسدت الأمر» أو «مقرف»، والمعنى الجنسي بلفظه الصريح وبالصيغة الصحيحة",
         "load في المشاهد الجنسية لا تُقرأ «دهون» ولا «تحميل» ولا «حمل»",
@@ -10653,7 +10659,7 @@ def words_fix(src, tr):
     if not isinstance(tr, str) or not isinstance(src, str):
         return tr
     order, stammer = "ي" in tr and _ORDER_SRC.search(src), "الخوذات" in tr or "-" in tr and _STAMMER.search(src)
-    if not order and not stammer and not _WORDS_BAD.search(tr):
+    if not order and not stammer and not _WORDS_BAD.search(tr) and not _SL_BAD.search(tr) and "يو" not in tr:
         return tr
     if next_count(src):
         return next_count(src)
@@ -10668,7 +10674,7 @@ def words_fix(src, tr):
         out = re.sub(r"(⟧)(\s*)(?:[جغ]رام(?:ًا|اً|ا)?|[زجغ])(?![%s])" % _AR_L, r"\1\2G", _G_BAD.sub(r"\1G", out))
     out = _body_fix(src, _my_fix(src, _brand_fix(src, _cum_fix(src, out))))
     out = _load_fix(src, out)
-    out = fuck_fix(src, _party_fix(src, _naughty_fix(src, out)))
+    out = slang_fix(src, fuck_fix(src, _party_fix(src, _naughty_fix(src, out))))
     out = _order_fix(protect(src)[0], out) if order else out
     out = _stammer_fix(src, out) if stammer else out
     return tr if out == masked else _sound_back(out, toks)
@@ -10871,6 +10877,199 @@ def fuck_fix(src, tr):
     if not _FUCK.search(src) or not re.search("سخيف|جنس|ضاجع|اللعنة|تبا|موظر", tr):
         return tr
     return _sex_fix(src, _curse_fix(src, _ruin_fix(src, tr)))
+# ===================== عامية الألعاب: كلمات يقرؤها المترجم بمعنى آخر =====================
+# من مسح كل الترجمات المحفوظة (docs/project/STATUS.md): كل صف = الأصل الإنجليزي، ما يمنع الصف، الخطأ العربي، صوابه.
+# «@» أول الخطأ = السوابق (و ف ب ل ك ال)، وتبقى في \1. لا يُغيَّر إلا الخطأ نفسه، ولا سطر جنسي فيه طفل أو قاصر.
+_SL_P = r"([وف]?[بلك]?(?:ال)?|[وف]?لل)"
+_SL_HELL = r"\bwhat the (?:actual |bloody |ever ?loving )?fuck\b"
+_SL_TALK = [
+    (r"\bmiss\b", r"pageant|beauty|contest|miss (?:world|universe)|crown", r"(يا )?ملكة جمال(?=(\s*(?:[….!؟?،,]|$))?)", lambda m: "يا آنسة" if m.group(1) else "آنستي" if m.group(2) is not None else "الآنسة"),
+    (r"\bright ?\?", r"\bleft\b", r"يمين(?=\s*؟)", "صحيح"),
+    (r"\bholy (?:shit|fuck|hell)\b", None, r"(?:يا )?(?:لل|ال)?(?:قرف|قذارة|حماقة|لعنة|هراء|جحيم|براز|خراء|تبا) (?:ال)?مقدسة?", "اللعنة"),
+    (r"\bholy (?:crap|cow|moly|smokes)\b", None, r"(?:يا )?(?:لل|ال)?(?:قرف|قذارة|حماقة|بقرة|هراء|مولي|خراء|دخان) (?:ال)?مقدسة?", "يا للهول"),
+    (r"\bheck no\b", None, r"(?:ال)?هيك،? لا", "بالطبع لا"),
+    (r"\bheck (?:yeah|yes)\b", None, r"(?:ال)?هيك،? نعم", "بالتأكيد"),
+    (r"\bas heck\b", None, r"(?:كما|مثل|ك) ?(?:ال)?هيك", "جدًا"),
+    (r"\bheck if i know\b", None, r"(?:ال)?هيك إذا كنت أعرف", "لا أعرف إطلاقًا"),
+    (r"\bthe heck\b", None, r"(ما|ماذا|من|أين|لماذا|كيف|متى) (?:ال)?هيك((?: [^؟?!.،,…]*[^\s؟?!.،,…])?)", lambda m: _sl_ask(m.group(1), m.group(2))),
+    (r"\bhell (?:yeah|yes)\b", None, r"(?:ال)?جحيم،? نعم|نعم،? (?:ال)?جحيم", "بالتأكيد"),
+    (r"\bhell no\b", None, r"(?:ال)?جحيم،? لا|لا،? (?:ال)?جحيم", "بالطبع لا"),
+    (r"\b(?:jeez|geez)\b", None, r"(?:يا )?(?:ال)?جيزر?", "يا إلهي"),
+    (r"\bmy lords?\b", r"\b(?:oh,? my lord|dear lord|god|pray\w*|jesus|church|heaven\w*)\b", r"([وف]?[لب]?)رب[يّ]", r"\1سيدي"),
+    (_SL_HELL, None, r"(?:ما|يا لها من|يا لل?) ?(?:هي |هذه |هذا )?(?:ال)?لعنة(?=\s*(?:[؟?!.،,…]|$))", "ما هذا بحق الجحيم"),
+    (_SL_HELL, None, r"ما (?:هي |هذه |هذا )?اللعنة( الذي| التي)?", lambda m: "ما" + m.group(1) + " بحق الجحيم" if m.group(1) else "ماذا بحق الجحيم"),
+    (r"^\W*oh,? dear\s*(?:[.,!…?{<]|$)", r"\bdear [a-z]+", r"(?:يا )?عزيز(?:ي|تي)", "يا إلهي"),
+    (r"\b(?:a|some|random|another) (?:\w+ )?dude\b", None, r"(?:بعض )?(?:ال)?متأنق", "رجل"),
+    (r"\b(?:the|this|that|other) (?!fuck|hell|heck)(?:\w+ )?dude\b", None, r"@متأنق", r"\1رجل"),
+    (r"\blittle dude\b", None, r"(?:أيها |يا )?(?:ال)?متأنق", "يا صاحبي"),
+    (r"\bdude\b", None, r"(?:أيها |يا )?(?:ال)?متأنق", "يا صاح"),
+    (r"^\W*why,? (?:yes\b|no[,.!]|thank|of course|hello|certainly|sure|indeed)", r"\?\s*$", r"لماذا،? (?=نعم|لا|شكر|أشكر|بالطبع|بالتأكيد|مرحب|في الواقع)", ""),
+    (r"\bgross\b", r"\b(?:income|profit|sales|total|weight|domestic|margin|net|per|week|revenue)\b", r"(?:ال)?[إا]جمالي(?:ًا|اً|ا)?", "مقرف"),
+    (r"\bmy bad\b", r"\bbad\b.*\bbad\b", r"(?:يا|بلدي|هذا|إنه|هذا أمر|إنها|إنه أمر) ?سي(?:ئ|ئة|ء|ئًا)|سيئة?ء? (?:بلدي|لي)|سيئتي", "خطئي"),
+    (r"\bhere (?:it|he|she) comes\b", None, r"([وف]?)هنا (ي|ت)أتي", lambda m: m.group(1) + ("ها هي قادمة" if m.group(2) == "ت" else "ها هو قادم")),
+    (r"\bhere you go\b", None, r"هنا تذهب(?:ين)?|ها أنت تذهب", "تفضل"),
+    (r"\bhere we go\b", None, r"هنا نذهب", "ها نحن ذا"),
+    (r"\bfor real\b", r"madrid", r"ل?ريال(?: مدريد)?", "حقًا"),
+    (r"^\W*sweet[!.,]|[.!?…] \W*sweet!", r"like you|candy|sugar|taste|cake|chocolate|dessert", r"حلوة?(?=\s*[!.،,])", "رائع"),
+    (r"\bscrew (?:you|him|her|them)\b", r"driver|bolt|\bup\b|\bscrew (?:it|this|that)\b", r"(?:ال)?(?:مسمار|برغي)(?: اللولبي)? (?:ل|أن)(ك|ه|ها|هم|ت)", lambda m: "تبًا ل" + m.group(1).replace("ت", "ك")),
+    (r"\bscrew (?:it|that|this|you|him|her|them)\b", r"driver|bolt|\bup\b", r"(?:ال)?(?:مسمار|برغي)(?: اللولبي)?(?: (?:ذلك|هذا|هذه|عليه|لك|له|لها|لهم|أنت))?", "تبًا لهذا"),
+    (r"\bhang(?:ing)? in there\b", None, r"(?:ال)?شنق(?: هناك| في هناك)?|معلقة? هناك", "اصمد"),
+    (r"\bhang(?:ing)? (?:out|around)\b", r"hanged|noose|gallows|rope", r"(أن )?(?:ال)?شنق", lambda m: "أن نتسكع" if m.group(1) else "تسكع"),
+    (r"\bhold still\b", r"still\b.*\bstill", r"(?:لا|ما) [يت]زال(?: (?:ثابت|ساكن|صامد)(?:ًا|اً|ا|ة)?)?", "لا تتحرك"),
+    (r"^\W*so much for\b", None, r"(?:الكثير|كثير[اً]{1,2}) (?:من أجل |بالنسبة )?ل(ل?)(?=[ء-ي])", lambda m: "انتهى أمر " + ("ال" if m.group(1) else "")),
+    (r"\bfreak(?:ing)? out\b", None, r"([يت])نقط", r"\1فزع"),
+    (r"\bno\W+freaking\W+way\b", None, r"لا توجد طريقة [يت]نقط|لا[.!]* [يت]نقط[.!]* طريقة", "مستحيل"),
+    (r"(?:'s|’s|'m|’m|'re|’re|\bso|\bis|\bam|\bare) freaking\b", None, r"(\S+) [يت]نقط", r"\1"),
+    (r"\bfreaking\b", None, r"(?:إنها |إنه )?[يت]نقط", "لعين"),
+    (r"\bbench\b", r"\b(?:coach|team|player|match|benched|substitut\w*|season)\b", r"([وف]?[بلك]?)مق(?:اعد|عد) البدلاء", lambda m: m.group(1) + "المقعد"),
+    (r"\bfloor (?:record|meeting|\d+|boss|number)\b|\b\d+(?:st|nd|rd|th)? floor\b", None, r"([وف]?[بك]?)الكلمة", lambda m: m.group(1) + "الطابق"),
+    (r"\bfloor\b", r"\b(?:words?|speak\w*|speech|microphone|debate)\b", r"([وف]?[بك]?)الكلمة|([وف]?)للكلمة", lambda m: (m.group(2) or "") + "للأرض" if m.group(1) is None else m.group(1) + "الأرض"),
+    (r"(?:^|[.!?…—-] *)\W*(?:\w-)?fine\s*[,.!…—-]", r"\b(?:a|the|pay\w*|paid|little|big|parking) (?:\w+ )?fines?\b", r"(?:([وف]?ا?و?[غفو])-)?(?:ال)?غرامة", lambda m: "ح-حسنًا" if m.group(1) else "حسنًا"),
+    (r"(?:'s|’s|\bis|\bare|\bbe|'m|’m|\bwas|\bjust|'re|’re) fine\b", r"\b(?:a|the|pay\w*|paid|little|big) fines?\b", r"(?:ال)?غرامة", "جيد"),
+    (r"\b(?:having|have|got|had|some|enjoy\w*|appreciat\w* (?:the|your|her|his)|good|dull|decent|better|keep\w* (?:\w+ )?|for the|lov\w+ (?:the|your)|in (?:your|his|her|my)|of your|expecting) ?company\b",
+     r"\b(?:job|business|boss|work\w*|office|ceo|employee\w*|client\w*|manager|building|hire\w*|own\w*|stocks?|invest\w*|contract)\b", r"([وف]?[بلك]?(?:ال)?|[وف]?لل)شركة", r"\1رفقة"),
+    (r"\b(?:you're|you’re|you are) all mine\b", None, r"أنتم? كل (?:ال)?(?:ألغام|منجم|لغم)", "أنت لي وحدي"),
+    (r"\ball mine\b", None, r"كل (?:ال)?(?:ألغام|منجم|لغم)", "كلها لي"),
+    (r"(?:^|[.!?…] )\W*(?:all |fucking |she's |he's |you're |you are |is |be |it's )*mine\s*(?:[.,!…~{<]|$)|\b(?:is|are|be|be all|you're|she's|he's|it's|all|make \w+) mine\b",
+     r"\b(?:a|an|the|this|that|old|gold|iron|salt|coal|abandoned|our|of|into|in) mine\b|\b(?:mines|miners?|mining|ores?|dig\w*|tunnels?|explo\w+|cave\w*|crystals?|dwar\w+)\b", r"(?:ال)?(?:ألغام|منجم|لغم)", "لي"),
+    (r"(?<!a )(?<!the )(?<!this )(?<!that )\bmine\b", r"\b(?:a|an|the|this|that|old|gold|iron|salt|coal|abandoned|our|into|in) mine\b|\b(?:mines|miners?|mining|ores?|dig\w*|tunnels?|explo\w+|cave\w*|crystals?|dwar\w+|kobold\w*|minefield)\b|^mine \w+ly|\bmine(?:'s|’s)? (?:shaft|entrance|cart|wall)s?\b",
+     r"(?:ال)?(?:ألغام|لغم)|منجم", "خاصتي"),
+    (r"\b(?:first|our|second|dinner|blind|hot|big|dream|on a|it's a|it a) date\b|\ba date (?:with|tonight|night)\b", r"\b(?:birth|release|expir\w*|due|calendar|stamp\w*|by|sign\w*|deadline|save|print\w*|dated?s)\b", r"@تاريخ(?:ًا|اً|ا)?", r"\1موعد"),
+    (r"\bpool\b", r"\b(?:talent|prize|gene|dna|phenomenon|motor|blood|events?|of)\b", r"@تجمع", r"\1مسبح"),
+    (r"^\W*got it\s*[.,!]|^\W*got it\W*$", None, r"حصلت عليه(?:ا)?", "فهمت"),
+    (r"^\W*come on\s*(?:[.,!…]|$)", r"\b(?:here|over|in|inside|closer|up)\b", r"تعال(?:ي|وا)?(?=\s*(?:[.,،!…]|$))", "هيا"),
+    (r"^\W*hold on\s*(?:[.,!…]|$)", None, r"يتمسك|تمسك|عقد على", "انتظر"),
+    (r"^\W*keep going\s*(?:[.,!…]|$)", None, r"يستمر(?: في التقدم)?", "استمر"),
+    (r"\bthat(?:'s|’s| is) too bad\b", None, r"سيئ?ء?ة? (?:للغاية|جد[ًا]{1,2})", "مؤسف"),
+    (r"(?<!not )(?<!be )(?<!that )\btoo bad\s*(?:[.,!…]|$)", r"\b(?:not|nothing|anything|feel\w*|looks?)\b|n't|’t", r"سيئ?ء?ة? (?:للغاية|جد[ًا]{1,2})", "للأسف"),
+    (r"^\W*lead the way\b", None, r"قيادة الطريق", "تقدّم أمامي"),
+    (r"^\W*shoot\s*!|\? shoot\s*!", None, r"تبادل ل?إ?طلاق النار", "تبًا"),
+    (r"\b(?:the|photo|a|this|our|next|last|\w+) ?shoot\b", r"\b(?:gun\w*|enem\w+|arrow\w*|to shoot|bullet\w*)\b", r"تبادل ل?إ?طلاق النار", "جلسة التصوير"),
+    (r"\b(?:fuck|piss|sod) off\b", None, r"(?:اللعنة|التبول|تبول|تبا) قبالة", "انقلع"),
+    (r"\bnail(?:ed)? it\b", None, r"(?:انها |إنها )?مسمرة?|دققت المسمار فيه", "أتقنتها"),
+    (r"\byou(?:'re|’re| are) welcome\b(?! to)", None, r"فنحن نرحب بك|يو مرحب[ًا]{1,2} بكم", "على الرحب والسعة"),
+]
+_SL_GAME = [
+    (r"\borcs?\b", None, r"([وف]?[بلك]?)(?:شركة )?مصفاة نفط عمان", r"\1أورك"),
+    (r"\borc(?:s|ish)?\b", r"\b(?:goblins?|imps?|sprites?|demons?|hobgoblins?|gremlins?|genies?|elf|elves|devils?)\b", r"@(?:عفاريت|عفريت(?:ًا|اً|ا)?)", r"\1أورك"),
+    (r"\bdamage\b", None, r"@داماغي?", r"\1ضرر"),
+    (r"\bpotions?\b", None, r"@بوتيون", r"\1جرعة"),
+    (r"\bforg(?:e|ed|ing)\b", r"\b(?:documents?|signatures?|letters?|papers?|passports?|magazines?|money|notes?|ids?|identity|seal|fake)\b", r"@مزور(ة?)", r"\1مصنوع\2"),
+    (r"\bforg(?:e|ing)\b", r"\b(?:documents?|signatures?|letters?|papers?|passports?|magazines?|money|notes?|ids?|identity|seal|fake)\b", r"@تزوير", r"\1صنع"),
+    (r"\bpage\b", None, r"@باغي", r"\1صفحة"),
+    (r"\b(?:de)?buffs\b", r"\bamateur|\b(?:history|movie|chess|film|music|car|art|fitness|war|sports?|wine) buffs?\b", r"@هواة", r"\1تعزيزات"),
+    (r"\bbuff\b", r"\b(?:history|movie|chess|film|music|car|art|fitness|war|sports?|wine) buff\b|\b(?:orange|amateur\w*|muscular|guy|body|so buff)\b", r"@(?:هواة|برتقالي|مصقول)", r"\1تعزيز"),
+    (r"^\W*tab\W*$", None, r"فاتورة غير مدفوعة|علامة (?:ال)?تبويب", "Tab"),
+    (r"^\W*ctrl\W*$", None, r"السيطرة|كنترول", "Ctrl"),
+    (r"^\W*([yxba])/(top|bottom|left|right) button\W*$", None, r"(?:زر )?[ء-ي]{1,3}/", ""),
+    (r"^\W*right (?:trigger|shoulder|bumper|stick)\W*$", None, r"(الزناد|الكتف|المصد|العصا) الصحيحة?", r"\1 الأيمن"),
+]
+_SL_SEX = [
+    (r"\b(?:be|being|such|you|a|little|fucking) (?:a |such a )?(?:fucking |little |big )?puss(?:y|ies)\s*(?:[.!?…]|$)", r"\b(?:my|your|her|this|that|the|wet|tight|own|eat\w*|lick\w*|fuck\w* (?:her|my|your)|in) (?:\w+ )?pussy\b", r"(?:ال)?بوسي?", "جبان"),
+    (r"\bpuss(?:y|ies)\b", r"\b(?:boss\w*|kiss\w*)\b", r"([وف]?[بلك]?)(ال)?بوس(ي|ك|ها|ه|هن)?", lambda m: m.group(1) + ("الكس" if m.group(2) else "كس" + (m.group(3) or ""))),
+    (r"\bcunts?\b", None, r"(?:أيها|أيتها) (?:ال)?عضو التناسلي النسوي", "أيتها العاهرة"),
+    (r"\bcunts?\b", None, r"([وف]?[بلك]?)(ال)?عضو(ي|ك|ها|ه)? التناسلي النسوي(?: (?:الخاص ب|ل)(ي|ك|ها|ه)(?![ء-ي]))?", lambda m: m.group(1) + ("كس" + (m.group(3) or m.group(4)) if m.group(3) or m.group(4) else ("ال" if m.group(2) else "") + "كس")),
+    (r"\bhorn(?:y|ier|iest)\b", None, r"@(?:قرني|متقرن)(ة|ًا|اً|ا|ين|ون)?", lambda m: m.group(1) + "هائج" + (m.group(2) or "")),
+    (r"\bhorn(?:y|ier|iest)\b", r"\b(?:excit\w*|eager\w*|enthusias\w*|thrill\w*)\b", r"@متحمس(ة|ًا|اً|ا|ين|ون)?", lambda m: m.group(1) + "هائج" + (m.group(2) or "")),
+    (r"\bharder\b", r"\bharder (?:to|than|for)\b|\b(?:work|try|stud|find|breath)\w* (?:\w+ )?harder\b|\b(?:breathing|life|finding)\b", r"(?:بشكل )?[أا]صعب و([أا]صعب|[أا]سرع)", lambda m: "أقوى و" + ("أسرع" if "سرع" in m.group(1) else "أقوى")),
+    (r"\bharder\b(?=\W*(?:$|[.!~…,{<)*\"”-]|and|please))", r"\b(?:work|try|stud|make|making|makes|getting|gets|is|was|be)\w* (?:\w+ )?(?:\w+ )?harder\b|\b(?:difficult|life|exam|level|test|game|fight|battle|puzzle)\b", r"(بشكل )?[أا]صعب", lambda m: "بقوة أكبر" if m.group(1) else "أقوى"),
+    (r"\b(?:fuck\w*|suck\w*|thrust\w*|push\w*|pound\w*|squeez\w*|grip\w*|spank\w*|press\w*|strok\w*|grind\w*|rid\w*|bit\w*|pull\w*|slam\w*|kiss\w*|rub\w*|me|it|her|him) (?:\w+ ){0,3}harder\b", r"\bharder (?:to|than|for)\b|\b(?:work|try|mak)\w* (?:\w+ )?harder\b|\b(?:made|makes?|times|will|sometimes|be)\b", r"(بشكل )?[أا]صعب", lambda m: "بقوة أكبر" if m.group(1) else "أقوى"),
+    (r"\bblow ?jobs?\b", r"\b(?:tongue\w*|lick\w*)\b", r"(?:([وف]?[بك]?)ال|([وف]?ل)ل)?لسان|([وف]?)للسان", lambda m: (m.group(3) + "للمص" if m.group(3) is not None else (m.group(1) + "المص" if m.group(1) is not None else "مص"))),
+    (r"\bhand ?jobs?\b", None, r"([وف]?[بلك]?)(?:ال)?(?:وظيفة|وظائف|عمل) (?:ال)?(?:يد(?:وية|وي)?|أيدي)", r"\1استمناء باليد"),
+    (r"\bbutt ?-?plugs?\b", None, r"([وف]?[بلك]?)(?:ال)?(?:بعقب (?:ال)?(?:مكونات|قابس|مقابس)|(?:مكونات|قابس|مقابس) (?:ال)?(?:بعقب|مؤخرة))", r"\1سدادة المؤخرة"),
+    (r"\bplugs?\b", r"\bplug(?:ged|s)? (?:\w+ )?in(?:to)?\b(?! (?:my|your|her|his) ass)|\b(?:unplug\w*|outlet|charg\w+|cables?|sockets?|electric\w*|ear ?plugs?|spark|power cord|wires?|drain|lamp|computer)\b",
+     r"([وف]?[بلك]?)(?:(ال)?(?:قابس|مكونات)(ي|ك|ها|ه)?(?:ًا|اً|ا)?|(المقابس|مقابس))((?: (?:ال)?(?:كبير|ضخم|صغير|جديد|معدني|شرجي|سميك)(?:ًا|اً|ا)?)?)(?![ء-ي])", lambda m: _sl_plug(m)),
+    (r"\bturned on\b", r"\b(?:it|voicing|mode|lights?|tv|phone|power|machine|collar|options?|settings?|screen|device|lamp|console|radio|alarm|engine|water|camera|music)\b(?:'s|’s| is| was| are| were| gets?| being)? (?:\w+ )?turned on\b|\bturned on (?:the|his|her|my|your|a) ",
+     r"(?:([وف]?)([يت]?)تم )?تشغيل(ي|ك|ها|ه|نا|هم)", lambda m: (m.group(1) + ("تتم " if m.group(2) else "تمت ") if m.group(1) is not None else "") + "إثارت" + m.group(3)),
+    (r"\bstroke (?:it|him)\b", None, r"(?:ال)?سكتة (?:ال)?دماغية(?: (?:عليه|له))?", "داعبه"),
+    (r"\bstroke her\b(?! \w)", None, r"(?:ال)?سكتة (?:ال)?دماغية(?: (?:عليها|لها))?", "داعبها"),
+    (r"\bstroke\W+(?:stroke|rub)\b|\brub\W+stroke\b|\*stroke\*", r"\b(?:heart|brain|doctor|hospital)\b", r"(?:ال)?سكتة (?:ال)?دماغية", "مداعبة"),
+    (r"(?:\*|^|[.!?,…] *|\bnow |\bthen )\W*(?:stroke|rub)\b(?! \*|\*)", r"\b(?:heart|brain|doctor|hospital|heat|pens?|brush\w*|swim\w*|luck|genius|midnight|paint\w*|sword|die[ds]?)\b", r"(?:ال)?سكتة (?:ال)?دماغية(?! ?\*)", "داعب"),
+    (r"\b(?:strok|rub)\w*\b", r"\b(?:heart|brain|doctor|hospital|heat|pens?|brush\w*|swim\w*|luck|genius|midnight|paint\w*|sword|die[ds]?|having a|have a|had a|suffer\w*)\b", r"([وف]?[بلك]?)(ال)?سكت(ة|ات) (?:ال)?دماغية", lambda m: m.group(1) + (m.group(2) or "") + ("مداعبات" if m.group(3) == "ات" else "مداعبة")),
+    (r"\b(?:cock|dick)s?\b", r"\b(?:rooster|chickens?|hens?|farm|crow\w*|parents?|cockpit)\b", r"(ب?ال)?ديك(ي|ك|ها|ه)?", lambda m: (m.group(1) or "") + "قضيب" + (m.group(2) or "")),
+    (r"\b(?:don't|don’t|not|stop) teas\w+ me\b", None, r"لا ندف(?: لي)?", "لا تغظني"),
+    (r"\blet me tease you\b", None, r"أن ندف(?: ل(?:ك|كم))?", "أن أغيظك"),
+    (r"\bsuch (?:a|an) (?:\w+ )?tease\b", None, r"(?:مثل )?(?:هذا |يا له من )?ندف", "تغيظني كثيرًا"),
+    (r"\b(?:this|such a|what a) tease\b", None, r"(?:هذا |يا له من |مثل هذا )ندف", "يا لها من إغاظة"),
+    (r"\bi\b[^.!?]* to tease\b", None, r"أن ندف", "أن أغيظ"),
+    (r"\bteas(?:e|ing|er)\b", r"\b(?:snow|cotton|wool)\b", r"@ندف", r"\1إغاظة"),
+    (r"\bass\b", r"\bso+ ass\b|\bass is (?:\w+ )?grass\b|\b(?:donkeys?|mules?|horses?)\b|\b(?:an|dumb|smart|jack|stupid|lazy|such an|silly|pompous|bad|kick|hard|weird|big|punk) ?-?ass\b(?! (?:is|was|cheek))", r"([وف]?[بلك]?)(ال)?حمار(ي|ك|ها|ه)?(?:ًا|اً|ا)?((?: ال(?:سمين|كبير|جميل|ضيق|مثالي|صغير|رائع|مستدير))?)",
+     lambda m: m.group(1) + ("مؤخرت" + m.group(3) if m.group(3) else (m.group(2) or "") + "مؤخرة") + (m.group(4) + "ة" if m.group(4) else "")),
+    (r"\b(?:to|gonna|going to|wanna|i'll|must|can|did|just|you|he|i) nut\b|\bnutt(?:ing|ed)\b", r"\b(?:eat\w*|food|tree|walnut|peanut|crack)\b", r"([وف]?[بلك]?)(?:ال)?جوز", r"\1القذف"),
+    (r"\b(?:my|your|his|their|blue|heavy|full|tight|swollen|churning|empty|drain|suck|lick|kick\w*|cage and|dick and|cock and|(?:his|her|my|your|boy's) \w+) balls\b", r"\bballs of\b|dough|\b(?:snow|rice|meat|tennis|fire|basket|soccer|crystal|golf|pool|cannon|throw\w*|catch\w*|juggl\w*|dragon|pinball|cue)\b",
+     r"([وف]?[بلك]?)(ال)?كرات(?:(?: الخاصة ب)?(ي|ك|ه|ها|هم))?(?! (?:قدم|ثلج|نار|تنس|سلة))", lambda m: m.group(1) + ("خصيتي" + (m.group(3) if m.group(3) != "ي" else "") if m.group(3) else (m.group(2) or "") + "خصيتين")),
+    (r"\bjust the tip\b", None, r"@نصيحة", lambda m: "الطرف"),
+    (r"\bjerk\w* off\b", None, r"قبالة النطر|رعشة قبالة(?: ل(?:ي|ك|ه|ها)(?![ء-ي]))?", "استمناء"),
+]
+
+
+def _sl_rows(rows):
+    flag = re.I
+    return [(re.compile(s, flag), re.compile(no, flag) if no else None, re.compile(_AR_IN + "(?:" + bad.replace("@", _SL_P, 1) + ")" + _AR_OUT), to) for s, no, bad, to in rows]
+
+
+def _sl_ask(word, rest):
+    """«ما هيك كان ذلك» ← «ماذا كان ذلك بحق الجحيم»."""
+    if word == "ما" and not re.match(r" (?:هو|هي|هذ|الذي|التي)", rest):
+        word, rest = ("ماذا", rest) if rest else ("ما", " هذا")
+    return word + rest + " بحق الجحيم"
+
+
+def _sl_plug(m):
+    pre, al, own, many, adj = m.groups()
+    adj = re.sub("[اً]+$", "", adj)
+    if many:
+        return pre + ("السدادات" if many.startswith("ال") else "سدادات") + (adj + "ة" if adj else "")
+    return pre + ("سدادت" + own if own else (al or "") + "سدادة") + (adj + "ة" if adj else "")
+
+
+# «You» بقيت «يو» (المترجم نقلها حروفاً) والفعل بعدها بصيغة الأمر أو الغائب: «يو اشرح» ← «تشرح»
+_YOU_YO = re.compile(_AR_IN + r"يو(?: ((?:سوف |لا |لن |لم )?)([ء-ي]+))?" + _AR_OUT)
+_YOU_PAST = {"قال": "قلت", "كان": "كنت", "رأى": "رأيت", "أخذ": "أخذت", "جاء": "جئت", "نام": "نمت", "عاد": "عدت", "فعل": "فعلت", "وجد": "وجدت", "نسي": "نسيت", "ترك": "تركت", "ذهب": "ذهبت", "ليس": "لست", "ليست": "لست",
+             "أدر": "تدير", "قم": "تقوم", "كن": "تكون", "ضع": "تضع", "خذ": "تأخذ", "عد": "تعود", "قف": "تقف", "قل": "تقول", "تناول": "تتناول"}
+
+
+def _you_fix(src, tr):
+    if "يو" not in tr or not re.search(r"\byou\b", src, re.I) or re.search(r"\b(?:yo|yu|yoo|yew)\b", src, re.I):
+        return tr
+
+    def one(m):
+        lead, w = m.group(1) or "", m.group(2)
+        if not w or w == "أنت":
+            return "أنت"
+        if re.fullmatch(r"(?:ي|ت)?مكن(?:ه|ك)?", w):
+            return lead + "يمكنك"
+        if re.match(r"ل?قد$", w) or w == "ليس" and m.string.startswith(" من", m.end()):
+            return lead + w
+        if w in _YOU_PAST:
+            return lead + _YOU_PAST[w]
+        if re.fullmatch(r"س?ي[ء-ي]{3,}", w):
+            return lead + w.replace("ي", "ت", 1)
+        past = re.search(r"\byou (?:\w+ly |just |never )?(?:\w+ed|took|put|made|went|got|came|found|left|said|told|gave|sat|stood)\b", src, re.I)
+        if re.fullmatch(r"[اأ][ء-ي]{2,}", w) and not re.fullmatch(r"(?:ال|ألا|أن|أي|أو|إ|أك|أف|أق|أح|أص)[ء-ي]*", w):
+            return lead + (w + "ت" if past else "ت" + w[1:])
+        return "أنت " + lead + w
+    return _YOU_YO.sub(one, tr)
+
+
+_SL_BAD = re.compile("ملكة جمال|يمين|مقدس|هيك|جحيم|جيز|رب[يّ]|لعنة|عزيز|متأنق|^.{0,6}لماذا|جمالي|سي[ئء]|هنا [تين]|ريال|حلو|مسمار|برغي|شنق|معلق|زال|الكثير|كثير|نقط|البدلاء|كلمة|غرامة|شركة|ألغام|منجم|لغم|تاريخ|تجمع|حصلت عليه|تعال|تمسك|عقد على|يستمر|قيادة الطريق|تبادل|قبالة|مسمر|المسمار|نرحب|مرحب"
+                     "|مصفاة|عفاريت|عفريت|داماغ|بوتيون|مزور|تزوير|باغي|هواة|برتقالي|مصقول|فاتورة|تبويب|السيطرة|كنترول|/|الصحيح|بوس|نسوي|قرني|متقرن|متحمس|صعب|لسان|للسان|وظيف|عمل|قابس|مكونات|تشغيل|سكت|ديك|ندف|حمار|جوز|كرات|نصيحة")
+_SL_RULES = []          # تُبنى أول مرة تلزم: كل صف بتعبيراته
+
+
+def slang_fix(src, tr):
+    """صفوف الجداول الثلاثة ثم «يو». الجنسي لا يُطبَّق على سطر فيه طفل أو قاصر."""
+    tr = _you_fix(src, tr)
+    if not _SL_BAD.search(tr):
+        return tr
+    if not _SL_RULES:
+        _SL_RULES.extend([_sl_rows(_SL_TALK + _SL_GAME), _sl_rows(_SL_SEX)])
+    young = _FUCK_YOUNG.search(src)
+    for rows in _SL_RULES[:1] if young else _SL_RULES:
+        for s, no, bad, to in rows:
+            if bad.search(tr) and s.search(src) and not (no and no.search(src)):
+                tr = bad.sub(to, tr)
+    return tr
 # ---------------- كيف تصل الجملة إلى Google: الاسم كلمةً لا رمزاً، والجملة المقسومة سطراً واحداً، وبلا تأتأة ----------------
 # قياس 2027-01-01 على 92 جملة من ألعاب المستخدم: الرمز مكان الاسم يضيّع التأنيث وترتيب الكلام، وكل سطر وحده يُترجم جملةً
 # ناقصة، و«Y-You» تُقرأ «نعم». ما لم يُعرف فيه مكان الاسم أو السطر يُعاد بالطريقة القديمة، فلا يضيع اسم ولا وسم.
@@ -49088,7 +49287,7 @@ def _xunity_files(root):
 
 _LIVE_LOCK = threading.RLock()
 SOUNDS_DONE = "\x00sounds"  # في ملف الذاكرة المشتركة وحده: أصواتها مصححة (speech_sounds.py)، فلا تُفحص مع كل قراءة
-FIXES_REV = "8"  # يزيد مع كل إصلاح جديد في saved_fix، فتُصحَّح الذاكرة المحفوظة مرة أخرى
+FIXES_REV = "9"  # يزيد مع كل إصلاح جديد في saved_fix، فتُصحَّح الذاكرة المحفوظة مرة أخرى
 
 
 def _live_memory():
@@ -86530,7 +86729,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 40), ('core/startup_guard.py', 1090), ('core/telemetry.py', 1373), ('core/outbox.py', 1640), ('core/safe_archive.py', 1850), ('core/arabic_text.py', 1997), ('engines/formats_basic.py', 2502), ('engines/renpy_qsp_formats.py', 3183), ('engines/rgss_formats.py', 3923), ('engines/twine_tyrano_godot_formats.py', 5138), ('engines/more_engines.py', 5527), ('engines/web_story.py', 6332), ('engines/gamemaker.py', 6557), ('engines/system4.py', 7137), ('engines/electron_js.py', 7619), ('engines/pgmmv.py', 8105), ('translation/translator.py', 8445), ('translation/speech_sounds.py', 9749), ('translation/misread_words.py', 10207), ('translation/fuck_words.py', 10680), ('translation/google_lines.py', 10874), ('engines/presets_detect.py', 10956), ('engines/html_unreal_wolf.py', 11481), ('engines/wolf_archive3.py', 13558), ('engines/wolf_images.py', 13701), ('engines/wolf_live.py', 14071), ('engines/godot_kirikiri.py', 14466), ('engines/artemis.py', 15334), ('engines/libgdx_java.py', 15660), ('platform/install_patches.py', 16347), ('platform/media_relay.py', 17865), ('engines/unity_infile.py', 17988), ('engines/fonts_live_hooks.py', 19979), ('engines/ue4ss_vtable_427.py', 22611), ('engines/ue4ss_compat.py', 23253), ('engines/ue_live_fonts.py', 23501), ('engines/ue_live_edit.py', 23759), ('engines/renpy_runtime.py', 24018), ('engines/renpy_web.py', 25610), ('translation/original_mode.py', 25714), ('translation/names_live_server.py', 25893), ('translation/controller.py', 26758), ('library/library.py', 28002), ('library/library_views.py', 29190), ('library/covers_sgdb.py', 29286), ('library/youtube.py', 30450), ('library/versions_discovery.py', 30592), ('library/store_secret.py', 31198), ('library/stores.py', 31279), ('library/settings_map.py', 32750), ('library/steam_agent.py', 32788), ('library/game_saves.py', 33018), ('library/game_envs.py', 33110), ('library/storage.py', 33446), ('library/storage_items.py', 33980), ('library/storage_tools.py', 34082), ('library/storage_copies.py', 34228), ('library/storage_prevent.py', 34462), ('library/downloads.py', 34503), ('library/steam_app.py', 35200), ('library/steamcmd.py', 35241), ('library/dl_engine.py', 35581), ('library/gog_files.py', 36023), ('library/epic_files.py', 36824), ('library/amazon_api.py', 37420), ('library/amazon_files.py', 37561), ('library/cloud_sync.py', 37894), ('library/gog_cloud.py', 38316), ('library/epic_cloud.py', 38502), ('library/gog_play.py', 38716), ('library/game_versions.py', 38794), ('library/shops.py', 38975), ('library/shop_front.py', 39556), ('runners/wine_nwjs.py', 39672), ('runners/rpgm_plugin_names.py', 40721), ('runners/wine_packages.py', 40828), ('runners/graphics.py', 41318), ('runners/wine_base.py', 41494), ('runners/steam_windows.py', 41639), ('runners/steam_library.py', 42494), ('runners/steam_verify.py', 42609), ('runners/steam_session.py', 42685), ('runners/steam_quiet.py', 42971), ('runners/steam_exit.py', 43016), ('runners/steam_offline.py', 43098), ('runners/steam_cloud.py', 43174), ('runners/steam_settings.py', 43268), ('library/steam_profile.py', 43496), ('library/store_card.py', 43677), ('library/itch_oauth.py', 43759), ('library/steam_local.py', 43838), ('library/install_options.py', 43994), ('library/game_facts.py', 44214), ('library/patch_fit.py', 44483), ('library/patch_index.py', 44575), ('library/steam_uninstall.py', 44662), ('runners/qsp_mkxp.py', 44754), ('runners/godot_runner.py', 46102), ('runners/love_nw_runner.py', 46244), ('runners/electron_runner.py', 46425), ('support/report_clean.py', 46591), ('support/report_digest.py', 46915), ('support/reports.py', 47069), ('support/report_send.py', 47944), ('support/fd_watch.py', 48247), ('launch/plan.py', 48335), ('launch/needs.py', 48564), ('launch/session.py', 48622), ('launch/profile.py', 48696), ('launch/fallback.py', 48809), ('engines/renpy_sdk_xunity.py', 48847), ('translation/arabize_game.py', 49303), ('translation/chat_refine.py', 49955), ('translation/faithful_lines.py', 50113), ('translation/game_card.py', 50349), ('translation/game_world.py', 50427), ('translation/game_glossary.py', 50509), ('screen/screen_core.py', 51005), ('screen/screen_lang.py', 54604), ('screen/anti_cheat.py', 54812), ('screen/screen_translate.py', 54872), ('screen/screen_context.py', 55051), ('screen/screen_scroll.py', 55324), ('ui/cli.py', 55478), ('ui/tk_gui.py', 55548), ('ui/design_tokens.py', 56113), ('ui/nav_map.py', 56162), ('ui/qt_config.py', 56192), ('ui/qt_start.py', 56762), ('ui/widgets_basic.py', 56951), ('ui/widgets_pages.py', 59084), ('ui/widgets_shop.py', 60725), ('ui/lib_cards.py', 61134), ('ui/lib_grid.py', 61564), ('ui/lib_list.py', 62181), ('ui/lib_recent.py', 62330), ('ui/lib_view_panel.py', 62591), ('ui/widgets_platform.py', 62658), ('bigscreen/big_shelf.py', 62817), ('ui/screen_overlay.py', 63133), ('ui/web_portal.py', 64669), ('ui/main_window.py', 64721), ('bigscreen/main_bigscreen.py', 65100), ('ui/main_library.py', 65296), ('ui/main_lib_owned.py', 65998), ('ui/main_lib_views.py', 66138), ('ui/main_game_page.py', 66267), ('ui/main_game_sections.py', 66958), ('ui/main_game_layouts.py', 67231), ('ui/main_game_settings.py', 67446), ('ui/main_game_quality.py', 67557), ('ui/main_operations.py', 67724), ('ui/main_downloads.py', 69201), ('ui/main_dl_library.py', 69947), ('ui/main_dl_app.py', 70115), ('ui/main_game_update.py', 70202), ('ui/main_play.py', 70476), ('ui/main_steam.py', 71479), ('ui/main_platform.py', 71629), ('ui/main_steam_settings.py', 71973), ('ui/main_steam_card.py', 72154), ('ui/main_store_card.py', 72384), ('ui/main_store_game.py', 72525), ('ui/main_store_cloud.py', 72695), ('ui/main_epic.py', 72955), ('ui/main_amazon.py', 73005), ('ui/main_store_play.py', 73034), ('ui/main_platform_settings.py', 73063), ('ui/main_store_settings.py', 73166), ('ui/main_steam_chat.py', 73229), ('ui/main_steam_exit.py', 73310), ('ui/main_steam_game.py', 73347), ('ui/main_game_addons.py', 73627), ('ui/main_game_patches.py', 73933), ('ui/launch_panel.py', 74084), ('ui/main_screen.py', 74175), ('update/main_update.py', 74880), ('ui/main_accounts_media.py', 75008), ('ui/main_stores.py', 75709), ('ui/main_shops.py', 76604), ('ui/main_shop_front.py', 77136), ('ui/main_shop_game.py', 77270), ('ui/install_dialog.py', 77449), ('ui/main_web.py', 77724), ('ui/main_store_login.py', 78015), ('ui/main_pages.py', 78291), ('ui/main_settings.py', 78807), ('ui/main_dialogs.py', 79469), ('ui/main_settings_extra.py', 79515), ('ui/main_reports.py', 79899), ('ui/main_storage.py', 80103), ('ui/main_nav.py', 80513), ('ui/main_jobs.py', 80800), ('ui/main_chat_refine.py', 81628), ('ui/main_glossary.py', 81801), ('ui/main_editor.py', 82091), ('ui/main_shared.py', 82487), ('bigscreen/gamepad.py', 82802), ('ui/qt_run.py', 84039), ('update/runtime_update.py', 84215), ('update/web_login_head.py', 84546), ('update/web_helper.py', 84658), ('update/steam_chat.py', 85238), ('update/sync.py', 85426), ('library/shared_library.py', 85656), ('update/icons.py', 86072), ('update/launch.py', 86534)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 40), ('core/startup_guard.py', 1096), ('core/telemetry.py', 1379), ('core/outbox.py', 1646), ('core/safe_archive.py', 1856), ('core/arabic_text.py', 2003), ('engines/formats_basic.py', 2508), ('engines/renpy_qsp_formats.py', 3189), ('engines/rgss_formats.py', 3929), ('engines/twine_tyrano_godot_formats.py', 5144), ('engines/more_engines.py', 5533), ('engines/web_story.py', 6338), ('engines/gamemaker.py', 6563), ('engines/system4.py', 7143), ('engines/electron_js.py', 7625), ('engines/pgmmv.py', 8111), ('translation/translator.py', 8451), ('translation/speech_sounds.py', 9755), ('translation/misread_words.py', 10213), ('translation/fuck_words.py', 10686), ('translation/slang_words.py', 10880), ('translation/google_lines.py', 11073), ('engines/presets_detect.py', 11155), ('engines/html_unreal_wolf.py', 11680), ('engines/wolf_archive3.py', 13757), ('engines/wolf_images.py', 13900), ('engines/wolf_live.py', 14270), ('engines/godot_kirikiri.py', 14665), ('engines/artemis.py', 15533), ('engines/libgdx_java.py', 15859), ('platform/install_patches.py', 16546), ('platform/media_relay.py', 18064), ('engines/unity_infile.py', 18187), ('engines/fonts_live_hooks.py', 20178), ('engines/ue4ss_vtable_427.py', 22810), ('engines/ue4ss_compat.py', 23452), ('engines/ue_live_fonts.py', 23700), ('engines/ue_live_edit.py', 23958), ('engines/renpy_runtime.py', 24217), ('engines/renpy_web.py', 25809), ('translation/original_mode.py', 25913), ('translation/names_live_server.py', 26092), ('translation/controller.py', 26957), ('library/library.py', 28201), ('library/library_views.py', 29389), ('library/covers_sgdb.py', 29485), ('library/youtube.py', 30649), ('library/versions_discovery.py', 30791), ('library/store_secret.py', 31397), ('library/stores.py', 31478), ('library/settings_map.py', 32949), ('library/steam_agent.py', 32987), ('library/game_saves.py', 33217), ('library/game_envs.py', 33309), ('library/storage.py', 33645), ('library/storage_items.py', 34179), ('library/storage_tools.py', 34281), ('library/storage_copies.py', 34427), ('library/storage_prevent.py', 34661), ('library/downloads.py', 34702), ('library/steam_app.py', 35399), ('library/steamcmd.py', 35440), ('library/dl_engine.py', 35780), ('library/gog_files.py', 36222), ('library/epic_files.py', 37023), ('library/amazon_api.py', 37619), ('library/amazon_files.py', 37760), ('library/cloud_sync.py', 38093), ('library/gog_cloud.py', 38515), ('library/epic_cloud.py', 38701), ('library/gog_play.py', 38915), ('library/game_versions.py', 38993), ('library/shops.py', 39174), ('library/shop_front.py', 39755), ('runners/wine_nwjs.py', 39871), ('runners/rpgm_plugin_names.py', 40920), ('runners/wine_packages.py', 41027), ('runners/graphics.py', 41517), ('runners/wine_base.py', 41693), ('runners/steam_windows.py', 41838), ('runners/steam_library.py', 42693), ('runners/steam_verify.py', 42808), ('runners/steam_session.py', 42884), ('runners/steam_quiet.py', 43170), ('runners/steam_exit.py', 43215), ('runners/steam_offline.py', 43297), ('runners/steam_cloud.py', 43373), ('runners/steam_settings.py', 43467), ('library/steam_profile.py', 43695), ('library/store_card.py', 43876), ('library/itch_oauth.py', 43958), ('library/steam_local.py', 44037), ('library/install_options.py', 44193), ('library/game_facts.py', 44413), ('library/patch_fit.py', 44682), ('library/patch_index.py', 44774), ('library/steam_uninstall.py', 44861), ('runners/qsp_mkxp.py', 44953), ('runners/godot_runner.py', 46301), ('runners/love_nw_runner.py', 46443), ('runners/electron_runner.py', 46624), ('support/report_clean.py', 46790), ('support/report_digest.py', 47114), ('support/reports.py', 47268), ('support/report_send.py', 48143), ('support/fd_watch.py', 48446), ('launch/plan.py', 48534), ('launch/needs.py', 48763), ('launch/session.py', 48821), ('launch/profile.py', 48895), ('launch/fallback.py', 49008), ('engines/renpy_sdk_xunity.py', 49046), ('translation/arabize_game.py', 49502), ('translation/chat_refine.py', 50154), ('translation/faithful_lines.py', 50312), ('translation/game_card.py', 50548), ('translation/game_world.py', 50626), ('translation/game_glossary.py', 50708), ('screen/screen_core.py', 51204), ('screen/screen_lang.py', 54803), ('screen/anti_cheat.py', 55011), ('screen/screen_translate.py', 55071), ('screen/screen_context.py', 55250), ('screen/screen_scroll.py', 55523), ('ui/cli.py', 55677), ('ui/tk_gui.py', 55747), ('ui/design_tokens.py', 56312), ('ui/nav_map.py', 56361), ('ui/qt_config.py', 56391), ('ui/qt_start.py', 56961), ('ui/widgets_basic.py', 57150), ('ui/widgets_pages.py', 59283), ('ui/widgets_shop.py', 60924), ('ui/lib_cards.py', 61333), ('ui/lib_grid.py', 61763), ('ui/lib_list.py', 62380), ('ui/lib_recent.py', 62529), ('ui/lib_view_panel.py', 62790), ('ui/widgets_platform.py', 62857), ('bigscreen/big_shelf.py', 63016), ('ui/screen_overlay.py', 63332), ('ui/web_portal.py', 64868), ('ui/main_window.py', 64920), ('bigscreen/main_bigscreen.py', 65299), ('ui/main_library.py', 65495), ('ui/main_lib_owned.py', 66197), ('ui/main_lib_views.py', 66337), ('ui/main_game_page.py', 66466), ('ui/main_game_sections.py', 67157), ('ui/main_game_layouts.py', 67430), ('ui/main_game_settings.py', 67645), ('ui/main_game_quality.py', 67756), ('ui/main_operations.py', 67923), ('ui/main_downloads.py', 69400), ('ui/main_dl_library.py', 70146), ('ui/main_dl_app.py', 70314), ('ui/main_game_update.py', 70401), ('ui/main_play.py', 70675), ('ui/main_steam.py', 71678), ('ui/main_platform.py', 71828), ('ui/main_steam_settings.py', 72172), ('ui/main_steam_card.py', 72353), ('ui/main_store_card.py', 72583), ('ui/main_store_game.py', 72724), ('ui/main_store_cloud.py', 72894), ('ui/main_epic.py', 73154), ('ui/main_amazon.py', 73204), ('ui/main_store_play.py', 73233), ('ui/main_platform_settings.py', 73262), ('ui/main_store_settings.py', 73365), ('ui/main_steam_chat.py', 73428), ('ui/main_steam_exit.py', 73509), ('ui/main_steam_game.py', 73546), ('ui/main_game_addons.py', 73826), ('ui/main_game_patches.py', 74132), ('ui/launch_panel.py', 74283), ('ui/main_screen.py', 74374), ('update/main_update.py', 75079), ('ui/main_accounts_media.py', 75207), ('ui/main_stores.py', 75908), ('ui/main_shops.py', 76803), ('ui/main_shop_front.py', 77335), ('ui/main_shop_game.py', 77469), ('ui/install_dialog.py', 77648), ('ui/main_web.py', 77923), ('ui/main_store_login.py', 78214), ('ui/main_pages.py', 78490), ('ui/main_settings.py', 79006), ('ui/main_dialogs.py', 79668), ('ui/main_settings_extra.py', 79714), ('ui/main_reports.py', 80098), ('ui/main_storage.py', 80302), ('ui/main_nav.py', 80712), ('ui/main_jobs.py', 80999), ('ui/main_chat_refine.py', 81827), ('ui/main_glossary.py', 82000), ('ui/main_editor.py', 82290), ('ui/main_shared.py', 82686), ('bigscreen/gamepad.py', 83001), ('ui/qt_run.py', 84238), ('update/runtime_update.py', 84414), ('update/web_login_head.py', 84745), ('update/web_helper.py', 84857), ('update/steam_chat.py', 85437), ('update/sync.py', 85625), ('library/shared_library.py', 85855), ('update/icons.py', 86271), ('update/launch.py', 86733)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)
