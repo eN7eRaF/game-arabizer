@@ -1095,7 +1095,7 @@ class Translator:
             if i >= len(self.glossary):
                 return m.group(0)
             return self.glossary[i][1] or self.glossary[i][0]
-        return re.sub(r"⟦\s*G\s*(\d+)\s*⟧", rep, s)
+        return re.sub(r"[⟦⟧]\s*G\s*(\d+)\s*[⟦⟧]", rep, s)   # قد يعود القوس مقلوباً: «⟧G1029⟧ الظل»
 
     def finish_tr(self, src, tr):
         """آخر ما يمر به كل رد قبل كتابته: المسرد، والأسماء، وإصلاح الأخطاء المعروفة."""

@@ -1,5 +1,35 @@
 # @arabizer-part indent=8
 # ================= تشغيل الألعاب =================
+def unity_fix_before(self, p, e, then):
+    """ترجمات لعبة Unity تُصحَّح بعد كل إصدار قبل تشغيلها. في خيط آخر: كانت النافذة تتجمّد حتى 9 ثوانٍ (Digimon Survive، 48 ألف نص)."""
+    busy = self.__dict__.setdefault("_unity_fix", {})
+    if busy.get(p) == "run":
+        return True
+    if e.get("engine") != "unity" or busy.pop(p, None) == "ok":
+        return False
+    try:
+        root = detect_game(p).get("root") or p
+        if not [f for f in _xunity_files(root) if not files_fixed([f]) and os.path.getsize(f) > 200000]:
+            return False
+    except Exception:  # noqa
+        return False
+    busy[p] = "run"
+    self.statusBar().showMessage("جارٍ تجهيز ترجمة %s ثم تُفتح..." % (e.get("name") or game_name(p)), 30000)
+
+    def job():
+        try:
+            unity_sounds(root)
+        except Exception:  # noqa
+            pass
+
+        def done():
+            busy[p] = "ok"
+            then()
+        self.bridge.ui.emit(done)
+    threading.Thread(target=job, daemon=True).start()
+    return True
+
+
 def play(self, p, skip_upd=False, part_ok=False):
     e = lib_get(p)
     if not e:
@@ -50,6 +80,8 @@ def play(self, p, skip_upd=False, part_ok=False):
     if self.store_cloud_before(p, lambda: self.play(p, True, True)) or \
             self.epic_before(p, lambda: (self._cloud_ok.update({p: time.time()}), self.play(p, True, True))) or \
             self.amazon_before(p, lambda: self.play(p, True, True)):  # زامن قبل الدخول، فلا يعيدها
+        return
+    if self.unity_fix_before(p, e, lambda: self.play(p, True, True)):
         return
     try:  # تبديل «بلغتها الأصلية / بالعربية» من إصدار سابق ترك ملفات اللعبة ناقصة (ألعاب WOLF): تُكمَل قبل التشغيل
         for _br in find_backups(p):

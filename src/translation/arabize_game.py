@@ -60,12 +60,13 @@ def arabize_game(folder, cfg, cb):
                 raise RuntimeError(live_err)
         elif unity_assets_index(info["root"]):
             unity_assets_revert(info["root"], cb.log)
-        prefill = []
+        prefill, said = [], getattr(_unity_assets_scan, "said", []) if offline else []
         if not live_err and not offline and cfg.get("unity_prefill", True) is not False:
             # الترجمة المباشرة تعمل: نقرأ نصوص الملفات (بلا تعديلها) ونترجمها مقدماً لإضافة XUnity
             cb.status("جارٍ قراءة نصوص اللعبة لترجمتها مقدماً...")
             try:
                 prefill = unity_assets_extract(info["root"], cb.log, src_lang, cb.progress, write_index=False)
+                said = getattr(_unity_assets_scan, "said", [])
             except Exception as e:  # noqa
                 cb.log("تعذرت قراءة ملفات Unity للترجمة المسبقة: %s" % e)
         keys, mem = unity_load(info)
@@ -76,9 +77,9 @@ def arabize_game(folder, cfg, cb):
         proj.files = [{"path": info["root"], "root": info["root"], "handler": None,
                        "entries": [(str(i), k) for i, k in enumerate(keys)]}]
         proj.memory = mem
-        if proj.missing():
+        if proj.missing() or said:   # المترجم كله قد يكون صحّحه من يتكلم
             cb.stage(2)
-            translate_project(proj, cfg, cb, draft_root=info["root"])
+            translate_project(proj, cfg, cb, draft_root=info["root"], said=said)
         cb.stage(3)
         cb.status("جارٍ كتابة التعريب والخط العربي داخل ملفات اللعبة...")
         unity_save(info, proj.memory, wrap, cb.log)
@@ -187,7 +188,7 @@ def arabize_game(folder, cfg, cb):
                 "message": "الملفات موجودة لكن لا تحتوي نصوصاً قابلة للترجمة."}
     cb.stage(2)
     ensure_names(info, proj, cfg, cb)
-    translate_project(proj, cfg, cb, draft_root=info["root"])
+    translate_project(proj, cfg, cb, draft_root=info["root"], said=talk_rpgm(proj))
     cb.stage(3)
     cb.status("جارٍ تطبيق التعريب على اللعبة...")
     mode = game_mode(info)

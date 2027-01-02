@@ -8288,7 +8288,7 @@ class MisreadWords(unittest.TestCase):
             self.assertEqual(mem[s], new or t)
         self.assertEqual(APP.talk_repair(mem), {})
         near = [("Hello.", "Lena"), ("Come with me, [pal].", "Mark"), ("Evan, come with me.", "Mark"), ("Come with me.", "Mark"), ("Don't you know?", "Mark"), ("Fine.", "Lena"), ("Go.", "Lena")]
-        self.assertEqual([APP.talk_cast(near, {}).get(t, (0, 0))[1] for t, _ in near[1:5]], [0, 0, "f", "f"])
+        self.assertEqual([APP.talk_cast(near, {}).get(t, (0, 0))[1] for t, _ in near[1:5]], [None, None, "f", "f"])
         self.assertEqual(APP.talk_fix("Don't you know?", "ألا تعرف؟", None, "f"), "ألا تعرفين؟")
         self.assertEqual(APP.name_gender("Silver Jane", {}), "f")
         g = tempfile.mkdtemp()
@@ -8312,6 +8312,80 @@ label start:
         mem.update({"I'm so happy.": "أنا سعيد جدا.", "I was worried.": "كنت قلقا.", "Are you sure?": "هل أنت متأكد؟", "I'm glad.": "أنا سعيد."})
         APP.talk_repair(mem, {"I was worried.": "كنت قلقا."}, said)
         self.assertEqual([mem[t] for t, _ in said[1:5]], ["أنا سعيدة جدا.", "هل أنت متأكدة؟", "كنت قلقا.", "أنا سعيد."])
+
+    def test_short_lines(self):
+        """جملة قصيرة قائمة بنفسها بمعناها لا بحروفها، وما ليس خطأً معروفاً يبقى."""
+        for src, tr, new in (
+                ("Beats me. Ask Lena.", "يضربني. اسأل لينا.", "لا أدري. اسأل لينا."), ("Right, Mark?", "يمين، مارك؟", "صحيح، مارك؟"), ("I see...", "أرى...", "فهمت..."),
+                ("Fine! Go alone!", "بخير! اذهب وحدك!", "حسنًا! اذهب وحدك!"), ("Yes, really! Now go on, get lost!", "نعم حقا! الآن هيا، تضيع!", "نعم حقا! الآن هيا، اغرب عن وجهي!"),
+                ("No. There’s just no way.", "لا. فقط لا توجد طريقة.", "لا. مستحيل."), ("Ain't no way I let him go.", "آين لن أتركه يذهب.", "لن أتركه يذهب."), ("*pant* *pant* Wait.", "*بانت* *بنطلون* انتظر.", "*لهاث* *لهاث* انتظر."),
+                ("Don’t mention\nit!", "لا\nتذكرها!", "لا\nشكر على واجب!"), ("{i}Yikes!{/i} Hey.", "{i}نعم!{/i} يا.", "{i}يا للهول!{/i} مهلًا."),
+                # تبقى
+                ("Fine.", "بخير.", None), ("Turn right, then left.", "انعطف يمين، ثم يسار.", None), ("I see a ship.", "أرى سفينة.", None), ("Morning, noon, night.", "صباح، ظهر، ليل.", None), ("What do I see?", "ماذا أرى؟", None),
+                ("Beats me.", "لا علم لي.", None), ("*cheers*", "*هتافات*", None), ("Don't get lost in the woods.", "لا تضيع في الغابة.", None), ("She rang it. Then again.", "رنّته. ثم مرة أخرى.", None), ("Yes. Yikes", "نعم.", None)):
+            self.assertEqual(APP.short_fix(src, tr), new or tr, src)
+            self.assertEqual(APP.short_fix(src, new or tr), new or tr)
+        self.assertIn("لا أدري", APP.saved_fix("Beats me.", "يضربني."))
+
+    def test_name_forms(self):
+        """اسم كُتب بأشكال يأخذ أكثرها، بسوابقه. واسم دلع أو كلمة عادية في أسطره لا تُمسّ."""
+        mem = {"I saw Gorumon at %d" % i: "رأيت غورومون في %d" % i for i in range(12)}
+        mem.update({"Then Gorumon left %d" % i: "ثم غادر جورومون %d" % i for i in range(4)})
+        mem.update({"Lena and Gorumon ate %d" % i: "أكلت لينا وجورومون تعاملهم %d" % i for i in range(3)})
+        mem.update({"Raven came %d" % i: "جاء رافين %d" % i for i in range(9)})
+        mem.update({"Rave, I mean Raven %d" % i: "راف، أعني رافين %d" % i for i in range(3)})
+        mem.update({"Gorumon": "تنين الجبل", "Gorumon won.": "فاز جورومون."})
+        new = APP.name_forms_repair(mem, {"Gorumon won.": "فاز جورومون."})
+        self.assertEqual((mem["Then Gorumon left 1"], mem["Lena and Gorumon ate 1"], mem["Gorumon"]), ("ثم غادر غورومون 1", "أكلت لينا وغورومون تعاملهم 1", "غورومون"))
+        self.assertEqual((mem["Gorumon won."], mem["Rave, I mean Raven 1"], len(new)), ("فاز جورومون.", "راف، أعني رافين 1", 8))
+        self.assertEqual(APP.name_forms_repair(mem, {"Gorumon won.": "فاز جورومون."}), {})
+
+    def test_line_mark(self):
+        """علامة وحدها في أول السطر الثاني ترجع إلى آخر الأول، وعدد الأسطر كما هو."""
+        for src, tr, new in (("We have to go back to the\nvillage, now!", "علينا أن نعود إلى القرية الآن\n!", None), ("It is a good\nday.", "إنه يوم\nجيد.", "إنه يوم\nجيد.")):
+            got = APP.line_mark_fix(src, tr)
+            self.assertNotRegex(got, r"\n\s*[!.؟،]")
+            self.assertEqual(got.count("\n"), 1)
+            self.assertEqual(APP.saved_fix(src, tr), got)
+            self.assertEqual(new or got, got)
+
+    def test_broken_translation_asked_again(self):
+        self.assertTrue(APP.english_redo("The Shadow is near.", "⟧G1029⟧ الظل قريب."))
+        self.assertFalse(APP.english_redo("The Shadow is near.", "الظل قريب."))
+
+    def test_speaker_from_files(self):
+        """من يتكلم: سكربت ينادي الاسم والنص بمعرّفيهما، وصفوف JSON، وأوامر RPG Maker. والولد لا يقول «خائفة»."""
+        table = json.dumps({"rows": [{"key": "NAME_01", "value": "Mark"}, {"key": "NAME_02", "value": "Lena"}, {"key": "E_01", "value": "I'm scared..."}, {"key": "E_02", "value": "I'm happy."}]})
+        calls = '-- scene\n_talk("NAME_01", "E_01", 0)\n_talk("NAME_02","E_02")\n_wait(3)\n'
+        said = APP.talk_said([p for p in (APP.talk_asset(calls), APP.talk_asset(table), APP.talk_asset("hello")) if p])
+        self.assertEqual(said[:2], [("I'm scared...", "Mark"), ("I'm happy.", "Lena")])
+        rows = APP.talk_asset(json.dumps([{"speaker": "Lena", "text": "Line %d." % i} for i in range(3)]))
+        self.assertEqual(APP.talk_said([rows])[0], ("Line 0.", "Lena"))
+        mem = {"I'm scared...": "أنا خائفة...", "I'm happy.": "أنا سعيد."}
+        APP.talk_repair(mem, None, said)
+        self.assertEqual(mem, {"I'm scared...": "أنا خائف...", "I'm happy.": "أنا سعيدة."})
+        self.assertEqual(APP.talk_cast([("Same line.", "Mark"), ("Same line.", "Lena")], {})["Same line."][0], "m")
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        os.makedirs(os.path.join(d, "data"))
+        fp = os.path.join(d, "data", "Map001.json")
+        _write(fp, json.dumps({"events": [{"pages": [{"list": [{"code": 101, "indent": 0, "parameters": ["", 0, 0, 2, "Lena"]}, {"code": 401, "indent": 0, "parameters": ["I'm glad."]}, {"code": 0, "indent": 0, "parameters": []},
+                                                               {"code": 101, "indent": 0, "parameters": ["", 0, 0, 2]}, {"code": 401, "indent": 0, "parameters": ["\\nl<\\fb\\cc[#fd4]Mark>I'm tired."]}]}]}]}))
+        h, p = APP.RpgMakerHandler(), APP.Project()
+        p.files = [{"path": fp, "root": d, "handler": h, "entries": h.extract(fp), "out": fp}]
+        self.assertEqual([(t[-10:], w) for t, w in APP.talk_rpgm(p) if w], [("I'm glad.", "Lena"), ("I'm tired.", "Mark")])
+        self.assertIn("Mark", p.sources())
+
+    def test_namebox_side_letter(self):
+        """‎\\nl<Man>‎ صندوق اسم لا سطر جديد: كان الاسم يظهر وسط الجملة ولونه يمتد. واسمه يُترجم أثناء اللعب."""
+        tag = "\\nl<\\fb\\cc[#ffdd46]Man>"
+        out = APP.arabize(tag + "\"أعلم أن هذا صعب\nلكنني باقٍ\"", "reshape_reverse_lro")
+        self.assertTrue(out.startswith(tag), out)
+        self.assertEqual(out.count("\n"), 1)
+        self.assertEqual(len(re.split(APP._LIT_NL, "a\\nl<b>x</b>\\nend")), 3)
+        srv = APP.LiveServer(lambda: None)
+        srv.memory = {"Man": "رجل"}
+        self.assertEqual(srv._namebox(tag + "نعم", "reshape_reverse"), tag.replace("Man", APP.arabize("رجل", "reshape_reverse")) + "نعم")
 
     def test_english_left(self):
         """جملة بقيت بالإنجليزية وسط الترجمة تُطلب وحدها، واسم لم يُكتب بالعربية أبداً يُكتب بها."""

@@ -45,7 +45,7 @@ init python:
 
 # صندوق اسم المتحدث في الرسالة: \N<ミユキ> (Lunatlazur_ActorNameWindow) و\n<Bob> (Yanfly). الاسم بداخله يُترجم وحده
 # ويُكتب بالعربية عند التطبيق؛ بقي بلغته الأصلية لأن حماية الرموز تبقيه كما هو (تقرير Miyuki-san: «ケンイチ»)
-_RPGM_NAMEBOX = re.compile(r"(\\[Nn][cr]?<)([^<>\n\\]{1,40})(>)")
+_RPGM_NAMEBOX = re.compile(r"(\\[Nn][CcRrLl]?<(?:\\[A-Za-z]+(?:\[[^\]\n]*\]|(?=\\))|\\[{}])*)([^<>\n\\]{1,40})(>)")
 _RPGM_SPEAKER = re.compile(r"^(\s*(?:<WordWrap>\s*)?)\[([^\[\]\n]{1,60})\](:\s*)", re.I)
 
 
