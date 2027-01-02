@@ -229,7 +229,7 @@ def repair_translation(src, tr):
     - أرقام كتبتها اللعبة 0-9 وأعادها المترجم هندية: ترجع كما هي (رقم النسخة، و{0} في القوالب)."""
     if not tr or not isinstance(src, str):
         return tr
-    tr = sound_fix(src, tr)
+    tr = saved_fix(src, tr)
     if "&" in tr:
         tr = _HTML_ENT.sub(lambda m: m.group(0) if m.group(0) in src else html_unescape(m.group(0)).replace("\u00a0", " "), tr)
     if re.search("[0-9]", src) and not re.search("[٠-٩۰-۹]", src):
@@ -829,9 +829,9 @@ class LiveServer:
         """أول تشغيل بعد جدول الأصوات: الذاكرة صُحّحت عند قراءتها، فتُكتب مرة واحدة ولا يعود الفحص."""
         try:
             with open(self.mem_path, encoding="utf-8") as f:
-                done = json.dumps(SOUNDS_DONE) in f.read()
+                done = json.load(f).get(SOUNDS_DONE) == FIXES_REV
             if not done:
-                live_memory_add({SOUNDS_DONE: "1"})
+                live_memory_add({SOUNDS_DONE: FIXES_REV})
         except Exception as ex:  # noqa
             print("live_memory:", ex)
 
