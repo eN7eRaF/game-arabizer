@@ -8076,6 +8076,47 @@ class MisreadWords(unittest.TestCase):
                         ("Deputy Cummings", "النائب كامينغز"), ("The deputy came.", "جاء النائب."), ("I brought my own", "أحضرت بلدي"), ("I hear you", "أسمعك")):
             self.assertEqual(APP.saved_fix(src, tr), tr, src)
 
+    def test_brand_and_body_words(self):
+        """«العلامة التجارية» لـ brand new (طلب مؤيد 2027-01-02)، وما يشبهها: اسم حيوان مكان عضو الجسم، و«عسل» للنداء."""
+        for src, old, new in (
+                ("Brand new one.", "العلامة التجارية الجديدة.", "جديدة تماماً."), ("The brand-new car", "السيارة ذات العلامة التجارية الجديدة", "السيارة الجديدة تماماً"),
+                ("Совсем новенькие!", "العلامة التجارية الجديدة!", "جديدة تماماً!"), ("Examiner la marque", "افحص العلامة التجارية", "افحص العلامة"),
+                ("My cock!", "ديك بلدي!", "قضيبي!"), ("Nice ass.", "هذا الحمار الجميل.", "هذه المؤخرة الجميلة."), ("Oh, honey.", "أوه، العسل.", "أوه، عزيزي.")):
+            self.assertEqual(APP.saved_fix(src, old), new, src)
+        for src, tr in (("What brand is it?", "ما هي العلامة التجارية؟"), ("Apache trademarks", "العلامات التجارية لأباتشي"), ("The rooster cocks his head", "الديك يميل رأسه"),
+                        ("You have a big dick", "لديك قضيب كبير"), ("You're an ass!", "أنت حمار!"), ("The donkey hauls ass", "الحمار يركض"),
+                        ("A jar of honey.", "جرة عسل."), ("The cat is here", "الهرة هنا")):
+            self.assertEqual(APP.saved_fix(src, tr), tr, src)
+        for src, ask in (("A brand new sword", "A completely new sword"), ("That brand of love", "That kind of love"), ("Her trademark grin", "Her usual grin"),
+                         ("Best brand in town", "Best brand in town")):
+            self.assertEqual(APP.ask_words(src), ask)
+
+    def test_brand_as_a_mark(self):
+        """«وضع العلامة التجارية عليها» من شاشة مؤيد (2027-01-02): brand وسم لعنة هنا، لا اسم شركة."""
+        for src, ask in (("Find the demon beast that placed the brand on her.", "Find the demon beast that placed the mark on her."),
+                         ("Who branded it upon your spirit? A curse?", "Who marked it upon your spirit? A curse?"),
+                         ("She fights well because of the brand.", "She fights well because of the mark."), ("A certain beast branded Azel\nand the brand still torments her.", "A certain beast marked Azel\nand the mark still torments her."),
+                         ("the power of the brand", "the power of the mark"), ("Azel's Lust Brand", "Azel's Lust Mark")):
+            self.assertEqual(APP.ask_words(src), ask)
+            self.assertEqual(APP.saved_fix(src, "وضع العلامة التجارية عليها"), "وضع العلامة عليها", src)
+        self.assertEqual(APP.saved_fix("BRANDED", "ذات علامة تجارية"), "موسوم")
+        for src in ("The image and personality behind our brand", "Buy the brand on my shirt", "The one brand that doesn't wreck my skin", "Oak-brand skin oils", "This is her personal brand", "I've got this new brand I want you to try"):
+            self.assertEqual(APP.ask_words(src), src)
+            self.assertEqual(APP.saved_fix(src, "العلامة التجارية"), "العلامة التجارية", src)
+
+    def test_next_counter(self):
+        """«50 القادمة» تحت شريط الخبرة في الشاشة نفسها."""
+        for src, new in (("Next 50", "التالي: 50"), ("50 Next", "التالي: 50"), ("NEXT: 1,200", "التالي: 1,200"), ("\\f[13]\\font[1]\\c[18]NEXT \\cself[92]", "\\f[13]\\font[1]\\c[18]التالي: \\cself[92]"), ("{b}Next [xp]{/b}", "{b}التالي: [xp]{/b}"),
+                         ("50 to next level", "للمستوى التالي: 50"), ("Next Lv. 50", "للمستوى التالي: 50")):
+            self.assertEqual(APP.known_ui(src), new, src)
+            self.assertEqual(APP.saved_fix(src, "50 القادمة"), new, src)
+        for src in ("Next 5 turns", "E6 next", "The next 50 days", "Next time", "Next wave 2", "{b}Next", "\\c[18]Next", "[b]Next[/b]"):
+            self.assertIsNone(APP.next_count(src), src)
+            if src.endswith("Next") or "[b]" in src:
+                continue
+            self.assertIsNone(APP.known_ui(src), src)
+            self.assertEqual(APP.saved_fix(src, "المرة القادمة"), "المرة القادمة", src)
+
     def test_hand_edit_stays(self):
         mem = {"5 HP": "5 حصان", "6 HP": "6 حصان"}
         APP.sounds_repair(mem, {"5 HP": "5 حصان"})

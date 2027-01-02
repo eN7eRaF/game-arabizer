@@ -532,7 +532,7 @@ def known_ui(s):
         return s  # رمز وحده (α، ★، →): المترجم يكتبه كلمة («ألفا»)
     v = KNOWN_UI.get(core) or _KNOWN_UI_LOW.get(core.lower()) or _known_ui_typo(core)
     if v is None:
-        return None
+        return next_count(s)
     return s[:len(s) - len(s.lstrip())] + v + s[len(s.rstrip()):]
 
 
