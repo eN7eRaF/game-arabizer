@@ -35,6 +35,21 @@ _BRAND_ASK = [(re.compile(p, re.I), to) for p, to in (
     (r"\btrademark (?=(?:\w+ )?(?:grin|smile|smirk|laugh|look|wink|style|move|frown|scowl|glare|pose|attitude)\b)", "usual "))]
 
 
+# اختصارات المحادثات، وتأتأة «Wh-»: المترجم يقرؤها أسماء مؤسسات أو يكتبها بحروفها
+_CHAT_ASK = {"wtf": "what the fuck", "stfu": "shut the fuck up", "jk": "just kidding", "pls": "please", "plz": "please", "thx": "thanks", "idk": "I don't know", "tbh": "to be honest",
+             "hmu": "text me", "nvm": "never mind", "rn": "right now", "bc": "because", "smh": "unbelievable"}
+_CHAT_RX = re.compile(r"(?<![\w'’.\-/])(?:%s)(?![\w'’\-/]|\.\w)" % "|".join(_CHAT_ASK), re.I)
+_WH_RX = re.compile(r"(?<![\w'’])(W|w)h-(?:[Ww]h-)*(?=[Ww]h)|(?<![\w'’])([Ww]h)(?=\s*(?:[-–—]|…|\.\.))")
+
+
+def _chat_word(m):
+    w = m.group(0)
+    if w.lower() in ("rn", "bc", "jk") and (not w.islower() or re.search(r"\d ?$", m.string[:m.start()])):
+        return w  # 44 BC، ولقب الممرضة RN
+    full = _CHAT_ASK[w.lower()]
+    return full[0].upper() + full[1:] if w[0].isupper() else full
+
+
 def ask_words(masked):
     """النص كما يُرسل للمترجم الآلي: كلمة يخطئ في قراءتها يحل محلها مرادف يقرؤه صحيحاً."""
     def rep(m):
@@ -45,6 +60,7 @@ def ask_words(masked):
             masked = rx.sub(lambda m, to=to: to.capitalize() if m.group(0)[:1].isupper() else to, masked)
         if _BRAND_BURN.search(masked) and not _BRAND_SHOP.search(masked):
             masked = re.sub(r"\b(b)rand(ed|ing|s)?\b", lambda m: ("M" if m.group(1) == "B" else "m") + "ark" + (m.group(2) or ""), masked, flags=re.I)
+    masked = _WH_RX.sub(lambda m: m.group(2) + "at" if m.group(2) else "", _CHAT_RX.sub(_chat_word, masked))
     return _CUM_RX.sub(rep, masked) if re.search("c+u+m", masked, re.I) else masked
 
 
@@ -74,6 +90,12 @@ _ABBR_FIX = [(re.compile(s), re.compile(no, re.I) if no else None, re.compile(r"
     (r"(?<![A-Za-z])SP(?![A-Za-z])", "", r"ليرة سورية|[إا]س بي", "SP"),
     (r"(?<![A-Za-z])NPCs?(?![A-Za-z])", r"\b(?:china|chinese|congress)", r"المجلس الوطني لنواب الشعب(?: الصيني)?", "NPC"),
     (r"(?<![A-Za-z])CGs?(?![A-Za-z])", "", r"الفريق الاستشاري", "CG"),
+    (r"(?<![\w'’])mc(?![\w'’])", "", r"(?:ال)?مولودية", "MC"), (r"(?<![\w'’])TT(?![\w'’])", r"\b(?:trinidad|tobago)", r"ترينيداد وتوباغو", "TT"),
+    (r"(?<![\w'’])(?:wtf|WTF|Wtf)(?![\w'’])", r"\.(?:otf|ttf)", r"وتف", "ما هذا بحق الجحيم"), (r"(?i)(?<![\w'’])stfu(?![\w'’])", "", "ستفو", "اخرس"),
+    (r"(?<![\w'’])(?<!\d )bc(?![\w'’])", r"\d ?bc\b|century", r"قبل الميلاد", "لأن"), (r"(?i)(?<![\w'’])fyp(?![\w'’])", r"five|year", r"(?:ال)?خطة الخمسية", "FYP"),
+    (r"(?<![\w'’])B\.?S\.?(?![\w'’])", r"degree|bachelor|universit|college|diploma|major|B\.?S\.? in\b", r"(?:شهادة |درجة )?(?:ال)?بكالوريوس(?: الخاصة بك)?", "هراء"),
+    (r"(?i)\bwho\b", r"health|w\.h\.o", r"منظمة الصحة العالمية", "من"), (r"\bBachelor\b", r"degree|universit|college|science|arts|diploma", r"(?:ال)?بكالوريوس", "العزوبية"),
+    (r"\bMaster\b", r"degree|universit|college|thesis|diploma|bachelor|ph\.?d|competitive", r"(?<!تعرف على )الماجستير", "السيد"),
     (r"(?<![\w'’\-])gil(?![\w'’\-])|\d (?:Gil|GIL)\b", r"\bgeneration", r"(?:ال)?جيل", _GIL_AR),
 )]
 _G_SRC, _G_NOT = re.compile(r"(?:\d ?|[\]}] )G(?![\w'’\-])"), re.compile(r"\b(?:gram|kg|weigh|flour|sugar|powder)", re.I)
@@ -224,7 +246,7 @@ def _body_fix(src, tr):
     return tr
 
 
-_WORDS_BAD = re.compile("تجارية|القادم|التالي|المقبل|بعد ذلك|دي[كو]|هرة|حمار|عسل|حصان|تش بي|نائب|نواب|ميجابكسل|م\\.ب|م بي|ميينيكو|ليرة|س بي|الاستشاري|جيل|[جغ]رام|[\\d\\]}]\\s*[زجغ](?![ء-ي])|كومينغ|بلدي")
+_WORDS_BAD = re.compile("مولودية|ترينيداد|وتف|ستفو|الميلاد|الخمسية|بكالوريوس|الصحة العالمية|الماجستير|تجارية|القادم|التالي|المقبل|بعد ذلك|دي[كو]|هرة|حمار|عسل|حصان|تش بي|نائب|نواب|ميجابكسل|م\\.ب|م بي|ميينيكو|ليرة|س بي|الاستشاري|جيل|[جغ]رام|[\\d\\]}]\\s*[زجغ](?![ء-ي])|كومينغ|بلدي")
 
 
 # عدّاد الخبرة في القوائم: «Next 50» و«50 Next» ليست «50 القادمة». العدد رقم أو متغير لعبة
@@ -240,9 +262,56 @@ def next_count(src):
     return m and "%s%s: %s%s" % (m.group(1), "للمستوى التالي" if m.group(3) or m.group(4) else "التالي", m.group(2) or m.group(5), m.group(6))
 
 
+# كلمة أمر وحدها بين علامتين («Sit.»، «Come, now»): المترجم يقرؤها «يجلس» و«يأتي»
+_ORDERS = dict(x.split("=") for x in (
+    "sit=اجلس|go=اذهب|relax=استرخِ|look=انظر|come=تعال|listen=اسمع|stay=ابقَ|leave=غادر|talk=تكلم|speak=تكلم|watch=شاهد|run=اركض|promise=وعد|move=تحرك|"
+    "understand=مفهوم|sleep=نم|enjoy=استمتع|die=مت|hold=تمسك|breathe=تنفس|pick=اختر|proceed=متابعة|clean=نظف|enter=ادخل|eat=كُل|continue=متابعة|apologize=اعتذر|"
+    "think=فكر|practice=تدرب|open=افتح|close=إغلاق|hide=اختبئ|fight=قاتل|trust=ثق بي|strip=تعرَّ|release=أطلق|pull=اسحب|pay=ادفع|laugh=اضحك|inhale=استنشق|give=أعطِ|"
+    "escape=اهرب|take=خذ|strike=اضرب|start=ابدأ|begin=ابدأ|spit=ابصق|rise=انهض|read=اقرأ|join=انضم|explain=اشرح|check=تحقق|buy=اشترِ|enough=كفى|worship=اعبد|rub=افرك|"
+    "walk=امشِ|remember=تذكر|smile=ابتسم|rest=استرح|follow=اتبعني|kneel=اركع|obey=أطع|drink=اشرب|wait=انتظر|stop=توقف|push=ادفع|jump=اقفز|sing=غنِّ|dance=ارقص|see=انظر|help=ساعدني").split("|"))
+_ORDER_SEG = re.compile(r"[^.!?…,;:~؟،؛。\n]+")
+_ORDER_SRC = re.compile(r"(?:^|[.!?…,;:~\n\"“(*])\W*(?:%s)\W*(?:$|[.!?…,;:~\n])" % "|".join(_ORDERS), re.I)
+_ORDER_BAD = re.compile(r"(\W*)ي[ء-ي]{2,}(\W*)")
+_ORDER_EDGE = " \t\"'“”‘’«»()*-—"
+# تأتأة: «W-What» ← «ث-ماذا»، و«Y-You» ← «ص-أنت». الحرف يتبع الكلمة العربية بعده
+_STAMMER = re.compile(r"(?<![^\W_])([^\W\d_]{1,2})[-–—] ?\1", re.I)
+_STAMMER_AR = re.compile(r"(?<![\w\-])((?:(?:[ء-ي]|[A-Za-z]{1,2}|تي|سي|جي|دي|بي|كي|[إا][فسلمن])- ?)+)(?=([ء-ي])[ء-ي])(?!شيرت)")
+_ALEF = str.maketrans("أإآ", "ااا")
+_HELMETS = re.compile(r"(?:ال)?ذوي الخوذات البيضاء(?:([-–—]) ?(?=([ء-ي])))?")
+
+
+def _order_fix(src, tr):
+    a = [(m.group(0).strip(_ORDER_EDGE).lower(), m.end()) for m in _ORDER_SEG.finditer(src) if m.group(0).strip(_ORDER_EDGE)]
+    b = [m for m in _ORDER_SEG.finditer(tr) if m.group(0).strip(_ORDER_EDGE)]
+    n = len(a) if len(a) == len(b) else min(1, len(a), len(b))
+    for (w, end), m in reversed(list(zip(a[:n], b[:n]))):
+        bad = w in _ORDERS and _ORDER_BAD.fullmatch(m.group(0))
+        if bad:
+            ar = "أرأيت" if w == "see" and src[end:end + 1] == "?" else "قريب" if w == "close" and len(a) > 1 else _ORDERS[w]
+            tr = tr[:m.start()] + bad.group(1) + ar + bad.group(2) + tr[m.end():]
+    return tr
+
+
+def _stammer_fix(src, tr):
+    if "الخوذات" in tr and not re.search("helmet|каск|шлем", src, re.I):
+        tr = _HELMETS.sub(lambda m: m.group(2) + m.group(1) if m.group(1) else "ما", tr)
+    said = {m.group(1).lower() for m in _STAMMER.finditer(src)}
+
+    def rep(m):
+        had = re.findall(r"[^\W_]+", m.group(1))
+        same = {x[0].translate(_ALEF) for x in had} == {m.group(2).translate(_ALEF)}
+        if same and max(map(len, had)) == 1 or any(x.isascii() and x.lower() not in said for x in had):
+            return m.group(0)
+        return (m.group(2) + "-") * len(had)
+    return _STAMMER_AR.sub(rep, tr) if said else tr
+
+
 def words_fix(src, tr):
     """الترجمة وقد صُحّح فيها ما قرأه المترجم معنى آخر، والباقي كما هو."""
-    if not isinstance(tr, str) or not isinstance(src, str) or not _WORDS_BAD.search(tr):
+    if not isinstance(tr, str) or not isinstance(src, str):
+        return tr
+    order, stammer = "ي" in tr and _ORDER_SRC.search(src), "الخوذات" in tr or "-" in tr and _STAMMER.search(src)
+    if not order and not stammer and not _WORDS_BAD.search(tr):
         return tr
     if next_count(src):
         return next_count(src)
@@ -251,9 +320,13 @@ def words_fix(src, tr):
     for s, no, bad, good in _ABBR_FIX:
         if bad.search(out) and s.search(src) and not (no and no.search(src)):
             out = bad.sub(lambda m: m.group(1) + good, out)
+            if good == "لأن":
+                out = re.sub(r"لأن ([أإا]نا|[أإا]نت|[إا]نه|[إا]نها)(?![ء-ي])", lambda m: {"نا": "لأنني", "نت": "لأنك", "نه": "لأنه"}.get(m.group(1)[1:], "لأنها"), out)
     if _G_SRC.search(src) and not _G_NOT.search(src):
         out = re.sub(r"(⟧)(\s*)(?:[جغ]رام(?:ًا|اً|ا)?|[زجغ])(?![%s])" % _AR_L, r"\1\2G", _G_BAD.sub(r"\1G", out))
     out = _body_fix(src, _my_fix(src, _brand_fix(src, _cum_fix(src, out))))
+    out = _order_fix(protect(src)[0], out) if order else out
+    out = _stammer_fix(src, out) if stammer else out
     return tr if out == masked else _sound_back(out, toks)
 
 
