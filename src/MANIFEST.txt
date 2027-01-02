@@ -22,6 +22,7 @@ translation/speech_sounds.py
 translation/misread_words.py
 translation/fuck_words.py
 translation/slang_words.py
+translation/roman_numbers.py
 translation/own_words.py
 translation/cast_gender.py
 translation/russian_words.py

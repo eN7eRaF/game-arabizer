@@ -8257,6 +8257,21 @@ class MisreadWords(unittest.TestCase):
         for tr in ("المني الخاص بك", "ضرب الرجل الكرة الخاص به", "زي الخادمة الخاص بها", "الجزء الخاص بك", "الشاي الخاص بي", "حساب خاص بك", "المقهى الخاص بك", "المهندسين الخاصين بك", "على الأقل الخاص"):
             self.assertEqual(APP.own_fix("", tr), tr)
 
+    def test_roman_numbers(self):
+        """«I , II , III يقرأ الI انا ، ٢ ، ٣» (ملاحظة مؤيد 2027-01-02): كلها 1 و2 و3، وI الضمير يبقى."""
+        for src, tr, new in (("Fishing I", "صيد السمك أنا", "صيد السمك 1"), ("Fishing II", "صيد السمك ٢", "صيد السمك 2"), ("Fishing III", "الصيد الثالث", "الصيد 3"), ("Demon Form III", "شكل الشياطين III", "شكل الشياطين 3"),
+                             ("Taunt I!", "تهكم أنا!", "تهكم 1!"), ("Tornado I", "عاصفة١", "عاصفة 1"), ("CASTLE - I", "القلعة - أنا", "القلعة - 1"), ("Statue of the Gods I", "تمثال الآلهة أنا", "تمثال الآلهة 1"),
+                             ("II", "ثانيا", "2"), ("I", "أنا", "I"), ("Ava Wallpaper II", "آفا خلفية رقم 2", "آفا خلفية 2")):
+            self.assertEqual(APP.saved_fix(src, tr), new)
+            self.assertEqual(APP.saved_fix(src, new), new)
+        for src, tr in (("Neither am I.", "ولا أنا."), ("You and I", "أنت وأنا"), ("I-I...", "أنا-أنا..."), ("But I...", "لكن أنا..."), ("Why Can't I", "لماذا لا أستطيع أنا"), ("D-Pad X", "دي باد اكس"), ("her dress. I", "فستانها. أنا"),
+                        ("pray to a Mother I", "الصلاة على الأم أنا"), ("Chapter III", "الفصل الثالث"), ("King Droglian IX", "الملك دروجليان التاسع"), ("Henry VIII", "هنري الثامن"), ("V", "V"), ("UNENT I", "UNENT I")):
+            self.assertEqual(APP.saved_fix(src, tr), tr)
+        mem = {"Shower with mom I": "دش مع أمي أنا", "Shower with mom II": "دش مع أمي ثانيا", "Yoga pose I": "وضعية اليوجا", "Yoga pose II": "وضعية اليوجا ٢", "Yoga pose V": "وضعية اليوجا V",
+               "I": "أنا", "II": "٢", "Sad I": "حزين أنا", "the night I": "الليلة أنا", "Stun I": "صاعق أنا", "Stun II": "صاعق ٢"}
+        APP.sounds_repair(mem, {"Stun I": "صاعق أنا"})
+        self.assertEqual(list(mem.values()), ["دش مع أمي 1", "دش مع أمي 2", "وضعية اليوجا 1", "وضعية اليوجا 2", "وضعية اليوجا 5", "1", "2", "حزين 1", "الليلة أنا", "صاعق أنا", "صاعق 2"])
+
     def test_titles(self):
         """Your Highness ← «سموك» للأمير والأميرة، واللقب الذي ليس للمخاطَب والكلمة العادية يبقيان."""
         for src, tr, new in (("Yes, Your Highness.", "نعم، صاحب السمو الخاص بك.", "نعم، سموك."), ("Your Highness ...", "صاحب السمو الخاص بك ...", "سموك ..."), ("Thank you, your Majesty!", "شكرا يا صاحب الجلالة!", "شكرا جلالتك!"),
