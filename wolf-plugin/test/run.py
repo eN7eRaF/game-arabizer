@@ -223,6 +223,18 @@ def t_font(game):
     assert off[1] == out[1], (off, out)
 
 
+def t_font_ranges(game):
+    """المحرك لا يرسم حرفاً ليس في نطاقات خط اللعبة (Niplheim's Hunter بخط لاتيني): حروفنا كلها تُضاف، ولا يُضاف غيرها."""
+    keys = ["%x" % r[0] for r in ROWS]
+    used = {r[0] for r in ROWS}
+    other = "%x" % next(c for c in range(0x4E00, 0x9FFF) if c not in used)
+    scene = ["R " + k for k in keys + ["41", other]]
+    out, _, _ = play(game, scene)
+    assert [x[2:] for x in out] == [["1", "1"]] * (len(keys) + 1) + [["0", "0"]], [x for x in out if x[2:] != ["1", "1"]][:5]
+    off, _, _ = play(game, scene[-3:], on=0)
+    assert [x[2:] for x in off] == [["0", "0"], ["1", "1"], ["0", "0"]], off
+
+
 def t_off(game):
     """بلا ملف إعداد، أو on=0: تمرير فقط ولا طلب."""
     for kw in ({"ini": False}, {"on": 0}):

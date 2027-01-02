@@ -12,6 +12,7 @@ void path_near_game(WCHAR *out, const WCHAR *name);          /* بجانب Game.
 /* hooks.c */
 void *hook_code(DWORD at, void *to, int n);                  /* n بايت من تعليمات كاملة بلا عنوان نسبي */
 void *hook_import(const char *dll, const char *fn, void *to);
+int hook_data(void *was, void *to);                          /* عنوان دالة محفوظ في بيانات اللعبة؛ تعيد كم مكاناً بُدّل */
 
 /* engine.c: مكان دوال النص في اللعبة */
 int engine_find(void);
