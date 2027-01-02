@@ -8076,6 +8076,21 @@ class MisreadWords(unittest.TestCase):
                         ("Deputy Cummings", "النائب كامينغز"), ("The deputy came.", "جاء النائب."), ("I brought my own", "أحضرت بلدي"), ("I hear you", "أسمعك")):
             self.assertEqual(APP.saved_fix(src, tr), tr, src)
 
+    def test_brand_and_body_words(self):
+        """«العلامة التجارية» لـ brand new (طلب مؤيد 2027-01-02)، وما يشبهها: اسم حيوان مكان عضو الجسم، و«عسل» للنداء."""
+        for src, old, new in (
+                ("Brand new one.", "العلامة التجارية الجديدة.", "جديدة تماماً."), ("The brand-new car", "السيارة ذات العلامة التجارية الجديدة", "السيارة الجديدة تماماً"),
+                ("Совсем новенькие!", "العلامة التجارية الجديدة!", "جديدة تماماً!"), ("Examiner la marque", "افحص العلامة التجارية", "افحص العلامة"),
+                ("My cock!", "ديك بلدي!", "قضيبي!"), ("Nice ass.", "هذا الحمار الجميل.", "هذه المؤخرة الجميلة."), ("Oh, honey.", "أوه، العسل.", "أوه، عزيزي.")):
+            self.assertEqual(APP.saved_fix(src, old), new, src)
+        for src, tr in (("What brand is it?", "ما هي العلامة التجارية؟"), ("Apache trademarks", "العلامات التجارية لأباتشي"), ("The rooster cocks his head", "الديك يميل رأسه"),
+                        ("You have a big dick", "لديك قضيب كبير"), ("You're an ass!", "أنت حمار!"), ("The donkey hauls ass", "الحمار يركض"),
+                        ("A jar of honey.", "جرة عسل."), ("The cat is here", "الهرة هنا")):
+            self.assertEqual(APP.saved_fix(src, tr), tr, src)
+        for src, ask in (("A brand new sword", "A completely new sword"), ("That brand of love", "That kind of love"), ("Her trademark grin", "Her usual grin"),
+                         ("Best brand in town", "Best brand in town")):
+            self.assertEqual(APP.ask_words(src), ask)
+
     def test_hand_edit_stays(self):
         mem = {"5 HP": "5 حصان", "6 HP": "6 حصان"}
         APP.sounds_repair(mem, {"5 HP": "5 حصان"})

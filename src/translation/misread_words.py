@@ -28,11 +28,21 @@ def _cum_kind(text, m):
 _CUM_ASK = {"n": "semen", "v": "ejaculate", "ing": "ejaculating", "s": "ejaculates", "ed": "ejaculated"}
 
 
+# brand ← «العلامة التجارية» في كل معانيها: جديد تماماً، ونوع من، ومعهود عنه
+_BRAND_ASK = [(re.compile(p, re.I), to) for p, to in (
+    (r"\bbrand[- ]new\b", "completely new"), (r"\b(?:very |so )?on[- ]brand\b(?! new)", "typical"),
+    (r"\bbrand of (?=[a-z])", "kind of "),
+    (r"\btrademark (?=(?:\w+ )?(?:grin|smile|smirk|laugh|look|wink|style|move|frown|scowl|glare|pose|attitude)\b)", "usual "))]
+
+
 def ask_words(masked):
     """النص كما يُرسل للمترجم الآلي: كلمة يخطئ في قراءتها يحل محلها مرادف يقرؤه صحيحاً."""
     def rep(m):
         w = _CUM_ASK[_cum_kind(masked, m)]
         return w.capitalize() if m.group(1)[:1].isupper() else w
+    if re.search("brand|trademark", masked, re.I):
+        for rx, to in _BRAND_ASK:
+            masked = rx.sub(lambda m, to=to: to.capitalize() if m.group(0)[:1].isupper() else to, masked)
     return _CUM_RX.sub(rep, masked) if re.search("c+u+m", masked, re.I) else masked
 
 
@@ -160,7 +170,52 @@ def _my_fix(src, tr):
     return _MY_RX.sub(rep, tr)
 
 
-_WORDS_BAD = re.compile("حصان|تش بي|نائب|نواب|ميجابكسل|م\\.ب|م بي|ميينيكو|ليرة|س بي|الاستشاري|جيل|[جغ]رام|[\\d\\]}]\\s*[زجغ](?![ء-ي])|كومينغ|بلدي")
+_AR_IN, _AR_OUT = r"(?<![%s])" % _AR_L, r"(?![%s])" % _AR_L
+_NEW_SRC = re.compile(r"\bbrand[- ]?new|flambant neuf|(?:совсем|совершенно|абсолютно) нов|новеньк", re.I)
+_BRAND_BURN = re.compile(r"\bbrand(?:ed|ing)?\b(?=.*\b(?:iron|burn|skin|flesh|slave|mark)\w*)|\b(?:iron|burn|skin|flesh|slave)\w*\b.*\bbrand|\bmarque\b", re.I | re.S)
+_BRAND_SHOP = re.compile(r"\b(?:de marque|grande marque|marque (?:de|d.)|logo|trademark|company|product|shop|buy|(?:only|other|same|new|best) brand|lotion|cream|brands)", re.I)
+_TM = r"(?:ال)?علامة (?:ال)?تجارية"
+
+
+def _brand_fix(src, tr):
+    """«العلامة التجارية الجديدة» ← «جديدة تماماً» (brand new)، و«افحص العلامة التجارية» ← «افحص العلامة» (marque). غيرهما يبقى."""
+    if _NEW_SRC.search(src):
+        tr = re.sub(r"(ال[%s]+ )(?:ذات )?%s (?:ال)?جديدة%s" % (_AR_L, _TM, _AR_OUT), r"\1الجديدة تماماً", tr)
+        return re.sub(r"%s(?:ذات )?%s (?:ال)?جديدة%s" % (_AR_IN, _TM, _AR_OUT), "جديدة تماماً", tr)
+    if re.search(r"\bon[- ]brand\b", src, re.I):
+        return re.sub(r"(جدا )?على (?:ال)?علامة (?:ال)?تجارية" + _AR_OUT, lambda m: "معتاد" + (" جداً" if m.group(1) else ""), tr)
+    if _BRAND_BURN.search(src) and not _BRAND_SHOP.search(src):
+        return re.sub(r"(علامة) (?:ال)?تجارية" + _AR_OUT, r"\1", tr)
+    return tr
+
+
+# عضو الجسم واسم الحيوان كلمة واحدة في الإنجليزية: cock «ديك»، وpussy «هرة»، وass «حمار»
+_COCK_SRC, _COCK_OK = re.compile(r"\b(?:cock|dick)s?\b|\bчлен|\bху[йяею]\b", re.I), re.compile(r"rooster|chicken|turkey|\bhens?\b|farm|cockatrice|crow|\bcocks? (?:his|her|my|the|your|their|an?) (?:head|gun|eye|brow|hammer)|пету[хш]", re.I)
+_CAT_SRC, _CAT_OK = re.compile(r"\bpuss(?:y|ies)\b|киск", re.I), re.compile(r"\b(?:cats?|kitt\w+|pussy ?cats?)\b|кош|кот", re.I)
+_ASS_SRC, _ASS_OK = re.compile(r"\bass(?:es)?\b|задниц|жоп", re.I), re.compile(r"donkey|jackass|mule|\b(?:dumb|smart|bad|an|you|such an|lazy|wise)[- ]?ass|ос[её]л", re.I)
+_HONEY_SRC, _HONEY_OK = re.compile(r"\bhoney\b", re.I), re.compile(r"\bbees?\b|hive|\bjar|sweet|mead|taste|honeymoon|milk|syrup|\b(?:of|with|some|the|and) honey\b|honey ?(?:comb|pot)", re.I)
+_COCK_BAD = re.compile(_AR_IN + r"([وف]?[بك]?(?:ال)?|[وف]?لل)(ديك|ديوك)(ي|ك|ه|ها|هم)?" + _AR_OUT)
+_CAT_BAD = re.compile(_AR_IN + r"([وف]?[بك]?ال|[وف]?لل)هرة" + _AR_OUT)
+_ASS_BAD = re.compile(_AR_IN + r"(?:([وفبل]?)(هذا|ذلك) )?([وفبك]?ال|لل)حمار" + _AR_OUT + r"((?: ال(?!ي|ذي)[%s]+){0,2})" % _AR_L)
+_HONEY_BAD = re.compile(r"((?:^|[.!؟?،…~*\"«}>⟧\])(\-])\s*)و?(?:ال)?عسل(?=\s*(?:$|[.!؟?،…~*\"»{<⟦\[)(\-]))")
+
+
+def _body_fix(src, tr):
+    if _COCK_SRC.search(src) and not _COCK_OK.search(src):
+        tr = _COCK_BAD.sub(lambda m: m.group(1) + ("قضبان" if m.group(2) == "ديوك" else "قضيب") + (m.group(3) or ""), tr)
+    if _CAT_SRC.search(src) and not _CAT_OK.search(src):
+        tr = _CAT_BAD.sub(r"\1كس", tr)
+    if _ASS_SRC.search(src) and not _ASS_OK.search(src) and not re.search("(?:أنت|يا) (?:ال)?حمار", tr):
+        def rep(m):
+            adj = re.sub(r"(ال[%s]+?)ة?(?= |$)" % _AR_L, r"\1ة", m.group(4))
+            return (m.group(1) or "") + ({"هذا": "هذه ", "ذلك": "تلك "}.get(m.group(2), "")) + m.group(3) + "مؤخرة" + adj
+        tr = _ASS_BAD.sub(rep, tr)
+    if _HONEY_SRC.search(src) and not _HONEY_OK.search(src):
+        tr = _HONEY_BAD.sub(r"\1عزيزي", tr)
+    return tr
+
+
+_WORDS_BAD = re.compile("تجارية|دي[كو]|هرة|حمار|عسل|حصان|تش بي|نائب|نواب|ميجابكسل|م\\.ب|م بي|ميينيكو|ليرة|س بي|الاستشاري|جيل|[جغ]رام|[\\d\\]}]\\s*[زجغ](?![ء-ي])|كومينغ|بلدي")
 
 
 def words_fix(src, tr):
@@ -174,7 +229,7 @@ def words_fix(src, tr):
             out = bad.sub(lambda m: m.group(1) + good, out)
     if _G_SRC.search(src) and not _G_NOT.search(src):
         out = re.sub(r"(⟧)(\s*)(?:[جغ]رام(?:ًا|اً|ا)?|[زجغ])(?![%s])" % _AR_L, r"\1\2G", _G_BAD.sub(r"\1G", out))
-    out = _my_fix(src, _cum_fix(src, out))
+    out = _body_fix(src, _my_fix(src, _brand_fix(src, _cum_fix(src, out))))
     return tr if out == masked else _sound_back(out, toks)
 
 
