@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        ver: ["220", "221", "224", "2255", "22961"]
+        ver: ["224", "2255", "2264", "2271", "2281", "22961"]
     runs-on: windows-latest
     timeout-minutes: 8
     steps:

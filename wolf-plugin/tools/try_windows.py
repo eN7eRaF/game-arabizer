@@ -117,6 +117,27 @@ def windows(pid):
     return out
 
 
+def code(path):
+    """الدوال الثلاث التي تعتمد عليها الإضافة: لقراءتها خارج الجهاز"""
+    import base64
+    import re
+    d = open(path, "rb").read()
+    m = re.search(rb"\x83\xc0\x1c\x50\x8b\x4d.\x83\xc1\x38\xe8", d, re.S).start()
+    p = d.rindex(b"\x55\x8b\xec", 0, m)
+    print("prepare", hex(p))
+    for m in re.finditer(b"\xe8", d):
+        if m.start() + 5 + int.from_bytes(d[m.start() + 1:m.start() + 5], "little", signed=True) == p:
+            q = d.rindex(b"\x55\x8b\xec\x6a\xff\x68", 0, m.start())
+            print("caller", hex(m.start()), "from", hex(q))
+            print("CODE", hex(q), base64.b64encode(d[q:q + 0x2400]).decode(), flush=True)
+            for k in re.finditer(b"\xe8", d):
+                if k.start() + 5 + int.from_bytes(d[k.start() + 1:k.start() + 5], "little", signed=True) == q:
+                    print("CODE", hex(k.start()), base64.b64encode(d[k.start() - 100:k.start() + 0x180]).decode(), flush=True)
+
+
+code(exe)
+
+
 def shot(name):
     import base64
     im = ImageGrab.grab().convert("RGB")
@@ -156,7 +177,7 @@ def play(tag, n, plugin=True):
 import shutil  # noqa: E402
 dll = os.path.join(root, "winmm.dll")
 shutil.move(dll, dll + ".off")
-play("bare", 8, False)
+play("bare", 2, False)
 shutil.move(dll + ".off", dll)
 play("a", 14)
 live.stop()
