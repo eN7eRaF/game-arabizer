@@ -35,7 +35,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.234.0"
+VERSION = "5.234.1"
 
 PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل عند الفتح، ويُغلق البرنامج بعد انتهائها (اختصار Steam)
 # ---------------- ملاحظات التحديث (قسم «ملاحظات التحديث» في الإعدادات) ----------------
@@ -44,6 +44,12 @@ PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل ع
 # النوع من رقم الإصدار: آخر رقم 0 ← «تحديث كبير»، وغيره ← «إصلاح سريع» (يُغيَّر بـ "kind" عند الحاجة).
 
 PATCH_NOTES = [
+    {"v": "5.234.1", "date": "2027-01-02", "rearabize": True, "items": [
+        "نص لم يُترجم منه إلا الفاصلة («Wake up،») يُعدّ غير مترجم دائماً ويُطلب من جديد، وكان يبقى بالإنجليزية بعد «تحديث التعريب»",
+        "من يُحكى عنه بجنسه وسط الجملة: «أين ذهبت ميكا» لبنت، لا «أين ذهب ميكا»",
+        "الاسم الذي بقي بالإنجليزية وسط الجملة يُكتب كما تكتبه اللعبة في غيرها، ومعه الاسم المركب وأزرار الشرح",
+        "تعابير تُترجم بمعناها لا بحروفها: «on edge» صارت «في توتر» لا «على حافة الهاوية»، و«So long» صارت «وداعًا» لا «وقتا طويلا»، ونحو ستين غيرها",
+        "الكلمة الملونة التي خرجت من لونها في الترجمة تعود إليه"]},
     {"v": "5.234.0", "date": "2027-01-02", "rearabize": True, "items": [
         "الجملة التي تقسمها اللعبة على سطرين تُترجم كاملة من جديد مرة واحدة حين تضغط «تحديث التعريب»، بدل ترجمة قديمة لكل سطر وحده. قد تأخذ نحو نصف ساعة في لعبة كبيرة، وتستطيع إيقافها وإكمالها لاحقاً",
         "أزرار القتال والقوائم بمعناها: «End Turn» صارت «إنهاء الدور» لا «نهاية المنعطف»، و«Menu» «القائمة» لا «قائمة طعام»، و«Free Cursor» «مؤشر حر»، ونحو ستين غيرها",
@@ -9034,7 +9040,7 @@ def label_checked_add(pairs):
     c, n = _label_checked(), 0
     for src, tr in pairs:
         k = "%s\t%s" % (src, (tr or "").strip())
-        if tr and k not in c:
+        if tr and k not in c and not marks_only(tr):   # «Get up،»: ليست ترجمة، فلا تُحسب مراجَعة
             c.add(k)
             n += 1
     if n:
@@ -9731,6 +9737,7 @@ class Translator:
             out.update({k: color_put(v, said) for k, v in out.items() if color_left(k, v)})
         out.update({k: v for k, v in names.items() if v})
         out.update(exact)
+        out.update({k: k for k, v in out.items() if k not in exact and marks_only(v)})   # لم يُترجم إلا فاصلته: النص كما كان، فيُطلب ثانية
         return out, errs
 
     def _translate(self, texts, progress=None, stop=None):
@@ -10461,7 +10468,8 @@ _BRAND_ASK = [(re.compile(p, re.I), to) for p, to in (
 
 # اختصارات المحادثات، وتأتأة «Wh-»: المترجم يقرؤها أسماء مؤسسات أو يكتبها بحروفها
 _CHAT_ASK = {"wtf": "what the fuck", "stfu": "shut the fuck up", "jk": "just kidding", "pls": "please", "plz": "please", "thx": "thanks", "idk": "I don't know", "tbh": "to be honest",
-             "hmu": "text me", "nvm": "never mind", "rn": "right now", "bc": "because", "smh": "unbelievable"}
+             "hmu": "text me", "nvm": "never mind", "rn": "right now", "bc": "because", "smh": "unbelievable", "whaddaya": "what do you", "whaddya": "what do you", "shaddup": "shut up",
+             "lemme": "let me", "gimme": "give me", "dunno": "don't know"}
 _CHAT_RX = re.compile(r"(?<![\w'’.\-/])(?:%s)(?![\w'’\-/]|\.\w)" % "|".join(_CHAT_ASK), re.I)
 _WH_RX = re.compile(r"(?<![\w'’])(W|w)h-(?:[Ww]h-)*(?=[Ww]h)|(?<![\w'’])([Ww]h)(?=\s*(?:[-–—]|…|\.\.))")
 
@@ -10948,7 +10956,7 @@ def quote_fix(src, tr):
 
 def saved_fix(src, tr, names=()):
     """كل ما يُصحَّح في ترجمة رجعت أو حُفظت، بلا ترجمة جديدة: الأصوات (speech_sounds.py) ثم الكلمات."""
-    return line_mark_fix(src, menu_fix(src, short_fix(src, roman_fix(src, quote_fix(src, stray_fix(src, own_fix(src, russian_fix(src, words_fix(src, sound_left(src, sound_fix(src, tr, names), names))))))))))
+    return line_mark_fix(src, latin_fix(src, menu_fix(src, idiom_fix(src, short_fix(src, roman_fix(src, quote_fix(src, stray_fix(src, own_fix(src, russian_fix(src, words_fix(src, sound_left(src, sound_fix(src, tr, names), names))))))))))))
 # ---------------- fuck حسب معناها في السطر ----------------
 # المترجم يكتب «سخيف» مكان fucking، و«مارس الجنس» بأي صيغة مكان الباقي. قرار المستخدم (2027-01-02): الجنسي الصريح «ينيك»،
 # والشتيمة «لعين» و«بحق الجحيم» و«أفسدت الأمر»: بقوة الأصل. ما لا يُعرف موضعه يبقى كما هو.
@@ -11352,13 +11360,13 @@ you got it!|بالتأكيد|لقد حصلت عليه;حصلت عليه;لقد �
 true|صحيح|حقيقي
 look|انظر|ينظر;ابدو
 look at that|انظر إلى ذلك|ينظر الى ذلك
-hang in there|اصمد|قم بتعليق هناك
+hang in there|اصمد|قم بتعليق هناك;انتظر هناك;ابق هناك
 see|أرأيت|يرى;ترى
 yikes|يا للهول|ييكيس;نعم;موافق
 i get it|فهمت|احصل عليه;انا احصل عليه
 i got it, already;i get it, already|حسنًا، فهمت|حصلت عليه، بالفعل;احصل عليه، بالفعل
 i don't get it|لا أفهم|انا لم احصل عليها;انا لا احصل عليه;لا احصل عليه
-cut it out;knock it off|كفى|قطعها;اقطعها;اقطعه;اطفئها;اطفئه;توقف عن العمل
+cut it out;knock it off|كفى|قطعها;اقطعها;اقطعه;اقطعها بالفعل;دق قبالة;اطفئها;اطفئه;توقف عن العمل
 not a chance|مستحيل|ليست فرصة;لا فرصة
 there's no way;there's just no way;there is no way|مستحيل|لا توجد طريقة;ليس هناك طريقة;ليست هناك طريقة;لا يوجد طريقة;فقط لا توجد طريقة
 get lost|اغرب عن وجهي|تضيع;احصل على ضائع;اضيع;ضائع;تاه;ضاع;حتى تضيع;اضاع
@@ -11379,7 +11387,7 @@ sheesh;yeesh|أوف|شيش;نعم;يش
 yeep;yeek|إيك|نعم
 yow;yeow;yeowch|آه|يا;ياو;نعم
 guys!|يا رفاق|شباب
-you said it|معك حق|لقد قلتها
+you said it|معك حق|لقد قلتها;لقد قلت ذلك;انت قلت ذلك;قلتها
 what a relief|يا للراحة|يا لها من راحة;ما فرج;ما الفرج;يا له من ارتياح
 that's a relief|هذا مطمئن|هذا ارتياح;هذا هو الارتياح
 you think?|هل تظن ذلك|كنت اعتقد
@@ -11510,6 +11518,21 @@ what to do?|ما العمل|ماذا تفعل
 yeah, what he said|نعم، كما قال|نعم ماذا قال;نعم، ماذا قال
 shoo|ابتعد|شو;اهتز
 i lost!|لقد خسرت|لقد فقدت;انا فقدت
+so long!|وداعًا|طويلا;وقتا طويلا;سنشتاق اليك;لفترة طويلة;طويل جدا;منذ فترة طويلة;الى اللقاء طويلا
+so long, then|وداعًا إذن|وقتا طويلا، ثم;طويلا، اذن;طويلا اذن;وقتا طويلا ثم
+for real?|حقًا|حقيقي;للحقيقة;للواقع
+gotcha|فهمت|مسكتك;امسكتك;حصلت عليك
+psych!|خدعتك|نفسية;نفسي;النفس
+oh, shoot;ah, shoot;aw, shoot|تبًا|اوه، اطلق النار;اه، اطلق النار;اوه، اطلقوا النار
+stick together.|ابقوا معًا|عصا معا;التمسك معا
+let's stick together|لنبق معًا|دعونا نلتزم معا;دعنا نلتزم معا;دعونا نلتصق معا
+keep it up|استمر|يبقيه;ابقيه;الاحتفاظ به;احتفظ به
+cool it|اهدأ|بردها;برده;تبريده
+count me in, too;count me in too|وأنا أيضًا معكم|عد لي ايضا;عدني ايضا
+no biggie|لا بأس|لا يوجد مشكلة كبيرة;انها ليست كبيرة;لا كبير;ليس كبيرا
+shut your face|اخرس|اغلق وجهك
+what's the big deal|وما المشكلة|ما هي الصفقة الكبيرة;ما الصفقة الكبيرة
+i know, right?;i know right?|أليس كذلك|انا اوافق;انا اعلم;اعلم، صحيح;اعرف، صحيح
 off we go;and off we go|هيا بنا|قبالة نذهب;خارج نذهب
 """
 _SHORT_AR = str.maketrans("أإآى", "ااا" + "ي", "\u064b\u064c\u064d\u064e\u064f\u0650\u0651\u0652ـ\u200b")
@@ -11994,6 +12017,149 @@ def cast_repair(mem, mine=None, cast=None):
             fixed[k] = new
     mem.update(fixed)
     return fixed
+# ===================== جنس من يُحكى عنه أينما جاء في الجملة: «Where did Mia go?» ← «أين ذهبت ميا» لا «ذهب ميا» =====================
+# cast_gender.py يصحح الفاعل في أول الجملة. وهنا الاسم وسطها، بشرطين: الأصل يقول إنه الفاعل، والفعل العربي ملاصق لاسمه.
+_ANY_AUX = (r"(?:is|was|isn['’]t|wasn['’]t|has|had|hasn['’]t|hadn['’]t|does|doesn['’]t|did|didn['’]t|will|won['’]t|would|wouldn['’]t|can|can['’]t|could|couldn['’]t|should|shouldn['’]t|might|must|may)")
+_ANY_ADV = r"(?:\w+ly |not |just |still |already |always |never |really |so |too |very |a bit |pretty |quite |even |also |probably |kind of |kinda )*"
+# «Mia's leaving» و«Mia's not hurt» فعل، و«Mia's stories» ملك
+_ANY_VERB = (r"(?:['’](?:ll|d) |['’]s (?=" + _ANY_ADV + r"(?:(?!being\b)\w+ing|been|gone|got|gotta|not|here|there|back|fine|safe|okay|right|scared|hurt|worried|happy|upset|mad|angry|alive|dead|sick|tired|the|a|an|my|our|in|on|at|with|like|no)\b)"
+             r"| (?:\w+ly |just |still |also |always |never |even |really )?(?:%s|%s|(?!this\b|his\b|as\b|us\b|less\b|yes\b|its\b|alias\b)[a-z]{2,}s)\b)" % (_ANY_AUX, _CAST_PAST))
+# ما يسبق الاسم وهو فاعل. «Saving Mia is…» و«with Mia was» ليس الاسم فيهما فاعلاً
+_ANY_LEAD = (r"(?:^|[.!?…,;:—(\[\"“«\n]\s*|(?:^|[\s(])(?:and|but|that|if|when|whenever|because|cause|how|what|where|why|so|then|now|while|since|until|unless|though|although|whether|before|after|maybe|perhaps|think|thought|know|knew|"
+             r"hope|guess|bet|said|says|wonder|wish|sure|glad|afraid|see|saw|like|than|yes|no|well|only|even|guessing|believe|realize|figure|heard)\s+)")
+_ANY_NAME = r"(?!(?:%s|Did|Does|Was|Has|Had|Will|Would|Can|Could|Should|Might|Must|May)\b)[A-Z][a-z]{2,}" % "|".join(sorted(_CAST_NOT))
+_ANY_SUBJ = re.compile(r"(?i:%s)(?P<a>%s)(?P<v>%s)|(?<![\w'’])(?i:(?P<x>%s)|(?:what|where|who|how|why|when)['’](?:s|d|ll))\s+(?P<b>%s)(?![\w'’]| (?:and|or)\b)" % (_ANY_LEAD, _ANY_NAME, _ANY_VERB, _ANY_AUX, _ANY_NAME))
+_ANY_AR = re.compile(r"[ء-ي\u064b-\u0652]+")
+_ANY_PRONOUN = re.compile(r"(?<![A-Za-z'’])([A-Z][a-z]{2,})\b(?=[^.!?…A-Z]*?[ \n](she|her|herself|he|his|him|himself)\b|[^.!?…A-Z]*[.!?…]+\s+(She|He)\b)")
+_ANY_KEEP = {"أنها", "أنه", "قبل"}
+_ANY_PREP = set("من يتم تم بعد قبل على في إلى حتى عن مع بدون دون عند كل أي".split())   # «من قبل ميا»، «يتم أخذ ميا»: ليس فعلاً لها
+_ANY_MID = set("لا لم لن حقا فعلا أيضا دائما بالتأكيد بالفعل للتو".split())
+_ANY_HARAKA = re.compile("[\u064b-\u0652]")
+
+
+def cast_near(texts, cast):
+    """أسماء لم يحسمها cast_learn: أول ضمير بعد الاسم في جملته أو في أول التي تليها («Mia left because she…»)، بأغلبية واضحة."""
+    seen, low, high = {}, collections.Counter(), collections.Counter()
+    for t in paced(texts):
+        if not isinstance(t, str) or len(t) > 600:
+            continue
+        low.update(re.findall(r"\b[a-z]{3,}\b", t))
+        high.update(re.findall(r"(?<=[a-z,;] )[A-Z][a-z]{2,}\b", t.replace("\n", " ")))
+        for m in _ANY_PRONOUN.finditer(t):
+            n, p = m.group(1), (m.group(2) or m.group(3)).lower()
+            g = "f" if p in ("she", "her", "herself") else "m"
+            if n not in _CAST_NOT and n not in cast and not re.search(r"\b(?:she|hers?)\b" if g == "f" else r"(?i:\b(?:he|his|him)\b)|[a-z,;] [A-Z][a-z]{2}|^\W*[A-Z][a-z]{2,}['’ ]", t[:m.start(1)], re.I if g == "f" else 0):
+                seen.setdefault(n, []).append(g)   # «He watches Mia as he…»: الضمير لمن سبق
+    out = {}
+    for n, got in seen.items():
+        f = got.count("f")
+        m = len(got) - f
+        if max(f, m) >= 8 and max(f, m) >= 4 * min(f, m) and low[n.lower()] * 20 < high[n]:
+            out[n] = "f" if f > m else "m"
+    return out
+
+
+def _any_word(word, who, past):
+    """الفعل الملاصق للاسم بجنسه، أو None إن كان صحيحاً أو غير معروف."""
+    m = re.fullmatch(r"([وف]?)(.+)", word)
+    core = m.group(2) if m.group(1) else word
+    if core in _CAST_IS or core in _ANY_KEEP:
+        return None
+    to = (_CAST_TWIN if who == "f" else _CAST_UNTWIN).get(core)
+    return m.group(1) + to if to else _cast_verb(word, who, past)
+
+
+def cast_any_line(src, tr, cast):
+    for got in _ANY_SUBJ.finditer(src):
+        name = got.group("a") or got.group("b")
+        who = cast.get(name)
+        if not who or len(re.findall(r"\b%s\b" % name, src)) > 1 or re.search(r"\b(?:[A-Z][a-z]+|me|you|him|her|them|us),? and\s+$", src[:got.start("a") if got.group("a") else got.start("b")]):
+            continue
+        verb, rest = got.group("v") or "", src[got.end():]
+        past = bool(re.search(r"\b(?:%s|did|didn['’]t)\b" % _CAST_PAST, verb or got.group("x") or ""))
+        if who == "m" and re.search(r"(?:\b(?:is|was)|['’]s) ?$", verb) and not re.match(r" ?\w+ing\b", rest):
+            continue   # «Leo is your student»: «تلميذك» اسم لا فعل
+        words = list(_ANY_AR.finditer(tr))
+        plain = [_ANY_HARAKA.sub("", w.group(0)) for w in words]
+        at = [i for i, w in enumerate(plain) if len(w) > 1 and _cast_same(name, w)]
+        if len(at) != 1:
+            continue
+        at, edits = at[0], {}
+
+        def touch(i, j):   # لا فاصلة بين الكلمتين
+            return 0 <= i and j < len(words) and not tr[words[i].end():words[j].start()].strip()
+
+        def put(i):
+            new = _any_word(plain[i], who, past)
+            if new:
+                edits[i] = new
+            return bool(new)
+        link = None
+        known = lambda w: re.sub("^[وف](?=.{3})", "", w) in _CAST_TWIN or re.sub("^[وف](?=.{3})", "", w) in _CAST_UNTWIN  # noqa: E731
+        joined = plain[at][0] == "و" and name[0] not in "WVOU"   # «يلعب وميا»: الفعل لمن سبق
+        if touch(at - 1, at) and not joined and plain[at - 1] not in _CAST_IS and (known(plain[at - 1]) or not (at > 1 and plain[at - 2] in _ANY_PREP)):
+            if known(plain[at - 1]):
+                link = at - 1
+            if at + 1 < len(plain) and plain[at + 1].startswith(("لدي", "علي")):
+                link = None
+            else:
+                put(at - 1)
+        if not edits and link is None:
+            after = at + 1
+            if touch(at, after) and plain[after] in ("لا", "لم", "لن") and touch(after, after + 1):
+                after += 1
+            if touch(at, after) and not plain[after].startswith("و"):
+                if plain[after] in ("هو", "هي") and verb:
+                    link = after
+                    if (plain[after] == "هي") != (who == "f"):
+                        edits[after] = "هي" if who == "f" else "هو"
+                elif known(plain[after]):
+                    link = after
+                    if after + 1 < len(plain) and plain[after + 1] in ("لديه", "لديها"):   # «آوي كان لديه»: الفاعل ما بعدها
+                        edits[after + 1], link = "لديها" if who == "f" else "لديه", None
+                    else:
+                        put(after)
+                elif not (re.search(r"\bby\b", src) and re.fullmatch(r"[يت].+(?:ه|ها)", plain[after])):   # «تطارده روح»
+                    put(after)
+        # خبر كان وأخواتها: «كان ميا محتجزًا» ← «كانت ميا محتجزة»، و«كان ميا يبحث» ← «كانت ميا تبحث»
+        if link is not None:
+            say = max(link, at) + 1
+            while touch(say - 1, say) and plain[say] in _ANY_MID:
+                say += 1
+            if touch(say - 1, say):
+                w = plain[say]
+                base = w[:-1] if w.endswith("ا") and "ً" in words[say].group(0) else w
+                if w in ("هو", "هي"):
+                    edits[say] = "هي" if who == "f" else "هو"
+                elif who == "f" and (base in _CAST_ADJ or base == "جيد" or base != w and re.fullmatch(r"م[ء-ي]{3,6}", base)):
+                    edits[say] = base + "ة"
+                elif who == "f" and w == "الوحيد":
+                    edits[say] = "الوحيدة"
+                    if touch(say, say + 1) and plain[say + 1] == "الذي":
+                        edits[say + 1] = "التي"
+                        if touch(say + 1, say + 2):
+                            put(say + 2)
+                elif re.match("[يت]", w):
+                    new = _cast_verb(w, who, False)
+                    if new:
+                        edits[say] = new
+        for i in sorted(edits, reverse=True):
+            tr = tr[:words[i].start()] + edits[i] + tr[words[i].end():]
+    return tr
+
+
+def cast_any_repair(mem, mine=None, cast=None):
+    """يصحح جنس من يُحكى عنه وسط الجمل في ترجمات لعبة واحدة، إلا ما كتبه اللاعب. يعيد {النص: ترجمته الجديدة}."""
+    cast, fixed = cast_learn(mem) if cast is None else cast, {}
+    if cast:
+        rx = re.compile(r"\b(?:%s)\b" % "|".join(map(re.escape, cast)))
+        for k, v in paced(mem.items()):
+            if isinstance(k, str) and isinstance(v, str) and len(k) < 600 and (mine or {}).get(k) != v and rx.search(k) and has_arabic(v):
+                new = cast_any_line(k, v, cast)
+                if new != v:
+                    fixed[k] = new
+        mem.update(fixed)
+    return fixed
 # ===================== جنس المتكلم والمخاطَب: «أنا سعيدة» من Lena، و«هل تعرفين» لها =====================
 # الإنجليزية لا تكتب جنس I وyou، فيكتبهما المترجم مذكراً. يُعرفان من السطر (Mom نداءً، I'm your sister)، ومن صاحب السطر في ملفات
 # اللعبة (said)، وجنس كل شخصية من cast_learn. ما لم يُعرف بلا شك يبقى كما هو. والعكس أيضاً: «انا خائفة» من ولد ← «خائف».
@@ -12076,7 +12242,7 @@ def talk_cast(said, cast):
 
 # ---------- «أنا سعيدة» ----------
 _TALK_ADJ = _CAST_ADJ | set("حر بارع فضولي متفرغ عاجز بخيل سخيف شجاع قوي ضعيف بطيء سريع خبير مجبر مضطر مدين ملزم آسف نادم معجب مولع مهتم راغب عازم مصمم مخطئ محق متعجب متشوق مشتاق متلهف خائب حائر فقير غني مشهور مبلل عار مبتل سكران ثمل "
-                          "مخمور نعسان غاضبا عاطل متزوج مطلق مخطوب مستلق واقف جالس ممدد مقيد مدرك واع منهك متفاجئا معتاد مهووس متيم مسحور ممتلئ أنانيا أناني متأخر مبكر جديد كبير صغير طبيعي مميز فاشل ناجح كاذب صادق مخلص وفي مطيع عنيف بريء".split())
+                          "صادق مخمور نعسان غاضبا عاطل متزوج مطلق مخطوب مستلق واقف جالس ممدد مقيد مدرك واع منهك متفاجئا معتاد مهووس متيم مسحور ممتلئ أنانيا أناني متأخر مبكر جديد كبير صغير طبيعي مميز فاشل ناجح كاذب صادق مخلص وفي مطيع عنيف بريء".split())
 _TALK_ME = re.compile(r"(?<![ء-ي])((?:[وف]?[أا]نا|[وفل]?[أإا]نني|[وفل]?[أإ]ني|[وف]?لست|[وف]?كنت|[وف]?س?أكون|[وف]?سأظل|[وف]?ما زلت|[وف]?لا أزال|أصبحت|أبدو) (?:(?:لست|أيضا|أيضًا|حقا|حقًا|جدا|جدًا|غير|فقط|مجرد|دائما|دائمًا|الآن|بالفعل|فعلا|فعلًا|حاليا|حاليًا|كنت|لم أكن|ما زلت|لا زلت) )*)([ء-ي]+?)(ا|اً|ًا)?(?![ء-ي\u064b-\u0652])")
 _TALK_YOU = re.compile(r"(?<![ء-ي])((?:[وف]?[أا]نتِ?|[وفل]?[أإا]نكِ?|[وف]?لستِ?|[وف]?كنتِ?|[وف]?س?تكونين?|[وف]?ما زلتِ?|[وف]?لا تزالين|[وف]?لا تزال|أصبحتِ?|[وف]?تبدوي?ن?|[وف]?تبدين) (?:(?:لست|أيضا|أيضًا|حقا|حقًا|جدا|جدًا|غير|فقط|مجرد|دائما|دائمًا|الآن|بالفعل|فعلا|فعلًا|كنت|ما زلت) )*)([ء-ي]+?)(ا|اً|ًا)?(?![ء-ي\u064b-\u0652])")
 
@@ -12596,10 +12762,13 @@ def game_repair(mem, mine=None, said=()):
     fixed = left_names_repair(mem, mine)
     fixed.update(name_forms_repair(mem, mine))
     cast = cast_learn(mem)
+    cast.update(cast_near(mem, cast))
     fixed.update(cast_repair(mem, mine, cast))
+    fixed.update(cast_any_repair(mem, mine, cast))
     fixed.update(talk_repair(mem, mine, said, cast))
     fixed.update(roman_repair(mem, mine))
     fixed.update(labels_repair(mem, mine))
+    fixed.update(latin_repair(mem, mine))
     return fixed
 # ===================== كلام القوائم والقتال داخل الجمل: دور لا «منعطف»، ومؤشر حر لا «مجاني»، وضوء لا «خفيف» =====================
 # الأزرار نفسها ترجمتها ثابتة (GAME_TERMS في controller.py). وهنا ما يأتي منها وسط جملة شرح، واسم زر أو مهارة تركه المترجم بالإنجليزية.
@@ -12673,6 +12842,166 @@ def labels_repair(mem, mine=None):
                 fixed[k] = new
     mem.update(fixed)
     return fixed
+# ===================== ما بقي لاتينياً وتُعرف كتابته من اللعبة: اسم مركب، وشخصية، وأمر، وعنصر، وترجمة معها أصلها =====================
+# «وMetalGreymon» واللعبة تكتب Greymon «جريمون» ← «وميتال جريمون». و«أمر Talk» وزره «تكلم» ← «أمر «تكلم»».
+_CAMEL_NAME = re.compile(r"\b((?:[A-Z][a-z]+){1,2})([A-Z][a-z]{3,})\b")
+_CAMEL_HEAD = {"War": "وار", "Were": "وير", "Metal": "ميتال", "Skull": "سكال", "Marine": "مارين", "Mega": "ميغا", "Jewel": "جويل", "Bancho": "بانشو", "Black": "بلاك", "Giga": "غيغا",
+               "Dark": "دارك", "Holy": "هولي", "Blue": "بلو", "Red": "ريد", "White": "وايت", "King": "كينغ", "Lady": "ليدي", "Shadow": "شادو", "Fire": "فاير", "Ice": "آيس", "Iron": "آيرون"}
+_TWICE = re.compile(r"^\s*\(?\s*([^()A-Za-z]*[ء-ي][^()A-Za-z]*?)\s*\)?\s*\(([^()]*[A-Za-z]{2}[^()]*)\)\s*$")
+_ORDER_LEFT = re.compile(r"((?<![ء-ي])[ولب]?(?:أمر|الأمر|زر|خيار)) [\"“«]?([A-Z][a-z]{2,})[\"”»]?(?![A-Za-z]| [A-Z])")
+_ELEMENT_SRC = re.compile(r"\b(?:Light|Dark)(?: and (?:Light|Dark))? (?:[Dd]amage|[Aa]ttacks?|[Ss]kills?|[Ee]lement\w*|[Mm]agic|[Rr]esist\w*)\b")
+_ELEMENT_LEFT = re.compile(r"(?<![A-Za-z])(Light|Dark)(?! ?[A-Za-z])")
+
+
+def twice_fix(src, tr):
+    """«كايتو؟ (Is that كايتو?)»: المترجم كتب الترجمة ثم أعاد الأصل بين قوسين."""
+    m = _TWICE.match(tr) if src.strip()[:1] == "(" and src.strip()[-1:] == ")" and src.count("(") == 1 else None
+    return "(%s)" % m.group(1).strip() if m else tr
+
+
+def element_fix(src, tr):
+    """«هجمات Dark» ← «هجمات الظلام»، في شرح مهارة وحده."""
+    if not _ELEMENT_LEFT.search(tr) or not _ELEMENT_SRC.search(src):
+        return tr
+    tr = _ELEMENT_LEFT.sub(lambda m: {"Light": "الضوء", "Dark": "الظلام"}[m.group(1)], re.sub(r"\b(Light|Dark) and (Light|Dark)\b", r"\1 و\2", tr))
+    return re.sub(r"(?<![ء-ي])و (?=ال(?:ضوء|ظلام)(?![ء-ي]))", "و", tr)
+
+
+def latin_fix(src, tr):
+    return element_fix(src, twice_fix(src, tr)) if isinstance(tr, str) and isinstance(src, str) and re.search("[A-Za-z]{2}", tr) else tr
+
+
+_COLOR_EMPTY = re.compile(r"((?:[ء-ي]+ ){0,3}[ء-ي]+)(\s*)(<color=[^<>]*>)\s*(</color>)")
+
+
+def color_filled(src, tr):
+    """«غرفة الموسيقى<color></color>»: المترجم أخرج الكلمة من لونها، فتعود إليه بعدد كلماتها في الأصل."""
+    m = _COLOR_EMPTY.search(tr) if "<color" in tr else None
+    said = re.findall(r"<color=[^<>]*>([^<>]*)</color>", src) if m else ()
+    if len(said) != 1 or not said[0].strip():
+        return tr
+    words = m.group(1).split(" ")
+    n = min(len(words), len(said[0].split()))
+    return tr[:m.start()] + " ".join(words[:-n] + [m.group(3) + " ".join(words[-n:]) + m.group(4)]) + (m.group(2) if tr[m.end():m.end() + 1] not in "،.؟!" else "") + tr[m.end():]
+
+
+def latin_name(name, mem):
+    """كتابة الاسم بالعربية كما في اللعبة: سطر فيه الاسم وحده، أو آخر اسم مركب معروف فيها. None إن لم تُعرف."""
+    own = mem.get(name)
+    if isinstance(own, str) and not _cast_bones(name) and re.fullmatch("[اأإآويىةعئؤء]{2,7}", own.strip()):   # Aoi «آوي»: كله حروف علة
+        return own.strip()
+    if isinstance(own, str) and re.fullmatch(r"[ء-ي]{2,14}", own.strip()) and _cast_bones(name) and re.sub(r"(.)\1+", r"\1", own.strip().translate(_CAST_AR)).rstrip("ه") == _cast_bones(name).rstrip("ه"):
+        return own.strip()
+    m = _CAMEL_NAME.fullmatch(name)
+    if not m or name in _LEFT_KEEP:
+        return None
+    tail = latin_name(m.group(2), mem)
+    return " ".join([_CAMEL_HEAD.get(w) or english_name(w) for w in re.findall("[A-Z][a-z]+", m.group(1))] + [tail]) if tail else None
+
+
+def latin_repair(mem, mine=None):
+    """يصحح ما بقي لاتينياً في ترجمات لعبة واحدة، إلا ما كتبه اللاعب. يعيد {النص: ترجمته الجديدة}."""
+    known, fixed = {}, {}
+
+    def name_of(n):
+        if n not in known:
+            known[n] = None if n.lower() in _PLAIN_WORDS or n in _LEFT_KEEP else latin_name(n, mem)
+        return known[n]
+
+    def order(m):
+        ar = KNOWN_UI.get(m.group(2)) or mem.get(m.group(2))
+        return "%s «%s»" % (m.group(1), ar.strip(" .")) if isinstance(ar, str) and re.fullmatch("[ء-ي ]{2,20}", ar.strip(" .")) else m.group(0)
+    for k, v in paced(mem.items()):
+        if not isinstance(k, str) or not isinstance(v, str) or not re.search("[A-Z][a-z]{2}|<color", v) or not has_arabic(v) or (mine or {}).get(k) == v:
+            continue
+        new = color_filled(k, v)
+        new = _ORDER_LEFT.sub(lambda m: order(m) if m.group(2) in k else m.group(0), new)
+        put = {n: name_of(n) for n in set(re.findall(r"(?<![A-Za-z])[A-Z][A-Za-z]{2,}", new)) if n in k}
+        for n, ar in put.items():
+            if ar:
+                new = re.sub(r"(?<![ء-ي])([وف]?[لبك])ـ ?(?=%s)" % n, r"\1", new)
+                new = re.sub(_LEFT_NAME % re.escape(n), ar, new)
+        if new != v:
+            fixed[k] = new
+    mem.update(fixed)
+    return fixed
+# ===================== تعبير وسط الجملة تُرجم بحروفه: «Everyone's on edge» ← «الجميع متوترون» لا «على حافة الهاوية» =====================
+# الصف: ما يلزم في الأصل | ما يكتبه المترجم خطأً | المعنى. الجملة القصيرة القائمة بنفسها في short_lines.py.
+_IDIOM_TEXT = r"""
+\bon edge\b(?! of) ;; (?:علي |على )حافة(?: الهاوية)? ;; في توتر
+\bon the same page\b ;; (?:على|في) (?:نفس )?الصفحة(?: نفسها)?|(?:على|في) نفس (?:ال)?صفحة ;; على رأي واحد
+\bon board\b(?!.*\b(?:ships?|boats?|planes?|trains?|aircraft|vessel|crew)\b) ;; على متن(?: الطائرة| السفينة)? ;; مع الفكرة
+\bgot (?:your|ya) back\b ;; لقد حصلت على ظهرك ;; أنا أسندك
+\bgot my back\b ;; (?:حصلت على|تحمي|لديك) ظهري ;; تسندني
+(?<!even )\bif you say so\b(?! i\b|, i\b) ;; (?:لو|إذا) (?:كنت )?(?:قلت|تقول) (?:ذلك|هذا) ;; كما تقول
+(?<!even )\bif you say so\b(?! i\b|, i\b) ;; (?:لو|إذا) (?:كنت )?تقولين (?:ذلك|هذا) ;; كما تقولين
+\bserves? you right\b ;; (?:إنه )?(?:يخدمك|تخدمك|يخدم لك) (?:الحق|بشكل صحيح|جيدًا|الصحيح) ;; تستحق ما جرى لك
+\bcount me in\b ;; (?:قم )?(?:بإعتباري|باعتباري|عد لي|عدني|احسبني)(?: في)?(?![ء-ي]) ;; أنا معكم
+\bdon't beat yourself up\b ;; لا ت(?:تغلب على|ضرب|هزم) نفسك ;; لا تلم نفسك
+\bbeating yourself up\b ;; تضربين نفسك ;; تلومين نفسك
+\bbeating yourself up\b ;; تضرب نفسك ;; تلوم نفسك
+\bbeating himself up\b ;; يضرب نفسه ;; يلوم نفسه
+\bbeating herself up\b ;; تضرب نفسها ;; تلوم نفسها
+\bbeating myself up\b ;; أضرب نفسي ;; ألوم نفسي
+\b(?:gotta|better|should|must|to|let's|can|we'll|we|you|everyone|all) stick together\b ;; (?:ن|أن ن)لتزم معًا|نلتزم معا|نلتصق معًا ;; نبقى معًا
+\bstick together\b ;; عصا معًا?ا? ;; ابقوا معًا
+\bcall it a day\b ;; (?:أن )?نسميها? (?:اليوم|يومًا|يوما) ;; نكتفي بهذا اليوم
+\bcall it a day\b ;; سأ(?:نهيه|سميه) يومًا ;; سأكتفي بهذا اليوم
+\bget a grip\b(?! on) ;; احصل على (?:قبضة|السيطرة) ;; تمالك نفسك
+\bget it together\b ;; احصل عليها? معًا ;; تمالك نفسك
+\bget a load of (?:this|that)\b ;; (?:احصل|الحصول|احصلوا) على حمولة من (?:هذا|ذلك) ;; انظروا إلى هذا
+\bout of the blue\b ;; (?:من|خارج) (?:اللون )?الأزرق ;; فجأة
+\brain check\b ;; (?:إجراء |أخذ )?(?:فحص|شيك) المطر ;; التأجيل
+\bpissed off\b ;; متبول ;; غاضب
+\bbuzzkill\b ;; قاتلاً? ?للطنين|قاتل(?:ًا|اً)? (?:لل)?(?:طنين|الطنين) ;; مفسدًا للمتعة
+\bon a dime\b ;; بسنت واحد|على (?:عشرة )?سنت(?:ات)?|بعشرة سنتات ;; في لحظة
+\bsucks that\b ;; تمتص أن|يمتص أن|مص أن ;; مؤسف أن
+\b(?:that|this|it|which) sucks\b ;; (?:هذا |ذلك |إنه |إنها )?(?:يمتص|تمتص|مقرف جدًا)(?![ء-ي]) ;; هذا سيئ
+\bwhat took you so long\b ;; ما الذي (?:أخذك|استغرقك|أخذ منك)(?: وقتًا)?(?: وقتا)? (?:طويلاً|طويلًا|طويلا|كل هذا الوقت) ;; لماذا تأخرت
+\bwhat's taking \w+ so long\b ;; ما الذي (?:يأخذك|يستغرقك) (?:وقتًا |وقتا )?(?:طويلاً|طويلًا|طويلا) ;; لماذا تتأخر
+\bain't (?:that|you|it|he|she) a hoot\b ;; ليس هذا صيحة|أليس كذلك ;; يا له من أمر مضحك
+\bbe a hoot\b ;; (?:سيكون ذلك|ستكون) صيحة ;; سيكون ذلك ممتعًا
+\bthis is messed up\b|\bthat's messed up\b ;; هذا (?:عابث|معيب|افسدت|أفسد|مشوش|فوضوي)(?![ء-ي]) ;; هذا غير معقول
+\byou bet (?:i|we|it|they|he|she) (?:do|did|will|am|are|is|have|can)\b(?= ?(?:$|[.!,]| and\b)) ;; (?:أنت تراهن|أراهن|أنت تراهنين)(?: على ذلك| أن(?:نا|ني|ها|ه|هم)(?: كذلك| سوف| أفعل ذلك| فعلت ذلك| سأفعل ذلك| أفعل| فعلت| سأفعل| سنفعل| نفعل)?)(?![ء-ي]) ;; بالتأكيد
+\bdown in the dumps\b ;; (?:للنظر|النظر|تنظر|تبدو|لتبدو|أن تبدو) (?:إلى الأسفل )?في (?:مقالب|مكبات) (?:النفايات|القمامة) ;; للحزن هكذا
+\bshort end of the stick\b ;; (?:أعلق )?(?:بالنهاية|بالطرف|في النهاية|النهاية|الطرف) (?:القصيرة|القصير) (?:للعصا|من العصا) ;; أخرج بالنصيب الأسوأ
+\bheebie-? ?jeebies\b ;; (?:الهيبي|هيبي)-?\s*(?:جيبي|الجيبي|جيبيز) ;; القشعريرة
+\bgive (?:her|him|them) back\b ;; أعط(?:ها|ه|هم|يها|يه) ظهر(?:ها|ه|هم) ;; أعدها إلينا
+\bput (?:us |me )?through (?:our|my) paces\b ;; (?:مررنا|مررت) بخطوات(?:نا|ي) ;; اختُبرنا بقسوة
+\bi know, right\b ;; أنا أوافق|أعلم، صحيح|أعرف، صحيح|أنا أعلم، أليس كذلك ;; أليس كذلك
+\b(?:been|was|is|had|be) a blast\b ;; انفجار(?:ًا|اً|ا)? ;; ممتعًا
+\b(?:i'm|i am) not mad\b ;; (?:أنا )?لست مجنون(?:ًا|اً|ا|ة)? ;; لست غاضبًا
+\bno telling what\b ;; لا يمكننا إخبارنا بما|ليس هناك ما يمكن أن يخبرنا بما|لا أقول ما ;; لا أحد يعلم ما
+\btip of the iceberg\b ;; (?:طرف|قمة) جبل الجليد ;; غيض من فيض
+\bcost an arm and a leg\b ;; (?:كلف|يكلف|تكلف)(?:ني|ك|ه|نا)? ذراعًا وساقًا ;; كلف ثمنًا باهظًا
+\bpiece of cake\b ;; (?:لقد )?(?:كانت |ستكون |سيكون )?قطعة (?:من )?(?:ال)?كعك(?:ة)? ;; أمر سهل
+\bwork(?:ed)? up\b(?! (?:a|an|the|some|to)\b) ;; ما الذي (?:اشتغلت|عملت) عليه(?: جميعًا)? ;; ما الذي يزعجك هكذا
+"""
+_IDIOM_ROWS, _IDIOM_ANY = [], []
+
+
+def _idiom_rows():
+    if not _IDIOM_ROWS:
+        for line in _IDIOM_TEXT.strip().split("\n"):
+            en, bad, good = (x.strip() for x in line.split(";;"))
+            bad = re.sub(r"([اً]{2}|ًا|اً)(?=[ )|]|$)", "(?:ًا|اً|ا)", bad)   # التنوين يُكتب قبل الألف أو بعدها أو لا يُكتب
+            _IDIOM_ROWS.append((re.compile(en), re.compile(r"(?<![ء-ي])((?:[وف](?=[ء-ي]))?)(?:%s)(?![ء-ي])" % bad.replace(" ", r"\s+")), good))
+        _IDIOM_ANY.append(re.compile("|".join(en.pattern for en, _bad, _good in _IDIOM_ROWS)))
+    return _IDIOM_ROWS
+
+
+def idiom_fix(src, tr):
+    """التعبير بمعناه في مكانه، والباقي كما هو بلا ترجمة جديدة."""
+    if not isinstance(src, str) or not isinstance(tr, str) or len(src) > 1500 or not has_arabic(tr):
+        return tr
+    rows = _idiom_rows()
+    low = re.sub(r"\s+", " ", src.lower().replace("’", "'"))
+    if not _IDIOM_ANY[0].search(low):
+        return tr
+    for en, bad, good in rows:
+        if en.search(low) and bad.search(tr):
+            tr = bad.sub(lambda m, g=good: m.group(1) + g, tr)
+    return tr
 # ===================== اسم واحد كُتب بأكثر من شكل في اللعبة نفسها: «أجومون» و«أغومون» و«آغومون» =====================
 # المترجم يكتب الاسم كل مرة كما يسمعه، فيظنه اللاعب شخصيتين. يُختار أكثر الأشكال وروداً في اللعبة ويُكتب في كل مكان.
 # الشكل = كلمة عربية لا تكاد تأتي إلا في أسطر الاسم، وحروفها الساكنة حروفه. فلا يُمسّ اسمان كُتبا كتابة واحدة، ولا كلمة عادية.
@@ -12680,6 +13009,12 @@ _FORM_EN = [("ph", "f"), ("sh", "s"), ("ch", "s"), ("th", "t"), ("gh", "k"), ("x
 _FORM_AR = str.maketrans("بفڤجغقكخسصزشثذظتطدضرلمن", "bffkkkkkssssssstttt" + "rlmn", "اأإآىيويةهحعءئؤ\u064b\u064c\u064d\u064e\u064f\u0650\u0651\u0652ـ")
 _FORM_PRE = r"(?<![ء-ي])([وف]?(?:[بلك]?ال|لل|[بلك])?)"
 _FORM_NAME = re.compile(r"(?<![A-Za-z\\\[{<])[A-Z][a-z]+(?:[A-Z][a-z]+)*(?![A-Za-z\]}>])")
+
+
+def _form_names(s):
+    """أسماء النص، ومعها الاسم داخل المركب: «MetalGreymon» فيه «Greymon» أيضاً."""
+    names = set(_FORM_NAME.findall(s))
+    return names | {p for n in names for p in re.findall("[A-Z][a-z]{3,}", n)}
 
 
 def _form_en(n):
@@ -12724,7 +13059,7 @@ def name_forms(mem, known=None):
         if not isinstance(k, str) or not isinstance(v, str) or len(k) >= 1500 or not re.search("[ء-ي]", v):
             continue
         low.update(set(re.findall(r"\b[a-z]{3,}\b", k)))
-        names = {n for n in _FORM_NAME.findall(k) if len(n) > 2}
+        names = {n for n in _form_names(k) if len(n) > 2}
         high.update(names)
         words = {s for w in set(re.findall("[ء-ي]{3,}", v)) for s in _form_stems(w)}
         total.update(words)
@@ -12771,10 +13106,12 @@ def name_forms(mem, known=None):
 
 def name_forms_fix(src, tr, forms):
     """الأسماء في سطر واحد بكتابة واحدة، بسوابقها («وأجومون» ← «وآغومون»)."""
-    for n in set(_FORM_NAME.findall(src)) & set(forms):
+    for n in _form_names(src) & set(forms):
         best, others = forms[n]
         if src.strip() == n and len(tr.split()) < 4 and not any(s in tr for s in [best] + others) and has_arabic(tr):
             return best
+        if re.search("[A-Za-z]%s|%s[A-Z]" % (n, n), src):   # «WarGreymon» كله في كلمة واحدة: لا يُختصر إلى جزئه
+            others = [o for o in others if _form_ar(o) == _form_en(n)]
         if not others:
             continue
         tr = re.sub(_FORM_PRE + "(%s)(?![ء-ي])" % "|".join(map(re.escape, others)), lambda m: m.group(0) if best in _form_stems(m.group(0)) else m.group(1) + best, tr)
@@ -13012,7 +13349,7 @@ class Project:
         mine = manual_load(root) if root else {}
         redo = set(s for s in label_redo(self.memory, src) if s not in mine)  # عنوان بترجمة محفوظة لا تصلح له
         return [s for s in src
-                if not self.memory.get(s) or (not has_arabic(self.memory[s]) and _has_words(s)
+                if not self.memory.get(s) or ((not has_arabic(self.memory[s]) or marks_only(self.memory[s]) and s not in mine) and _has_words(s)
                                               and known_ui(s) != self.memory[s])  # MP يبقى MP عمداً
                 or not code_intact(s, self.memory[s])  # ترجمة غيّرت الكود: تُعاد
                 or english_as_name(s, self.memory[s])  # You ← «يو»: تُعاد
@@ -28632,7 +28969,7 @@ def live_saved(memory, text):
     if known_ui(text) or looks_like_name(text):
         return live_finish(text, known_ui(text) or name_translit(text))
     t = memory.get(text)
-    return live_finish(text, t) if t and not names_wrong(text, t) else None
+    return live_finish(text, t) if t and not marks_only(t) and not names_wrong(text, t) else None
 
 
 class LiveServer:
@@ -29352,7 +29689,7 @@ for _k, _v in GAME_TERMS.items():
 KNOWN_UI.update({"Menu": "القائمة", "Backlog": "سجل الحوار", "Scroll": "تمرير", "Information": "معلومات", "Execute": "تنفيذ", "Turn": "الدور",
                  "Command": "الأمر", "Commands": "الأوامر", "Cursor": "المؤشر", "Camera": "الكاميرا"})
 # مختصرات الخصائص: تبقى بحروفها اللاتينية كما في الألعاب المعرّبة (Google يجعل MP «النائب»)
-GAME_ABBR = frozenset(("HP", "MP", "SP", "AP", "TP", "BP", "CP", "JP", "PP", "LV", "Lv", "LVL", "Lvl", "EXP", "Exp",
+GAME_ABBR = frozenset(("HP", "MP", "SP", "AP", "TP", "BP", "CP", "JP", "PP", "LV", "Lv", "LVL", "Lvl", "EXP", "Exp", "EP",
                        "XP", "ATK", "DEF", "MAG", "MDEF", "MATK", "SPD", "AGI", "STR", "VIT", "INT", "DEX", "LUK",
                        "LCK", "MND", "SPR", "EVA", "ACC", "CRIT", "DMG", "KO", "MAX", "Max", "MAX HP", "MAX MP",
                        "Max HP", "Max MP", "HP/MP", "NPC", "CG", "GP", "HUD"))
@@ -29621,7 +29958,7 @@ def translate_project(proj, cfg, cb, todo=None, draft_root=None, said=()):
     sounds_repair(proj.memory, _mine, {x[0].lower() for x in list(cfg.get("glossary") or []) + names_glossary(draft_root) if x and x[0]})
     _old, _seen = {}, _label_checked()
     for _s, _t in list(proj.memory.items()) if todo is None else ():  # بقيت فيها كلمة إنجليزية بين وسمَي تأكيد أو جملة: تُترجم من جديد مرة واحدة
-        if _s not in _mine and english_redo(_s, _t) and "%s\t%s" % (_s, _t.strip()) not in _seen:
+        if _s not in _mine and english_redo(_s, _t) and (marks_only(_t) or "%s\t%s" % (_s, _t.strip()) not in _seen):
             _old[_s] = proj.memory.pop(_s)
     if todo is None:  # ما تُرجم أثناء اللعب (الترجمة المباشرة) لا نترجمه مرة أخرى
         live = _live_memory()
@@ -51634,7 +51971,7 @@ _LIVE_LOCK = threading.RLock()
 _LIVE_FIX_LOCK = threading.RLock()
 _LIVE_FIXED = []   # فيها شيء: المحفوظ مصحَّح بقواعد هذا الإصدار
 SOUNDS_DONE = "\x00sounds"  # في ملف الذاكرة المشتركة وحده: أصواتها مصححة (speech_sounds.py)، فلا تُفحص مع كل قراءة
-FIXES_REV = "17"  # يزيد مع كل إصلاح جديد في saved_fix، فتُصحَّح الذاكرة المحفوظة مرة أخرى
+FIXES_REV = "18"  # يزيد مع كل إصلاح جديد في saved_fix، فتُصحَّح الذاكرة المحفوظة مرة أخرى
 
 
 def _live_read():
@@ -52647,7 +52984,7 @@ class ChatRefine:
                 no.add(src)
                 continue
             t = restore_tokens(o, toks)
-            if t is None or not has_arabic(self.tr._unglos(t)):
+            if t is None or not has_arabic(self.tr._unglos(t)) or marks_only(self.tr._unglos(t)):
                 same.add(src)  # أعادها كما هي (استثناء القاصرين) أو أضاع رمزاً: تبقى ترجمتها السابقة
             else:
                 got[src] = self.tr.finish_tr(src, t)
@@ -53571,7 +53908,7 @@ def glossary_run(root, cfg, cb, stop, build=True):
                 if s not in got:
                     continue  # تعذر الطلب: تُجرَّب المرة القادمة
                 new, missing = glossary_fix(s, got[s], rules)
-                if has_arabic(new) and not missing and not (cfg.get("faithful", True) is not False
+                if has_arabic(new) and not marks_only(new) and not missing and not (cfg.get("faithful", True) is not False
                                                             and softens_again(s, later[s][0], new)):
                     ready[s] = (later[s][0], new)
                 else:
@@ -89654,7 +89991,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 41), ('core/startup_guard.py', 1171), ('core/telemetry.py', 1454), ('core/outbox.py', 1721), ('core/safe_archive.py', 1931), ('core/arabic_text.py', 2078), ('engines/formats_basic.py', 2605), ('engines/renpy_qsp_formats.py', 3286), ('engines/rgss_formats.py', 4026), ('engines/twine_tyrano_godot_formats.py', 5241), ('engines/more_engines.py', 5630), ('engines/web_story.py', 6435), ('engines/gamemaker.py', 6660), ('engines/system4.py', 7240), ('engines/electron_js.py', 7722), ('engines/pgmmv.py', 8208), ('translation/translator.py', 8548), ('translation/quiet_repair.py', 9884), ('translation/speech_sounds.py', 9961), ('translation/misread_words.py', 10426), ('translation/fuck_words.py', 10952), ('translation/slang_words.py', 11146), ('translation/short_lines.py', 11339), ('translation/roman_numbers.py', 11621), ('translation/own_words.py', 11702), ('translation/cast_gender.py', 11783), ('translation/talk_gender.py', 11997), ('translation/talk_files.py', 12243), ('translation/russian_words.py', 12324), ('translation/english_left.py', 12432), ('translation/left_names.py', 12519), ('translation/menu_words.py', 12604), ('translation/name_forms.py', 12676), ('translation/google_lines.py', 12796), ('engines/presets_detect.py', 12895), ('engines/html_unreal_wolf.py', 13425), ('engines/wolf_archive3.py', 15508), ('engines/wolf_images.py', 15651), ('engines/wolf_live.py', 16021), ('engines/godot_kirikiri.py', 16615), ('engines/artemis.py', 17485), ('engines/libgdx_java.py', 17811), ('platform/install_patches.py', 18498), ('platform/media_relay.py', 20016), ('engines/unity_infile.py', 20139), ('engines/fonts_live_hooks.py', 22140), ('engines/ue4ss_vtable_427.py', 24784), ('engines/ue4ss_compat.py', 25426), ('engines/ue_live_fonts.py', 25674), ('engines/ue_live_edit.py', 25932), ('engines/renpy_runtime.py', 26191), ('engines/renpy_web.py', 27814), ('translation/original_mode.py', 27918), ('translation/names_live_server.py', 28097), ('translation/controller.py', 29011), ('translation/split_redo.py', 30338), ('library/library.py', 30439), ('library/library_views.py', 31627), ('library/covers_sgdb.py', 31723), ('library/youtube.py', 32887), ('library/versions_discovery.py', 33029), ('library/store_secret.py', 33635), ('library/stores.py', 33716), ('library/settings_map.py', 35187), ('library/steam_agent.py', 35225), ('library/game_saves.py', 35455), ('library/game_envs.py', 35547), ('library/storage.py', 35883), ('library/storage_items.py', 36419), ('library/storage_tools.py', 36521), ('library/storage_copies.py', 36667), ('library/storage_prevent.py', 36901), ('library/downloads.py', 36942), ('library/steam_app.py', 37639), ('library/steamcmd.py', 37680), ('library/dl_engine.py', 38020), ('library/gog_files.py', 38462), ('library/epic_files.py', 39263), ('library/amazon_api.py', 39859), ('library/amazon_files.py', 40000), ('library/cloud_sync.py', 40333), ('library/gog_cloud.py', 40755), ('library/epic_cloud.py', 40941), ('library/gog_play.py', 41155), ('library/game_versions.py', 41233), ('library/shops.py', 41414), ('library/shop_front.py', 41995), ('library/free_games.py', 42111), ('runners/wine_nwjs.py', 42204), ('runners/rpgm_plugin_names.py', 43253), ('runners/wine_packages.py', 43360), ('runners/graphics.py', 43850), ('runners/wine_base.py', 44026), ('runners/steam_windows.py', 44171), ('runners/steam_library.py', 45026), ('runners/steam_verify.py', 45141), ('runners/steam_session.py', 45217), ('runners/steam_quiet.py', 45503), ('runners/steam_exit.py', 45548), ('runners/steam_offline.py', 45630), ('runners/steam_cloud.py', 45706), ('runners/steam_settings.py', 45800), ('library/steam_profile.py', 46028), ('library/store_card.py', 46209), ('library/itch_oauth.py', 46303), ('library/steam_local.py', 46382), ('library/install_options.py', 46538), ('library/game_facts.py', 46758), ('library/patch_fit.py', 47027), ('library/patch_index.py', 47119), ('library/steam_uninstall.py', 47206), ('runners/qsp_mkxp.py', 47298), ('runners/godot_runner.py', 48646), ('runners/love_nw_runner.py', 48788), ('runners/electron_runner.py', 48969), ('support/report_clean.py', 49135), ('support/report_digest.py', 49459), ('support/reports.py', 49613), ('support/report_send.py', 50488), ('support/fd_watch.py', 50791), ('launch/plan.py', 50879), ('launch/needs.py', 51108), ('launch/session.py', 51166), ('launch/profile.py', 51240), ('launch/fallback.py', 51353), ('engines/renpy_sdk_xunity.py', 51391), ('translation/arabize_game.py', 51877), ('translation/chat_refine.py', 52538), ('translation/faithful_lines.py', 52697), ('translation/game_card.py', 52933), ('translation/game_world.py', 53011), ('translation/game_glossary.py', 53093), ('screen/screen_core.py', 53590), ('screen/screen_lang.py', 57189), ('screen/anti_cheat.py', 57397), ('screen/screen_translate.py', 57457), ('screen/screen_context.py', 57636), ('screen/screen_scroll.py', 57909), ('ui/cli.py', 58063), ('ui/tk_gui.py', 58133), ('ui/design_tokens.py', 58698), ('ui/nav_map.py', 58747), ('ui/qt_config.py', 58778), ('ui/qt_start.py', 59351), ('ui/widgets_basic.py', 59540), ('ui/widgets_pages.py', 61667), ('ui/widgets_shop.py', 63308), ('ui/lib_cards.py', 63755), ('ui/lib_grid.py', 64185), ('ui/lib_list.py', 64802), ('ui/lib_recent.py', 64951), ('ui/lib_view_panel.py', 65212), ('ui/widgets_platform.py', 65270), ('ui/accounts_panel.py', 65496), ('bigscreen/big_shelf.py', 65600), ('ui/screen_overlay.py', 65916), ('ui/web_portal.py', 67452), ('ui/main_window.py', 67504), ('bigscreen/main_bigscreen.py', 67886), ('ui/main_library.py', 68082), ('ui/main_lib_owned.py', 68784), ('ui/main_lib_views.py', 68924), ('ui/main_game_page.py', 69044), ('ui/main_game_sections.py', 69735), ('ui/main_game_layouts.py', 70008), ('ui/main_game_settings.py', 70223), ('ui/main_game_quality.py', 70334), ('ui/main_operations.py', 70501), ('ui/main_downloads.py', 71979), ('ui/main_dl_library.py', 72725), ('ui/main_dl_app.py', 72893), ('ui/main_game_update.py', 72980), ('ui/main_play.py', 73254), ('ui/main_steam.py', 74290), ('ui/main_platform.py', 74440), ('ui/main_steam_settings.py', 74807), ('ui/main_steam_card.py', 74988), ('ui/main_store_card.py', 75220), ('ui/main_store_game.py', 75361), ('ui/main_store_cloud.py', 75531), ('ui/main_epic.py', 75791), ('ui/main_amazon.py', 75841), ('ui/main_store_play.py', 75870), ('ui/main_platform_settings.py', 75899), ('ui/main_store_settings.py', 76002), ('ui/main_steam_chat.py', 76065), ('ui/main_steam_exit.py', 76146), ('ui/main_steam_game.py', 76183), ('ui/main_game_addons.py', 76463), ('ui/main_game_patches.py', 76769), ('ui/launch_panel.py', 76920), ('ui/main_screen.py', 77011), ('update/main_update.py', 77716), ('ui/main_accounts_media.py', 77844), ('ui/main_stores.py', 78545), ('ui/main_shops.py', 79441), ('ui/main_shop_front.py', 79981), ('ui/main_free.py', 80116), ('ui/main_shop_game.py', 80324), ('ui/install_dialog.py', 80506), ('ui/main_web.py', 80781), ('ui/main_store_login.py', 81072), ('ui/main_pages.py', 81348), ('ui/main_settings.py', 81864), ('ui/main_dialogs.py', 82526), ('ui/main_settings_extra.py', 82572), ('ui/main_reports.py', 82961), ('ui/main_storage.py', 83165), ('ui/main_nav.py', 83575), ('ui/main_jobs.py', 83867), ('ui/main_chat_refine.py', 84695), ('ui/main_glossary.py', 84868), ('ui/main_editor.py', 85173), ('ui/main_shared.py', 85571), ('bigscreen/gamepad.py', 85886), ('ui/qt_run.py', 87125), ('update/runtime_update.py', 87301), ('update/web_login_head.py', 87632), ('update/web_helper.py', 87744), ('update/web_read.py', 88324), ('update/steam_chat.py', 88362), ('update/sync.py', 88550), ('library/shared_library.py', 88780), ('update/icons.py', 89196), ('update/launch.py', 89658)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 41), ('core/startup_guard.py', 1177), ('core/telemetry.py', 1460), ('core/outbox.py', 1727), ('core/safe_archive.py', 1937), ('core/arabic_text.py', 2084), ('engines/formats_basic.py', 2611), ('engines/renpy_qsp_formats.py', 3292), ('engines/rgss_formats.py', 4032), ('engines/twine_tyrano_godot_formats.py', 5247), ('engines/more_engines.py', 5636), ('engines/web_story.py', 6441), ('engines/gamemaker.py', 6666), ('engines/system4.py', 7246), ('engines/electron_js.py', 7728), ('engines/pgmmv.py', 8214), ('translation/translator.py', 8554), ('translation/quiet_repair.py', 9891), ('translation/speech_sounds.py', 9968), ('translation/misread_words.py', 10433), ('translation/fuck_words.py', 10960), ('translation/slang_words.py', 11154), ('translation/short_lines.py', 11347), ('translation/roman_numbers.py', 11644), ('translation/own_words.py', 11725), ('translation/cast_gender.py', 11806), ('translation/cast_anywhere.py', 12020), ('translation/talk_gender.py', 12163), ('translation/talk_files.py', 12409), ('translation/russian_words.py', 12490), ('translation/english_left.py', 12598), ('translation/left_names.py', 12685), ('translation/menu_words.py', 12773), ('translation/latin_left.py', 12845), ('translation/idioms.py', 12928), ('translation/name_forms.py', 13005), ('translation/google_lines.py', 13133), ('engines/presets_detect.py', 13232), ('engines/html_unreal_wolf.py', 13762), ('engines/wolf_archive3.py', 15845), ('engines/wolf_images.py', 15988), ('engines/wolf_live.py', 16358), ('engines/godot_kirikiri.py', 16952), ('engines/artemis.py', 17822), ('engines/libgdx_java.py', 18148), ('platform/install_patches.py', 18835), ('platform/media_relay.py', 20353), ('engines/unity_infile.py', 20476), ('engines/fonts_live_hooks.py', 22477), ('engines/ue4ss_vtable_427.py', 25121), ('engines/ue4ss_compat.py', 25763), ('engines/ue_live_fonts.py', 26011), ('engines/ue_live_edit.py', 26269), ('engines/renpy_runtime.py', 26528), ('engines/renpy_web.py', 28151), ('translation/original_mode.py', 28255), ('translation/names_live_server.py', 28434), ('translation/controller.py', 29348), ('translation/split_redo.py', 30675), ('library/library.py', 30776), ('library/library_views.py', 31964), ('library/covers_sgdb.py', 32060), ('library/youtube.py', 33224), ('library/versions_discovery.py', 33366), ('library/store_secret.py', 33972), ('library/stores.py', 34053), ('library/settings_map.py', 35524), ('library/steam_agent.py', 35562), ('library/game_saves.py', 35792), ('library/game_envs.py', 35884), ('library/storage.py', 36220), ('library/storage_items.py', 36756), ('library/storage_tools.py', 36858), ('library/storage_copies.py', 37004), ('library/storage_prevent.py', 37238), ('library/downloads.py', 37279), ('library/steam_app.py', 37976), ('library/steamcmd.py', 38017), ('library/dl_engine.py', 38357), ('library/gog_files.py', 38799), ('library/epic_files.py', 39600), ('library/amazon_api.py', 40196), ('library/amazon_files.py', 40337), ('library/cloud_sync.py', 40670), ('library/gog_cloud.py', 41092), ('library/epic_cloud.py', 41278), ('library/gog_play.py', 41492), ('library/game_versions.py', 41570), ('library/shops.py', 41751), ('library/shop_front.py', 42332), ('library/free_games.py', 42448), ('runners/wine_nwjs.py', 42541), ('runners/rpgm_plugin_names.py', 43590), ('runners/wine_packages.py', 43697), ('runners/graphics.py', 44187), ('runners/wine_base.py', 44363), ('runners/steam_windows.py', 44508), ('runners/steam_library.py', 45363), ('runners/steam_verify.py', 45478), ('runners/steam_session.py', 45554), ('runners/steam_quiet.py', 45840), ('runners/steam_exit.py', 45885), ('runners/steam_offline.py', 45967), ('runners/steam_cloud.py', 46043), ('runners/steam_settings.py', 46137), ('library/steam_profile.py', 46365), ('library/store_card.py', 46546), ('library/itch_oauth.py', 46640), ('library/steam_local.py', 46719), ('library/install_options.py', 46875), ('library/game_facts.py', 47095), ('library/patch_fit.py', 47364), ('library/patch_index.py', 47456), ('library/steam_uninstall.py', 47543), ('runners/qsp_mkxp.py', 47635), ('runners/godot_runner.py', 48983), ('runners/love_nw_runner.py', 49125), ('runners/electron_runner.py', 49306), ('support/report_clean.py', 49472), ('support/report_digest.py', 49796), ('support/reports.py', 49950), ('support/report_send.py', 50825), ('support/fd_watch.py', 51128), ('launch/plan.py', 51216), ('launch/needs.py', 51445), ('launch/session.py', 51503), ('launch/profile.py', 51577), ('launch/fallback.py', 51690), ('engines/renpy_sdk_xunity.py', 51728), ('translation/arabize_game.py', 52214), ('translation/chat_refine.py', 52875), ('translation/faithful_lines.py', 53034), ('translation/game_card.py', 53270), ('translation/game_world.py', 53348), ('translation/game_glossary.py', 53430), ('screen/screen_core.py', 53927), ('screen/screen_lang.py', 57526), ('screen/anti_cheat.py', 57734), ('screen/screen_translate.py', 57794), ('screen/screen_context.py', 57973), ('screen/screen_scroll.py', 58246), ('ui/cli.py', 58400), ('ui/tk_gui.py', 58470), ('ui/design_tokens.py', 59035), ('ui/nav_map.py', 59084), ('ui/qt_config.py', 59115), ('ui/qt_start.py', 59688), ('ui/widgets_basic.py', 59877), ('ui/widgets_pages.py', 62004), ('ui/widgets_shop.py', 63645), ('ui/lib_cards.py', 64092), ('ui/lib_grid.py', 64522), ('ui/lib_list.py', 65139), ('ui/lib_recent.py', 65288), ('ui/lib_view_panel.py', 65549), ('ui/widgets_platform.py', 65607), ('ui/accounts_panel.py', 65833), ('bigscreen/big_shelf.py', 65937), ('ui/screen_overlay.py', 66253), ('ui/web_portal.py', 67789), ('ui/main_window.py', 67841), ('bigscreen/main_bigscreen.py', 68223), ('ui/main_library.py', 68419), ('ui/main_lib_owned.py', 69121), ('ui/main_lib_views.py', 69261), ('ui/main_game_page.py', 69381), ('ui/main_game_sections.py', 70072), ('ui/main_game_layouts.py', 70345), ('ui/main_game_settings.py', 70560), ('ui/main_game_quality.py', 70671), ('ui/main_operations.py', 70838), ('ui/main_downloads.py', 72316), ('ui/main_dl_library.py', 73062), ('ui/main_dl_app.py', 73230), ('ui/main_game_update.py', 73317), ('ui/main_play.py', 73591), ('ui/main_steam.py', 74627), ('ui/main_platform.py', 74777), ('ui/main_steam_settings.py', 75144), ('ui/main_steam_card.py', 75325), ('ui/main_store_card.py', 75557), ('ui/main_store_game.py', 75698), ('ui/main_store_cloud.py', 75868), ('ui/main_epic.py', 76128), ('ui/main_amazon.py', 76178), ('ui/main_store_play.py', 76207), ('ui/main_platform_settings.py', 76236), ('ui/main_store_settings.py', 76339), ('ui/main_steam_chat.py', 76402), ('ui/main_steam_exit.py', 76483), ('ui/main_steam_game.py', 76520), ('ui/main_game_addons.py', 76800), ('ui/main_game_patches.py', 77106), ('ui/launch_panel.py', 77257), ('ui/main_screen.py', 77348), ('update/main_update.py', 78053), ('ui/main_accounts_media.py', 78181), ('ui/main_stores.py', 78882), ('ui/main_shops.py', 79778), ('ui/main_shop_front.py', 80318), ('ui/main_free.py', 80453), ('ui/main_shop_game.py', 80661), ('ui/install_dialog.py', 80843), ('ui/main_web.py', 81118), ('ui/main_store_login.py', 81409), ('ui/main_pages.py', 81685), ('ui/main_settings.py', 82201), ('ui/main_dialogs.py', 82863), ('ui/main_settings_extra.py', 82909), ('ui/main_reports.py', 83298), ('ui/main_storage.py', 83502), ('ui/main_nav.py', 83912), ('ui/main_jobs.py', 84204), ('ui/main_chat_refine.py', 85032), ('ui/main_glossary.py', 85205), ('ui/main_editor.py', 85510), ('ui/main_shared.py', 85908), ('bigscreen/gamepad.py', 86223), ('ui/qt_run.py', 87462), ('update/runtime_update.py', 87638), ('update/web_login_head.py', 87969), ('update/web_helper.py', 88081), ('update/web_read.py', 88661), ('update/steam_chat.py', 88699), ('update/sync.py', 88887), ('library/shared_library.py', 89117), ('update/icons.py', 89533), ('update/launch.py', 89995)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)

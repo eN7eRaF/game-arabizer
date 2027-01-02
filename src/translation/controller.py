@@ -343,7 +343,7 @@ for _k, _v in GAME_TERMS.items():
 KNOWN_UI.update({"Menu": "القائمة", "Backlog": "سجل الحوار", "Scroll": "تمرير", "Information": "معلومات", "Execute": "تنفيذ", "Turn": "الدور",
                  "Command": "الأمر", "Commands": "الأوامر", "Cursor": "المؤشر", "Camera": "الكاميرا"})
 # مختصرات الخصائص: تبقى بحروفها اللاتينية كما في الألعاب المعرّبة (Google يجعل MP «النائب»)
-GAME_ABBR = frozenset(("HP", "MP", "SP", "AP", "TP", "BP", "CP", "JP", "PP", "LV", "Lv", "LVL", "Lvl", "EXP", "Exp",
+GAME_ABBR = frozenset(("HP", "MP", "SP", "AP", "TP", "BP", "CP", "JP", "PP", "LV", "Lv", "LVL", "Lvl", "EXP", "Exp", "EP",
                        "XP", "ATK", "DEF", "MAG", "MDEF", "MATK", "SPD", "AGI", "STR", "VIT", "INT", "DEX", "LUK",
                        "LCK", "MND", "SPR", "EVA", "ACC", "CRIT", "DMG", "KO", "MAX", "Max", "MAX HP", "MAX MP",
                        "Max HP", "Max MP", "HP/MP", "NPC", "CG", "GP", "HUD"))
@@ -612,7 +612,7 @@ def translate_project(proj, cfg, cb, todo=None, draft_root=None, said=()):
     sounds_repair(proj.memory, _mine, {x[0].lower() for x in list(cfg.get("glossary") or []) + names_glossary(draft_root) if x and x[0]})
     _old, _seen = {}, _label_checked()
     for _s, _t in list(proj.memory.items()) if todo is None else ():  # بقيت فيها كلمة إنجليزية بين وسمَي تأكيد أو جملة: تُترجم من جديد مرة واحدة
-        if _s not in _mine and english_redo(_s, _t) and "%s\t%s" % (_s, _t.strip()) not in _seen:
+        if _s not in _mine and english_redo(_s, _t) and (marks_only(_t) or "%s\t%s" % (_s, _t.strip()) not in _seen):
             _old[_s] = proj.memory.pop(_s)
     if todo is None:  # ما تُرجم أثناء اللعب (الترجمة المباشرة) لا نترجمه مرة أخرى
         live = _live_memory()

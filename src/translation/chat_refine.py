@@ -111,7 +111,7 @@ class ChatRefine:
                 no.add(src)
                 continue
             t = restore_tokens(o, toks)
-            if t is None or not has_arabic(self.tr._unglos(t)):
+            if t is None or not has_arabic(self.tr._unglos(t)) or marks_only(self.tr._unglos(t)):
                 same.add(src)  # أعادها كما هي (استثناء القاصرين) أو أضاع رمزاً: تبقى ترجمتها السابقة
             else:
                 got[src] = self.tr.finish_tr(src, t)

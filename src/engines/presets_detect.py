@@ -119,7 +119,7 @@ class Project:
         mine = manual_load(root) if root else {}
         redo = set(s for s in label_redo(self.memory, src) if s not in mine)  # عنوان بترجمة محفوظة لا تصلح له
         return [s for s in src
-                if not self.memory.get(s) or (not has_arabic(self.memory[s]) and _has_words(s)
+                if not self.memory.get(s) or ((not has_arabic(self.memory[s]) or marks_only(self.memory[s]) and s not in mine) and _has_words(s)
                                               and known_ui(s) != self.memory[s])  # MP يبقى MP عمداً
                 or not code_intact(s, self.memory[s])  # ترجمة غيّرت الكود: تُعاد
                 or english_as_name(s, self.memory[s])  # You ← «يو»: تُعاد

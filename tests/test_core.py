@@ -8395,6 +8395,14 @@ label start:
         self.assertNotIn("Get up,", srv.memory)
         self.assertEqual(srv.memory["Stand."], "قف.")
         self.assertTrue(APP.english_redo("Get up,", "Get up،"))
+        self.assertIsNone(APP.live_saved({"Get up,": "Get up،"}, "Get up,"))
+        p = APP.Project()   # يُطلب مع «تحديث التعريب» دائماً، ولو سُجّل مراجَعاً
+        p.files = [{"path": "x", "root": None, "handler": None, "entries": [("0", "Get up,"), ("1", "Stand.")]}]
+        p.memory = {"Get up,": "Get up،", "Stand.": "قف."}
+        self.assertEqual(p.missing(), ["Get up,"])
+        tr = APP.Translator("google")
+        tr._translate = lambda texts, *_a: ({t: t.replace(",", "،") for t in texts}, [])
+        self.assertEqual(tr.translate(["Get up,"])[0], {"Get up,": "Get up,"})
         self.assertFalse(APP.english_redo("HP, MP", "HP، نقاط"))
 
     def test_menu_and_battle_words(self):
@@ -8431,6 +8439,64 @@ label start:
             return {x: {"lighthouse": "المنارة"}.get(x, tr) for x in texts}, []
         with mock.patch.object(APP.Translator, "_translate_core", core), mock.patch.object(APP.Translator, "_local_short", lambda *a, **k: {}):
             self.assertIn("<color=#f00>المنارة</color>", APP.Translator("google", source_lang="en").translate([src])[0][src])
+
+    def test_latin_names_written_as_the_game_writes_them(self):
+        mem = {"Zorimon": "زوريمون", "Mika": "ميكا", "Talk": "تكلم", "You and Mika should go.": "يجب أن تذهب أنت وMika.",
+               "WarZorimon, go!": "WarZorimon، انطلق!", "Choose the Talk command.": "اختر أمر Talk.", "Use YouTube now.": "استخدم YouTube الآن."}
+        APP.latin_repair(mem, {})
+        self.assertEqual(mem["You and Mika should go."], "يجب أن تذهب أنت وميكا.")
+        self.assertEqual(mem["WarZorimon, go!"], "وار زوريمون، انطلق!")
+        self.assertEqual(mem["Choose the Talk command."], "اختر أمر «تكلم».")
+        self.assertEqual(mem["Use YouTube now."], "استخدم YouTube الآن.")
+        mem = {"%s Ferrotan %d!" % (w, i): "%s فيروتان %d!" % (a, i) for i, (w, a) in enumerate([("Go", "اذهب"), ("Run", "اركض"), ("Hey", "مهلا"), ("Oh", "أوه"), ("Look", "انظر")])}
+        mem.update({"GoldFerrotan is back %d." % i: "عاد جولد فيروتان %d." % i for i in range(9)})
+        mem["It is GoldFerrotan."] = "إنه جولد فيروطان."
+        APP.name_forms_repair(mem)
+        self.assertEqual(mem["It is GoldFerrotan."], "إنه جولد فيروتان.")
+        mem = {"Aoi": "آوي", "Hi, Aoi!": "مرحبًا، Aoi!", "Go to the <color=#f00>music room</color>, now.": "اذهب إلى غرفة الموسيقى\n<color=#f00></color>، الآن."}
+        APP.latin_repair(mem, {})
+        self.assertEqual(mem["Hi, Aoi!"], "مرحبًا، آوي!")
+        self.assertEqual(mem["Go to the <color=#f00>music room</color>, now."], "اذهب إلى <color=#f00>غرفة الموسيقى</color>، الآن.")
+        mine = {"Hi Mika!": "مرحباً Mika!", "Mika": "ميكا"}
+        self.assertEqual(APP.latin_repair(dict(mine), mine), {})
+        self.assertEqual(APP.saved_fix("(Mika?)", "ميكا؟ (Is that ميكا?)"), "(ميكا؟)")
+        self.assertEqual(APP.saved_fix("Raises Light and Dark attacks.", "يرفع هجمات Light و Dark."), "يرفع هجمات الضوء والظلام.")
+
+    def test_gender_of_a_person_talked_about(self):
+        cast = {"Mika": "f", "Taro": "m"}
+        for src, tr, want in (
+                ("Where did Mika go?", "أين ذهب ميكا؟", "أين ذهبت ميكا؟"),
+                ("I think Mika is hiding here.", "أظن أن ميكا يختبئ هنا.", "أظن أن ميكا تختبئ هنا."),
+                ("It was Taro. Mika was held there.", "إنه تارو. كان ميكا محتجزًا هناك.", "إنه تارو. كانت ميكا محتجزة هناك."),
+                ("I know what Mika wanted.", "أعرف ما كان ميكا يريد.", "أعرف ما كانت ميكا تريد."),
+                # لا يُمس: الاسم مفعول به أو مضاف إليه، أو الفاعل غيره
+                ("He’s watching Mika.", "إنه يراقب ميكا.", None),
+                ("Saving Mika will take time.", "إنقاذ ميكا سيستغرق وقتًا.", None),
+                ("Mika’s plan worked.", "خطة ميكا نجحت.", None),
+                ("Before Mika was taken, we ran.", "قبل أن يتم أخذ ميكا، ركضنا.", None),
+                ("And Taro is your student.", "وتارو تلميذك.", None),
+                ("Taro’s stories scare me.", "قصص تارو تخيفني.", None),
+                ("He plays and Mika is watching.", "هو يلعب وميكا تشاهد.", None),
+                ("I hope Kira and Mika left.", "آمل أن كيرا وميكا رحلا.", None)):
+            self.assertEqual(APP.cast_any_line(src, tr, cast), want or tr, src)
+        lines = {"I saw Mika when she left the house %d." % i: "" for i in range(9)}
+        lines.update({"He watched Mika as he ate %d." % i: "" for i in range(9)})
+        self.assertEqual(APP.cast_near(lines, {}), {"Mika": "f"})
+
+    def test_idioms_inside_a_sentence(self):
+        for src, tr, want in (
+                ("Everyone’s on edge today.", "الجميع على حافة الهاوية اليوم.", "الجميع في توتر اليوم."),
+                ("He stood on edge of the roof.", "وقف على حافة السطح.", None),
+                ("We are on the\nsame page now.", "نحن على نفس\nالصفحة الآن.", "نحن على رأي واحد الآن."),
+                ("Is everyone on board the ship?", "هل الجميع على متن السفينة؟", None),
+                ("Hmm, if you say so...", "همم، إذا قلت ذلك...", "همم، كما تقول..."),
+                ("If you say so, I will believe it.", "إذا قلت ذلك، سأصدقه.", None),
+                ("You’re beating yourself up, Mika.", "أنت تضربين نفسك، ميكا.", "أنت تلومين نفسك، ميكا."),
+                ("So long, Taro!", "طويلا، تارو!", "وداعًا، تارو!"),
+                ("It took so long.", "استغرق وقتا طويلا.", None),
+                ("Hang in there, Mika!", "انتظر هناك، ميكا!", "اصمد، ميكا!"),
+                ("You bet we are!", "أنت تراهن أننا كذلك!", "بالتأكيد!")):
+            self.assertEqual(APP.saved_fix(src, tr), want or tr, src)
 
     def test_stray_mark_is_removed(self):
         self.assertEqual(APP.saved_fix("(That bell!)", "⟦0⟧ (ذلك الجرس!)"), "(ذلك الجرس!)")

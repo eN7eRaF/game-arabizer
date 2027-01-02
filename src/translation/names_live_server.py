@@ -537,7 +537,7 @@ def live_saved(memory, text):
     if known_ui(text) or looks_like_name(text):
         return live_finish(text, known_ui(text) or name_translit(text))
     t = memory.get(text)
-    return live_finish(text, t) if t and not names_wrong(text, t) else None
+    return live_finish(text, t) if t and not marks_only(t) and not names_wrong(text, t) else None
 
 
 class LiveServer:
