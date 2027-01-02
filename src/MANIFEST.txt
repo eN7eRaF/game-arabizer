@@ -21,6 +21,7 @@ translation/speech_sounds.py
 translation/misread_words.py
 translation/fuck_words.py
 translation/slang_words.py
+translation/cast_gender.py
 translation/google_lines.py
 engines/presets_detect.py
 engines/html_unreal_wolf.py

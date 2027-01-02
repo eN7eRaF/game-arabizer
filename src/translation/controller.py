@@ -518,6 +518,11 @@ def _known_ui_typo(core):
     return hits.pop() if len(hits) == 1 else None
 
 
+# مسار ملف («images/CG/a 2.png») أو رسالة Ren'Py للمطوّر («Image 'x' not found.»، «game/script.rpy 2831»)، لا كلام للاعب
+_DEV_TEXT = re.compile(r"""(?:[\w\-.()\[\]%{}&+]+(?: [\w\-.()\[\]%{}&+,]+)*[/\\])*[\w\-.()\[\]%{}&+]+(?:,? [\w\-.()\[\]%{}&+]+){0,7}\.(?:png|jpe?g|webp|gif|ogg|mp3|wav|opus|m4a|webm|mp4|avi|ogv|json|ttf|otf|rpyc?)(?: \d+)?"""
+                       r"""|(?:Image|Label|Sound|Font|File|Screen) ['"“‘].{1,120}['"”’] (?:is )?not found\.?""")
+
+
 def known_ui(s):
     """ترجمة ثابتة لعبارة قائمة شائعة (مع الإبقاء على المسافات حولها)، أو None."""
     if not s:
@@ -527,6 +532,8 @@ def known_ui(s):
         return None
     if core == "G" or core in GAME_ABBR or core.upper() in GAME_ABBR:
         return s  # G (العملة) وMP وHP وLV تبقى كما هي
+    if ("." in core or "not found" in core) and _DEV_TEXT.fullmatch(core):
+        return s  # اسم ملف أو رسالة للمطوّر: لا يُترجم
     import unicodedata
     if len(core) == 1 and not core.isascii() and not unicodedata.category(core).startswith("Lo"):
         return s  # رمز وحده (α، ★، →): المترجم يكتبه كلمة («ألفا»)
@@ -611,6 +618,7 @@ def translate_project(proj, cfg, cb, todo=None, draft_root=None):
         cb.status("جارٍ ترجمة %d نص... (يمكنك الإيقاف في أي وقت، وما تُرجم يُحفظ)" % len(todo))
         res, errs = make_translator(cfg, draft_root).translate(todo, progress=cb.progress, stop=cb.stop)
     proj.memory.update(res)
+    cast_repair(proj.memory, _mine)  # بعد اكتمال النصوص: منها يُعرف جنس كل شخصية
     _strength_step(proj, cfg, cb, draft_root, res)
     label_checked_add((s, t) for s, t in res.items() if _is_short_ui(s))
     for s, e in errs[:10]:

@@ -8222,6 +8222,42 @@ class MisreadWords(unittest.TestCase):
                         ("The child sat on his ass", "حمار"), ("Holy water", "الماء المقدس"), ("Don't screw this up", "لا المسمار هذا")):
             self.assertEqual(APP.saved_fix(src, tr), tr, src)
 
+    def test_developer_text_stays(self):
+        """أسماء الملفات ورسائل Ren'Py للمطوّر لا تُرسل للمترجم، وما تُرجم منها قديماً يرجع كما كان."""
+        for s in ("images/CG/scene one 2.png", "door.ogg", "UI/menu icon hl.webp", "game/script.rpy 2831", "Image 'side anna happy' not found."):
+            self.assertEqual(APP.known_ui(s), s)
+        for s in ("Look at this. mp3 players are old", "Key not found.", "Open the file.", "{image=gold.png} 50 coins", "He said the image was not found."):
+            self.assertIsNone(APP.known_ui(s), s)
+        with mock.patch.object(APP.Translator, "_translate", side_effect=AssertionError("أُرسل للمترجم")):
+            self.assertEqual(APP.Translator("google").translate(["images/a b.png"]), ({"images/a b.png": "images/a b.png"}, []))
+
+    def test_cast_gender(self):
+        """«Aiko يبتسم»: جنس الشخصية من نصوص اللعبة نفسها (she/he مع اسمها)، وما لم يتضح يبقى."""
+        mem = {"Aiko said she is tired %d" % i: "قالت ايكو إنها متعبة" for i in range(5)}
+        mem.update({"I saw Derek, he is tall %d" % i: "رأيت ديريك، إنه طويل" for i in range(5)})
+        mem.update({"Then Water said she is wet %d" % i: "قالت ووتر إنها مبللة" for i in range(5)})
+        cases = (("Aiko smiles.", "ايكو يبتسم.", "ايكو تبتسم."), ("Aiko looked at me.", "نظر ايكو إلي.", "نظرت ايكو إلي."), ("Aiko grabs it and starts to run.", "ايكو يمسك به ويبدأ بالركض.", "ايكو تمسك به وتبدأ بالركض."),
+                 ("Aiko leaves while waving.", "ايكو يغادر وهو يلوح.", "ايكو تغادر وهي تلوح."), ("Derek opens the door.", "ديريك تفتح الباب.", "ديريك يفتح الباب."), ("She blushed again.", "احمر خجلا مرة أخرى.", "احمرت خجلا مرة أخرى."),
+                 ("She licks it.", "انها يلعقه.", "انها تلعقه."))
+        same = (("Derek stopped.", "توقف ديريك."), ("Suki smiles.", "سوكي يبتسم."), ("Aiko smiles.", "ايكو تبتسم."), ("Water flows here.", "يتدفق الماء هنا."), ("She has to go.", "يجب أن تذهب."), ("She had a job.", "كان لديها عمل."),
+                ("She sucks.", "إنها سيئة."), ("Aiko's brother smiles.", "يبتسم شقيق ايكو."), ("She never saw him.", "لم يسبق لها أن رأته."), ("He took control.", "سيطر على الوضع."))
+        mem.update({s: t for s, t, _ in cases})
+        before = dict(mem, **{s: t for s, t in same if s not in mem})
+        mem = dict(before)
+        mine = {"Aiko smiles.": "ايكو يبتسم."}
+        APP.sounds_repair(mem, mine)
+        self.assertEqual(mem["Aiko smiles."], "ايكو يبتسم.")       # كتبها اللاعب بيده
+        APP.sounds_repair(mem)
+        for src, _old, new in cases:
+            self.assertEqual(mem[src], new, src)
+        for src, tr in same:
+            if src != "Aiko smiles.":
+                self.assertEqual(mem[src], tr, src)
+        self.assertEqual(APP.cast_repair(mem), {})                  # مرة ثانية: لا شيء
+        shared = dict(before)
+        APP.sounds_repair(shared, one_game=False)
+        self.assertEqual(shared["Derek opens the door."], "ديريك تفتح الباب.")
+
     def test_load(self):
         for src, old, new in (("So good you'll shoot a big fat load...", "ستطلق كمية كبيرة من الدهون...", "ستطلق كمية كبيرة من المني..."), ("Ready for my load, slut?", "على استعداد لتحميل بلدي، وقحة؟", "على استعداد لسائلي، وقحة؟"),
                               ("It’s a fat stack.", "فهي كومة من الدهون.", "فهي كومة كبيرة."), ("Swallow my load.", "ابتلع حملي.", "ابتلع سائلي.")):
