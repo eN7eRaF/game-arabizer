@@ -57,7 +57,7 @@ def _cast_same(name, word):
 def cast_learn(texts):
     """{الاسم: f أو m} من نصوص اللعبة: كم مرة جاء she أو he مع الاسم وحده في سطر. الاسم الذي يُكتب أيضاً كلمة عادية (water) يُترك."""
     seen, low, high, his = {}, collections.Counter(), collections.Counter(), {}
-    for t in texts:
+    for t in paced(texts):
         if not isinstance(t, str) or len(t) > 600:
             continue
         low.update(re.findall(r"\b[a-z]{3,}\b", t))
@@ -207,7 +207,7 @@ def cast_fix(src, tr, cast):
 def cast_repair(mem, mine=None):
     """يصحح جنس فعل الشخصيات في ترجمات لعبة واحدة في مكانها، إلا ما كتبه اللاعب بيده. يعيد {النص: ترجمته الجديدة}."""
     cast, fixed = cast_learn(mem), {}
-    for k, v in mem.items():
+    for k, v in paced(mem.items()):
         new = cast_fix(k, v, cast)
         if new != v and (mine or {}).get(k) != v:
             fixed[k] = new

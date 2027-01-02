@@ -35,8 +35,33 @@ def _own_join(word, pron):
     return pre + core + pron
 
 
+# الألقاب: Your Highness «صاحب السمو الخاص بك» ← «سموك». بلا «صاحب» ولا «صاحبة»: الإنجليزية لا تقول أمير هو أم أميرة
+_TITLE_SRC = re.compile(r"\byour (?:royal |imperial |serene )?(highness|majesty|excellency)\b|\b(?:Your|YOUR) (Grace|GRACE)\b(?! (?:and|is|of)\b)", re.I)
+_TITLE_GRACE = re.compile(r"\bY(?:our|OUR) G(?:race|RACE)\b")
+_TITLE_AR = {"highness": "سموك", "majesty": "جلالتك", "excellency": "سعادتك", "grace": "سموك"}
+_TITLE_OTHER = re.compile(r"\b(?:his|her|their) (?:royal |imperial )?(?:highness|majesty|excellency|grace)", re.I)
+_TITLE_BAD = re.compile(r"(?<![ء-ي])(?:(?:أيها |يا )?([وف]?[لب]?)صاحبة? (?:السمو|الجلالة|السعادة|المعالي|الفخامة|النعمة)(?: (?:الملكي|الإمبراطوري)ة?)?( الخاصة? بكم?)?|(?:يا )?([وف]?[لب]?)نعمتكم?())(?![ء-ي])")
+
+
+def title_fix(src, tr):
+    """ألقاب المخاطَب بصيغة واحدة تصح للذكر والأنثى. السطر الذي فيه صاحب لقب آخر (his Majesty) لا يُصحَّح منه إلا «الخاص بك»."""
+    if "صاحب" not in tr and "نعمت" not in tr or not isinstance(src, str):
+        return tr
+    kinds = {(m.group(1) or "grace").lower() for m in _TITLE_SRC.finditer(src) if m.group(1) or _TITLE_GRACE.search(m.group(0))}
+    if len(kinds) != 1:
+        return tr
+    kind, other = kinds.pop(), _TITLE_OTHER.search(src)
+
+    def put(m):
+        if other and not m.group(2) or m.group(3) is not None and kind != "grace":
+            return m.group(0)
+        return (m.group(1) or m.group(3) or "") + _TITLE_AR[kind]
+    return _TITLE_BAD.sub(put, tr)
+
+
 def own_fix(src, tr):
     """«هاتفك» مكان «الهاتف الخاص بك». ما بينه وبين «الخاص» أكثر من وصف واحد، أو لا يُعرف أنه وصف، يبقى."""
+    tr = title_fix(src, tr) if isinstance(tr, str) else tr
     if not isinstance(tr, str) or "الخاص" not in tr:
         return tr
 

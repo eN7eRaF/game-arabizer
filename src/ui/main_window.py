@@ -353,7 +353,6 @@ class Main(QtWidgets.QMainWindow):
                         unity_clean_autotr(g_["path"])
                     except Exception:  # noqa
                         pass
-        threading.Thread(target=_clean_unity_all, daemon=True).start()
         if self.live.start():
             self.live_lbl.setText("جاهزة لألعاب Unity وRen'Py وRPG Maker وGodot وUnreal وWOLF.")
         else:
@@ -369,10 +368,12 @@ class Main(QtWidgets.QMainWindow):
         QtCore.QTimer.singleShot(60000, self.low_disk_check)
 
         def _upgrade():
-            n = renpy_upgrade_all(lambda m: None)
-            if n:
-                self.bridge.ui.emit(lambda: self.statusBar().showMessage(
-                    "✔ حُدِّث التعريب والخط العربي في %d لعبة Ren'Py" % n, 10000))
+            with quiet_work():  # واحد بعد الآخر وعلى مهل: معاً كانت الواجهة تتجمّد ثواني بعد كل إصدار
+                n = renpy_upgrade_all(lambda m: None)
+                if n:
+                    self.bridge.ui.emit(lambda: self.statusBar().showMessage(
+                        "✔ حُدِّث التعريب والخط العربي في %d لعبة Ren'Py" % n, 10000))
+                _clean_unity_all()
         threading.Thread(target=_upgrade, daemon=True).start()
         QtCore.QTimer.singleShot(4000, self.resume_refines)
         QtCore.QTimer.singleShot(2500, self.track_moved_games)

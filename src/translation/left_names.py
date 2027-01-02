@@ -9,13 +9,13 @@ _LEFT_KEEP = set("Windows Microsoft Nintendo Sony Steam Xbox PlayStation Switch 
 def names_written(mem):
     """{الاسم: كتابته العربية} لما بقي منه لاتينياً في سطر. الكتابة = كلمة تشبهه حروفاً، ولا تكاد تأتي إلا في أسطره."""
     left, rows, total, low, high = collections.Counter(), {}, collections.Counter(), collections.Counter(), collections.Counter()
-    for k, v in mem.items():
+    for k, v in paced(mem.items()):
         if isinstance(k, str) and isinstance(v, str) and len(k) < 1500 and re.search("[A-Z]", k) and re.search("[ء-ي]", v):
             left.update({n for n in re.findall(r"\b[A-Z][a-z]{2,}\b", v) if n in k})
     want = {n for n in left if n not in _CAST_NOT and n not in _LEFT_KIN and n not in _LEFT_KEEP and n.lower() not in _PLAIN_WORDS and _cast_bones(n)}
     if not want:
         return {}
-    for k, v in mem.items():
+    for k, v in paced(mem.items()):
         if not isinstance(k, str) or not isinstance(v, str) or len(k) >= 1500:
             continue
         words = set(re.findall("[ء-ي]{2,}", v))
@@ -57,7 +57,7 @@ def left_names_fix(src, tr, names):
 def left_names_repair(mem, mine=None):
     """يكتب الأسماء الباقية في ترجمات لعبة واحدة في مكانها، إلا ما كتبه اللاعب بيده. يعيد {النص: ترجمته الجديدة}."""
     names, fixed = names_written(mem), {}
-    for k, v in mem.items():
+    for k, v in paced(mem.items()):
         new = left_names_fix(k, v, names)
         if new != v and (mine or {}).get(k) != v:
             fixed[k] = new

@@ -17,6 +17,7 @@ engines/system4.py
 engines/electron_js.py
 engines/pgmmv.py
 translation/translator.py
+translation/quiet_repair.py
 translation/speech_sounds.py
 translation/misread_words.py
 translation/fuck_words.py

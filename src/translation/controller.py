@@ -396,7 +396,7 @@ def unity_clean_autotr(root, wrap=None):
             live = json.load(open(os.path.join(CACHE_DIR, "live_memory.json"), encoding="utf-8"))
         except Exception:  # noqa
             live = {}
-    for ln in lines:
+    for ln in paced(lines):
         _m = re.search(r"(?<!\\)=", ln)
         if _m and not ln.startswith("//"):
             k = ln[:_m.start()]  # المفتاح قد يحوي «\=» (وسوم <color\=#…>)

@@ -111,6 +111,7 @@ STORAGE_DIRS = {
     "icons": ("app", "أيقونة البرنامج", "الواجهة", "self", "never"),
     "shortcut-icons": ("app", "أيقونات اختصارات الألعاب", "اختصارات الألعاب", "self", "never"),
     "*.svg": ("app", "رسوم الواجهة", "الواجهة", "self", "never"),
+    "fixed_files.json": ("app", "ما صُحّح من ترجمات محفوظة", "الترجمة", "self", "never"),
     "label_checked.json": ("app", "ما فُحص من أسماء", "الترجمة", "self", "never"),
     "mac_bundle.txt": ("app", "مكان التطبيق", "التحديث", "self", "never"),
     "restart.flag": ("app", "علامة إعادة التشغيل", "التحديث", "self", "never"),
