@@ -39,3 +39,16 @@ void *hook_import(const char *dll, const char *fn, void *to) {
     }
     return 0;
 }
+
+int hook_data(void *was, void *to) {
+    BYTE *b = (BYTE *)GetModuleHandleW(0);
+    IMAGE_NT_HEADERS *nt = (void *)(b + ((IMAGE_DOS_HEADER *)b)->e_lfanew);
+    IMAGE_SECTION_HEADER *s = IMAGE_FIRST_SECTION(nt);
+    int i, n = 0;
+    for (i = 0; i < nt->FileHeader.NumberOfSections; i++, s++) {
+        void **p = (void **)(b + s->VirtualAddress), **end = p + s->Misc.VirtualSize / sizeof *p;
+        if (!(s->Characteristics & IMAGE_SCN_MEM_WRITE) || s->Characteristics & IMAGE_SCN_MEM_EXECUTE) continue;
+        for (; p < end; p++) if (*p == was) { *p = to; n++; }
+    }
+    return n;
+}

@@ -4,7 +4,8 @@
    D <رقم الكائن>                  ارسم إطاراً واطبع ما ظهر
    W <رقم الكائن> <ملي ثانية>      ارسم كل 5 ملي ثانية حتى يتغير المعروض أو ينتهي الوقت
    M <رقم الكائن> <رقم آخر>        انقل الكائن إلى مكان آخر في الذاكرة كما يفعل محرك 2.20
-   G <رمز الحرف بالست عشري>        عرض الحرف كما ترسمه GDI */
+   G <رمز الحرف بالست عشري>        عرض الحرف كما ترسمه GDI
+   R <رمز الحرف بالست عشري>        هل يجده المحرك في خط لاتيني؟ ما لا يجده في نطاقات الخط لا يرسمه */
 #include <windows.h>
 #include <mmsystem.h>
 #include <stdio.h>
@@ -87,6 +88,20 @@ static int paint(Text *o, DWORD on) {
 #endif
 }
 
+/* كالمحرك: يأخذ عنوان الدالة وقت التشغيل ويسألها عن نطاقات الخط قبل رسم أي حرف */
+typedef DWORD(WINAPI *Ranges)(HDC, LPGLYPHSET);
+static Ranges ranges_early, ranges_late;
+static Ranges ranges_find(void) { return (Ranges)(void *)GetProcAddress(GetModuleHandleW(L"gdi32.dll"), "GetFontUnicodeRanges"); }
+static int in_font(Ranges f, HDC d, WCHAR w) {
+    DWORD i, n = f(d, 0);
+    GLYPHSET *g = malloc(n);
+    int found = 0;
+    if (!n || f(d, g) != n || g->cbThis != n) return -1;
+    for (i = 0; i < g->cRanges; i++) if (w >= g->ranges[i].wcLow && w < g->ranges[i].wcLow + g->ranges[i].cGlyphs) found = 1;
+    free(g);
+    return found;
+}
+
 int main(void) {
     static Text text[8];
     static char line[40000], was[20000];
@@ -95,10 +110,13 @@ int main(void) {
     int i, k, ms;
     HDC d = CreateCompatibleDC(0);
     HFONT font = CreateFontW(-100, 0, 0, 0, 400, 0, 0, 0, SHIFTJIS_CHARSET, 0, 0, 0, 0, L"MS Gothic");
+    HFONT latin = CreateFontW(-100, 0, 0, 0, 400, 0, 0, 0, DEFAULT_CHARSET, 0, 0, 0, 0, L"Arial");
     SelectObject(d, font);
+    ranges_early = ranges_find();
     setvbuf(stdout, 0, _IONBF, 0);
     for (i = 0; i < 8; i++) text[i].shown.cap = text[i].source.cap = text[i].drawn.cap = 15;
     if (!f || !timeGetTime()) return 2;
+    ranges_late = ranges_find();
     timeBeginPeriod(1);
     while (fgets(line, sizeof line, f)) {
         char *hex = line + 4;
@@ -111,6 +129,13 @@ int main(void) {
             GetTextExtentPoint32W(d, &w, 1, &z);
             if (!TextOutW(d, 0, 0, &w, 1)) z.cx = -1;
             printf("glyph %x %d %ld\n", w, g.gmCellIncX, z.cx);
+            continue;
+        }
+        if (line[0] == 'R') {
+            WCHAR w = (WCHAR)strtol(line + 2, 0, 16);
+            SelectObject(d, latin);
+            printf("range %x %d %d\n", w, in_font(ranges_early, d, w), in_font(ranges_late, d, w));
+            SelectObject(d, font);
             continue;
         }
         o = &text[(line[2] - '0') & 7];
