@@ -8257,6 +8257,77 @@ class MisreadWords(unittest.TestCase):
         for tr in ("المني الخاص بك", "ضرب الرجل الكرة الخاص به", "زي الخادمة الخاص بها", "الجزء الخاص بك", "الشاي الخاص بي", "حساب خاص بك", "المقهى الخاص بك", "المهندسين الخاصين بك", "على الأقل الخاص"):
             self.assertEqual(APP.own_fix("", tr), tr)
 
+    def test_roman_numbers(self):
+        """«I , II , III يقرأ الI انا ، ٢ ، ٣» (ملاحظة مؤيد 2027-01-02): كلها 1 و2 و3، وI الضمير يبقى."""
+        for src, tr, new in (("Fishing I", "صيد السمك أنا", "صيد السمك 1"), ("Fishing II", "صيد السمك ٢", "صيد السمك 2"), ("Fishing III", "الصيد الثالث", "الصيد 3"), ("Demon Form III", "شكل الشياطين III", "شكل الشياطين 3"),
+                             ("Taunt I!", "تهكم أنا!", "تهكم 1!"), ("Tornado I", "عاصفة١", "عاصفة 1"), ("CASTLE - I", "القلعة - أنا", "القلعة - 1"), ("Statue of the Gods I", "تمثال الآلهة أنا", "تمثال الآلهة 1"),
+                             ("II", "ثانيا", "2"), ("I", "أنا", "I"), ("Ava Wallpaper II", "آفا خلفية رقم 2", "آفا خلفية 2")):
+            self.assertEqual(APP.saved_fix(src, tr), new)
+            self.assertEqual(APP.saved_fix(src, new), new)
+        for src, tr in (("Neither am I.", "ولا أنا."), ("You and I", "أنت وأنا"), ("I-I...", "أنا-أنا..."), ("But I...", "لكن أنا..."), ("Why Can't I", "لماذا لا أستطيع أنا"), ("D-Pad X", "دي باد اكس"), ("her dress. I", "فستانها. أنا"),
+                        ("pray to a Mother I", "الصلاة على الأم أنا"), ("Chapter III", "الفصل الثالث"), ("King Droglian IX", "الملك دروجليان التاسع"), ("Henry VIII", "هنري الثامن"), ("V", "V"), ("UNENT I", "UNENT I")):
+            self.assertEqual(APP.saved_fix(src, tr), tr)
+        mem = {"Shower with mom I": "دش مع أمي أنا", "Shower with mom II": "دش مع أمي ثانيا", "Yoga pose I": "وضعية اليوجا", "Yoga pose II": "وضعية اليوجا ٢", "Yoga pose V": "وضعية اليوجا V",
+               "I": "أنا", "II": "٢", "Sad I": "حزين أنا", "the night I": "الليلة أنا", "Stun I": "صاعق أنا", "Stun II": "صاعق ٢"}
+        APP.sounds_repair(mem, {"Stun I": "صاعق أنا"})
+        self.assertEqual(list(mem.values()), ["دش مع أمي 1", "دش مع أمي 2", "وضعية اليوجا 1", "وضعية اليوجا 2", "وضعية اليوجا 5", "1", "2", "حزين 1", "الليلة أنا", "صاعق أنا", "صاعق 2"])
+
+    def test_talk_gender(self):
+        """«هل تعرفين، لينا؟»: جنس المخاطَب من النداء، والمتكلم من اسمه في ملفات اللعبة. ما لم يُعرف يبقى."""
+        mem = {"She likes it, said Lena %d" % i: "تحبه، قالت لينا %d" % i for i in range(5)}
+        mem.update({"Lena smiled as she sat %d" % i: "ابتسمت لينا وهي تجلس %d" % i for i in range(5)})
+        rows = (("Are you ready, Lena?", "هل أنت جاهز يا لينا؟", "هل أنت جاهزة يا لينا؟"), ("Do you know him, Mom?", "هل تعرف ذلك يا أمي؟", "هل تعرفين ذلك يا أمي؟"), ("Don't worry, Lena.", "لا تقلق يا لينا.", "لا تقلقي يا لينا."),
+                ("You don't know me, Lena.", "أنت لا تعرفني يا لينا.", "أنت لا تعرفينني يا لينا."), ("I want you to help me, Mom.", "أريدك أن تساعدني يا أمي.", "أريدك أن تساعديني يا أمي."), ("Look at this, Lena...", "انظر إلى هذا يا لينا...", "انظري إلى هذا يا لينا..."),
+                ("Let me go, Lena!", "دعني أذهب يا لينا!", "دعيني أذهب يا لينا!"), ("I'm your sister, and I'm tired.", "أنا أختك، وأنا متعب.", "أنا أختك، وأنا متعبة."),
+                # تبقى: لا نداء، والفاعل غيرها، ووصف الحركة، والضمير لرجل، وصوت في أول السطر
+                ("Are you ready?", "هل أنت جاهز؟", None), ("Does your dog know it, Mom?", "هل تعرف كلبتك ذلك يا أمي؟", None), ("(smiles) Love you too, Mom.", "(تبتسم) أحبك أيضا يا أمي.", None), ("I am sure my sister loves me.", "أنا متأكد أن أختي تحبني.", None),
+                ("Hmmm, look at that, man!", "هممم، انظر إلى ذلك يا رجل!", None), ("You, Lena, and I are ready.", "أنت ولينا وأنا جاهز.", None))
+        mem.update({s: t for s, t, _ in rows})
+        APP.talk_repair(mem)
+        for s, t, new in rows:
+            self.assertEqual(mem[s], new or t)
+        self.assertEqual(APP.talk_repair(mem), {})
+        near = [("Hello.", "Lena"), ("Come with me, [pal].", "Mark"), ("Evan, come with me.", "Mark"), ("Come with me.", "Mark"), ("Don't you know?", "Mark"), ("Fine.", "Lena"), ("Go.", "Lena")]
+        self.assertEqual([APP.talk_cast(near, {}).get(t, (0, 0))[1] for t, _ in near[1:5]], [0, 0, "f", "f"])
+        self.assertEqual(APP.talk_fix("Don't you know?", "ألا تعرف؟", None, "f"), "ألا تعرفين؟")
+        self.assertEqual(APP.name_gender("Silver Jane", {}), "f")
+        g = tempfile.mkdtemp()
+        _write(os.path.join(g, "script.rpy"), """define l = Character("Lena", color="#fff")
+define m = Character("[hero]")
+define c = Character("[claire]")
+default hero = "Mark"
+label start:
+    "The day began."
+    l happy "I'm so happy."
+    m "Are you sure?"
+    l "I was worried." with dissolve
+    m "I'm glad."
+    "He left."
+    "Night came."
+    c "Bye."
+""")
+        said = []
+        APP.renpy_extract(g, said=said)
+        self.assertEqual(said, [("The day began.", None), ("I'm so happy.", "Lena"), ("Are you sure?", "Mark"), ("I was worried.", "Lena"), ("I'm glad.", "Mark"), ("He left.", None), ("Night came.", None), ("Bye.", "Claire")])
+        mem.update({"I'm so happy.": "أنا سعيد جدا.", "I was worried.": "كنت قلقا.", "Are you sure?": "هل أنت متأكد؟", "I'm glad.": "أنا سعيد."})
+        APP.talk_repair(mem, {"I was worried.": "كنت قلقا."}, said)
+        self.assertEqual([mem[t] for t, _ in said[1:5]], ["أنا سعيدة جدا.", "هل أنت متأكدة؟", "كنت قلقا.", "أنا سعيد."])
+
+    def test_english_left(self):
+        """جملة بقيت بالإنجليزية وسط الترجمة تُطلب وحدها، واسم لم يُكتب بالعربية أبداً يُكتب بها."""
+        src, tr = "Hahaha this is so much fun...! {w}I love it.", "هاهاها this is so much fun...! {w}أحبه."
+        self.assertEqual(APP.english_runs(src, tr), ["this is so much fun"])
+        self.assertEqual(APP.english_runs_put(src, tr, {"this is so much fun": "هذا ممتع جدا."}), "هاهاها هذا ممتع جدا...! {w}أحبه.")
+        for s, t in (("Oh, comme c'est beau!", "أوه، comme c'est beau!"), ("Made with Ren Py", "صُنع بـ Made with Ren Py"), ("Copyright of the copyright owner and you", "حقوق of the copyright owner and you")):
+            self.assertEqual(APP.english_runs(s, t), [])
+        self.assertTrue(APP.english_redo("You {i}did{/i} it", "أنت {i}did{/i} فعلتها"))
+        self.assertFalse(APP.english_redo("You {i}did{/i} it", "أنت {i}فعلتها{/i}"))
+        mem = {"I told Roxxy that %d" % i: "أخبرت Roxxy بذلك %d" % i for i in range(5)}
+        mem.update({"Open the Vault now %d" % i: "افتح Vault الآن %d" % i for i in range(5)})
+        APP.left_names_repair(mem)
+        self.assertEqual(mem["I told Roxxy that 1"], "أخبرت روكسي بذلك 1")
+        self.assertEqual(mem["Open the Vault now 1"], "افتح Vault الآن 1")
+
     def test_titles(self):
         """Your Highness ← «سموك» للأمير والأميرة، واللقب الذي ليس للمخاطَب والكلمة العادية يبقيان."""
         for src, tr, new in (("Yes, Your Highness.", "نعم، صاحب السمو الخاص بك.", "نعم، سموك."), ("Your Highness ...", "صاحب السمو الخاص بك ...", "سموك ..."), ("Thank you, your Majesty!", "شكرا يا صاحب الجلالة!", "شكرا جلالتك!"),

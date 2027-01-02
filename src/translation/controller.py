@@ -579,25 +579,28 @@ def _strength_step(proj, cfg, cb, root, fresh):
         _diag("strength: %r" % ex)
 
 
-def translate_project(proj, cfg, cb, todo=None, draft_root=None):
+def translate_project(proj, cfg, cb, todo=None, draft_root=None, said=()):
     _mine = manual_load(draft_root) if draft_root else {}
     for _s in list(proj.sources()):  # العبارات الشائعة بترجمتها الصحيحة دائماً (وتصحيح أي ترجمة خاطئة سابقة)
         _k = known_ui(_s)
         if _k and _s not in _mine:  # إلا ما صحّحه المستخدم بيده
             proj.memory[_s] = _k
     sounds_repair(proj.memory, _mine, {x[0].lower() for x in list(cfg.get("glossary") or []) + names_glossary(draft_root) if x and x[0]})
-    for _s in list(proj.memory):  # ترجمة قديمة بقيت فيها كلمة إنجليزية بين وسمَي تأكيد: تُترجم من جديد
-        if _s not in _mine and tag_word_left(_s, proj.memory.get(_s)):
-            del proj.memory[_s]
+    _old, _seen = {}, _label_checked()
+    for _s, _t in list(proj.memory.items()) if todo is None else ():  # بقيت فيها كلمة إنجليزية بين وسمَي تأكيد أو جملة: تُترجم من جديد مرة واحدة
+        if _s not in _mine and english_redo(_s, _t) and "%s\t%s" % (_s, _t.strip()) not in _seen:
+            _old[_s] = proj.memory.pop(_s)
     if todo is None:  # ما تُرجم أثناء اللعب (الترجمة المباشرة) لا نترجمه مرة أخرى
         live = _live_memory()
         if live:
             for _s in proj.missing():
                 _t = live.get(_s)
-                if _t and has_arabic(_t) and code_intact(_s, _t) and not tag_word_left(_s, _t) and _repair_pct(_s, _t):
+                if _t and has_arabic(_t) and code_intact(_s, _t) and not english_redo(_s, _t) and _repair_pct(_s, _t):
                     proj.memory[_s] = _t
     todo = proj.missing() if todo is None else list(todo)
     if not todo:
+        if said:   # لا جديد يُترجم، لكن ملفات اللعبة تقول من يتكلم
+            game_repair(proj.memory, _mine, said)
         _strength_step(proj, cfg, cb, draft_root, ())
         return 0, 0
     cb.stop.clear()
@@ -618,7 +621,10 @@ def translate_project(proj, cfg, cb, todo=None, draft_root=None):
         cb.status("جارٍ ترجمة %d نص... (يمكنك الإيقاف في أي وقت، وما تُرجم يُحفظ)" % len(todo))
         res, errs = make_translator(cfg, draft_root).translate(todo, progress=cb.progress, stop=cb.stop)
     proj.memory.update(res)
-    game_repair(proj.memory, _mine)  # بعد اكتمال النصوص: منها يُعرف جنس كل شخصية وكتابة اسمها
+    for _s in _old:   # لم تصل ترجمتها الجديدة: القديمة أفضل من لا شيء
+        proj.memory.setdefault(_s, _old[_s])
+    label_checked_add((_s, _t) for _s, _t in res.items() if english_redo(_s, _t))
+    game_repair(proj.memory, _mine, said)  # بعد اكتمال النصوص: منها يُعرف جنس كل شخصية وكتابة اسمها
     _strength_step(proj, cfg, cb, draft_root, res)
     label_checked_add((s, t) for s, t in res.items() if _is_short_ui(s))
     for s, e in errs[:10]:

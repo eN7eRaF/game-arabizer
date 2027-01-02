@@ -204,9 +204,9 @@ def cast_fix(src, tr, cast):
     return "".join(x + y for x, y in zip(b, seps + [""]))
 
 
-def cast_repair(mem, mine=None):
+def cast_repair(mem, mine=None, cast=None):
     """يصحح جنس فعل الشخصيات في ترجمات لعبة واحدة في مكانها، إلا ما كتبه اللاعب بيده. يعيد {النص: ترجمته الجديدة}."""
-    cast, fixed = cast_learn(mem), {}
+    cast, fixed = cast_learn(mem) if cast is None else cast, {}
     for k, v in paced(mem.items()):
         new = cast_fix(k, v, cast)
         if new != v and (mine or {}).get(k) != v:

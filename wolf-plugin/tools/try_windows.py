@@ -69,7 +69,7 @@ def pe_info(path):
 pe_info(exe)
 app = try_server.program()
 app.LIVE_PORT = 47821
-app._fresh_file = lambda *_a: os.path.join(HERE, "..", "build", "winmm.dll")
+app._fresh_file = lambda *_a: os.path.join(HERE, "t", "winmm.dll")
 app.lib_load = lambda: [{"engine": "wolf", "path": root}]
 print("why_not", repr(app.wolf_live_why_not(root)))
 print("install", app.install_wolf_live({"engine": "wolf", "root": root}))
@@ -176,7 +176,7 @@ def play(tag, n, plugin=True):
 import shutil  # noqa: E402
 dll = os.path.join(root, "winmm.dll")
 shutil.move(dll, dll + ".off")
-play("bare", 2, False)
+play("bare", 1, False)
 shutil.move(dll + ".off", dll)
 play("a", 14)
 live.stop()

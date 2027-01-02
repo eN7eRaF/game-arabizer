@@ -709,15 +709,15 @@ FAITHFUL_RULE = (
     "The one exception: if a string sexualizes a minor, return that string unchanged. ")
 
 
-_EMPH_SPAN = re.compile(r"<(i|b|u|em|strong)>([^<>\n]{1,40})</\1>", re.I)
+_EMPH_SPAN = re.compile(r"[<{](i|b|u|em|strong)[>}]([^<>{}\n]{1,40})[<{]/\1[>}]", re.I)
 
 
 def tag_word_left(src, tr):
     """هل بقيت كلمة إنجليزية عادية (حرف صغير أولها، لا اسم) بين وسمَي تأكيد في الترجمة كما في الأصل؟"""
     for m in _EMPH_SPAN.finditer(src or ""):
         inner = m.group(2).strip()
-        if re.fullmatch(r"[a-z][a-z' ]{0,30}", inner) and re.search(
-                r"<%s>\s*%s\s*</%s>" % (m.group(1), re.escape(inner), m.group(1)), tr or "", re.I):
+        if re.fullmatch(r"[a-z][a-z'’ ]{0,30}", inner) and not is_sound(inner) and re.search(
+                r"[<{]%s[>}]\s*%s\s*[<{]/%s[>}]" % (m.group(1), re.escape(inner), m.group(1)), tr or "", re.I):
             return True
     return False
 
@@ -1151,6 +1151,14 @@ class Translator:
                 v2 = res2.get(u)
                 if v2 and has_arabic(v2):
                     out[k] = self.finish_tr(k, v2)
+        runs = list(dict.fromkeys(r for k, v in out.items() for r in english_runs(k, v)))
+        if runs and not (stop and stop.is_set()):   # جملة تركها المترجم كما هي وسط الترجمة («هاهاها this is so much fun»): تُترجم وحدها
+            try:
+                said = self._translate(runs, None, stop)[0]
+            except Exception:  # noqa
+                said = {}
+            said = {r: self.finish_tr(r, v) for r, v in said.items() if v}
+            out.update({k: english_runs_put(k, v, said) for k, v in out.items() if english_runs(k, v)})
         out.update({k: v for k, v in names.items() if v})
         out.update(exact)
         return out, errs
