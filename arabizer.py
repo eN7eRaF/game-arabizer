@@ -34,7 +34,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.231.1"
+VERSION = "5.232.0"
 
 PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل عند الفتح، ويُغلق البرنامج بعد انتهائها (اختصار Steam)
 # ---------------- ملاحظات التحديث (قسم «ملاحظات التحديث» في الإعدادات) ----------------
@@ -43,6 +43,10 @@ PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل ع
 # النوع من رقم الإصدار: آخر رقم 0 ← «تحديث كبير»، وغيره ← «إصلاح سريع» (يُغيَّر بـ "kind" عند الحاجة).
 
 PATCH_NOTES = [
+    {"v": "5.232.0", "date": "2027-01-02", "items": [
+        "«مجانية الآن»: قسم جديد «مع اشتراك Prime» فيه ألعاب Amazon لهذا الشهر، ومنصة كل لعبة. ما تملكه منها تنزله من هنا بضغطة",
+        "«احصل عليها» تفتح صفحة اللعبة في Amazon في متصفح جهازك، و«فعّل الرمز» تفتح صفحة الرموز في GOG. بعد رجوعك تُقرأ قائمتك وحدها",
+        "صور «مجانية الآن» تظهر حال وصولها، وكانت تنتظر مرور المؤشر عليها"]},
     {"v": "5.231.1", "date": "2027-01-02", "items": [
         "«مجانية الآن»: «احصل عليها» تفتح صفحة اللعبة في متصفح جهازك. داخل البرنامج كان فحص «لست روبوتاً» من Epic Games يرفض الطلب",
         "بعد أن تؤكد الطلب وترجع إلى البرنامج يقرأ قائمتك وحده، فتظهر اللعبة في مكتبتك وتنزلها بضغطة"]},
@@ -41069,6 +41073,38 @@ def free_until_text(end, now=None):
         return "بقي أقل من ساعة" if left < 3600 else "بقيت " + ar_n(int(left // 3600), "ساعة واحدة", "ساعتان", "ساعات", "ساعة")
     t = time.localtime(end)
     return "حتى %d %s" % (t.tm_mday, MONTHS_AR[t.tm_mon - 1])
+
+
+# ما تعطيه Amazon مع اشتراك Prime: صفحتها عامة، لكنها تُرسم بـ JavaScript، فتُقرأ بـ web_read.py بلا حساب.
+GOG_REDEEM = "https://www.gog.com/redeem"
+PRIME_PAGE = "https://luna.amazon.com/claims/home"
+# للعبة الواحدة روابط عدة بالمسار نفسه: لافتة أعلى الصفحة أولاً، ثم بطاقتها في القائمة، ورابط «Claim …» بلا صورة. المأخوذ: البطاقة.
+PRIME_JS = r"""(function(){var o={};document.querySelectorAll('a[href*="/claims/"][href*="/dp/"]').forEach(function(a){
+var m=a.querySelector('img'),t=m&&(m.alt||a.getAttribute('aria-label')||'').trim();
+if(t)o[a.pathname]={t:t,u:a.origin+a.pathname,i:m.currentSrc||m.src||''}});
+var v=Object.values(o);return v.length?JSON.stringify(v):''})()"""
+
+
+def prime_games(text):
+    """ألعاب صفحة Prime من نص PRIME_JS. المنصة التي يعمل عليها الرمز من آخر اسم الرابط وحده، وغير المعروفة تبقى فارغة."""
+    out = []
+    for x in json.loads(text or "[]"):
+        m = re.fullmatch(r"https://luna\.amazon\.com/claims/([\w%.\-]+)/dp/(amzn1\.pg\.item\.[\w\-]+)", x.get("u") or "")
+        if not m or not x.get("t"):
+            continue
+        k = re.search(r"-(gog|epic)$", m[1])
+        pic = x.get("i") or ""
+        out.append({"shop": "prime", "key": "prime:" + m[2], "id": m[2], "title": x["t"], "on": k[1] if k else "", "url": x["u"],
+                    "image": pic if pic.startswith("https://") else "", "dev": "", "hero": "", "tall": "", "short": ""})
+    return out
+
+
+def free_owned_key(g, owned):
+    """مفتاح اللعبة المجانية في ألعاب حسابك (stores_games)، أو فارغ. Epic بمعرفها، وPrime باسمها في المنصة التي يعمل عليها رمزها."""
+    if g["shop"] == "epic":
+        return next((k for k, x in owned.items() if x["store"] == "epic" and x.get("ns") and x["ns"] == g["ns"]), "")
+    name = _norm_name(g["title"])
+    return next((k for k, x in owned.items() if x["store"] == (g["on"] or "amazon") and name and _norm_name(x["title"]) == name), "")
 # ---------------- تشغيل ألعاب ويندوز على ماك/لينكس (Proton / GameHub / CrossOver / Wine / تطبيق آخر) ----------------
 WIN_RUNNERS = [("", "لم يُحدد — اسألني عند التشغيل"), ("proton", "Proton (من Steam)"), ("gamehub", "GameHub"),
                ("crossover", "CrossOver"), ("wine", "Wine"), ("custom", "تطبيق آخر (Whisky / Sikarugir / ...)")]
@@ -62168,9 +62204,9 @@ def qt_gui():
     # الشكل: (نسبة ارتفاع الصورة إلى عرضها، ارتفاع ما تحتها، أقل عرض للبطاقة، أكثر عدد أعمدة، المسافة بينها)
     SHOP_CARD = {"deal": (212 / 456, 72, 280, 3, 16), "rank": (0, 76, 420, 2, 40), "poster": (1.5, 72, 150, 6, 16),
                  "feature": (0.8, 116, 280, 3, 24), "mini": (0, 112, 300, 3, 16), "small": (0.8, 52, 170, 5, 16),
-                 "tile": (9 / 16, 52, 210, 4, 16),
+                 "tile": (9 / 16, 52, 210, 4, 16), "prime": (9 / 16, 100, 210, 4, 16),
                  "thumb": (443 / 1372, 0, 100, 4, 12)}
-    SHOP_CARD_BIG = {"deal": 84, "rank": 92, "poster": 86, "feature": 140, "mini": 128, "small": 64, "tile": 64, "thumb": 0}
+    SHOP_CARD_BIG = {"deal": 84, "rank": 92, "poster": 86, "feature": 140, "mini": 128, "small": 64, "tile": 64, "prime": 124, "thumb": 0}
     _AR_LINE = int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignAbsolute | Qt.AlignmentFlag.AlignVCenter)
 
 
@@ -62428,6 +62464,42 @@ def qt_gui():
             shop_text(p, QtCore.QRectF(0, y + 22 + b, w, 20 + b), "\u200f" + t, 12 + b, "muted")
 
 
+    class PrimeCard(QtWidgets.QWidget):
+        """لعبة من ألعاب Prime: صورتها ومنصتها، وتحتها زرها. لعبة GOG زرها الثاني يفتح صفحة تفعيل الرمز."""
+        def __init__(self, main, g):
+            super().__init__()
+            self.main, self.g = main, g
+            g["when"] = STORE_NAMES.get(g["on"], "")
+            self.card = ShopCard(main, g, "tile")
+            self.get = button("", "pillBtn", lambda: main.shop_download(g))
+            self.code = button("فعّل الرمز", "quiet", lambda: main.free_claim(g, GOG_REDEEM), "يفتح صفحة تفعيل الرموز في GOG")
+            for w in (self.card, self.get, self.code):
+                w.setParent(self)
+            self.sync()
+
+        def sync(self):
+            t = self.main.shop_action_text(self.g)
+            self.get.setText(t)
+            self.get.setAccessibleName("%s: %s" % (t, self.g["title"]))
+            self.code.setAccessibleName("فعّل الرمز في GOG: " + self.g["title"])
+            self.code.setVisible(self.g["on"] == "gog" and self.g["key"] not in self.main.stores_games)
+            self.place()
+            self.card.update()
+
+        def place(self):
+            w, x = self.width(), self.width()
+            self.card.setGeometry(0, 0, w, round(w * 9 / 16) + (SHOP_CARD_BIG["tile"] if BIGMODE["on"] else SHOP_CARD["tile"][1]))
+            h = self.get.sizeHint().height()
+            for b in (self.get, self.code):
+                s = b.sizeHint()
+                b.setGeometry(x - s.width(), self.height() - h, s.width(), h)
+                x -= s.width() + 8
+
+        def resizeEvent(self, ev):
+            super().resizeEvent(ev)
+            self.place()
+
+
     class ShopRow(QtWidgets.QWidget):
         """صف بطاقات من شكل واحد، يبدأ من اليمين. ما لا يملأ سطراً كاملاً يُخفى، والترتيب المرقّم عمودان من أعلى لأسفل."""
         def __init__(self, cards, style):
@@ -62447,8 +62519,8 @@ def qt_gui():
                 rows = -(-n // cols)
                 show, vg = n, 0
             else:
-                show, vg = n // cols * cols, gap
-                rows = show // cols
+                show, vg = n if self.style_ == "prime" else n // cols * cols, gap
+                rows = -(-show // cols)
             for i, c in enumerate(self.cards):
                 r, k = (i % rows, i // rows) if self.style_ == "rank" else divmod(i, cols)
                 c.setVisible(i < show)
@@ -78689,9 +78761,11 @@ def qt_gui():
                 return
             m = QtWidgets.QMenu(self)
             m.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
-            if g["shop"] != "epic":
+            if g["shop"] not in ("epic", "prime"):
                 m.addAction("افتح صفحتها", lambda: self.shop_open_game(g))
             m.addAction(self.shop_action_text(g), lambda: self.shop_download(g))
+            if g["shop"] == "prime" and g["on"] == "gog" and g["key"] not in self.stores_games:
+                m.addAction("فعّل الرمز في GOG", lambda: self.free_claim(g, GOG_REDEEM))
             m.addAction("افتح في الموقع", lambda: self.shop_open_site(g))
             m.popup(at)
 
@@ -78715,7 +78789,7 @@ def qt_gui():
                 return "تحديث" if e.get("new_ver") else "افتحها"
             if mine:
                 return self.stores_action_text(mine)
-            if g["shop"] == "epic":
+            if g["shop"] in ("epic", "prime"):
                 return "احصل عليها"
             if g["shop"] in ("steam", "gog"):
                 return ("ثبّت من Steam" if g["shop"] == "steam" else "احصل عليها من GOG") if g.get("free") else \
@@ -78739,7 +78813,7 @@ def qt_gui():
             if self.stores_games.get(g["key"]):  # تملكها: التثبيت المعتاد
                 self.store_action(self.stores_games[g["key"]])
                 return
-            if g["shop"] == "epic":
+            if g["shop"] in ("epic", "prime"):
                 self.free_claim(g)
                 return
             if g["shop"] in ("steam", "gog"):  # الشراء والإضافة إلى حسابك في الموقع الرسمي دائماً
@@ -78896,6 +78970,7 @@ def qt_gui():
                 self.shop_hero.sync()
             for c in self.shop_front_box.findChildren(ShopCard):
                 c.update()
+            self.free_sync()
 
 
         # ================= «مجانية الآن»: أول ما في شريط المتاجر. ضغطة التأكيد في صفحة المتجر الرسمية من اللاعب دائماً =================
@@ -78906,6 +78981,7 @@ def qt_gui():
                     m = 48 if self.width() >= 900 else 28
                     outer.setContentsMargins(m - 14, DS_SPACE[4], m, 0)
             self.free_at, self.free_games, self.free_busy, self.free_hero, self.free_claimed = 0, [], False, None, None
+            self.prime_at, self.prime_games, self.prime_busy, self.prime_row = 0, [], False, None
             page = FreePage()
             outer = QtWidgets.QVBoxLayout(page)
             scroll = QtWidgets.QScrollArea()
@@ -78933,6 +79009,16 @@ def qt_gui():
             v.addWidget(self.free_msg)
             self.free_retry = button("أعد المحاولة", "accentPill", lambda: self.free_load(True))
             v.addWidget(self.free_retry, 0, Qt.AlignmentFlag.AlignLeft)
+            h = QtWidgets.QHBoxLayout()
+            h.setSpacing(12)
+            h.setContentsMargins(0, DS_SPACE[4], 0, 0)
+            h.addWidget(ar_label("مع اشتراك Prime", "pageH1"))
+            self.prime_sub = ar_label("", "pageSub")
+            h.addWidget(self.prime_sub, 1)
+            h.addWidget(button("افتح صفحة Amazon", "pillBtn", lambda: self.open_url(PRIME_PAGE)))
+            v.addLayout(h)
+            self.prime_box = QtWidgets.QVBoxLayout()
+            v.addLayout(self.prime_box)
             v.addStretch(1)
             self.free_say("")
             return page
@@ -78947,6 +79033,7 @@ def qt_gui():
         def free_load(self, force=False):
             """عند فتح الصفحة: القائمة المحفوظة، وتُجلب إن مر عليها نصف ساعة."""
             self.free_sync()
+            self.prime_load()
             if self.free_busy or not force and time.time() - self.free_at < SHOP_FRONT_AGE:
                 return
             self.free_busy = True
@@ -78983,33 +79070,76 @@ def qt_gui():
             self.free_say("" if self.free_games else "لا لعبة مجانية في Epic Games الآن.")
 
 
+        def prime_load(self):
+            """قائمة Prime تُقرأ من صفحة Amazon العامة في الخلفية، مرة كل ست ساعات. إن تعذرت يبقى زر الصفحة وحده."""
+            if self.prime_busy or time.time() - self.prime_at < 6 * 3600 or not self.web_ready(ask=False):
+                return
+            self.prime_busy, got = True, []
+
+            def end(_crashed, _n):
+                self.prime_busy = False
+                try:
+                    new = prime_games(got[0] if got else "")
+                except ValueError:
+                    new = []
+                if new:
+                    self.prime_at, self.prime_games = time.time(), new
+                    self.prime_render()
+                else:
+                    self.prime_at = time.time() - 6 * 3600 + SHOP_FRONT_AGE  # لا محاولة مع كل فتح للصفحة
+                    _diag("prime page: no games read")
+                    self.free_sync()
+            self.web_spawn({"url": PRIME_PAGE, "js": PRIME_JS}, lambda ev: ev.get("text") and got.append(ev["text"]), end, flag="--read")
+            self.free_sync()
+
+
+        def prime_render(self):
+            if self.prime_row is not None:
+                self.prime_row.hide()
+                self.prime_row.deleteLater()
+            self.prime_row = ShopRow([PrimeCard(self, g) for g in self.prime_games], "prime")
+            self.prime_box.addWidget(self.prime_row)
+            self.free_sync()
+
+
         def free_sync(self, draw=True):
             """ما انتهى وقته يختفي، وما في حسابك يأخذ حاله وزره من مكتبتك."""
             if getattr(self, "free_sub", None) is None:
                 return
-            on = bool(store_account("epic"))
+            on, now = bool(store_account("epic")), (self.free_claimed or {}).get("g") or {"shop": ""}
             self.free_sub.setText("\u200f" + (
-                "فُتحت «\u2068%s\u2069» في متصفحك: اضغط Get وأكّد الطلب، ثم ارجع إلى هنا" % self.free_claimed["g"]["title"] if self.free_claimed else
+                "فُتحت «\u2068%s\u2069» في متصفحك: اضغط Get وأكّد الطلب، ثم ارجع إلى هنا" % now["title"] if now["shop"] == "epic" else
                 "ما تأخذه يبقى لك، ويظهر في مكتبتك" if on else "ما تأخذه يبقى لك. ادخل بحسابك لتظهر ألعابك هنا"))
             self.free_login.setVisible(not on)
+            self.prime_sub.setText("\u200f" + (
+                "فُتحت «\u2068%s\u2069» في متصفحك. بعد تفعيل رمزها ارجع إلى هنا" % now["title"] if now["shop"] == "prime" else
+                "جارٍ قراءة القائمة…" if self.prime_busy and not self.prime_games else
+                "تأخذ الرمز من Amazon، ثم تفعّله في منصة اللعبة" if self.prime_games else "ألعاب كل شهر في صفحة Amazon"))
+            for g in self.prime_games:
+                g["key"] = free_owned_key(g, self.stores_games) or "prime:" + g["id"]
+            if self.prime_row is not None:
+                for c in self.prime_row.cards:
+                    c.sync()
             live = [g for g in self.free_games if g["until"] > time.time()]
             if draw and len(live) != len(self.free_games):
                 self.free_games = live
                 return self.free_render()
-            mine = {g["ns"]: k for k, g in self.stores_games.items() if g["store"] == "epic" and g.get("ns")}
             for g in self.free_games:
-                g["key"] = mine.get(g["ns"]) or "epic-free:" + g["id"]
+                g["key"] = free_owned_key(g, self.stores_games) or "epic-free:" + g["id"]
             if draw and self.free_hero is not None:
                 self.free_hero.sync()
+                for c in self.free_hero.thumbs:
+                    c.update()
 
 
-        def free_claim(self, g):
-            """صفحة اللعبة الرسمية في متصفح الجهاز، والطلب كله فيها من اللاعب. المتصفح المدمج لا يصلح هنا: يدخل اللاعب بحسابه ثم
+        def free_claim(self, g, url=""):
+            """صفحة اللعبة الرسمية (أو url: صفحة تفعيل رمزها) في متصفح الجهاز، والطلب كله فيها من اللاعب. المتصفح المدمج لا يصلح هنا: يدخل اللاعب بحسابه ثم
     يرفضه فحص «لست روبوتاً» من Epic (تجربة حقيقية على Mac في 5.228.0)، ولا نتجاوز هذا الفحص."""
             if self.free_claimed is None:
                 QtWidgets.QApplication.instance().applicationStateChanged.connect(self.free_back)
-            self.free_claimed = {"g": g, "until": time.time() + 3600, "at": time.time(), "busy": False}
-            self.open_url(g["url"])
+            self.free_claimed = {"g": g, "until": time.time() + 3600, "at": time.time(), "busy": False,
+                                 "store": "epic" if g["shop"] == "epic" else g["on"] or "amazon"}
+            self.open_url(url or g["url"])
             self.free_sync()
 
 
@@ -79021,17 +79151,17 @@ def qt_gui():
                 return
             if time.time() > c["until"]:
                 return self.free_claim_over()
-            if time.time() - c["at"] < 5 or not store_account("epic"):
+            if time.time() - c["at"] < 5 or not store_account(c["store"]):
                 return
             c["busy"] = True
 
             def job():
                 all_ = None
                 try:
-                    store_owned("epic", True)
+                    store_owned(c["store"], True)
                     all_ = store_all()
                 except Exception as ex:  # noqa
-                    _diag("epic after claim: %r" % ex)
+                    _diag("%s after claim: %r" % (c["store"], ex))
 
                 def done():
                     c.update(busy=False, at=time.time())
@@ -79039,7 +79169,7 @@ def qt_gui():
                         return
                     self.stores_populate(all_)
                     self.free_sync()
-                    x = next((x for x in self.stores_games.values() if x["store"] == "epic" and x.get("ns") == c["g"]["ns"]), None)
+                    x = self.stores_games.get(free_owned_key(c["g"], self.stores_games))
                     if x is not None:
                         self.free_claim_over()
                         self.toast("صارت «%s» لك" % c["g"]["title"], "في مكتبتك، «غير مثبتة».", "ok", (("تنزيل وتثبيت", lambda: self.store_action(x)),))
@@ -79066,7 +79196,7 @@ def qt_gui():
             """يعرض ما في القائمة فوراً، ثم يكمل الوصف والصور والروابط من صفحة اللعبة."""
             if not g:
                 return
-            if g["shop"] == "epic":  # لا صفحة لها هنا: صفحتها في المتجر، أو حالها في مكتبتك
+            if g["shop"] in ("epic", "prime"):  # لا صفحة لها هنا: صفحتها في المتجر، أو حالها في مكتبتك
                 self.shop_download(g)
                 return
             self.shop_game, self.shop_from_lib = g["key"], from_lib
@@ -87034,6 +87164,44 @@ def web_helper_main(argv):
     if not state["done"] and mode == "login":
         emit(result={"cancel": True})
     return rc
+# ---------------- قراءة صفحة عامة تُرسم بـ JavaScript، بلا نافذة ولا حساب ----------------
+def web_read_main(argv):
+    """argv[0] = JSON {url, js, wait}: تُفتح الصفحة بملف متصفح مؤقت فارغ (لا كوكيز ولا دخول)، ويُعاد js حتى يعطي نصاً يثبت
+    مرتين. تطبع {"text": …} مرة واحدة، فارغاً إن انتهت المهلة أو لم تُفتح الصفحة."""
+    args = json.loads(argv[0])
+    os.environ["QT_QPA_PLATFORM"] = "offscreen"  # لا نافذة ولا أيقونة في الـDock
+    from PySide6 import QtCore, QtWidgets, QtWebEngineCore as C, QtWebEngineWidgets as W
+    app = QtWidgets.QApplication([sys.argv[0]])
+    prof = C.QWebEngineProfile(app)
+    page = C.QWebEnginePage(prof, app)
+    page.setAudioMuted(True)
+    view = W.QWebEngineView()
+    view.setPage(page)
+    view.resize(1400, 5000)  # الصور والصفوف البعيدة تُرسم حين تدخل المشهد
+    view.show()
+    st, end = {"last": "", "out": False}, time.time() + args.get("wait", 40)
+
+    def finish(text):
+        if not st["out"]:
+            st["out"] = True
+            print(json.dumps({"text": text}, ensure_ascii=False), flush=True)
+            os._exit(0)  # إغلاق QtWebEngine المعتاد قد ينهار بعد اكتمال العمل
+
+    def got(text):
+        if text and text == st["last"]:
+            return finish(text)
+        st["last"] = text or ""
+        if time.time() > end:
+            return finish("")
+        QtCore.QTimer.singleShot(1500, look)
+
+    def look():
+        page.runJavaScript(args["js"], 0, got)
+    page.loadFinished.connect(lambda ok: ok or QtCore.QTimer.singleShot(3000, lambda: st["last"] or finish("")))
+    QtCore.QTimer.singleShot(1500, look)
+    QtCore.QTimer.singleShot(int((args.get("wait", 40) + 5) * 1000), lambda: finish(""))
+    view.load(QtCore.QUrl(args["url"]))
+    return app.exec()
 # ================= دردشة أصدقاء ستيم في نافذة من البرنامج =================
 # صفحة ستيم الرسمية (steamcommunity.com/chat) بدخول اللاعب نفسه، في عملية مستقلة كالمتصفح المدمج: `arabizer.py --chat '<json>'`.
 # لماذا الويب لا تطبيق ستيم: ستيم يفصل الحساب من أحد التطبيقين إن عملا على الجهاز نفسه («Session Replaced» في سجل جهاز
@@ -88329,7 +88497,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 40), ('core/startup_guard.py', 1135), ('core/telemetry.py', 1418), ('core/outbox.py', 1685), ('core/safe_archive.py', 1895), ('core/arabic_text.py', 2042), ('engines/formats_basic.py', 2547), ('engines/renpy_qsp_formats.py', 3228), ('engines/rgss_formats.py', 3968), ('engines/twine_tyrano_godot_formats.py', 5183), ('engines/more_engines.py', 5572), ('engines/web_story.py', 6377), ('engines/gamemaker.py', 6602), ('engines/system4.py', 7182), ('engines/electron_js.py', 7664), ('engines/pgmmv.py', 8150), ('translation/translator.py', 8490), ('translation/quiet_repair.py', 9802), ('translation/speech_sounds.py', 9879), ('translation/misread_words.py', 10343), ('translation/fuck_words.py', 10816), ('translation/slang_words.py', 11010), ('translation/roman_numbers.py', 11203), ('translation/own_words.py', 11284), ('translation/cast_gender.py', 11365), ('translation/talk_gender.py', 11579), ('translation/russian_words.py', 11771), ('translation/english_left.py', 11879), ('translation/left_names.py', 11945), ('translation/google_lines.py', 12028), ('engines/presets_detect.py', 12110), ('engines/html_unreal_wolf.py', 12635), ('engines/wolf_archive3.py', 14718), ('engines/wolf_images.py', 14861), ('engines/wolf_live.py', 15231), ('engines/godot_kirikiri.py', 15716), ('engines/artemis.py', 16584), ('engines/libgdx_java.py', 16910), ('platform/install_patches.py', 17597), ('platform/media_relay.py', 19115), ('engines/unity_infile.py', 19238), ('engines/fonts_live_hooks.py', 21229), ('engines/ue4ss_vtable_427.py', 23861), ('engines/ue4ss_compat.py', 24503), ('engines/ue_live_fonts.py', 24751), ('engines/ue_live_edit.py', 25009), ('engines/renpy_runtime.py', 25268), ('engines/renpy_web.py', 26891), ('translation/original_mode.py', 26995), ('translation/names_live_server.py', 27174), ('translation/controller.py', 28040), ('library/library.py', 29340), ('library/library_views.py', 30528), ('library/covers_sgdb.py', 30624), ('library/youtube.py', 31788), ('library/versions_discovery.py', 31930), ('library/store_secret.py', 32536), ('library/stores.py', 32617), ('library/settings_map.py', 34088), ('library/steam_agent.py', 34126), ('library/game_saves.py', 34356), ('library/game_envs.py', 34448), ('library/storage.py', 34784), ('library/storage_items.py', 35319), ('library/storage_tools.py', 35421), ('library/storage_copies.py', 35567), ('library/storage_prevent.py', 35801), ('library/downloads.py', 35842), ('library/steam_app.py', 36539), ('library/steamcmd.py', 36580), ('library/dl_engine.py', 36920), ('library/gog_files.py', 37362), ('library/epic_files.py', 38163), ('library/amazon_api.py', 38759), ('library/amazon_files.py', 38900), ('library/cloud_sync.py', 39233), ('library/gog_cloud.py', 39655), ('library/epic_cloud.py', 39841), ('library/gog_play.py', 40055), ('library/game_versions.py', 40133), ('library/shops.py', 40314), ('library/shop_front.py', 40895), ('library/free_games.py', 41011), ('runners/wine_nwjs.py', 41072), ('runners/rpgm_plugin_names.py', 42121), ('runners/wine_packages.py', 42228), ('runners/graphics.py', 42718), ('runners/wine_base.py', 42894), ('runners/steam_windows.py', 43039), ('runners/steam_library.py', 43894), ('runners/steam_verify.py', 44009), ('runners/steam_session.py', 44085), ('runners/steam_quiet.py', 44371), ('runners/steam_exit.py', 44416), ('runners/steam_offline.py', 44498), ('runners/steam_cloud.py', 44574), ('runners/steam_settings.py', 44668), ('library/steam_profile.py', 44896), ('library/store_card.py', 45077), ('library/itch_oauth.py', 45171), ('library/steam_local.py', 45250), ('library/install_options.py', 45406), ('library/game_facts.py', 45626), ('library/patch_fit.py', 45895), ('library/patch_index.py', 45987), ('library/steam_uninstall.py', 46074), ('runners/qsp_mkxp.py', 46166), ('runners/godot_runner.py', 47514), ('runners/love_nw_runner.py', 47656), ('runners/electron_runner.py', 47837), ('support/report_clean.py', 48003), ('support/report_digest.py', 48327), ('support/reports.py', 48481), ('support/report_send.py', 49356), ('support/fd_watch.py', 49659), ('launch/plan.py', 49747), ('launch/needs.py', 49976), ('launch/session.py', 50034), ('launch/profile.py', 50108), ('launch/fallback.py', 50221), ('engines/renpy_sdk_xunity.py', 50259), ('translation/arabize_game.py', 50745), ('translation/chat_refine.py', 51398), ('translation/faithful_lines.py', 51557), ('translation/game_card.py', 51793), ('translation/game_world.py', 51871), ('translation/game_glossary.py', 51953), ('screen/screen_core.py', 52449), ('screen/screen_lang.py', 56048), ('screen/anti_cheat.py', 56256), ('screen/screen_translate.py', 56316), ('screen/screen_context.py', 56495), ('screen/screen_scroll.py', 56768), ('ui/cli.py', 56922), ('ui/tk_gui.py', 56992), ('ui/design_tokens.py', 57557), ('ui/nav_map.py', 57606), ('ui/qt_config.py', 57637), ('ui/qt_start.py', 58210), ('ui/widgets_basic.py', 58399), ('ui/widgets_pages.py', 60526), ('ui/widgets_shop.py', 62167), ('ui/lib_cards.py', 62578), ('ui/lib_grid.py', 63008), ('ui/lib_list.py', 63625), ('ui/lib_recent.py', 63774), ('ui/lib_view_panel.py', 64035), ('ui/widgets_platform.py', 64093), ('ui/accounts_panel.py', 64319), ('bigscreen/big_shelf.py', 64423), ('ui/screen_overlay.py', 64739), ('ui/web_portal.py', 66275), ('ui/main_window.py', 66327), ('bigscreen/main_bigscreen.py', 66708), ('ui/main_library.py', 66904), ('ui/main_lib_owned.py', 67606), ('ui/main_lib_views.py', 67746), ('ui/main_game_page.py', 67866), ('ui/main_game_sections.py', 68557), ('ui/main_game_layouts.py', 68830), ('ui/main_game_settings.py', 69045), ('ui/main_game_quality.py', 69156), ('ui/main_operations.py', 69323), ('ui/main_downloads.py', 70800), ('ui/main_dl_library.py', 71546), ('ui/main_dl_app.py', 71714), ('ui/main_game_update.py', 71801), ('ui/main_play.py', 72075), ('ui/main_steam.py', 73078), ('ui/main_platform.py', 73228), ('ui/main_steam_settings.py', 73595), ('ui/main_steam_card.py', 73776), ('ui/main_store_card.py', 74008), ('ui/main_store_game.py', 74149), ('ui/main_store_cloud.py', 74319), ('ui/main_epic.py', 74579), ('ui/main_amazon.py', 74629), ('ui/main_store_play.py', 74658), ('ui/main_platform_settings.py', 74687), ('ui/main_store_settings.py', 74790), ('ui/main_steam_chat.py', 74853), ('ui/main_steam_exit.py', 74934), ('ui/main_steam_game.py', 74971), ('ui/main_game_addons.py', 75251), ('ui/main_game_patches.py', 75557), ('ui/launch_panel.py', 75708), ('ui/main_screen.py', 75799), ('update/main_update.py', 76504), ('ui/main_accounts_media.py', 76632), ('ui/main_stores.py', 77333), ('ui/main_shops.py', 78229), ('ui/main_shop_front.py', 78767), ('ui/main_free.py', 78901), ('ui/main_shop_game.py', 79054), ('ui/install_dialog.py', 79236), ('ui/main_web.py', 79511), ('ui/main_store_login.py', 79802), ('ui/main_pages.py', 80078), ('ui/main_settings.py', 80594), ('ui/main_dialogs.py', 81256), ('ui/main_settings_extra.py', 81302), ('ui/main_reports.py', 81691), ('ui/main_storage.py', 81895), ('ui/main_nav.py', 82305), ('ui/main_jobs.py', 82597), ('ui/main_chat_refine.py', 83425), ('ui/main_glossary.py', 83598), ('ui/main_editor.py', 83888), ('ui/main_shared.py', 84284), ('bigscreen/gamepad.py', 84599), ('ui/qt_run.py', 85838), ('update/runtime_update.py', 86014), ('update/web_login_head.py', 86345), ('update/web_helper.py', 86457), ('update/steam_chat.py', 87037), ('update/sync.py', 87225), ('library/shared_library.py', 87455), ('update/icons.py', 87871), ('update/launch.py', 88333)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 40), ('core/startup_guard.py', 1139), ('core/telemetry.py', 1422), ('core/outbox.py', 1689), ('core/safe_archive.py', 1899), ('core/arabic_text.py', 2046), ('engines/formats_basic.py', 2551), ('engines/renpy_qsp_formats.py', 3232), ('engines/rgss_formats.py', 3972), ('engines/twine_tyrano_godot_formats.py', 5187), ('engines/more_engines.py', 5576), ('engines/web_story.py', 6381), ('engines/gamemaker.py', 6606), ('engines/system4.py', 7186), ('engines/electron_js.py', 7668), ('engines/pgmmv.py', 8154), ('translation/translator.py', 8494), ('translation/quiet_repair.py', 9806), ('translation/speech_sounds.py', 9883), ('translation/misread_words.py', 10347), ('translation/fuck_words.py', 10820), ('translation/slang_words.py', 11014), ('translation/roman_numbers.py', 11207), ('translation/own_words.py', 11288), ('translation/cast_gender.py', 11369), ('translation/talk_gender.py', 11583), ('translation/russian_words.py', 11775), ('translation/english_left.py', 11883), ('translation/left_names.py', 11949), ('translation/google_lines.py', 12032), ('engines/presets_detect.py', 12114), ('engines/html_unreal_wolf.py', 12639), ('engines/wolf_archive3.py', 14722), ('engines/wolf_images.py', 14865), ('engines/wolf_live.py', 15235), ('engines/godot_kirikiri.py', 15720), ('engines/artemis.py', 16588), ('engines/libgdx_java.py', 16914), ('platform/install_patches.py', 17601), ('platform/media_relay.py', 19119), ('engines/unity_infile.py', 19242), ('engines/fonts_live_hooks.py', 21233), ('engines/ue4ss_vtable_427.py', 23865), ('engines/ue4ss_compat.py', 24507), ('engines/ue_live_fonts.py', 24755), ('engines/ue_live_edit.py', 25013), ('engines/renpy_runtime.py', 25272), ('engines/renpy_web.py', 26895), ('translation/original_mode.py', 26999), ('translation/names_live_server.py', 27178), ('translation/controller.py', 28044), ('library/library.py', 29344), ('library/library_views.py', 30532), ('library/covers_sgdb.py', 30628), ('library/youtube.py', 31792), ('library/versions_discovery.py', 31934), ('library/store_secret.py', 32540), ('library/stores.py', 32621), ('library/settings_map.py', 34092), ('library/steam_agent.py', 34130), ('library/game_saves.py', 34360), ('library/game_envs.py', 34452), ('library/storage.py', 34788), ('library/storage_items.py', 35323), ('library/storage_tools.py', 35425), ('library/storage_copies.py', 35571), ('library/storage_prevent.py', 35805), ('library/downloads.py', 35846), ('library/steam_app.py', 36543), ('library/steamcmd.py', 36584), ('library/dl_engine.py', 36924), ('library/gog_files.py', 37366), ('library/epic_files.py', 38167), ('library/amazon_api.py', 38763), ('library/amazon_files.py', 38904), ('library/cloud_sync.py', 39237), ('library/gog_cloud.py', 39659), ('library/epic_cloud.py', 39845), ('library/gog_play.py', 40059), ('library/game_versions.py', 40137), ('library/shops.py', 40318), ('library/shop_front.py', 40899), ('library/free_games.py', 41015), ('runners/wine_nwjs.py', 41108), ('runners/rpgm_plugin_names.py', 42157), ('runners/wine_packages.py', 42264), ('runners/graphics.py', 42754), ('runners/wine_base.py', 42930), ('runners/steam_windows.py', 43075), ('runners/steam_library.py', 43930), ('runners/steam_verify.py', 44045), ('runners/steam_session.py', 44121), ('runners/steam_quiet.py', 44407), ('runners/steam_exit.py', 44452), ('runners/steam_offline.py', 44534), ('runners/steam_cloud.py', 44610), ('runners/steam_settings.py', 44704), ('library/steam_profile.py', 44932), ('library/store_card.py', 45113), ('library/itch_oauth.py', 45207), ('library/steam_local.py', 45286), ('library/install_options.py', 45442), ('library/game_facts.py', 45662), ('library/patch_fit.py', 45931), ('library/patch_index.py', 46023), ('library/steam_uninstall.py', 46110), ('runners/qsp_mkxp.py', 46202), ('runners/godot_runner.py', 47550), ('runners/love_nw_runner.py', 47692), ('runners/electron_runner.py', 47873), ('support/report_clean.py', 48039), ('support/report_digest.py', 48363), ('support/reports.py', 48517), ('support/report_send.py', 49392), ('support/fd_watch.py', 49695), ('launch/plan.py', 49783), ('launch/needs.py', 50012), ('launch/session.py', 50070), ('launch/profile.py', 50144), ('launch/fallback.py', 50257), ('engines/renpy_sdk_xunity.py', 50295), ('translation/arabize_game.py', 50781), ('translation/chat_refine.py', 51434), ('translation/faithful_lines.py', 51593), ('translation/game_card.py', 51829), ('translation/game_world.py', 51907), ('translation/game_glossary.py', 51989), ('screen/screen_core.py', 52485), ('screen/screen_lang.py', 56084), ('screen/anti_cheat.py', 56292), ('screen/screen_translate.py', 56352), ('screen/screen_context.py', 56531), ('screen/screen_scroll.py', 56804), ('ui/cli.py', 56958), ('ui/tk_gui.py', 57028), ('ui/design_tokens.py', 57593), ('ui/nav_map.py', 57642), ('ui/qt_config.py', 57673), ('ui/qt_start.py', 58246), ('ui/widgets_basic.py', 58435), ('ui/widgets_pages.py', 60562), ('ui/widgets_shop.py', 62203), ('ui/lib_cards.py', 62650), ('ui/lib_grid.py', 63080), ('ui/lib_list.py', 63697), ('ui/lib_recent.py', 63846), ('ui/lib_view_panel.py', 64107), ('ui/widgets_platform.py', 64165), ('ui/accounts_panel.py', 64391), ('bigscreen/big_shelf.py', 64495), ('ui/screen_overlay.py', 64811), ('ui/web_portal.py', 66347), ('ui/main_window.py', 66399), ('bigscreen/main_bigscreen.py', 66780), ('ui/main_library.py', 66976), ('ui/main_lib_owned.py', 67678), ('ui/main_lib_views.py', 67818), ('ui/main_game_page.py', 67938), ('ui/main_game_sections.py', 68629), ('ui/main_game_layouts.py', 68902), ('ui/main_game_settings.py', 69117), ('ui/main_game_quality.py', 69228), ('ui/main_operations.py', 69395), ('ui/main_downloads.py', 70872), ('ui/main_dl_library.py', 71618), ('ui/main_dl_app.py', 71786), ('ui/main_game_update.py', 71873), ('ui/main_play.py', 72147), ('ui/main_steam.py', 73150), ('ui/main_platform.py', 73300), ('ui/main_steam_settings.py', 73667), ('ui/main_steam_card.py', 73848), ('ui/main_store_card.py', 74080), ('ui/main_store_game.py', 74221), ('ui/main_store_cloud.py', 74391), ('ui/main_epic.py', 74651), ('ui/main_amazon.py', 74701), ('ui/main_store_play.py', 74730), ('ui/main_platform_settings.py', 74759), ('ui/main_store_settings.py', 74862), ('ui/main_steam_chat.py', 74925), ('ui/main_steam_exit.py', 75006), ('ui/main_steam_game.py', 75043), ('ui/main_game_addons.py', 75323), ('ui/main_game_patches.py', 75629), ('ui/launch_panel.py', 75780), ('ui/main_screen.py', 75871), ('update/main_update.py', 76576), ('ui/main_accounts_media.py', 76704), ('ui/main_stores.py', 77405), ('ui/main_shops.py', 78301), ('ui/main_shop_front.py', 78841), ('ui/main_free.py', 78976), ('ui/main_shop_game.py', 79184), ('ui/install_dialog.py', 79366), ('ui/main_web.py', 79641), ('ui/main_store_login.py', 79932), ('ui/main_pages.py', 80208), ('ui/main_settings.py', 80724), ('ui/main_dialogs.py', 81386), ('ui/main_settings_extra.py', 81432), ('ui/main_reports.py', 81821), ('ui/main_storage.py', 82025), ('ui/main_nav.py', 82435), ('ui/main_jobs.py', 82727), ('ui/main_chat_refine.py', 83555), ('ui/main_glossary.py', 83728), ('ui/main_editor.py', 84018), ('ui/main_shared.py', 84414), ('bigscreen/gamepad.py', 84729), ('ui/qt_run.py', 85968), ('update/runtime_update.py', 86144), ('update/web_login_head.py', 86475), ('update/web_helper.py', 86587), ('update/web_read.py', 87167), ('update/steam_chat.py', 87205), ('update/sync.py', 87393), ('library/shared_library.py', 87623), ('update/icons.py', 88039), ('update/launch.py', 88501)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)
@@ -88413,6 +88581,8 @@ def gui():
 if __name__ == "__main__":
     if len(sys.argv) > 2 and sys.argv[1] == "--web":  # نافذة المتصفح المدمج (عملية مستقلة يشغّلها البرنامج)
         sys.exit(web_helper_main(sys.argv[2:]))
+    if len(sys.argv) > 2 and sys.argv[1] == "--read":  # قراءة صفحة عامة بلا نافذة
+        sys.exit(web_read_main(sys.argv[2:]))
     if len(sys.argv) > 2 and sys.argv[1] == "--chat":  # نافذة دردشة ستيم (عملية مستقلة كذلك)
         sys.exit(steam_chat_main(sys.argv[2:]))
     if len(sys.argv) > 1 and sys.argv[1] == "--overlay":  # طبقة الترجمة على شاشة وضع الألعاب الأولى (ستيم دك)

@@ -22670,6 +22670,20 @@ class EpicFreeGames(unittest.TestCase):
         self.assertEqual(APP.free_until_text(self.NOW + 7300, self.NOW), "بقيت ساعتان")
         self.assertEqual(APP.free_until_text(self.NOW + 60, self.NOW), "بقي أقل من ساعة")
 
+    def test_prime_page(self):
+        u = "https://luna.amazon.com/claims/%s/dp/amzn1.pg.item.%s"
+        g = APP.prime_games(json.dumps([
+            {"t": "Construction Simulator 3", "u": u % ("construction-simulator-3-gog", "a1-b2"), "i": "https://m.media-amazon.com/x.jpg"},
+            {"t": "Unrailed!", "u": u % ("unrailed-epic", "c3"), "i": "data:image/gif;base64,AA"}, {"t": "Arcadia", "u": u % ("arcadia", "d4"), "i": ""},
+            {"t": "", "u": u % ("no-title-gog", "e5")}, {"t": "Ad", "u": "https://evil.test/claims/x-gog/dp/amzn1.pg.item.f6"}]))
+        self.assertEqual([(x["title"], x["on"], x["image"], x["id"]) for x in g], [
+            ("Construction Simulator 3", "gog", "https://m.media-amazon.com/x.jpg", "amzn1.pg.item.a1-b2"),
+            ("Unrailed!", "epic", "", "amzn1.pg.item.c3"), ("Arcadia", "", "", "amzn1.pg.item.d4")])
+        self.assertEqual(APP.prime_games(""), [])
+        own = {"gog:1": {"store": "gog", "title": "Construction Simulator® 3"}, "gog:2": {"store": "gog", "title": "Unrailed!"},
+               "amazon:3": {"store": "amazon", "title": "Arcadia"}}
+        self.assertEqual([APP.free_owned_key(x, own) for x in g], ["gog:1", "", "amazon:3"])  # Unrailed رمزها لـ Epic، وعنده في GOG وحدها
+
 
 class UIText(unittest.TestCase):
     """قواعد كتابة الواجهة (docs/project/UI-TEXT.md): اسم المنصة والشركة والخدمة والنظام بالإنجليزية داخل الجملة العربية."""
