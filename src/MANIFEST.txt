@@ -31,6 +31,7 @@ translation/talk_files.py
 translation/russian_words.py
 translation/english_left.py
 translation/left_names.py
+translation/menu_words.py
 translation/name_forms.py
 translation/google_lines.py
 engines/presets_detect.py
@@ -54,6 +55,7 @@ engines/renpy_web.py
 translation/original_mode.py
 translation/names_live_server.py
 translation/controller.py
+translation/split_redo.py
 library/library.py
 library/library_views.py
 library/covers_sgdb.py

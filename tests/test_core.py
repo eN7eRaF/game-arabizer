@@ -8397,6 +8397,81 @@ label start:
         self.assertTrue(APP.english_redo("Get up,", "Get up،"))
         self.assertFalse(APP.english_redo("HP, MP", "HP، نقاط"))
 
+    def test_menu_and_battle_words(self):
+        """لقطات Digimon Survive (2027-01-02): «نهاية المنعطف» و«قائمة طعام» و«المؤشر مجاني»، واسم المهارة بالإنجليزية وسط الشرح."""
+        for src, ar in (("End Turn", "إنهاء الدور"), ("Menu", "القائمة"), ("Turn Camera", "تدوير الكاميرا"), ("free cursor", "مؤشر حر"),
+                        ("Guard Break++", "كسر الدفاع++"), ("Tip: End Turn", "نصيحة: إنهاء الدور"), ("Tip: Bring a coat", None), ("C++", None)):
+            self.assertEqual(APP.known_ui(src), ar, src)
+        for src, tr, new in (
+                ("Choose End Turn to rest.", "اختر End Turn للراحة.", "اختر «إنهاء الدور» للراحة."),
+                ("Heals 5 HP at the end of the turn.", "يعالج 5 HP في نهاية المنعطف.", "يعالج 5 HP في نهاية الدور."),
+                ("The road takes a sharp turn.", "يأخذ الطريق منعطفًا حادًا.", None), ("He fights me at every turn.", "يقاتلني عند كل منعطف.", None),
+                ("Use the free cursor here.", "استخدم المؤشر المجاني هنا.", "استخدم المؤشر الحر هنا."),
+                ("You get a free camera for free.", "تحصل على كاميرا مجانية مجانًا.", None), ("Free food!", "طعام مجاني!", None),
+                ("Deals Light damage.", "يسبب ضررًا خفيفًا.", "يسبب ضررًا ضوئيًا."), ("Deals light damage.", "يسبب ضررًا خفيفًا.", None),
+                ("Deals non-elemental damage.", "يسبب ضررًا غير عنصري.", "يسبب ضررًا بلا عنصر."), ("He is not racist.", "هو غير عنصري.", None),
+                ("I need backup!", "أحتاج إلى نسخة احتياطية!", "أحتاج إلى دعم!"), ("Make a backup of your save.", "اصنع نسخة احتياطية من حفظك.", None),
+                ("Lowers PHYS DEF and SP DEF.", "يقلل PHYS DEF وSP DEF.", "يقلل الدفاع الجسدي والدفاع الخاص.")):
+            self.assertEqual(APP.saved_fix(src, tr), new or tr, src)
+        mem = {"Frost Hammer": "مطرقة الصقيع", "Pick Frost Hammer now.": "اختر Frost Hammer الآن.", "Use Frost Hammer, ok?": "استخدم Frost Hammer، حسنا؟"}
+        self.assertEqual(APP.labels_repair(mem, {"Use Frost Hammer, ok?": "استخدم Frost Hammer، حسنا؟"}), {"Pick Frost Hammer now.": "اختر «مطرقة الصقيع» الآن."})
+
+    def test_stretched_and_colored_words(self):
+        """لقطة Digimon Survive: «laaame» ← «لاااام»، وكلمة ملونة بقيت «landmark»."""
+        for w, to in (("That is laaame", "That is lame"), ("Oh maaan, sooo gooood", "Oh man, so good"), ("Kaitooo! Heeelp!", "Kaito! Help!"), ("Waaah! Grrr!", None),
+                      ("Nooo!", None), ("WWII, Henry VIII, www.aaa.com", None), ("Freeeze!", "Freeze!"), ("freee", "free")):
+            self.assertEqual(APP.unstretch(w), to or w)
+        src, tr = "See the old <color=#f00>lighthouse</color> and \\c[2]Rio\\c[0]", "انظر <color=#f00>lighthouse</color> القديمة و \\c[2]Rio\\c[0]"
+        self.assertEqual(APP.color_left(src, tr), ["lighthouse"])
+        self.assertTrue(APP.english_redo(src, tr))
+        self.assertEqual(APP.color_put(tr, {"lighthouse": "المنارة"}), tr.replace("lighthouse", "المنارة"))
+        self.assertEqual(APP.color_left(src, "انظر <color=#f00>المنارة</color>"), [])
+
+        def core(t, texts, progress=None, stop=None):
+            return {x: {"lighthouse": "المنارة"}.get(x, tr) for x in texts}, []
+        with mock.patch.object(APP.Translator, "_translate_core", core), mock.patch.object(APP.Translator, "_local_short", lambda *a, **k: {}):
+            self.assertIn("<color=#f00>المنارة</color>", APP.Translator("google", source_lang="en").translate([src])[0][src])
+
+    def test_stray_mark_is_removed(self):
+        self.assertEqual(APP.saved_fix("(That bell!)", "⟦0⟧ (ذلك الجرس!)"), "(ذلك الجرس!)")
+        self.assertEqual(APP.saved_fix("He said they\nwere gone.", "قال إنهم ⟦ل⟧ رحلوا."), "قال إنهم رحلوا.")
+        self.assertEqual(APP.saved_fix("<b>Bell</b>", "⟦0⟧الجرس"), "⟦0⟧الجرس")
+
+    def test_line_does_not_end_with_a_loose_word(self):
+        self.assertEqual(APP.match_lines("Let us all go back\nto the old market", "دعنا نعود كلنا إلى السوق القديم"), "دعنا نعود كلنا\nإلى السوق القديم")
+        self.assertEqual(APP.match_lines("a\nb", "من في"), "من\nفي")
+
+    def test_split_sentence_is_translated_whole_once(self):
+        """جملة على سطرين تُرجمت قديماً سطراً سطراً: تُعاد كاملة مرة واحدة. ما كتبه اللاعب، وما حسّنه الذكاء الاصطناعي، لا يُمس."""
+        root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, root, True)
+        a, b, c = "I saw some old\nboats near the harbor", "We bought some red\napples at the market", "First line here.\nSecond line here."
+        mem = {a: "رأيت بعض قوارب\nالقديمة قرب الميناء", b: "اشترينا بعض تفاح\nالأحمر من السوق", c: "السطر الأول هنا.\nالسطر الثاني هنا."}
+        said = {a.replace("\n", " "): "رأيت بعض القوارب القديمة قرب الميناء", b.replace("\n", " "): "اشترينا بعض التفاح الأحمر من السوق"}
+        asked = []
+
+        def google(tr, q):
+            asked.append(q)
+            return said.get(q, q)
+
+        def run(memory, cfg={"provider": "google"}):
+            proj = APP.Project()
+            proj.files = [{"path": root, "root": root, "handler": None, "entries": [(str(i), k) for i, k in enumerate(memory)]}]
+            proj.memory = dict(memory)
+            with mock.patch.object(APP.Translator, "_google", google):
+                APP.translate_project(proj, dict(APP.load_cfg(), **cfg), APP.Callbacks(log=lambda m: None, status=lambda m: None), draft_root=root)
+            return proj
+        APP.manual_mark(root, {b: mem[b]})
+        got = run(mem).memory
+        self.assertEqual(got[a].replace("\n", " "), said[a.replace("\n", " ")])
+        self.assertEqual(got[a].count("\n"), 1)
+        self.assertEqual((got[b], got[c]), (mem[b], mem[c]))
+        asked.clear()
+        run(mem)
+        self.assertEqual(asked, [])   # مرة واحدة
+        self.assertEqual(APP.split_pick(a, "لمحتُ مراكب عتيقة\nعند المرفأ", "رأيت بعض القوارب\nالقديمة قرب الميناء"), "لمحتُ مراكب عتيقة\nعند المرفأ")
+        self.assertEqual(APP.split_pick(a, mem[a], "I saw"), mem[a])
+
     def test_mio_is_a_name(self):
         for src, tr, new in (("Mio", "مليون", "ميو"), ("Talk to Mio", "تحدث إلى مليون", "تحدث إلى ميو"), ("Mio's room", "غرفة المليون", "غرفة ميو"),
                              ("5 Mio EUR", "5 مليون يورو", None), ("A million for Mio", "مليون لميو", None), ("One million", "مليون واحد", None)):

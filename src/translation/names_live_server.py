@@ -297,6 +297,10 @@ def name_translit(s):
     return " ".join(_romaji_word(w) for w in (s or "").split())
 
 
+_LINE_HANG = frozenset("""من في على إلى الى عن أن إن لا لم لن هل قد ما يا أو و ثم هذا هذه ذلك تلك كل بعض أي غير مثل بين عند مع منذ حتى
+الذي التي الذين لكن لأن كما إذا لو سوف كان كانت ليس ليست لـ بـ أنا أنت هو هي نحن""".split())
+
+
 def match_lines(src, tr):
     """إذا كان النص الأصلي مقسوماً على أسطر (\\n) والترجمة جاءت سطراً واحداً، نقسم الترجمة على نفس عدد الأسطر
     بأطوال متقاربة — وإلا خرج النص العربي عن صندوقه (اللعبة لا تلفّ النص بنفسها)."""
@@ -321,8 +325,11 @@ def match_lines(src, tr):
         ln = len(" ".join(cur))
         if left_lines > 0 and (ln >= target * 0.95 or left_words <= left_lines - 1 + 1 and left_words == left_lines):
             if left_words >= left_lines:
+                hang = []   # «دعنا نعود إلى / الصيد»: حرف الجر والنفي ينزلان مع كلمتهما
+                while len(cur) > 1 and len(hang) < 2 and cur[-1] in _LINE_HANG:
+                    hang.insert(0, cur.pop())
                 lines.append(" ".join(cur))
-                cur = []
+                cur = hang
     if cur:
         lines.append(" ".join(cur))
     return sep.join(lines)

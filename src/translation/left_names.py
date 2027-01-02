@@ -82,4 +82,5 @@ def game_repair(mem, mine=None, said=()):
     fixed.update(cast_repair(mem, mine, cast))
     fixed.update(talk_repair(mem, mine, said, cast))
     fixed.update(roman_repair(mem, mine))
+    fixed.update(labels_repair(mem, mine))
     return fixed

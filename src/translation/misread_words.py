@@ -50,8 +50,40 @@ def _chat_word(m):
     return full[0].upper() + full[1:] if w[0].isupper() else full
 
 
+# كلمة ممدودة الصوت («Sounds laaame» ← «يبدو لاااام»): تُرسل بكتابتها العادية. الصيحات (Waaah) والأصوات تبقى كما هي
+_STRETCH = re.compile(r"(?<![\w⟦\[{<\\/'’-])(?=[A-Za-z]{4})[A-Za-z]*([A-Za-z])\1\1[A-Za-z]*(?![\w⟧\]}>/-])", re.I)
+_STRETCH_TWO = frozenset("""good look cool food fool soon too noon room mood tooth see free need feel feeling sleep sweet three seen been week keep deep green meet
+street freeze agree hell tell well all small kill will still pull full call ball fall miss kiss boss off stuff speed heel week boo moon school book cook
+took foot blood door poor really happy pretty little better hello goodness sorry funny silly""".split())
+_STRETCH_ONE = frozenset("""lame guy guys man men dude so way ways yes yep yup please and but up go going move moving save me my mine you your hey hi bye sure nice
+fine time love hate cute boring bored super huge big bad sad mad glad real hot cold run stop wait help now how wow hard fast slow late long
+alone home here there where why what who when ready done dead mean gross damn stupid fun run dumb tired hungry sleepy beautiful amazing crazy
+delicious tasty awesome perfect gone over open come on coming welcome yay very much many always never ever hungry right wrong think like
+is it he she we they this that these those a the not for more day night mom dad bro sis brother sister baby honey dear
+can sir found are hurt hurts scared silence wake awake again evil fault do pissed professor""".split())
+
+
+def _stretch_word(m):
+    w = m.group(0)
+    one, two = (re.sub(r"([A-Za-z])\1{2,}", to, w, flags=re.I) for to in (r"\1", r"\1\1"))
+    if two.lower() in _STRETCH_TWO:
+        return two
+    if one.lower() in _STRETCH_ONE or one.lower() in _STRETCH_TWO:
+        return one
+    # اسم يُنادى به: «Kaitooo!»
+    name = w[0].isupper() and w[1:].islower() and len(one) >= 3 and re.search("[aeiou]", one.lower()[1:]) and not is_sound(w) \
+        and not re.match(r"[GHRUAB]r|[UWAO]w?a|Eek", one) and not re.search("[hwr]$", one)
+    return one if name else w
+
+
+def unstretch(text):
+    """«Sounds laaame» ← «Sounds lame»، و«Kaitooo!» ← «Kaito!»."""
+    return _STRETCH.sub(_stretch_word, text) if re.search(r"([A-Za-z])\1\1", text, re.I) else text
+
+
 def ask_words(masked):
     """النص كما يُرسل للمترجم الآلي: كلمة يخطئ في قراءتها يحل محلها مرادف يقرؤه صحيحاً."""
+    masked = unstretch(masked)
     def rep(m):
         w = _CUM_ASK[_cum_kind(masked, m)]
         return w.capitalize() if m.group(1)[:1].isupper() else w
@@ -492,4 +524,4 @@ def quote_fix(src, tr):
 
 def saved_fix(src, tr, names=()):
     """كل ما يُصحَّح في ترجمة رجعت أو حُفظت، بلا ترجمة جديدة: الأصوات (speech_sounds.py) ثم الكلمات."""
-    return line_mark_fix(src, short_fix(src, roman_fix(src, quote_fix(src, own_fix(src, russian_fix(src, words_fix(src, sound_left(src, sound_fix(src, tr, names), names))))))))
+    return line_mark_fix(src, menu_fix(src, short_fix(src, roman_fix(src, quote_fix(src, stray_fix(src, own_fix(src, russian_fix(src, words_fix(src, sound_left(src, sound_fix(src, tr, names), names))))))))))
