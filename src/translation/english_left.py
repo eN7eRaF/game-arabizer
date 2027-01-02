@@ -23,12 +23,17 @@ def english_runs(src, tr):
 _TR_BROKEN = re.compile("[⟦⟧]|[\u064e-\u0650\u0652][^\u064e-\u0650\u0652]*[\u064e-\u0650\u0652]")
 
 
+def marks_only(tr):
+    """«Get up،»: لم يُترجم إلا فاصلته، فحُسب معرّباً."""
+    return has_arabic(tr) and not re.search("[\u0621-\u064a\ufb50-\ufefc]", tr) and bool(re.search("[A-Za-z]{2}", tr))
+
+
 def english_redo(src, tr):
     """ترجمة محفوظة تُطلب من جديد: بقيت فيها كلمة بين وسمَي تأكيد، أو جملة، أو رمز حماية («⟧G1029⟧ الظل»)، أو تشكيل كثير في نص قصير («مُتّحِس»)."""
     bad = _TR_BROKEN.search(tr) if isinstance(tr, str) and isinstance(src, str) and len(tr) < 400 and not has_arabic(src) else None
     if bad and (bad.group(0) in "⟦⟧" and not re.search("[⟦⟧]", src) or bad.group(0) not in "⟦⟧" and len(tr) < 40) and len(re.findall("[A-Za-z]", src)) > 2 and "\ufffd" not in src:
         return True
-    return isinstance(tr, str) and (tag_word_left(src, tr) or bool(english_runs(src, tr)))
+    return isinstance(tr, str) and (marks_only(tr) or tag_word_left(src, tr) or bool(english_runs(src, tr)))
 
 
 def english_runs_put(src, tr, said):

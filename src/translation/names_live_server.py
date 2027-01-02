@@ -121,6 +121,15 @@ def _name_candidate(s):
             and t.upper() not in _NAME_ACRONYMS and t.lower() not in _ROMAJI_ENGLISH and bool(_ROMAJI_RE.match(t)) and not is_sound(t))
 
 
+def box_name(n, saved):
+    """اسم صندوق المتحدث بالعربية. اسم وحده عند Google كلمة («Rio» ← «نهر»)، وهنا موضع اسم بلا شك: يُكتب بحروفه إن كان
+    شكله اسماً، إلا إن كان المحفوظ كتابةً قريبة له (القاموس أو اللاعب)."""
+    if not n.split() or not (looks_like_name(n) or all(map(_name_candidate, n.split()))):
+        return saved
+    ar = learned_names().get(n) or name_translit(n)
+    return saved if saved and _form_near(saved, ar) >= 0.8 else ar
+
+
 _LEARNED = [None]  # الأسماء التي اكتُشفت (Aoi → آوي): تثبت في كل جملة تذكرها لاحقاً (Aoi's، Aoi!، AOI)
 
 
@@ -621,7 +630,7 @@ class LiveServer:
         """يحفظ ترجمات وصلت (هنا أو من ترجمة الشاشة) في الذاكرة المشتركة."""
         with self.lock:
             for t, v in res.items():
-                if v:
+                if v and not marks_only(v):
                     self.memory[t] = self.new[t] = v
                     self.count += 1
         if self.count and self.count % 10 < len(res):
@@ -658,7 +667,7 @@ class LiveServer:
         with self.lock:
             t = self.memory.get(text)
             # ترجمة قديمة كُتب فيها الاسم خطأً، أو تلفت متغيراتها: نعيد ترجمتها
-            if t and (names_wrong(text, t) or not _repair_pct(text, t)):
+            if t and (marks_only(t) or names_wrong(text, t) or not _repair_pct(text, t)):
                 self.memory.pop(text, None)
                 t = None
             if not t:
@@ -666,6 +675,11 @@ class LiveServer:
                 if ev is None:
                     ev = self.inflight[text] = threading.Event()
                     self.q.put(text)
+                    for m in _RPGM_NAMEBOX.finditer(text) if "<" in text and "\\" in text else ():  # اسم صندوق المتحدث مع رسالته
+                        n = m.group(2).strip()
+                        if re.search(r"[A-Za-z]{2}", n) and n not in self.memory and n not in self.inflight:
+                            self.inflight[n] = threading.Event()
+                            self.q.put(n)
                 elif text in self.pre:  # في صف الترجمة المسبقة: اللعبة تعرضه الآن فيتقدّم
                     self.pre.discard(text)
                     self.q.put(text)
@@ -689,7 +703,7 @@ class LiveServer:
         def rep(m):
             n = m.group(2).strip()
             with self.lock:
-                ar = self.memory.get(n) or (name_translit(n) if looks_like_name(n) else None)
+                ar = box_name(n, self.memory.get(n))
             if not re.search(r"\w", n) or has_arabic(n):
                 return m.group(0)
             if not ar:
