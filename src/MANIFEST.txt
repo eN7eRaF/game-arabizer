@@ -140,6 +140,7 @@ ui/lib_list.py
 ui/lib_recent.py
 ui/lib_view_panel.py
 ui/widgets_platform.py
+ui/accounts_panel.py
 bigscreen/big_shelf.py
 ui/screen_overlay.py
 ui/web_portal.py

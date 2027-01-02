@@ -197,38 +197,61 @@ def platform_linked(self):
 
 
 def platform_cards_sync(self):
-    """البطاقات وزرها في رأس المكتبة: للحسابات المرتبطة فقط، والعمود يُطوى كله من الزر."""
+    """البطاقات لمن ارتبط حسابه ولم يُخفها اللاعب، وزر الحسابات في رأس المكتبة، ولوحته إن كانت مفتوحة."""
     on = self.platform_linked()
+    hide = cards_hidden(cfg, list(self.platform_cards))
+    self.platform_cards_show({k for k in on if k not in hide})
     self.platform_chip.setVisible(bool(on))
-    self.platform_cards_show(set(on) if cfg.get("steam_card", True) is not False else set())
-    if on and on != getattr(self, "_chip_kinds", None):
-        self._chip_kinds = on
-        icon, size = brand_row_icon(on, colors["text"])
-        self.platform_chip.setIcon(icon)
-        self.platform_chip.setIconSize(size)
-        tip = "حساب " + STORE_NAMES[on[0]] if len(on) == 1 else "حساباتك: " + "، ".join((STORE_NAMES[k] for k in on))
-        self.platform_chip.setToolTip(tip)
-        self.platform_chip.setAccessibleName(tip)
+    if on:
+        self.platform_chip.set_accounts([(k, self.account_key(k)) for k in on], self.accounts_picture(on))
+    gl = getattr(self, "_glass", None)
+    if isinstance(gl, AccountsPanel):
+        QtCore.QTimer.singleShot(0, gl.sync)  # بعد أن يأخذ الزر مكانه الجديد
 
 
-def platform_cards_toggle(self):
-    """زر الحسابات: يُظهر البطاقات أو يخفيها. في نافذة ضيقة لا تتسع لها: قائمة الحساب مباشرة."""
-    if not self.platform_cards_fit():
-        on = self.platform_linked()
-        menus = {"steam": self.steam_persona_menu}
-        opens = {k: menus.get(k) or (lambda at, k=k: self.store_card_menu(k, at)) for k in on}
-        if len(on) == 1:
-            opens[on[0]](self.platform_chip)
-            return
-        m = QtWidgets.QMenu(self)
-        for k in on:
-            m.addAction(brand_icon(k, colors["text"], 18), "حساب " + STORE_NAMES[k], lambda k=k: opens[k](self.platform_chip))
-        m.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
-        m.popup(self.platform_chip.mapToGlobal(QtCore.QPoint(0, self.platform_chip.height() + 6)))
-        return
-    c = load_cfg()
-    c["steam_card"] = cfg["steam_card"] = self.platform_col.isHidden()
-    save_cfg(c)
+def account_key(self, kind):
+    """حال الاتصال بالحساب: ok، أو bad (يحتاج دخولاً)، أو net، أو فارغ (لم يُتحقق بعد)."""
+    return (self.acct_info.get(kind) or ("",))[0]
+
+
+def accounts_picture(self, kinds):
+    """صورة الحساب المحفوظة على الجهاز: Steam أولاً، ثم أول حساب له صورة. None إن لم توجد."""
+    for k in kinds:
+        u = steam_profile_cached().get("avatar") if k == "steam" else (store_account(k) or {}).get("avatar")
+        f = media_file(u) if u else None
+        if f and os.path.isfile(f):
+            return f
+    return None
+
+
+def accounts_open(self):
+    """زر الحسابات: لوحة فيها كل حساب وحاله، وإظهار بطاقته بجانب المكتبة."""
+    if not self.glass_close(self.platform_chip):
+        self._glass = AccountsPanel(self.centralWidget(), self.platform_chip, self)
+
+
+def account_menu_open(self, kind):
+    """قائمة حساب واحد تحت زر الحسابات."""
+    self.glass_close()
+    at = self.platform_chip
+    self.steam_account_menu(at) if kind == "steam" else self.store_card_menu(kind, at)
+
+
+def account_line(self, kind):
+    """(اسم الحساب، عدد ألعابه أو None إن لم يُعرف بعد)."""
+    acc = store_account(kind) or {}
+    if kind == "steam":
+        p = steam_profile_cached()
+        return p.get("name") or acc.get("name") or "", p.get("games")
+    return acc.get("name") or "", (self.store_nums.get(kind) or {}).get("games") if store_list_time(kind) else None
+
+
+def platform_card_hide(self, kind, hide):
+    """يُظهر بطاقة منصة بجانب المكتبة أو يخفيها، ويحفظ ذلك."""
+    d, kinds = load_cfg(), list(self.platform_cards)
+    for c in (cfg, d):
+        cards_hidden_put(c, kinds, kind, hide)
+    save_cfg(d)
     self.steam_card_sync()
     self.steam_card_tick()
     self.store_cards_sync()

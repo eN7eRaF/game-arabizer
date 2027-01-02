@@ -393,6 +393,9 @@ def qss(theme, accent=None):
     QPushButton#viewOpt { background: transparent; border: 1px solid transparent; border-radius: 12px; padding: 0 10px;
         min-height: 40px; font-size: 14px; text-align: left; color: %(text)s; }
     QPushButton#viewOpt:hover { background: %(panel2)s; }
+    QPushButton#acctRow { background: transparent; border: 1px solid transparent; border-radius: 12px; padding: 0; }
+    QPushButton#acctRow:hover { background: %(panel2)s; }
+    QPushButton#acctRow:focus { border-color: %(border2)s; }
     QPushButton#viewOpt:focus { border-color: %(border2)s; }
     QPushButton#viewOpt:checked { background: %(panel3)s; font-weight: 600; }
     QPushButton#colHead { background: transparent; border: none; padding: 0; text-align: left; font-size: 12px; color: %(muted)s; }

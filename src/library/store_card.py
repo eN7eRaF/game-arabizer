@@ -6,6 +6,18 @@ GOG_LANGS = (("en", "الإنجليزية"), ("ar", "العربية"), ("fr", "�
              ("jp", "اليابانية"), ("ko", "الكورية"), ("cn", "الصينية"))
 
 
+def cards_hidden(c, kinds):
+    """المنصات التي أخفى اللاعب بطاقتها بجانب المكتبة. steam_card=False من إصدار سابق: أخفاها كلها بزر واحد."""
+    h = c.get("cards_hidden")
+    return [k for k in kinds if k in h] if isinstance(h, list) else list(kinds) if c.get("steam_card") is False else []
+
+
+def cards_hidden_put(c, kinds, kind, hide):
+    """يُظهر بطاقة منصة أو يخفيها، والبقية كما هي."""
+    c["cards_hidden"] = [k for k in kinds if (hide if k == kind else k in cards_hidden(c, kinds))]
+    c.pop("steam_card", None)
+
+
 def gog_lang():
     """اللغة التي تنزل بها ألعاب GOG الجديدة."""
     c = load_cfg().get("gog_lang")

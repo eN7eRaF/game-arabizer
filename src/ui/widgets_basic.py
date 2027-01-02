@@ -560,20 +560,6 @@ def brand_icon(kind, color="#E8EAF0", size=20):
     return QtGui.QIcon(pm) if not pm.isNull() else make_icon("globe", color, size)
 
 
-def brand_row_icon(kinds, color, size=18, gap=10):
-    """شعارات عدة منصات في أيقونة واحدة (زر الحسابات في رأس المكتبة). يعيد (الأيقونة، حجمها)."""
-    w = len(kinds) * size + max(0, len(kinds) - 1) * gap
-    pm = QtGui.QPixmap(max(1, w) * 2, size * 2)
-    pm.setDevicePixelRatio(2.0)
-    pm.fill(Qt.GlobalColor.transparent)
-    p = QtGui.QPainter(pm)
-    for i, k in enumerate(reversed(kinds)):  # الأولى في بداية السطر العربي
-        p.drawPixmap(QtCore.QRectF(i * (size + gap), 0, size, size), brand_icon(k, color, size).pixmap(size * 2, size * 2),
-                     QtCore.QRectF())
-    p.end()
-    return QtGui.QIcon(pm), QtCore.QSize(w, size)
-
-
 def brand_chip(text, kind=None):
     """رقاقة باسم المنصة وشعارها الرسمي (مثل «Steam» في لوحة معلومات GameHub)؛ بلا شعار إن لم تكن منصة معروفة."""
     d = BRAND_KIND.get(str(kind or text or "").strip().lower())
@@ -1351,14 +1337,19 @@ class GlassFilters(QtWidgets.QFrame):
         self.setFixedHeight(h_ if h_ > 0 else self.layout().totalSizeHint().height())  # الشرائح داخل اللوحة
         self.bg = None
         self.place()
+        self.pop(self)
+
+    def pop(self, first):
+        """تظهر فوق الصفحة وتُغلق بالنقر خارجها أو Esc. first: أول ما تقف عليه لوحة المفاتيح."""
         QtWidgets.QApplication.instance().installEventFilter(self)
         self.show()
         self.raise_()
-        self.setFocus()
+        first.setFocus(Qt.FocusReason.PopupFocusReason)
 
     def place(self):
         a = self.anchor.mapTo(self.host, QtCore.QPoint(0, self.anchor.height() + 8))
         x = a.x() + self.anchor.width() - self.width() if self.isRightToLeft() else a.x()
+        x = a.x() if x < 8 else x  # لا تتسع يساراً: من حافة الزر اليسرى
         x = max(8, min(x, self.host.width() - self.width() - 8))
         y = min(a.y(), max(8, self.host.height() - self.height() - 8))
         rect = QtCore.QRect(x, y, self.width(), self.height())
@@ -1385,9 +1376,12 @@ class GlassFilters(QtWidgets.QFrame):
 
     def close_panel(self):
         try:
+            back = self.isAncestorOf(QtWidgets.QApplication.focusWidget() or self.anchor)
             QtWidgets.QApplication.instance().removeEventFilter(self)
             self.hide()
             self.deleteLater()
+            if back:  # لوحة المفاتيح تعود إلى زرها
+                self.anchor.setFocus()
         except RuntimeError:
             pass
 

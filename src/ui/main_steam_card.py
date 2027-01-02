@@ -12,7 +12,7 @@ def build_steam_card(self):
     faces = FaceRow()  # وجوه المتصلين الآن
     fr = self.platform_card_row("users", "الأصدقاء", self.steam_friends_dialog, "من المتصل من أصدقائك الآن", faces)
     c = self.steam_card = self.platform_card(
-        "steam", "Steam", lambda: self.steam_card_fetch(True), self.steam_account_menu,
+        "steam", "Steam", lambda: self.steam_card_fetch(True), lambda: self.steam_account_menu(),
         (("age", "العمر"), ("games", "الألعاب"), ("hours", "وقت اللعب")), state, sid, (fr,))
     c.state, c.sid, c.fr, c.faces, c.fr_n, c.fr_t = state, sid, fr, faces, fr.count, fr.title
     self.steam_ses, self.steam_dlg = "", None
@@ -158,9 +158,11 @@ def steam_copy_sid(self):
     self.statusBar().showMessage("نُسخ رقم الحساب", 3000)
 
 
-def steam_account_menu(self):
+def steam_account_menu(self, at=None):
+    """at: من زر الحسابات، وفيها حالة الظهور أيضاً لأن البطاقة قد تكون مخفية."""
     sid = str(steam_profile_cached().get("sid") or "")
-    self.platform_account_menu(self.steam_card, ("صفحتي في Steam", "https://steamcommunity.com/profiles/" + sid) if sid else None)
+    first = ("حالة الظهور والدردشة…", lambda: self.steam_persona_menu(at)) if at is not None and steam_persona_here() else None
+    self.platform_account_menu(self.steam_card, ("صفحتي في Steam", "https://steamcommunity.com/profiles/" + sid) if sid else None, at, first)
 
 
 def steam_friends_dialog(self):

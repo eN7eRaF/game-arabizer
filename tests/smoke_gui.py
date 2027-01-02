@@ -2550,13 +2550,25 @@ def drive():
             w.steam_dlg.findChild(QtWidgets.QLineEdit).setText("am")
             assert _fr[0].isHidden() and not _fr[2].isHidden(), "بحث الأصدقاء لا يعمل"
             w.steam_dlg.close()
-            w.platform_chip.click()  # طيّ وإظهار، ويُحفظ
-            assert w.platform_col.isHidden() and app_mod.load_cfg().get("steam_card") is False
-            w.platform_chip.click()
-            assert not w.platform_col.isHidden()
+            w.platform_chip.click()  # لوحة الحسابات: إخفاء البطاقة وإظهارها، ويُحفظ
+            yield 100
+            _r = w._glass.rows["steam"]
+            assert list(w._glass.rows) == ["steam"] and "1,219 لعبة" in _r.sub.text() and _r.show_.isChecked(), _r.sub.text()
+            _r.show_.click()
+            assert w.platform_col.isHidden() and app_mod.load_cfg().get("cards_hidden") == ["steam"]
+            _r.show_.click()
+            assert not w.platform_col.isHidden() and app_mod.load_cfg().get("cards_hidden") == []
+            w.platform_chip.click()  # ضغطة ثانية تغلقها
+            assert w._glass is None
+            assert w.platform_chip.pm is not None, "صورة Steam ليست في زر الحسابات"
             w.resize(960, 640)
             yield 200
             assert w.platform_col.isHidden() and w.platform_chip.isVisible(), "البطاقة تزاحم الألعاب في نافذة ضيقة"
+            w.platform_chip.click()
+            yield 100
+            assert w._glass.rows["steam"].show_.isHidden() and w._glass.cap.isHidden(), "مفتاح بطاقة لا تتسع لها النافذة"
+            shot(w, "accounts-narrow")
+            w._glass.close_panel()
         finally:
             for k_, v_ in _old.items():
                 setattr(app_mod, k_, v_)
@@ -2682,18 +2694,67 @@ def drive():
             shot(w, "gog-card-folded")
             c_.fold.click()
             assert not c_.body.isHidden() and app_mod.load_cfg().get("cards_folded") == []
-            w.platform_chip.click()
-            assert w.platform_col.isHidden()
-            w.platform_chip.click()
-            assert not w.platform_col.isHidden()
+            assert [x_[2] for x_ in w.platform_chip.arcs()] == ["bad"] and w.platform_chip.pm is not None, w.platform_chip.arcs()
             _acc["steam"] = {"name": "abukarar", "id": "1"}  # بطاقتان: الزر يجمع شعاريهما، والعمود يُمرَّر في نافذة قصيرة
             w.steam_card_fetch = lambda asked=False: None
             w.steam_card_sync()
             w.store_cards_sync()
             yield 100
             assert w.steam_card.isVisible() and c_.isVisible() and c_.y() > w.steam_card.y() + w.steam_card.height() - 1
-            assert w.platform_chip.iconSize().width() > 40 and "GOG" in w.platform_chip.toolTip(), w.platform_chip.toolTip()
+            _w1, _a = w.platform_chip.width(), w.platform_chip.arcs()
+            assert _w1 == 46 and len(_a) == 2 and "يحتاج دخولاً: GOG" in w.platform_chip.toolTip(), (_w1, w.platform_chip.toolTip())
             shot(w, "two-cards")
+            _acc.update(epic={"name": "Moayad E", "id": "e"}, itch={"name": "mo", "id": 5}, amazon={"name": "Mo", "id": "a"})
+            w.acct_info.update(steam=("ok", "abukarar"), epic=("ok", ""), itch=("net", None))
+            w.store_counts_soon()
+            w.store_cards_sync()
+            yield from until(lambda: w.store_nums.get("amazon"))
+            w.platform_chip.click()
+            yield 200
+            _g = w._glass
+            assert list(_g.rows) == ["steam", "gog", "epic", "itch", "amazon"] and w.platform_chip.width() == _w1
+            assert [x_[2] for x_ in w.platform_chip.arcs()] == ["accent", "bad", "accent", "muted", "muted"], w.platform_chip.arcs()
+            assert [x_.enter.isVisible() for x_ in _g.rows.values()] == [False, True, False, False, False]
+            assert [x_.state.text() for x_ in _g.rows.values() if x_.state.isVisible()] == ["متصل", "متصل", "لا اتصال", "جارٍ التحقق"]
+            assert _g.geometry().bottom() < w.centralWidget().height() and w.focusWidget() is _g.rows["steam"].open_, (_g.geometry(), w.focusWidget())
+            for x_ in _g.rows.values():
+                for y_ in (x_.state, x_.enter):
+                    assert y_.isHidden() or y_.width() >= y_.sizeHint().width(), "نص مقصوص في لوحة الحسابات: " + y_.text()
+            shot(w, "accounts-panel")
+            _g.rows["epic"].show_.click()  # بطاقة واحدة تختفي، والبقية كما هي
+            assert w.store_cards["epic"].isHidden() and c_.isVisible() and app_mod.load_cfg().get("cards_hidden") == ["epic"]
+            _g.rows["epic"].show_.click()
+            w.acct_info["itch"] = ("ok", "mo")  # يتحدث وهي مفتوحة
+            w.store_cards_sync()
+            yield 50
+            assert _g.rows["itch"].state.text() == "متصل"
+            _n = len(_opened)
+            _g.rows["gog"].enter.click()
+            assert _opened[_n:] == [("enter", "gog")] and _g.isHidden(), _opened
+            del _opened[_n:]
+            for k_ in ("steam", "itch"):  # السطر يفتح قائمة حسابه تحت الزر
+                w.platform_chip.click()
+                w._glass.rows[k_].open_.click()
+                _m = QtWidgets.QApplication.activePopupWidget()
+                assert isinstance(_m, QtWidgets.QMenu) and any("إعدادات" in a_.text() for a_ in _m.actions()), k_
+                _m.close()
+            _said.clear()
+            w.owned_refresh = lambda: _said.append("refresh")
+            w.platform_chip.click()
+            w._glass.again.click()
+            w.__dict__.pop("owned_refresh")
+            assert _said == ["refresh"] and w._glass.isVisible()
+            _said.clear()
+            for k_ in ("epic", "itch", "amazon"):
+                del _acc[k_]
+                w.acct_info.pop(k_, None)
+            w.store_cards_sync()
+            yield 50
+            try:
+                _open = w._glass.isVisible()
+            except RuntimeError:
+                _open = False
+            assert not _open, "اللوحة باقية بحسابات خرجت"
             w.resize(1200, 620)
             yield 200
             assert w.height() <= 640 and w.platform_col.verticalScrollBar().maximum() > 0, (w.height(), "البطاقات تمدّ النافذة")
@@ -2830,7 +2891,7 @@ def drive():
                 w.__dict__.pop(k_, None)
             w.toast = _toast0
             _c = app_mod.load_cfg()
-            for k_ in ("install_last", "install_roots", "gog_lang", "cards_folded"):
+            for k_ in ("install_last", "install_roots", "gog_lang", "cards_folded", "cards_hidden"):
                 _c.pop(k_, None)
             app_mod.save_cfg(_c)
             w.acct_info.clear()

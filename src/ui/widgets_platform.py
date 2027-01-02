@@ -158,3 +158,70 @@ def dot_icon(color, size=10, gap=0):
     p.end()
     pm.setDevicePixelRatio(2)
     return QtGui.QIcon(pm)
+
+
+class AccountsRing(QtWidgets.QAbstractButton):
+    """زر الحسابات: صورة اللاعب داخل حلقة، ولكل منصة مرتبطة قوس فيها. مقاسه واحد مهما زادت المنصات."""
+    S, PEN, GAP = 42, 2.5, 20  # GAP: درجات بين كل قوسين، ومنها طرفاهما الدائريان
+
+    def __init__(self, fn):
+        super().__init__()
+        self.accounts, self.pm, self.path = [], None, 0
+        self.setFixedSize(self.S + 4, self.S + 4)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        self.clicked.connect(lambda *_: fn())
+
+    def set_accounts(self, accounts, picture):
+        """accounts: [(المنصة، حالها)]. picture: ملف الصورة أو None."""
+        if (accounts, picture) == (self.accounts, self.path):
+            return
+        if picture != self.path:
+            pm = QtGui.QPixmap(picture) if picture else QtGui.QPixmap()
+            self.pm = None if pm.isNull() else pm
+        self.accounts, self.path = accounts, picture
+        bad = [STORE_NAMES[k] for k, s in accounts if s == "bad"]
+        tip = "حساباتك: " + "، ".join(STORE_NAMES[k] for k, _s in accounts) + ("\nيحتاج دخولاً: " + "، ".join(bad) if bad else "")
+        self.setToolTip(tip)
+        self.setAccessibleName(tip.replace("\n", ". "))
+        self.update()
+
+    def arcs(self):
+        """[(بداية القوس، طوله، لونه)] بالدرجات مع عقارب الساعة من أعلى الحلقة. حساب واحد: حلقة كاملة."""
+        n = len(self.accounts)
+        gap = self.GAP if n > 1 else 0
+        return [(i * 360 / n + gap / 2, 360 / n - gap, {"ok": "accent", "bad": "bad"}.get(s, "muted"))
+                for i, (_k, s) in enumerate(self.accounts)]
+
+    def paintEvent(self, ev):
+        p = QtGui.QPainter(self)
+        p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+        box = QtCore.QRectF(2, 2, self.S, self.S)
+        ring = box.adjusted(self.PEN / 2, self.PEN / 2, -self.PEN / 2, -self.PEN / 2)
+        if self.underMouse() or self.isDown():
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QtGui.QColor(colors["panel3"]))
+            p.drawEllipse(ring)
+        inner = box.adjusted(5, 5, -5, -5)
+        if self.pm is not None:
+            p.drawPixmap(inner.topLeft(), round_pixmap(self.pm, inner.width(), self.devicePixelRatioF()))
+        else:
+            n = 20
+            make_icon("gamepad", colors["text"], n).paint(p, QtCore.QRectF(box.center().x() - n / 2, box.center().y() - n / 2, n, n).toRect())
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        for start, span, tone in self.arcs():
+            c = QtGui.QColor(colors[tone])
+            p.setPen(QtGui.QPen(c, self.PEN, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            p.drawArc(ring, round((90 - start) * 16), -round(span * 16))
+        if self.hasFocus():
+            p.setPen(QtGui.QPen(QtGui.QColor(colors["text"]), 1))
+            p.drawEllipse(box.adjusted(-1.5, -1.5, 1.5, 1.5))
+        p.end()
+
+    def enterEvent(self, ev):
+        self.update()
+        super().enterEvent(ev)
+
+    def leaveEvent(self, ev):
+        self.update()
+        super().leaveEvent(ev)

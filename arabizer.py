@@ -34,7 +34,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.226.0"
+VERSION = "5.227.0"
 
 PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل عند الفتح، ويُغلق البرنامج بعد انتهائها (اختصار Steam)
 # ---------------- ملاحظات التحديث (قسم «ملاحظات التحديث» في الإعدادات) ----------------
@@ -43,6 +43,10 @@ PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل ع
 # النوع من رقم الإصدار: آخر رقم 0 ← «تحديث كبير»، وغيره ← «إصلاح سريع» (يُغيَّر بـ "kind" عند الحاجة).
 
 PATCH_NOTES = [
+    {"v": "5.227.0", "date": "2027-01-02", "items": [
+        "زر حساباتك في رأس المكتبة صار صورتك داخل حلقة، ولكل منصة قوس فيها: ذهبي متصل، وأحمر يحتاج دخولاً. مقاسه واحد مهما زادت المنصات",
+        "ضغطة عليه تعرض كل الحسابات: صاحب الحساب، وعدد ألعابه، وحال الاتصال، و«ادخل من جديد» لما انتهت جلسته",
+        "لكل منصة مفتاح يُظهر بطاقتها بجانب المكتبة أو يخفيها وحدها. من أخفى البطاقات كلها من قبل تبقى مخفية"]},
     {"v": "5.226.0", "date": "2027-01-02", "rearabize": True, "items": [
         "المذكر والمؤنث: يعرف البرنامج جنس كل شخصية من نصوص اللعبة نفسها (she وhe مع اسمها)، فتصير «ايكو يبتسم» «ايكو تبتسم». ما لم يتضح جنسه يبقى كما هو",
         "أسماء الملفات ورسائل الخطأ الخاصة بمطوّر اللعبة لا تُترجم، فيقل ما يُرسل للترجمة",
@@ -44055,6 +44059,18 @@ GOG_LANGS = (("en", "الإنجليزية"), ("ar", "العربية"), ("fr", "�
              ("jp", "اليابانية"), ("ko", "الكورية"), ("cn", "الصينية"))
 
 
+def cards_hidden(c, kinds):
+    """المنصات التي أخفى اللاعب بطاقتها بجانب المكتبة. steam_card=False من إصدار سابق: أخفاها كلها بزر واحد."""
+    h = c.get("cards_hidden")
+    return [k for k in kinds if k in h] if isinstance(h, list) else list(kinds) if c.get("steam_card") is False else []
+
+
+def cards_hidden_put(c, kinds, kind, hide):
+    """يُظهر بطاقة منصة أو يخفيها، والبقية كما هي."""
+    c["cards_hidden"] = [k for k in kinds if (hide if k == kind else k in cards_hidden(c, kinds))]
+    c.pop("steam_card", None)
+
+
 def gog_lang():
     """اللغة التي تنزل بها ألعاب GOG الجديدة."""
     c = load_cfg().get("gog_lang")
@@ -56957,6 +56973,9 @@ def qss(theme, accent=None):
     QPushButton#viewOpt { background: transparent; border: 1px solid transparent; border-radius: 12px; padding: 0 10px;
         min-height: 40px; font-size: 14px; text-align: left; color: %(text)s; }
     QPushButton#viewOpt:hover { background: %(panel2)s; }
+    QPushButton#acctRow { background: transparent; border: 1px solid transparent; border-radius: 12px; padding: 0; }
+    QPushButton#acctRow:hover { background: %(panel2)s; }
+    QPushButton#acctRow:focus { border-color: %(border2)s; }
     QPushButton#viewOpt:focus { border-color: %(border2)s; }
     QPushButton#viewOpt:checked { background: %(panel3)s; font-weight: 600; }
     QPushButton#colHead { background: transparent; border: none; padding: 0; text-align: left; font-size: 12px; color: %(muted)s; }
@@ -57883,20 +57902,6 @@ def qt_gui():
         return QtGui.QIcon(pm) if not pm.isNull() else make_icon("globe", color, size)
 
 
-    def brand_row_icon(kinds, color, size=18, gap=10):
-        """شعارات عدة منصات في أيقونة واحدة (زر الحسابات في رأس المكتبة). يعيد (الأيقونة، حجمها)."""
-        w = len(kinds) * size + max(0, len(kinds) - 1) * gap
-        pm = QtGui.QPixmap(max(1, w) * 2, size * 2)
-        pm.setDevicePixelRatio(2.0)
-        pm.fill(Qt.GlobalColor.transparent)
-        p = QtGui.QPainter(pm)
-        for i, k in enumerate(reversed(kinds)):  # الأولى في بداية السطر العربي
-            p.drawPixmap(QtCore.QRectF(i * (size + gap), 0, size, size), brand_icon(k, color, size).pixmap(size * 2, size * 2),
-                         QtCore.QRectF())
-        p.end()
-        return QtGui.QIcon(pm), QtCore.QSize(w, size)
-
-
     def brand_chip(text, kind=None):
         """رقاقة باسم المنصة وشعارها الرسمي (مثل «Steam» في لوحة معلومات GameHub)؛ بلا شعار إن لم تكن منصة معروفة."""
         d = BRAND_KIND.get(str(kind or text or "").strip().lower())
@@ -58674,14 +58679,19 @@ def qt_gui():
             self.setFixedHeight(h_ if h_ > 0 else self.layout().totalSizeHint().height())  # الشرائح داخل اللوحة
             self.bg = None
             self.place()
+            self.pop(self)
+
+        def pop(self, first):
+            """تظهر فوق الصفحة وتُغلق بالنقر خارجها أو Esc. first: أول ما تقف عليه لوحة المفاتيح."""
             QtWidgets.QApplication.instance().installEventFilter(self)
             self.show()
             self.raise_()
-            self.setFocus()
+            first.setFocus(Qt.FocusReason.PopupFocusReason)
 
         def place(self):
             a = self.anchor.mapTo(self.host, QtCore.QPoint(0, self.anchor.height() + 8))
             x = a.x() + self.anchor.width() - self.width() if self.isRightToLeft() else a.x()
+            x = a.x() if x < 8 else x  # لا تتسع يساراً: من حافة الزر اليسرى
             x = max(8, min(x, self.host.width() - self.width() - 8))
             y = min(a.y(), max(8, self.host.height() - self.height() - 8))
             rect = QtCore.QRect(x, y, self.width(), self.height())
@@ -58708,9 +58718,12 @@ def qt_gui():
 
         def close_panel(self):
             try:
+                back = self.isAncestorOf(QtWidgets.QApplication.focusWidget() or self.anchor)
                 QtWidgets.QApplication.instance().removeEventFilter(self)
                 self.hide()
                 self.deleteLater()
+                if back:  # لوحة المفاتيح تعود إلى زرها
+                    self.anchor.setFocus()
             except RuntimeError:
                 pass
 
@@ -63004,10 +63017,7 @@ def qt_gui():
             self.setFixedWidth(260)
             self.adjustSize()
             self.place()
-            QtWidgets.QApplication.instance().installEventFilter(self)
-            self.show()
-            self.raise_()
-            self.opts[self.main.lib_view_now()[0]].setFocus(Qt.FocusReason.PopupFocusReason)
+            self.pop(self.opts[self.main.lib_view_now()[0]])
 
         def sync(self):
             """ما اختير الآن، من اللوحة أو من لوحة المفاتيح."""
@@ -63019,12 +63029,6 @@ def qt_gui():
             self.size_.setValue(size)
             for w in list(self.opts.values()) + [self.size_]:
                 w.blockSignals(False)
-
-        def close_panel(self):
-            back = self.isAncestorOf(QtWidgets.QApplication.focusWidget() or self.anchor)
-            super().close_panel()
-            if back:
-                self.anchor.setFocus()
 
 
     def lib_view_keys(i):
@@ -63188,6 +63192,177 @@ def qt_gui():
         p.end()
         pm.setDevicePixelRatio(2)
         return QtGui.QIcon(pm)
+
+
+    class AccountsRing(QtWidgets.QAbstractButton):
+        """زر الحسابات: صورة اللاعب داخل حلقة، ولكل منصة مرتبطة قوس فيها. مقاسه واحد مهما زادت المنصات."""
+        S, PEN, GAP = 42, 2.5, 20  # GAP: درجات بين كل قوسين، ومنها طرفاهما الدائريان
+
+        def __init__(self, fn):
+            super().__init__()
+            self.accounts, self.pm, self.path = [], None, 0
+            self.setFixedSize(self.S + 4, self.S + 4)
+            self.setCursor(Qt.CursorShape.PointingHandCursor)
+            self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+            self.clicked.connect(lambda *_: fn())
+
+        def set_accounts(self, accounts, picture):
+            """accounts: [(المنصة، حالها)]. picture: ملف الصورة أو None."""
+            if (accounts, picture) == (self.accounts, self.path):
+                return
+            if picture != self.path:
+                pm = QtGui.QPixmap(picture) if picture else QtGui.QPixmap()
+                self.pm = None if pm.isNull() else pm
+            self.accounts, self.path = accounts, picture
+            bad = [STORE_NAMES[k] for k, s in accounts if s == "bad"]
+            tip = "حساباتك: " + "، ".join(STORE_NAMES[k] for k, _s in accounts) + ("\nيحتاج دخولاً: " + "، ".join(bad) if bad else "")
+            self.setToolTip(tip)
+            self.setAccessibleName(tip.replace("\n", ". "))
+            self.update()
+
+        def arcs(self):
+            """[(بداية القوس، طوله، لونه)] بالدرجات مع عقارب الساعة من أعلى الحلقة. حساب واحد: حلقة كاملة."""
+            n = len(self.accounts)
+            gap = self.GAP if n > 1 else 0
+            return [(i * 360 / n + gap / 2, 360 / n - gap, {"ok": "accent", "bad": "bad"}.get(s, "muted"))
+                    for i, (_k, s) in enumerate(self.accounts)]
+
+        def paintEvent(self, ev):
+            p = QtGui.QPainter(self)
+            p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+            box = QtCore.QRectF(2, 2, self.S, self.S)
+            ring = box.adjusted(self.PEN / 2, self.PEN / 2, -self.PEN / 2, -self.PEN / 2)
+            if self.underMouse() or self.isDown():
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(QtGui.QColor(colors["panel3"]))
+                p.drawEllipse(ring)
+            inner = box.adjusted(5, 5, -5, -5)
+            if self.pm is not None:
+                p.drawPixmap(inner.topLeft(), round_pixmap(self.pm, inner.width(), self.devicePixelRatioF()))
+            else:
+                n = 20
+                make_icon("gamepad", colors["text"], n).paint(p, QtCore.QRectF(box.center().x() - n / 2, box.center().y() - n / 2, n, n).toRect())
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            for start, span, tone in self.arcs():
+                c = QtGui.QColor(colors[tone])
+                p.setPen(QtGui.QPen(c, self.PEN, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+                p.drawArc(ring, round((90 - start) * 16), -round(span * 16))
+            if self.hasFocus():
+                p.setPen(QtGui.QPen(QtGui.QColor(colors["text"]), 1))
+                p.drawEllipse(box.adjusted(-1.5, -1.5, 1.5, 1.5))
+            p.end()
+
+        def enterEvent(self, ev):
+            self.update()
+            super().enterEvent(ev)
+
+        def leaveEvent(self, ev):
+            self.update()
+            super().leaveEvent(ev)
+    class AccountsPanel(GlassFilters):
+        """لوحة زر الحسابات: سطر لكل منصة مرتبطة (صاحبها وعدد ألعابه وحال الاتصال)، ومفتاح لبطاقتها بجانب المكتبة."""
+        GLASS = False
+        STATE = {"ok": "متصل", "net": "لا اتصال", "": "جارٍ التحقق"}
+
+        def __init__(self, host, anchor, main):
+            QtWidgets.QFrame.__init__(self, host)
+            self.setObjectName("glassPanel")
+            self.host, self.anchor, self.main, self.bg = host, anchor, main, None
+            v = QtWidgets.QVBoxLayout(self)
+            v.setContentsMargins(12, 14, 12, 12)
+            v.setSpacing(4)
+            top = QtWidgets.QHBoxLayout()
+            top.setContentsMargins(8, 0, 4, 6)
+            top.addWidget(label("الحسابات", "glassTitle"))
+            top.addStretch(1)
+            self.cap = label("البطاقة", "acctSub")
+            self.cap.setToolTip("أظهر بطاقة الحساب بجانب المكتبة")
+            top.addWidget(self.cap)
+            v.addLayout(top)
+            self.rows = {k: self.row(k, v) for k in main.platform_linked()}
+            ln = QtWidgets.QFrame()
+            ln.setObjectName("hline")
+            ln.setFixedHeight(1)
+            v.addSpacing(6)
+            v.addWidget(ln)
+            v.addSpacing(4)
+            end = QtWidgets.QHBoxLayout()
+            end.setSpacing(8)
+            self.again = button(" حدّث القوائم", "viewOpt", main.owned_refresh)
+            self.again.setIcon(make_icon("refresh", colors["muted"], 16))
+            self.add_ = button(" أضف حساباً", "viewOpt", lambda: (self.close_panel(), main.show_settings("platforms")))
+            self.add_.setIcon(make_icon("plus", colors["muted"], 16))
+            for b in (self.again, self.add_):
+                end.addWidget(b, 1)
+            v.addLayout(end)
+            self.setFixedWidth(400)
+            self.sync()
+            self.pop(next(iter(self.rows.values())).open_)
+
+        def row(self, kind, v):
+            """سطر حساب: يُضغط لقائمته، وبجانبه «ادخل من جديد» إن انتهت جلسته، ومفتاح البطاقة."""
+            m, name = self.main, STORE_NAMES[kind]
+            r = QtWidgets.QWidget()
+            r.setObjectName("scrollBody")
+            h = QtWidgets.QHBoxLayout(r)
+            h.setContentsMargins(0, 0, 4, 0)
+            h.setSpacing(8)
+            r.open_ = button("", "acctRow", lambda: m.account_menu_open(kind), None)
+            r.open_.setMinimumHeight(56)
+            b = QtWidgets.QHBoxLayout(r.open_)
+            b.setContentsMargins(10, 6, 10, 6)
+            b.setSpacing(12)
+            logo = QtWidgets.QLabel()
+            logo.setPixmap(brand_icon(kind, colors["text"], 20).pixmap(20, 20))
+            b.addWidget(logo)
+            t = QtWidgets.QVBoxLayout()
+            t.setSpacing(1)
+            r.sub = ElideLabel("", "acctSub")
+            r.sub.setTextFormat(Qt.TextFormat.PlainText)
+            r.sub.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignAbsolute | Qt.AlignmentFlag.AlignVCenter)
+            t.addWidget(ar_label(name, "acctName"))
+            t.addWidget(r.sub)
+            b.addLayout(t, 1)
+            r.state = label("", "acctSub")
+            b.addWidget(r.state)
+            for x in r.open_.findChildren(QtWidgets.QLabel):
+                x.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+            h.addWidget(r.open_, 1)
+            r.enter = button("ادخل من جديد", "accent", lambda: (self.close_panel(), m.store_link_dialog(kind)))
+            h.addWidget(r.enter)
+            r.show_ = Switch()
+            r.show_.setAccessibleName("بطاقة %s بجانب المكتبة" % name)
+            r.show_.setToolTip("أظهر بطاقة %s بجانب المكتبة" % name)
+            r.show_.clicked.connect(lambda on: m.platform_card_hide(kind, not on))
+            h.addWidget(r.show_)
+            v.addWidget(r)
+            return r
+
+        def sync(self):
+            """ما تغيّر واللوحة مفتوحة: حال الاتصال، والأعداد، واتساع الصفحة للبطاقات."""
+            m = self.main
+            try:
+                if list(self.rows) != m.platform_linked():  # دخل حساب أو خرج
+                    return self.close_panel()
+                hide, fit = cards_hidden(cfg, list(m.platform_cards)), m.platform_cards_fit()
+                self.cap.setVisible(fit)
+                self.again.setEnabled(not getattr(m, "_stores_loading", False))
+                for k, r in self.rows.items():
+                    key, (name, n) = m.account_key(k), m.account_line(k)
+                    games = ar_n(n, "لعبة واحدة", "لعبتان", "ألعاب", "لعبة") if n else ""
+                    r.sub.setText("\u200f" + "، ".join(x for x in ("\u2068%s\u2069" % name if name else "", games) if x))
+                    r.sub.setVisible(bool(name or games))
+                    r.state.setText(self.STATE.get(key, ""))
+                    r.state.setVisible(key != "bad")
+                    r.enter.setVisible(key == "bad")
+                    r.show_.setVisible(fit)
+                    r.show_.setChecked(k not in hide)
+                    r.open_.setAccessibleName("%s، %s" % (STORE_NAMES[k], "انتهت الجلسة" if key == "bad" else self.STATE.get(key, "")))
+                self.layout().activate()
+                self.adjustSize()
+                self.place()
+            except RuntimeError:  # أُغلقت
+                pass
     # ================= مكتبة الشاشة الكبيرة («السهل الممتنع»): صورة اللعبة تملأ الشاشة، وصف أغلفة تحتها =================
     class PadHints(QtWidgets.QWidget):
         """تلميحات أزرار يد التحكم أسفل الشاشة: حرف في دائرة، وما يفعله بجانبه."""
@@ -65752,7 +65927,7 @@ def qt_gui():
             self.main_btn.clicked.connect(lambda *_: add_menu.popup(self.main_btn.mapToGlobal(
                 QtCore.QPoint(0, self.main_btn.height() + 6))))
             hdr_box.addWidget(self.main_btn, 0, Qt.AlignmentFlag.AlignVCenter)
-            self.platform_chip = button("", "pillIcon", self.platform_cards_toggle, "حساباتك")
+            self.platform_chip = AccountsRing(self.accounts_open)
             hdr_box.addWidget(self.platform_chip, 0, Qt.AlignmentFlag.AlignVCenter)
             left.addLayout(hdr_box)
             # الحالة والمصدر والترتيب: تُختار من صف التبويبات (build_lib_bar)
@@ -66535,17 +66710,8 @@ def qt_gui():
 
 
         def lib_view_open(self):
-            old = getattr(self, "_glass", None)
-            self._glass = None
-            if old is not None:
-                try:
-                    same = old.isVisible() and old.anchor is self.lib_view_btn
-                    old.close_panel()
-                    if same:  # ضغطة ثانية على الزر تغلقها
-                        return
-                except RuntimeError:
-                    pass
-            self._glass = LibViewPanel(self.centralWidget(), self.lib_view_btn, self)
+            if not self.glass_close(self.lib_view_btn):
+                self._glass = LibViewPanel(self.centralWidget(), self.lib_view_btn, self)
 
 
         def lib_view_set(self, view=None, size=None):
@@ -72198,38 +72364,61 @@ def qt_gui():
 
 
         def platform_cards_sync(self):
-            """البطاقات وزرها في رأس المكتبة: للحسابات المرتبطة فقط، والعمود يُطوى كله من الزر."""
+            """البطاقات لمن ارتبط حسابه ولم يُخفها اللاعب، وزر الحسابات في رأس المكتبة، ولوحته إن كانت مفتوحة."""
             on = self.platform_linked()
+            hide = cards_hidden(cfg, list(self.platform_cards))
+            self.platform_cards_show({k for k in on if k not in hide})
             self.platform_chip.setVisible(bool(on))
-            self.platform_cards_show(set(on) if cfg.get("steam_card", True) is not False else set())
-            if on and on != getattr(self, "_chip_kinds", None):
-                self._chip_kinds = on
-                icon, size = brand_row_icon(on, colors["text"])
-                self.platform_chip.setIcon(icon)
-                self.platform_chip.setIconSize(size)
-                tip = "حساب " + STORE_NAMES[on[0]] if len(on) == 1 else "حساباتك: " + "، ".join((STORE_NAMES[k] for k in on))
-                self.platform_chip.setToolTip(tip)
-                self.platform_chip.setAccessibleName(tip)
+            if on:
+                self.platform_chip.set_accounts([(k, self.account_key(k)) for k in on], self.accounts_picture(on))
+            gl = getattr(self, "_glass", None)
+            if isinstance(gl, AccountsPanel):
+                QtCore.QTimer.singleShot(0, gl.sync)  # بعد أن يأخذ الزر مكانه الجديد
 
 
-        def platform_cards_toggle(self):
-            """زر الحسابات: يُظهر البطاقات أو يخفيها. في نافذة ضيقة لا تتسع لها: قائمة الحساب مباشرة."""
-            if not self.platform_cards_fit():
-                on = self.platform_linked()
-                menus = {"steam": self.steam_persona_menu}
-                opens = {k: menus.get(k) or (lambda at, k=k: self.store_card_menu(k, at)) for k in on}
-                if len(on) == 1:
-                    opens[on[0]](self.platform_chip)
-                    return
-                m = QtWidgets.QMenu(self)
-                for k in on:
-                    m.addAction(brand_icon(k, colors["text"], 18), "حساب " + STORE_NAMES[k], lambda k=k: opens[k](self.platform_chip))
-                m.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
-                m.popup(self.platform_chip.mapToGlobal(QtCore.QPoint(0, self.platform_chip.height() + 6)))
-                return
-            c = load_cfg()
-            c["steam_card"] = cfg["steam_card"] = self.platform_col.isHidden()
-            save_cfg(c)
+        def account_key(self, kind):
+            """حال الاتصال بالحساب: ok، أو bad (يحتاج دخولاً)، أو net، أو فارغ (لم يُتحقق بعد)."""
+            return (self.acct_info.get(kind) or ("",))[0]
+
+
+        def accounts_picture(self, kinds):
+            """صورة الحساب المحفوظة على الجهاز: Steam أولاً، ثم أول حساب له صورة. None إن لم توجد."""
+            for k in kinds:
+                u = steam_profile_cached().get("avatar") if k == "steam" else (store_account(k) or {}).get("avatar")
+                f = media_file(u) if u else None
+                if f and os.path.isfile(f):
+                    return f
+            return None
+
+
+        def accounts_open(self):
+            """زر الحسابات: لوحة فيها كل حساب وحاله، وإظهار بطاقته بجانب المكتبة."""
+            if not self.glass_close(self.platform_chip):
+                self._glass = AccountsPanel(self.centralWidget(), self.platform_chip, self)
+
+
+        def account_menu_open(self, kind):
+            """قائمة حساب واحد تحت زر الحسابات."""
+            self.glass_close()
+            at = self.platform_chip
+            self.steam_account_menu(at) if kind == "steam" else self.store_card_menu(kind, at)
+
+
+        def account_line(self, kind):
+            """(اسم الحساب، عدد ألعابه أو None إن لم يُعرف بعد)."""
+            acc = store_account(kind) or {}
+            if kind == "steam":
+                p = steam_profile_cached()
+                return p.get("name") or acc.get("name") or "", p.get("games")
+            return acc.get("name") or "", (self.store_nums.get(kind) or {}).get("games") if store_list_time(kind) else None
+
+
+        def platform_card_hide(self, kind, hide):
+            """يُظهر بطاقة منصة بجانب المكتبة أو يخفيها، ويحفظ ذلك."""
+            d, kinds = load_cfg(), list(self.platform_cards)
+            for c in (cfg, d):
+                cards_hidden_put(c, kinds, kind, hide)
+            save_cfg(d)
             self.steam_card_sync()
             self.steam_card_tick()
             self.store_cards_sync()
@@ -72538,7 +72727,7 @@ def qt_gui():
             faces = FaceRow()  # وجوه المتصلين الآن
             fr = self.platform_card_row("users", "الأصدقاء", self.steam_friends_dialog, "من المتصل من أصدقائك الآن", faces)
             c = self.steam_card = self.platform_card(
-                "steam", "Steam", lambda: self.steam_card_fetch(True), self.steam_account_menu,
+                "steam", "Steam", lambda: self.steam_card_fetch(True), lambda: self.steam_account_menu(),
                 (("age", "العمر"), ("games", "الألعاب"), ("hours", "وقت اللعب")), state, sid, (fr,))
             c.state, c.sid, c.fr, c.faces, c.fr_n, c.fr_t = state, sid, fr, faces, fr.count, fr.title
             self.steam_ses, self.steam_dlg = "", None
@@ -72684,9 +72873,11 @@ def qt_gui():
             self.statusBar().showMessage("نُسخ رقم الحساب", 3000)
 
 
-        def steam_account_menu(self):
+        def steam_account_menu(self, at=None):
+            """at: من زر الحسابات، وفيها حالة الظهور أيضاً لأن البطاقة قد تكون مخفية."""
             sid = str(steam_profile_cached().get("sid") or "")
-            self.platform_account_menu(self.steam_card, ("صفحتي في Steam", "https://steamcommunity.com/profiles/" + sid) if sid else None)
+            first = ("حالة الظهور والدردشة…", lambda: self.steam_persona_menu(at)) if at is not None and steam_persona_here() else None
+            self.platform_account_menu(self.steam_card, ("صفحتي في Steam", "https://steamcommunity.com/profiles/" + sid) if sid else None, at, first)
 
 
         def steam_friends_dialog(self):
@@ -80145,17 +80336,22 @@ def qt_gui():
 
 
         # ================= لوحة الفلاتر الزجاجية (المكتبة) =================
+        def glass_close(self, anchor=None):
+            """يغلق اللوحة المفتوحة. يعيد True إن كانت لوحة anchor نفسه: ضغطة ثانية على الزر تغلقها."""
+            old, self._glass = getattr(self, "_glass", None), None
+            if old is None:
+                return False
+            try:
+                same = old.isVisible() and old.anchor is anchor
+                old.close_panel()
+                return same
+            except RuntimeError:
+                return False
+
+
         def open_glass_filters(self, anchor, groups, after=None):
-            old = getattr(self, "_glass", None)
-            if old is not None:
-                try:
-                    if old.isVisible() and old.anchor is anchor:  # ضغطة ثانية على الزر تغلقها
-                        old.close_panel()
-                        self._glass = None
-                        return
-                    old.close_panel()
-                except RuntimeError:
-                    pass
+            if self.glass_close(anchor):
+                return
             self._glass = GlassFilters(self.centralWidget(), anchor, groups, after)
             after and after()
 
@@ -86904,7 +87100,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 40), ('core/startup_guard.py', 1100), ('core/telemetry.py', 1383), ('core/outbox.py', 1650), ('core/safe_archive.py', 1860), ('core/arabic_text.py', 2007), ('engines/formats_basic.py', 2512), ('engines/renpy_qsp_formats.py', 3193), ('engines/rgss_formats.py', 3933), ('engines/twine_tyrano_godot_formats.py', 5148), ('engines/more_engines.py', 5537), ('engines/web_story.py', 6342), ('engines/gamemaker.py', 6567), ('engines/system4.py', 7147), ('engines/electron_js.py', 7629), ('engines/pgmmv.py', 8115), ('translation/translator.py', 8455), ('translation/speech_sounds.py', 9759), ('translation/misread_words.py', 10220), ('translation/fuck_words.py', 10693), ('translation/slang_words.py', 10887), ('translation/cast_gender.py', 11080), ('translation/google_lines.py', 11240), ('engines/presets_detect.py', 11322), ('engines/html_unreal_wolf.py', 11847), ('engines/wolf_archive3.py', 13924), ('engines/wolf_images.py', 14067), ('engines/wolf_live.py', 14437), ('engines/godot_kirikiri.py', 14832), ('engines/artemis.py', 15700), ('engines/libgdx_java.py', 16026), ('platform/install_patches.py', 16713), ('platform/media_relay.py', 18231), ('engines/unity_infile.py', 18354), ('engines/fonts_live_hooks.py', 20345), ('engines/ue4ss_vtable_427.py', 22977), ('engines/ue4ss_compat.py', 23619), ('engines/ue_live_fonts.py', 23867), ('engines/ue_live_edit.py', 24125), ('engines/renpy_runtime.py', 24384), ('engines/renpy_web.py', 25976), ('translation/original_mode.py', 26080), ('translation/names_live_server.py', 26259), ('translation/controller.py', 27124), ('library/library.py', 28376), ('library/library_views.py', 29564), ('library/covers_sgdb.py', 29660), ('library/youtube.py', 30824), ('library/versions_discovery.py', 30966), ('library/store_secret.py', 31572), ('library/stores.py', 31653), ('library/settings_map.py', 33124), ('library/steam_agent.py', 33162), ('library/game_saves.py', 33392), ('library/game_envs.py', 33484), ('library/storage.py', 33820), ('library/storage_items.py', 34354), ('library/storage_tools.py', 34456), ('library/storage_copies.py', 34602), ('library/storage_prevent.py', 34836), ('library/downloads.py', 34877), ('library/steam_app.py', 35574), ('library/steamcmd.py', 35615), ('library/dl_engine.py', 35955), ('library/gog_files.py', 36397), ('library/epic_files.py', 37198), ('library/amazon_api.py', 37794), ('library/amazon_files.py', 37935), ('library/cloud_sync.py', 38268), ('library/gog_cloud.py', 38690), ('library/epic_cloud.py', 38876), ('library/gog_play.py', 39090), ('library/game_versions.py', 39168), ('library/shops.py', 39349), ('library/shop_front.py', 39930), ('runners/wine_nwjs.py', 40046), ('runners/rpgm_plugin_names.py', 41095), ('runners/wine_packages.py', 41202), ('runners/graphics.py', 41692), ('runners/wine_base.py', 41868), ('runners/steam_windows.py', 42013), ('runners/steam_library.py', 42868), ('runners/steam_verify.py', 42983), ('runners/steam_session.py', 43059), ('runners/steam_quiet.py', 43345), ('runners/steam_exit.py', 43390), ('runners/steam_offline.py', 43472), ('runners/steam_cloud.py', 43548), ('runners/steam_settings.py', 43642), ('library/steam_profile.py', 43870), ('library/store_card.py', 44051), ('library/itch_oauth.py', 44133), ('library/steam_local.py', 44212), ('library/install_options.py', 44368), ('library/game_facts.py', 44588), ('library/patch_fit.py', 44857), ('library/patch_index.py', 44949), ('library/steam_uninstall.py', 45036), ('runners/qsp_mkxp.py', 45128), ('runners/godot_runner.py', 46476), ('runners/love_nw_runner.py', 46618), ('runners/electron_runner.py', 46799), ('support/report_clean.py', 46965), ('support/report_digest.py', 47289), ('support/reports.py', 47443), ('support/report_send.py', 48318), ('support/fd_watch.py', 48621), ('launch/plan.py', 48709), ('launch/needs.py', 48938), ('launch/session.py', 48996), ('launch/profile.py', 49070), ('launch/fallback.py', 49183), ('engines/renpy_sdk_xunity.py', 49221), ('translation/arabize_game.py', 49677), ('translation/chat_refine.py', 50329), ('translation/faithful_lines.py', 50487), ('translation/game_card.py', 50723), ('translation/game_world.py', 50801), ('translation/game_glossary.py', 50883), ('screen/screen_core.py', 51379), ('screen/screen_lang.py', 54978), ('screen/anti_cheat.py', 55186), ('screen/screen_translate.py', 55246), ('screen/screen_context.py', 55425), ('screen/screen_scroll.py', 55698), ('ui/cli.py', 55852), ('ui/tk_gui.py', 55922), ('ui/design_tokens.py', 56487), ('ui/nav_map.py', 56536), ('ui/qt_config.py', 56566), ('ui/qt_start.py', 57136), ('ui/widgets_basic.py', 57325), ('ui/widgets_pages.py', 59458), ('ui/widgets_shop.py', 61099), ('ui/lib_cards.py', 61508), ('ui/lib_grid.py', 61938), ('ui/lib_list.py', 62555), ('ui/lib_recent.py', 62704), ('ui/lib_view_panel.py', 62965), ('ui/widgets_platform.py', 63032), ('bigscreen/big_shelf.py', 63191), ('ui/screen_overlay.py', 63507), ('ui/web_portal.py', 65043), ('ui/main_window.py', 65095), ('bigscreen/main_bigscreen.py', 65474), ('ui/main_library.py', 65670), ('ui/main_lib_owned.py', 66372), ('ui/main_lib_views.py', 66512), ('ui/main_game_page.py', 66641), ('ui/main_game_sections.py', 67332), ('ui/main_game_layouts.py', 67605), ('ui/main_game_settings.py', 67820), ('ui/main_game_quality.py', 67931), ('ui/main_operations.py', 68098), ('ui/main_downloads.py', 69575), ('ui/main_dl_library.py', 70321), ('ui/main_dl_app.py', 70489), ('ui/main_game_update.py', 70576), ('ui/main_play.py', 70850), ('ui/main_steam.py', 71853), ('ui/main_platform.py', 72003), ('ui/main_steam_settings.py', 72347), ('ui/main_steam_card.py', 72528), ('ui/main_store_card.py', 72758), ('ui/main_store_game.py', 72899), ('ui/main_store_cloud.py', 73069), ('ui/main_epic.py', 73329), ('ui/main_amazon.py', 73379), ('ui/main_store_play.py', 73408), ('ui/main_platform_settings.py', 73437), ('ui/main_store_settings.py', 73540), ('ui/main_steam_chat.py', 73603), ('ui/main_steam_exit.py', 73684), ('ui/main_steam_game.py', 73721), ('ui/main_game_addons.py', 74001), ('ui/main_game_patches.py', 74307), ('ui/launch_panel.py', 74458), ('ui/main_screen.py', 74549), ('update/main_update.py', 75254), ('ui/main_accounts_media.py', 75382), ('ui/main_stores.py', 76083), ('ui/main_shops.py', 76978), ('ui/main_shop_front.py', 77510), ('ui/main_shop_game.py', 77644), ('ui/install_dialog.py', 77823), ('ui/main_web.py', 78098), ('ui/main_store_login.py', 78389), ('ui/main_pages.py', 78665), ('ui/main_settings.py', 79181), ('ui/main_dialogs.py', 79843), ('ui/main_settings_extra.py', 79889), ('ui/main_reports.py', 80273), ('ui/main_storage.py', 80477), ('ui/main_nav.py', 80887), ('ui/main_jobs.py', 81174), ('ui/main_chat_refine.py', 82002), ('ui/main_glossary.py', 82175), ('ui/main_editor.py', 82465), ('ui/main_shared.py', 82861), ('bigscreen/gamepad.py', 83176), ('ui/qt_run.py', 84413), ('update/runtime_update.py', 84589), ('update/web_login_head.py', 84920), ('update/web_helper.py', 85032), ('update/steam_chat.py', 85612), ('update/sync.py', 85800), ('library/shared_library.py', 86030), ('update/icons.py', 86446), ('update/launch.py', 86908)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 40), ('core/startup_guard.py', 1104), ('core/telemetry.py', 1387), ('core/outbox.py', 1654), ('core/safe_archive.py', 1864), ('core/arabic_text.py', 2011), ('engines/formats_basic.py', 2516), ('engines/renpy_qsp_formats.py', 3197), ('engines/rgss_formats.py', 3937), ('engines/twine_tyrano_godot_formats.py', 5152), ('engines/more_engines.py', 5541), ('engines/web_story.py', 6346), ('engines/gamemaker.py', 6571), ('engines/system4.py', 7151), ('engines/electron_js.py', 7633), ('engines/pgmmv.py', 8119), ('translation/translator.py', 8459), ('translation/speech_sounds.py', 9763), ('translation/misread_words.py', 10224), ('translation/fuck_words.py', 10697), ('translation/slang_words.py', 10891), ('translation/cast_gender.py', 11084), ('translation/google_lines.py', 11244), ('engines/presets_detect.py', 11326), ('engines/html_unreal_wolf.py', 11851), ('engines/wolf_archive3.py', 13928), ('engines/wolf_images.py', 14071), ('engines/wolf_live.py', 14441), ('engines/godot_kirikiri.py', 14836), ('engines/artemis.py', 15704), ('engines/libgdx_java.py', 16030), ('platform/install_patches.py', 16717), ('platform/media_relay.py', 18235), ('engines/unity_infile.py', 18358), ('engines/fonts_live_hooks.py', 20349), ('engines/ue4ss_vtable_427.py', 22981), ('engines/ue4ss_compat.py', 23623), ('engines/ue_live_fonts.py', 23871), ('engines/ue_live_edit.py', 24129), ('engines/renpy_runtime.py', 24388), ('engines/renpy_web.py', 25980), ('translation/original_mode.py', 26084), ('translation/names_live_server.py', 26263), ('translation/controller.py', 27128), ('library/library.py', 28380), ('library/library_views.py', 29568), ('library/covers_sgdb.py', 29664), ('library/youtube.py', 30828), ('library/versions_discovery.py', 30970), ('library/store_secret.py', 31576), ('library/stores.py', 31657), ('library/settings_map.py', 33128), ('library/steam_agent.py', 33166), ('library/game_saves.py', 33396), ('library/game_envs.py', 33488), ('library/storage.py', 33824), ('library/storage_items.py', 34358), ('library/storage_tools.py', 34460), ('library/storage_copies.py', 34606), ('library/storage_prevent.py', 34840), ('library/downloads.py', 34881), ('library/steam_app.py', 35578), ('library/steamcmd.py', 35619), ('library/dl_engine.py', 35959), ('library/gog_files.py', 36401), ('library/epic_files.py', 37202), ('library/amazon_api.py', 37798), ('library/amazon_files.py', 37939), ('library/cloud_sync.py', 38272), ('library/gog_cloud.py', 38694), ('library/epic_cloud.py', 38880), ('library/gog_play.py', 39094), ('library/game_versions.py', 39172), ('library/shops.py', 39353), ('library/shop_front.py', 39934), ('runners/wine_nwjs.py', 40050), ('runners/rpgm_plugin_names.py', 41099), ('runners/wine_packages.py', 41206), ('runners/graphics.py', 41696), ('runners/wine_base.py', 41872), ('runners/steam_windows.py', 42017), ('runners/steam_library.py', 42872), ('runners/steam_verify.py', 42987), ('runners/steam_session.py', 43063), ('runners/steam_quiet.py', 43349), ('runners/steam_exit.py', 43394), ('runners/steam_offline.py', 43476), ('runners/steam_cloud.py', 43552), ('runners/steam_settings.py', 43646), ('library/steam_profile.py', 43874), ('library/store_card.py', 44055), ('library/itch_oauth.py', 44149), ('library/steam_local.py', 44228), ('library/install_options.py', 44384), ('library/game_facts.py', 44604), ('library/patch_fit.py', 44873), ('library/patch_index.py', 44965), ('library/steam_uninstall.py', 45052), ('runners/qsp_mkxp.py', 45144), ('runners/godot_runner.py', 46492), ('runners/love_nw_runner.py', 46634), ('runners/electron_runner.py', 46815), ('support/report_clean.py', 46981), ('support/report_digest.py', 47305), ('support/reports.py', 47459), ('support/report_send.py', 48334), ('support/fd_watch.py', 48637), ('launch/plan.py', 48725), ('launch/needs.py', 48954), ('launch/session.py', 49012), ('launch/profile.py', 49086), ('launch/fallback.py', 49199), ('engines/renpy_sdk_xunity.py', 49237), ('translation/arabize_game.py', 49693), ('translation/chat_refine.py', 50345), ('translation/faithful_lines.py', 50503), ('translation/game_card.py', 50739), ('translation/game_world.py', 50817), ('translation/game_glossary.py', 50899), ('screen/screen_core.py', 51395), ('screen/screen_lang.py', 54994), ('screen/anti_cheat.py', 55202), ('screen/screen_translate.py', 55262), ('screen/screen_context.py', 55441), ('screen/screen_scroll.py', 55714), ('ui/cli.py', 55868), ('ui/tk_gui.py', 55938), ('ui/design_tokens.py', 56503), ('ui/nav_map.py', 56552), ('ui/qt_config.py', 56582), ('ui/qt_start.py', 57155), ('ui/widgets_basic.py', 57344), ('ui/widgets_pages.py', 59471), ('ui/widgets_shop.py', 61112), ('ui/lib_cards.py', 61521), ('ui/lib_grid.py', 61951), ('ui/lib_list.py', 62568), ('ui/lib_recent.py', 62717), ('ui/lib_view_panel.py', 62978), ('ui/widgets_platform.py', 63036), ('ui/accounts_panel.py', 63262), ('bigscreen/big_shelf.py', 63366), ('ui/screen_overlay.py', 63682), ('ui/web_portal.py', 65218), ('ui/main_window.py', 65270), ('bigscreen/main_bigscreen.py', 65649), ('ui/main_library.py', 65845), ('ui/main_lib_owned.py', 66547), ('ui/main_lib_views.py', 66687), ('ui/main_game_page.py', 66807), ('ui/main_game_sections.py', 67498), ('ui/main_game_layouts.py', 67771), ('ui/main_game_settings.py', 67986), ('ui/main_game_quality.py', 68097), ('ui/main_operations.py', 68264), ('ui/main_downloads.py', 69741), ('ui/main_dl_library.py', 70487), ('ui/main_dl_app.py', 70655), ('ui/main_game_update.py', 70742), ('ui/main_play.py', 71016), ('ui/main_steam.py', 72019), ('ui/main_platform.py', 72169), ('ui/main_steam_settings.py', 72536), ('ui/main_steam_card.py', 72717), ('ui/main_store_card.py', 72949), ('ui/main_store_game.py', 73090), ('ui/main_store_cloud.py', 73260), ('ui/main_epic.py', 73520), ('ui/main_amazon.py', 73570), ('ui/main_store_play.py', 73599), ('ui/main_platform_settings.py', 73628), ('ui/main_store_settings.py', 73731), ('ui/main_steam_chat.py', 73794), ('ui/main_steam_exit.py', 73875), ('ui/main_steam_game.py', 73912), ('ui/main_game_addons.py', 74192), ('ui/main_game_patches.py', 74498), ('ui/launch_panel.py', 74649), ('ui/main_screen.py', 74740), ('update/main_update.py', 75445), ('ui/main_accounts_media.py', 75573), ('ui/main_stores.py', 76274), ('ui/main_shops.py', 77169), ('ui/main_shop_front.py', 77701), ('ui/main_shop_game.py', 77835), ('ui/install_dialog.py', 78014), ('ui/main_web.py', 78289), ('ui/main_store_login.py', 78580), ('ui/main_pages.py', 78856), ('ui/main_settings.py', 79372), ('ui/main_dialogs.py', 80034), ('ui/main_settings_extra.py', 80080), ('ui/main_reports.py', 80469), ('ui/main_storage.py', 80673), ('ui/main_nav.py', 81083), ('ui/main_jobs.py', 81370), ('ui/main_chat_refine.py', 82198), ('ui/main_glossary.py', 82371), ('ui/main_editor.py', 82661), ('ui/main_shared.py', 83057), ('bigscreen/gamepad.py', 83372), ('ui/qt_run.py', 84609), ('update/runtime_update.py', 84785), ('update/web_login_head.py', 85116), ('update/web_helper.py', 85228), ('update/steam_chat.py', 85808), ('update/sync.py', 85996), ('library/shared_library.py', 86226), ('update/icons.py', 86642), ('update/launch.py', 87104)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)
