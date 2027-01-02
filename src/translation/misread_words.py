@@ -43,6 +43,8 @@ def ask_words(masked):
     if re.search("brand|trademark", masked, re.I):
         for rx, to in _BRAND_ASK:
             masked = rx.sub(lambda m, to=to: to.capitalize() if m.group(0)[:1].isupper() else to, masked)
+        if _BRAND_BURN.search(masked) and not _BRAND_SHOP.search(masked):
+            masked = re.sub(r"\b(b)rand(ed|ing|s)?\b", lambda m: ("M" if m.group(1) == "B" else "m") + "ark" + (m.group(2) or ""), masked, flags=re.I)
     return _CUM_RX.sub(rep, masked) if re.search("c+u+m", masked, re.I) else masked
 
 
@@ -172,8 +174,13 @@ def _my_fix(src, tr):
 
 _AR_IN, _AR_OUT = r"(?<![%s])" % _AR_L, r"(?![%s])" % _AR_L
 _NEW_SRC = re.compile(r"\bbrand[- ]?new|flambant neuf|(?:совсем|совершенно|абсолютно) нов|новеньк", re.I)
-_BRAND_BURN = re.compile(r"\bbrand(?:ed|ing)?\b(?=.*\b(?:iron|burn|skin|flesh|slave|mark)\w*)|\b(?:iron|burn|skin|flesh|slave)\w*\b.*\bbrand|\bmarque\b", re.I | re.S)
-_BRAND_SHOP = re.compile(r"\b(?:de marque|grande marque|marque (?:de|d.)|logo|trademark|company|product|shop|buy|(?:only|other|same|new|best) brand|lotion|cream|brands)", re.I)
+_BRAND_BURN = re.compile(  # brand وسم على الجسد أو لعنة، لا اسم شركة: الدليل كلمة أخرى في السطر
+    r"\bbrand(?:ed|ing|s)? (?:up)?on (?:her|his|my|your|their|its|our|me|him|them|us|you|the (?:body|soul|neck|hand|chest|womb|forehead|back|arm))\b"
+    r"|\b(?:because|power|effects?|strength|curse|pain) of (?:the|her|his|my|your|this|that) brand\b|\b(?:lust|sin|blood|soul|holy|dark|hero'?s?) brand\b"
+    r"|\b(?:plac|put|left|leav|bear|bore|carr|seal|engrav|carv|etch|inflict|remov|eras)\w* (?:\S+ ){0,3}brands?\b"
+    r"|\bbrand(?:ed|ing|s)?\b(?=.*\b(?:%s))|\b(?:%s).*\bbrand|\bmarque\b|[烙刻]印|клейм" % ((
+        r"(?:iron|burn|skin|flesh|slave|mark|curse|demon|devil|magic|spell|sigil|goddess|beast|monster|ritual|witch|torture|whip|horror|cattle)\w*",) * 2), re.I | re.S)
+_BRAND_SHOP = re.compile(r"\b(?:de marque|grande marque|marque (?:de|d.)|logo|trademark|company|product|shop|buy|(?:only|other|one|same|new|best) brand|[a-z]+-brand|perfume|make-?up|cosmetic|soap|lube|lotion|cream|brands)", re.I)
 _TM = r"(?:ال)?علامة (?:ال)?تجارية"
 
 
@@ -184,6 +191,8 @@ def _brand_fix(src, tr):
         return re.sub(r"%s(?:ذات )?%s (?:ال)?جديدة%s" % (_AR_IN, _TM, _AR_OUT), "جديدة تماماً", tr)
     if re.search(r"\bon[- ]brand\b", src, re.I):
         return re.sub(r"(جدا )?على (?:ال)?علامة (?:ال)?تجارية" + _AR_OUT, lambda m: "معتاد" + (" جداً" if m.group(1) else ""), tr)
+    if re.fullmatch(r"\W*branded\W*", src, re.I):
+        return re.sub(r"(?:ذات |ذو )?" + _TM + _AR_OUT, "موسوم", tr)
     if _BRAND_BURN.search(src) and not _BRAND_SHOP.search(src):
         return re.sub(r"(علامة) (?:ال)?تجارية" + _AR_OUT, r"\1", tr)
     return tr
@@ -215,13 +224,28 @@ def _body_fix(src, tr):
     return tr
 
 
-_WORDS_BAD = re.compile("تجارية|دي[كو]|هرة|حمار|عسل|حصان|تش بي|نائب|نواب|ميجابكسل|م\\.ب|م بي|ميينيكو|ليرة|س بي|الاستشاري|جيل|[جغ]رام|[\\d\\]}]\\s*[زجغ](?![ء-ي])|كومينغ|بلدي")
+_WORDS_BAD = re.compile("تجارية|القادم|التالي|المقبل|بعد ذلك|دي[كو]|هرة|حمار|عسل|حصان|تش بي|نائب|نواب|ميجابكسل|م\\.ب|م بي|ميينيكو|ليرة|س بي|الاستشاري|جيل|[جغ]رام|[\\d\\]}]\\s*[زجغ](?![ء-ي])|كومينغ|بلدي")
+
+
+# عدّاد الخبرة في القوائم: «Next 50» و«50 Next» ليست «50 القادمة». العدد رقم أو متغير لعبة
+# أو متغير لعبة (‎\cself[92]‎ وَ ‎\V[5]‎ وَ ‎{0}‎، وَ ‎[exp]‎ بعد الكلمة وحدها)، ورموز اللون والخط قبلهما وبعدهما تبقى مكانها
+_NEXT_NUM = r"\d[\d.,]*|\\(?:c?self|[vsucn]db|sys|v)\[[\w:]+\]|\{\d*\}"
+_NEXT_CODE = r"((?:\\(?!(?:c?self|[vsucn]db|sys|v)\[)[a-z]+\[\w*\]|<[^<>]+>|\{[a-z/][^{}]*\}|\s)*)"
+_NEXT_RX = re.compile(_NEXT_CODE + r"(?:(%s)\s*(?:exp )?(?:to )?(?:the )?next( level| lv\.?)?|(?:exp )?(?:to )?(?:the )?next( level| lv\.?)?\s*:?\s*(%s|\[\w+\]|\{\w+\}))" % (_NEXT_NUM, _NEXT_NUM) + _NEXT_CODE, re.I)
+
+
+def next_count(src):
+    """«التالي: 50» لعدّاد «Next 50» وحده في السطر، وإلا None."""
+    m = _NEXT_RX.fullmatch(src) if len(src) < 120 and "next" in src.lower() else None
+    return m and "%s%s: %s%s" % (m.group(1), "للمستوى التالي" if m.group(3) or m.group(4) else "التالي", m.group(2) or m.group(5), m.group(6))
 
 
 def words_fix(src, tr):
     """الترجمة وقد صُحّح فيها ما قرأه المترجم معنى آخر، والباقي كما هو."""
     if not isinstance(tr, str) or not isinstance(src, str) or not _WORDS_BAD.search(tr):
         return tr
+    if next_count(src):
+        return next_count(src)
     masked, toks = protect(tr) if "{" in tr or "<" in tr or "\\" in tr else (tr, [])
     out = masked
     for s, no, bad, good in _ABBR_FIX:
