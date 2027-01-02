@@ -166,7 +166,7 @@ class WolfLive:
 
     def __init__(self, live):
         self.live, self.lock = live, threading.Lock()
-        self.roots, self.places = {}, {}
+        self.roots, self.places, self.casts, self.cast_lock = {}, {}, {}, threading.Lock()
 
     def root(self, gid):
         if gid and gid not in self.roots:
@@ -189,6 +189,29 @@ class WolfLive:
         p = self.places.setdefault(root, {}).setdefault((x, y, size), [0, 1])
         p[0], p[1] = max(p[0], w), max(p[1], lines)
         return p
+
+    def asker(self, root, translate):
+        """دالة الترجمة ومعها أسماء شخصيات هذه اللعبة. اسم لم يُعرف بعد: translate ينتظر الشبكة لأجله، وpeek لا ينتظر."""
+        wait = translate == self.live.translate
+
+        def plain(t):
+            return translate(t, "none")
+
+        def ask(t):
+            got = _wl_named(t, self.cast(root), plain) if root else plain(t)
+            if got is None and wait:
+                got = _wl_named(t, self.cast(root, True), plain) or plain(t)
+            return got
+        return ask
+
+    def cast(self, root, ask=False):
+        """أسماء اللعبة، تُقرأ مرة في كل تشغيل لها (rebuild ينساها). ask: يسأل المترجم عمّا لم يُعرف منها، مرة في الدقيقة."""
+        with self.cast_lock:
+            got, at = self.casts.get(root, (None, 0))
+            if got is None or ask and time.time() - at > 60:
+                got, at = wolf_cast(root, ask), time.time() if ask else at
+                self.casts[root] = got, at
+            return got
 
     def reply(self, body, root, box, ask, lead=b""):
         """(الجملة جاهزة للرسم، العرض الذي تُحاذى فيه أو 0)، أو (b"", 0) إن لم يكن فيها ما يُترجم."""
@@ -243,7 +266,7 @@ class WolfLive:
         if len(box) != 7 or box[5] not in (0, 1, 2):
             box = [0, 0, 0, 0, 1, 0, 0]
         lead = bytes.fromhex(lead) if re.fullmatch(r"(?:[0-9a-f]{2})*", lead or "") else b""
-        ar, wide = self.reply(body, root, box, lambda t: self.live.translate(t, "none"), lead)
+        ar, wide = self.reply(body, root, box, self.asker(root, self.live.translate), lead)
         if ar and root:
             with self.lock:
                 try:
@@ -259,11 +282,12 @@ class WolfLive:
         """قبل فتح اللعبة: يكتب المحفوظ من جديد بأحدث ترجمة (بعد التعديل أو التحسين) وبما عُرف عن كل مربع."""
         rows = {r[0]: r for r in _wl_boxes(root)}
         self.places.pop(root, None)
+        self.casts.pop(root, None)
         out, n = [WOLF_LIVE_MAGIC], 0
         for key, *box, lead in rows.values():
             try:
                 body = bytes.fromhex(key)
-                ar, wide = self.reply(body, root, box, lambda t: self.live.peek(t, "none"), bytes.fromhex(lead))
+                ar, wide = self.reply(body, root, box, self.asker(root, self.live.peek), bytes.fromhex(lead))
             except Exception:  # noqa
                 continue
             if ar:
@@ -276,6 +300,73 @@ class WolfLive:
                     f.write(b"".join(out))
                 os.replace(p + ".tmp", p)
         return n
+
+
+# حقل اسم الشخصية في قاعدة النظام الأساسي («主人公ステータス»)، باليابانية وفي نسخ المحرك الإنجليزية
+_WL_NAME_FIELD = re.compile(r"(?:キャラ名|キャラクター名|主人公名|(?:chara(?:cter)?|hero)(?:'s)?[ _]?name)", re.I)
+_WL_SPEAKER = re.compile(r"(?=.*[A-Za-z]{2})[A-Za-z0-9][A-Za-z0-9 .'\-]{1,29}")
+
+
+def _wolf_db_files(root):
+    """(CDataBase.dat، ‎.project‎) كما كانت قبل التعريب، أو None. أرشيف كبير لا يُفك لأجلها أثناء اللعب."""
+    got = []
+    for name in ("CDataBase.dat", "CDataBase.project"):
+        for d in (os.path.join(root, BACKUP_DIR, "Data"), os.path.join(root, "Data"), _wolf_parked(root)):
+            try:
+                with open(os.path.join(d, "BasicData", name), "rb") as f:
+                    got.append(f.read())
+                break
+            except OSError:
+                continue
+    if len(got) < 2:
+        arcs = [os.path.join(b, *p) for b in (os.path.join(root, BACKUP_DIR), root) for p in (("Data", "BasicData.wolf"), ("BasicData.wolf",), ("Data.wolf",))]
+        if any(os.path.isfile(a) and os.path.getsize(a) < 32 << 20 for a in arcs):
+            got = [wolf_original_bytes(root, "Data/BasicData/" + n) for n in ("CDataBase.dat", "CDataBase.project")]
+    return got if len(got) == 2 and all(got) else None
+
+
+def wolf_speakers(root):
+    """أسماء الشخصيات كما تكتبها اللعبة فوق الحوار، من قاعدتها نفسها."""
+    try:
+        db, project = _wolf_db_files(root) or (b"", b"")
+        enc = "cp932" if wolf_sjis(db) else "utf-8"
+        got = [db[q + 4:q + 3 + ln].decode(enc, "replace").strip() for q, ln, field in _wolf_db_strings(db, _wolf_project_fields(project, enc))
+               if ln > 1 and _WL_NAME_FIELD.fullmatch(field or "")]
+    except Exception:  # noqa
+        return []
+    return [n for n in dict.fromkeys(got) if _WL_SPEAKER.fullmatch(n)][:120]
+
+
+def wolf_cast(root, ask=False):
+    """{اسم الشخصية: بالعربي، أو "" إن لم يُعرف بعد}. ما كتبه اللاعب أولاً، ثم قاموس اللعبة، ثم speakers_ar مرة واحدة لكل اسم."""
+    saved = speakers_load(root)
+    names = list(dict.fromkeys(list(saved) + (wolf_speakers(root) if ask or not saved else [])))
+    new = [n for n in names if not saved.get(n)]
+    if new:
+        got = {}
+        try:
+            got = speakers_ar(new) if ask else {}
+        except Exception:  # noqa
+            pass  # الشبكة: نحاول في المرة القادمة
+        saved.update({n: got.get(n, "") for n in new})
+        speakers_save(root, saved)
+    pairs, mine = {x[0]: x[1] for x in names_load(root)}, manual_load(root)
+    return {n: mine.get(n) or pairs.get(n) or ar for n, ar in saved.items()}
+
+
+def _wl_named(text, cast, ask):
+    """الترجمة والاسم وحده في سطره (كل النص، أو السطر الأول فوق الحوار) يُكتب اسماً لا كلمة. None: اسم لم يُعرف بعد."""
+    first, nl, rest = text.partition("\n")
+    name = re.sub(r"\s*[:：]$", "", _WL_CODE.sub("", first).strip())
+    if name not in cast or name not in first:
+        return ask(text)
+    if not cast[name]:
+        return None
+    if nl and not live_skip_text(_WL_CODE.sub("", rest)):
+        rest = _wl_named(rest, cast, ask)
+        if not rest:
+            return None
+    return first.replace(name, cast[name]) + nl + rest
 
 
 def _wl_record(body, ar, wide):

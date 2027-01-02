@@ -16583,6 +16583,100 @@ class WolfLiveServer(unittest.TestCase):
             shutil.rmtree(root)
             self.assertTrue(APP.wolf_live_why_not(self.game(**kw)), kw)
 
+    def people(self, *names):
+        """لعبة في قاعدتها شخصيات بهذه الأسماء، كما يكتبها المحرك: نوع فيه حقل رقم وحقلا نص (الاسم وصورته)."""
+        def st(t):
+            b = t.encode("cp932") + b"\0"
+            return struct.pack("<I", len(b)) + b
+        root, num = self.game(), lambda *v: struct.pack("<%dI" % len(v), *v)
+        rows = b"".join(num(1) + st(n) + st("CharaChip/" + n) for n in names)
+        Path(root, "Data", "BasicData", "CDataBase.dat").write_bytes(
+            APP.WOLF_MAGIC + b"\0FM\0\0" + num(1) + num(0xFFFFFFFE, 0, 3, 1000, 2000, 2001, len(names)) + rows + b"\xc4")
+        Path(root, "Data", "BasicData", "CDataBase.project").write_bytes(
+            num(1) + st("主人公ステータス") + num(3) + st("レベル") + st("キャラ名") + st("歩行グラフィック画像") + num(len(names))
+            + b"".join(map(st, names)) + st("") + num(3) + b"\0" * 3 + num(0, 0, 0, 0))
+        return root
+
+    @staticmethod
+    def google(answers):
+        """المترجم كما رد فعلاً (2027-01-02): الكلمة وحدها، وفي الجملتين."""
+        asked = []
+
+        class T:
+            def __init__(self, *_a, **_k):
+                pass
+
+            def translate(self, texts, *_a, **_k):
+                asked.append(list(texts))
+                return {t: answers[t] for t in texts if t in answers}, []
+        return asked, mock.patch.object(APP, "Translator", T)
+
+    SAID = {"The Master said hello.": "وقال السيد مرحبا.", "My name is Master.": "اسمي ماستر.",
+            "The Rita said hello.": "وقالت ريتا مرحبا.", "My name is Rita.": "اسمي ريتا.",
+            "The Rose said hello.": "وقالت الوردة مرحبا.", "My name is Rose.": "اسمي روز.",
+            "The Sary said hello.": "قال الساري مرحبا.", "My name is Sary.": "اسمي ساري.",
+            "The No.1 Hunter said hello.": "قال الصياد رقم 1 مرحبًا.", "My name is No.1 Hunter.": "اسمي رقم 1 هنتر.",
+            "The Innkeeper said hello.": "وقال صاحب الحانة مرحبا.", "My name is Innkeeper.": "اسمي Innkeeper."}
+
+    def test_titles_by_meaning_and_names_by_sound(self):
+        want = {"Master": "السيد", "Rita": "ريتا", "Rose": "روز", "Sary": "ساري", "No.1 Hunter": "الصياد رقم 1",
+                "Innkeeper": "صاحب الحانة", "Mom": "ماما"}
+        _asked, google = self.google(self.SAID)
+        with google:
+            self.assertEqual(APP.speakers_ar(list(want) + ["Unheard"]), want)
+
+    def test_speakers_from_the_game_files(self):
+        root = self.people("Rita", "Master", "", "名前", "No.1 Hunter")
+        self.assertEqual(APP.wolf_speakers(root), ["Rita", "Master", "No.1 Hunter"])  # ولا أسماء الصور
+        data = os.path.join(root, "Data")
+        bak = os.path.join(root, APP.BACKUP_DIR, "Data")
+        shutil.copytree(data, bak)
+        dat = Path(data, "BasicData", "CDataBase.dat")
+        dat.write_bytes(dat.read_bytes().replace(b"Rita\0", b"Xxxx\0"))  # عُرّبت الملفات: الأصل في النسخة الاحتياطية
+        self.assertEqual(APP.wolf_speakers(root)[0], "Rita")
+        self.assertEqual(APP.wolf_speakers(self.d), [])
+
+    def cached(self):
+        return mock.patch.object(APP, "CACHE_DIR", os.path.join(self.d, "cache"))
+
+    def test_speaker_label_is_a_name(self):
+        """Niplheim's Hunter: «Master» فوق الحوار ظهرت «يتقن»."""
+        root = self.people("Rita", "Master")
+        self.tr = {"Master": "يتقن", "Welcome back.": "مرحباً بعودتك.", "Open": "افتح", "Master the blade": "أتقن السيف"}
+        asked, google = self.google(self.SAID)
+        with self.cached(), google:
+            ask = self.w.asker(root, self.live.translate)
+            self.assertEqual(ask("Open"), "افتح")
+            self.assertEqual(asked, [])  # لا ينتظر الحوار أسماء لم تظهر
+            self.assertEqual(ask("Master"), "السيد")
+            self.assertEqual(ask("\\c[1]Master:\\c[2]\nWelcome back."), "\\c[1]السيد:\\c[2]\nمرحباً بعودتك.")
+            self.assertEqual(ask("Rita\nMaster\n12"), "ريتا\nالسيد\n12")
+            self.assertEqual(ask("Master the blade"), "أتقن السيف")
+            self.assertEqual(len(asked), 1)  # مرة واحدة لكل الأسماء
+            APP.manual_mark(root, {"Master": "المعلم"})
+            self.w.casts.clear()
+            self.assertEqual(self.w.asker(root, self.live.peek)("Master"), "المعلم")  # ما كتبه اللاعب أولاً
+            self.assertEqual(len(asked), 1)
+
+    def test_unknown_speaker_is_asked_again(self):
+        root = self.people("Master")
+        self.tr = {"Master": "يتقن"}
+        _asked, google = self.google({})
+        with self.cached():
+            with google:
+                self.assertEqual(self.w.asker(root, self.live.translate)("Master"), "يتقن")  # لا ترجمة للاسم: كما كان
+                self.assertIsNone(self.w.asker(root, self.live.peek)("Master"))  # فلا يُحفظ الخطأ للمرة القادمة
+            self.w.casts.clear()
+            with self.google(self.SAID)[1]:
+                self.assertEqual(self.w.asker(root, self.live.translate)("Master"), "السيد")
+
+    def test_files_take_the_same_names(self):
+        root = self.people("Master", "Unheard")
+        proj = types.SimpleNamespace(memory={"Master": "يتقن", "Unheard": "غير مسموع"})
+        with self.cached(), self.google(self.SAID)[1]:
+            APP.speakers_apply({"engine": "wolf", "root": root}, proj, {}, [])
+        self.assertEqual(proj.memory, {"Master": "السيد", "Unheard": "غير مسموع"})
+
     @unittest.skipIf(os.name == "nt", "المرحلة 4")
     def test_install_run_guard_restore(self):
         root = self.game()
