@@ -4,11 +4,11 @@
 _ANY_AUX = (r"(?:is|was|isn['’]t|wasn['’]t|has|had|hasn['’]t|hadn['’]t|does|doesn['’]t|did|didn['’]t|will|won['’]t|would|wouldn['’]t|can|can['’]t|could|couldn['’]t|should|shouldn['’]t|might|must|may)")
 _ANY_ADV = r"(?:\w+ly |not |just |still |already |always |never |really |so |too |very |a bit |pretty |quite |even |also |probably |kind of |kinda )*"
 # «Mia's leaving» و«Mia's not hurt» فعل، و«Mia's stories» ملك
-_ANY_VERB = (r"(?:['’](?:ll|d) |['’]s (?=" + _ANY_ADV + r"(?:(?!being\b)\w+ing|been|gone|got|gotta|not|here|there|back|fine|safe|okay|right|scared|hurt|worried|happy|upset|mad|angry|alive|dead|sick|tired|the|a|an|my|our|in|on|at|with|like|no)\b)"
+_ANY_VERB = (r"(?:['’](?:ll|d) |['’]s (?=" + _ANY_ADV + r"(?:(?!being\b)\w+ing|been|gone|got|gotta|not|here|there|back|fine|safe|okay|right|scared|hurt|worried|happy|upset|mad|angry|alive|dead|sick|tired|the|a|an|my|our|in|on|at|with|like|no|important|strong|weak|amazing|special|brave|smart|cute|kind|nice|great|awake|asleep)\b)"
              r"| (?:\w+ly |just |still |also |always |never |even |really )?(?:%s|%s|(?!this\b|his\b|as\b|us\b|less\b|yes\b|its\b|alias\b)[a-z]{2,}s)\b)" % (_ANY_AUX, _CAST_PAST))
 # ما يسبق الاسم وهو فاعل. «Saving Mia is…» و«with Mia was» ليس الاسم فيهما فاعلاً
 _ANY_LEAD = (r"(?:^|[.!?…,;:—(\[\"“«\n]\s*|(?:^|[\s(])(?:and|but|that|if|when|whenever|because|cause|how|what|where|why|so|then|now|while|since|until|unless|though|although|whether|before|after|maybe|perhaps|think|thought|know|knew|"
-             r"hope|guess|bet|said|says|wonder|wish|sure|glad|afraid|see|saw|like|than|yes|no|well|only|even|guessing|believe|realize|figure|heard)\s+)")
+             r"hope|guess|bet|said|says|wonder|wish|sure|glad|afraid|see|saw|like|than|yes|no|well|only|even|guessing|believe|realize|realized|figure|figured|heard|noticed|swear|suppose|assume|assumed|feel|felt|means?)\s+)")
 _ANY_NAME = r"(?!(?:%s|Did|Does|Was|Has|Had|Will|Would|Can|Could|Should|Might|Must|May)\b)[A-Z][a-z]{2,}" % "|".join(sorted(_CAST_NOT))
 _ANY_SUBJ = re.compile(r"(?i:%s)(?P<a>%s)(?P<v>%s)|(?<![\w'’])(?i:(?P<x>%s)|(?:what|where|who|how|why|when)['’](?:s|d|ll))\s+(?P<b>%s)(?![\w'’]| (?:and|or)\b)" % (_ANY_LEAD, _ANY_NAME, _ANY_VERB, _ANY_AUX, _ANY_NAME))
 _ANY_AR = re.compile(r"[ء-ي\u064b-\u0652]+")
@@ -101,6 +101,8 @@ def cast_any_line(src, tr, cast):
                         edits[after + 1], link = "لديها" if who == "f" else "لديه", None
                     else:
                         put(after)
+                elif who == "f" and verb and plain[after] in _CAST_ADJ | {"مهم", "قوي", "ضعيف", "شجاع", "مميز", "عظيم"} and re.search(r"(?:\bis|\bwas|['’]s)\b", verb):   # «ميا مهم حقًا»
+                    edits[after] = plain[after] + "ة"
                 elif not (re.search(r"\bby\b", src) and re.fullmatch(r"[يت].+(?:ه|ها)", plain[after])):   # «تطارده روح»
                     put(after)
         # خبر كان وأخواتها: «كان ميا محتجزًا» ← «كانت ميا محتجزة»، و«كان ميا يبحث» ← «كانت ميا تبحث»

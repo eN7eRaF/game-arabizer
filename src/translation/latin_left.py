@@ -59,6 +59,22 @@ def latin_name(name, mem):
 def latin_repair(mem, mine=None):
     """يصحح ما بقي لاتينياً في ترجمات لعبة واحدة، إلا ما كتبه اللاعب. يعيد {النص: ترجمته الجديدة}."""
     known, fixed = {}, {}
+    vowels = {k: v.strip() for k, v in mem.items() if isinstance(k, str) and isinstance(v, str) and re.fullmatch("[A-Z][a-z]{1,5}", k) and not _cast_bones(k)
+              and len(re.sub("[^aeiou]", "", k.lower())) >= 2 and re.fullmatch("[اأإآويى]{2,7}", v.strip())}
+    same = str.maketrans("أإآى", "اااي")
+
+    def spelled(src, tr):
+        """«اوي» و«أوي» ← «آوي» كما تكتبه اللعبة: اسم كله حروف علة لا تعرفه name_forms."""
+        for n, ar in vowels.items():
+            if n in src and re.search(r"\b%s\b" % n, src):
+                tr = re.sub(r"(?<![ء-ي])([وف]?[لب]?)([اأإآويى]{2,7})(?![ء-ي])", lambda m: m.group(1) + ar if m.group(2).translate(same) == ar.translate(same) else m.group(0), tr)
+        return tr
+
+    def called(src, tr):
+        """«Aoi. What do you…» ← «الهيئة العربية للتصنيع. ما…»: الاسم وحده في أول النص قُرئ اختصاراً."""
+        a, b = re.match(r"\W*([A-Z][a-z]{2,})(?=[.!?…])", src), re.match(r"\W*([ء-ي]+(?: [ء-ي]+){1,5})(?=[.!؟?…])", tr)
+        ar = name_of(a.group(1)) if a and b else None
+        return tr[:b.start(1)] + ar + tr[b.end(1):] if ar and ar not in tr and len(b.group(1).split()) > len(ar.split()) else tr
 
     def name_of(n):
         if n not in known:
@@ -69,9 +85,14 @@ def latin_repair(mem, mine=None):
         ar = KNOWN_UI.get(m.group(2)) or mem.get(m.group(2))
         return "%s «%s»" % (m.group(1), ar.strip(" .")) if isinstance(ar, str) and re.fullmatch("[ء-ي ]{2,20}", ar.strip(" .")) else m.group(0)
     for k, v in paced(mem.items()):
-        if not isinstance(k, str) or not isinstance(v, str) or not re.search("[A-Z][a-z]{2}|<color", v) or not has_arabic(v) or (mine or {}).get(k) == v:
+        if not isinstance(k, str) or not isinstance(v, str) or not has_arabic(v) or (mine or {}).get(k) == v:
             continue
-        new = color_filled(k, v)
+        new = v if k in vowels else spelled(k, called(k, v))
+        if not re.search("[A-Z][a-z]{2}|<color", new):
+            if new != v:
+                fixed[k] = new
+            continue
+        new = color_filled(k, new)
         new = _ORDER_LEFT.sub(lambda m: order(m) if m.group(2) in k else m.group(0), new)
         put = {n: name_of(n) for n in set(re.findall(r"(?<![A-Za-z])[A-Z][A-Za-z]{2,}", new)) if n in k}
         for n, ar in put.items():

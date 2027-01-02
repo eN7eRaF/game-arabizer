@@ -864,13 +864,14 @@ def ui_freeze_watch(hb, main_ident, limit=2.0, logp=None, asleep=screen_asleep, 
             lag = now - max(hb[0], awake)
             if lag > limit:
                 if state is None:
-                    state = [now - lag, now, 1]
+                    state = [now - lag, now, 1, time.process_time()]
                     write("\n== %s  Game Arabizer %s — الواجهة لا تستجيب منذ %.1f ث:\n%s"
                           % (time.strftime("%Y-%m-%d %H:%M:%S"), VERSION, lag, stack()))
                 elif now - state[1] > (0.4 if state[2] < 4 else 6):  # هل تغيّر المكان؟ أربع متقاربة: تجمّد 3 ثوانٍ كانت له عيّنة واحدة لا تقول السبب
-                    state[1:] = now, state[2] + 1
+                    state[1:3] = now, state[2] + 1
                     write("-- بعد %.1f ث:\n%s" % (lag, stack()))
             elif state is not None:
-                write("-- انتهى التجمّد بعد %.1f ث\n" % (hb[0] - state[0]))
+                # عمل المعالج في أثنائه: قريب من المدة = حساب طويل، وقريب من الصفر = انتظار النظام (الصوت، القرص، النافذة)
+                write("-- انتهى التجمّد بعد %.1f ث، عمل المعالج بعد رصده %.1f ث\n" % (hb[0] - state[0], time.process_time() - state[3]))
                 state = None
     threading.Thread(target=loop, daemon=True, name="ui-freeze-watch").start()
