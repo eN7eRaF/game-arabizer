@@ -8117,6 +8117,35 @@ class MisreadWords(unittest.TestCase):
             self.assertIsNone(APP.known_ui(src), src)
             self.assertEqual(APP.saved_fix(src, "المرة القادمة"), "المرة القادمة", src)
 
+    def test_sounds_and_abbreviations_read_as_institutions(self):
+        """«الموارد البشرية» (طلب مؤيد 2027-01-02) لـ Hrm، وما وُجد مثلها في ترجماته."""
+        for src, old, new in (
+                ("Hrm.", "إدارة الموارد البشرية.", "همم."), ("Hrm. A bold choice.", "إدارة الموارد البشرية. اختيار جريء.", "همم. اختيار جريء."),
+                ("Hrrm. The logic", "نظام إدارة الموارد البشرية. المنطق", "هممم. المنطق"), ("Mnh.", "منه.", "ممم."), ("Mph. Darn it.", "ميلا في الساعة. تبا.", "ممف. تبا."),
+                ("Wh-What?", "ذوي الخوذات البيضاء-ماذا؟", "م-ماذا؟"), ("Wh- Hey!", "ذوي الخوذات البيضاء- مهلا!", "م-مهلا!"), ("Who…", "منظمة الصحة العالمية…", "من…"),
+                ("WTF!", "وتف!", "ما هذا بحق الجحيم!"), ("bc i am", "قبل الميلاد أنا", "لأنني"), ("no BS allowed", "غير مسموح بشهادة البكالوريوس", "غير مسموح بهراء")):
+            self.assertEqual(APP.saved_fix(src, old), new, src)
+        for src, tr in (("I'll report you to HR.", "سأبلغ عنك الموارد البشرية."), ("44 BC", "44 قبل الميلاد"), ("The World Health Organization, who", "منظمة الصحة العالمية"),
+                        ("Put helmets on!", "ضع الخوذات!"), ("60 mph", "60 ميلا في الساعة"), ("It's from her.", "من."), ("A bachelor's degree, no BS", "شهادة البكالوريوس")):
+            self.assertEqual(APP.saved_fix(src, tr), tr, src)
+        for src, ask in (("Wh-What is it?", "What is it?"), ("Wh... what?", "What... what?"), ("wtf bro", "what the fuck bro"), ("I need it rn", "I need it right now"),
+                         ("44 bc", "44 bc"), ("The RN is here", "The RN is here"), ("music/idk.mp3", "music/idk.mp3"), ("What?", "What?")):
+            self.assertEqual(APP.ask_words(src), ask)
+
+    def test_order_alone(self):
+        for src, old, new in (("Sit.", "يجلس.", "اجلس."), ("Come. Let's talk.", "يأتي. لنتحدث.", "تعال. لنتحدث."), ("See? I knew it.", "يرى؟ كنت أعرف.", "أرأيت؟ كنت أعرف."),
+                              ("I know. Sit.", "أعرف. يجلس.", "أعرف. اجلس."), ("Close. You remember.", "يغلق. تتذكر.", "قريب. تتذكر."), ("*Look!*", "*ينظر!*", "*انظر!*")):
+            self.assertEqual(APP.saved_fix(src, old), new, src)
+        for src, tr in (("Sits.", "يجلس."), ("They sit.", "يجلسون."), ("He likes to run.", "يحب أن يجري."), ("Go. He sits.", "اذهب. يجلس."), ("Come on, he comes.", "هيا، يأتي.")):
+            self.assertEqual(APP.saved_fix(src, tr), tr, src)
+
+    def test_stammer_letter(self):
+        for src, old, new in (("W-What?", "ث-ماذا؟", "م-ماذا؟"), ("Y-You're right", "ص-أنت على حق", "أ-أنت على حق"), ("N-N-No!", "ن-ن-لا!", "ل-ل-لا!"),
+                              ("W-Wait", "W-انتظر", "ا-انتظر"), ("J-Just me", "جي-فقط أنا", "ف-فقط أنا")):
+            self.assertEqual(APP.saved_fix(src, old), new, src)
+        for src, tr in (("A-ah!", "أ-آه!"), ("K-Kayto", "ك-كايتو"), ("Plan B - wait", "خطة ب - انتظر"), ("T-shirt", "تي-شيرت"), ("X-ray of s-something", "X-راي لشيء")):
+            self.assertEqual(APP.saved_fix(src, tr), tr, src)
+
     def test_hand_edit_stays(self):
         mem = {"5 HP": "5 حصان", "6 HP": "6 حصان"}
         APP.sounds_repair(mem, {"5 HP": "5 حصان"})
