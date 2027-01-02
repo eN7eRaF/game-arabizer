@@ -1027,6 +1027,44 @@ def _wolf_map_lists(b):
     return out
 
 
+def _wolf_project_fields(b, enc="utf-8"):
+    """[[أسماء حقول كل نوع]] من بايتات ‎.project‎، أو None إن لم تُقرأ كاملة."""
+    q, out = 4, []
+    for _ in range(_wu32(b, 0)):
+        q += 4 + _wu32(b, q)  # اسم النوع
+        nf = _wu32(b, q)
+        q += 4
+        fields = []
+        for _ in range(nf):
+            ln = _wu32(b, q)
+            fields.append(b[q + 4:q + 3 + ln].decode(enc, "replace") if ln else "")
+            q += 4 + ln
+        nd = _wu32(b, q)
+        q += 4
+        for _ in range(nd):  # أسماء البيانات
+            q += 4 + _wu32(b, q)
+        q += 4 + _wu32(b, q)  # الوصف
+        q += 4 + _wu32(b, q)  # أنواع الحقول (بايت لكل حقل)
+        nu = _wu32(b, q)  # نص إضافي لكل حقل
+        q += 4
+        for _ in range(nu):
+            q += 4 + _wu32(b, q)
+        nsp = _wu32(b, q)  # قوائم الخيارات النصية لكل حقل
+        q += 4
+        for _ in range(nsp):
+            k = _wu32(b, q)
+            q += 4
+            for _ in range(k):
+                q += 4 + _wu32(b, q)
+        nip = _wu32(b, q)
+        q += 4
+        for _ in range(nip):
+            q += 4 + 4 * _wu32(b, q)
+        q += 4 + 4 * _wu32(b, q)  # القيم الافتراضية
+        out.append(fields)
+    return out if q == len(b) else None
+
+
 def _wolf_project(path):
     """أسماء الحقول من ملف ‎.project‎ المرافق: [[أسماء حقول كل نوع]]، أو None."""
     cand = [os.path.splitext(path)[0] + ".project"]
@@ -1039,40 +1077,8 @@ def _wolf_project(path):
         except OSError:
             continue
         try:
-            q, out = 4, []
-            for _ in range(_wu32(b, 0)):
-                q += 4 + _wu32(b, q)  # اسم النوع
-                nf = _wu32(b, q)
-                q += 4
-                fields = []
-                for _ in range(nf):
-                    ln = _wu32(b, q)
-                    fields.append(b[q + 4:q + 3 + ln].decode("utf-8", "replace") if ln else "")
-                    q += 4 + ln
-                nd = _wu32(b, q)
-                q += 4
-                for _ in range(nd):  # أسماء البيانات
-                    q += 4 + _wu32(b, q)
-                q += 4 + _wu32(b, q)  # الوصف
-                q += 4 + _wu32(b, q)  # أنواع الحقول (بايت لكل حقل)
-                nu = _wu32(b, q)  # نص إضافي لكل حقل
-                q += 4
-                for _ in range(nu):
-                    q += 4 + _wu32(b, q)
-                nsp = _wu32(b, q)  # قوائم الخيارات النصية لكل حقل
-                q += 4
-                for _ in range(nsp):
-                    k = _wu32(b, q)
-                    q += 4
-                    for _ in range(k):
-                        q += 4 + _wu32(b, q)
-                nip = _wu32(b, q)
-                q += 4
-                for _ in range(nip):
-                    q += 4 + 4 * _wu32(b, q)
-                q += 4 + 4 * _wu32(b, q)  # القيم الافتراضية
-                out.append(fields)
-            if q == len(b):
+            out = _wolf_project_fields(b)
+            if out is not None:
                 return out
         except Exception:  # noqa
             pass

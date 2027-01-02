@@ -787,27 +787,69 @@ def _speakers_path(root):
     return names_path(root)[:-5] + "_speakers.json"
 
 
+def speakers_load(root):
+    """{اسم المتحدث: بالعربي} المحفوظ لهذه اللعبة."""
+    try:
+        with open(_speakers_path(root), encoding="utf-8") as f:
+            return dict(json.load(f))
+    except Exception:  # noqa
+        return {}
+
+
+def speakers_save(root, saved):
+    os.makedirs(os.path.dirname(_speakers_path(root)), exist_ok=True)
+    _write_text(_speakers_path(root), json.dumps(saved, ensure_ascii=False, indent=1))
+
+
+_SAID = re.compile(r"\s*و?(?:قال|قالت|ألقى|ألقت)\s+(.+?)\s+(?:مرحب|أهلا|التحية|السلام)")
+
+
+def speakers_ar(names):
+    """{اسم المتحدث: بالعربي}: اللقب بمعناه والاسم كما يُنطق. الكلمة وحدها يقرؤها المترجم فعلاً (Master ← «يتقن»)، فنسأل عنها
+    في جملتين: «The Master said hello.» تعطي اللقب، و«My name is Rita.» تعطي الاسم. ما لم يتضح لا يُعاد."""
+    out = {n: kin_ar(n) for n in names if is_kin(n) and kin_ar(n)}
+    out.update({n: name_translit(n) for n in names if n not in out and looks_like_name(n)})
+    left = [n for n in names if n not in out]
+    if not left:
+        return out
+    said, mine, mr = "The %s said hello.", "My name is %s.", "Mr. %s said hello."
+    words = [n for n in left if n.lower() in _WORD_NAMES]  # Rose وMark اسمان هنا
+    res, _errs = Translator("google", source_lang="en").translate(
+        [f % n for n in left for f in (said, mine)] + [mr % n for n in words])
+    for n in left:
+        role = _SAID.match(res.get(said % n) or "")
+        own = re.search(r"(?:اسمي|إسمي)\s+(.+?)\s*[.۔!]?\s*$", res.get(mine % n) or "")
+        sir = _SAID.match(res.get(mr % n) or "")
+        role, own = role.group(1) if role else "", own.group(1) if own else ""
+        sir = re.sub(r"^السيد\s+", "", sir.group(1)) if sir else ""
+        heard = [x for x in (own, sir if n in words else "") if name_tr_plausible(n, x)]
+        if heard and (n in words or name_tr_plausible(n, role) or not role):
+            out[n] = heard[0]
+        elif has_arabic(role) and not re.search("[A-Za-z]{2}", role):
+            out[n] = role
+    return out
+
+
 def speakers_apply(info, proj, cfg, pairs):
     """اسم المتحدث وحده فوق الحوار يُكتب كاسمه، ولو تُرجم بمعناه من قبل (Lust in suburbs: Mark ← «علامة»).
     ما صحّحه اللاعب بيده يبقى."""
+    if info.get("engine") == "wolf" and proj:
+        proj.memory.update({n: ar for n, ar in wolf_cast(info["root"], True).items() if ar})
+        return
     if info.get("engine") != "renpy" or not proj:
         return
     root, fixed = info["root"], dict(pairs)
     speakers = renpy_speakers(info)
     words = [n for n in speakers if n.lower() in _WORD_NAMES and n[:1].isupper() and n not in fixed]
     if words:
-        try:
-            saved = dict(json.load(open(_speakers_path(root), encoding="utf-8")))
-        except Exception:  # noqa
-            saved = {}
+        saved = speakers_load(root)
         new = [n for n in words if n not in saved]
         if new:
             try:
                 saved.update(transliterate_names(new, cfg))
             except Exception:  # noqa
                 pass
-            os.makedirs(os.path.dirname(_speakers_path(root)), exist_ok=True)
-            _write_text(_speakers_path(root), json.dumps(saved, ensure_ascii=False, indent=1))
+            speakers_save(root, saved)
         fixed.update({n: saved[n] for n in words if saved.get(n)})
     mine = manual_load(root)
     for n in speakers:  # ولو لم يكن من النصوص المستخرجة: قد يُترجم أثناء اللعب
