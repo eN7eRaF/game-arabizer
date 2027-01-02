@@ -8175,6 +8175,13 @@ class MisreadWords(unittest.TestCase):
                          ("44 bc", "44 bc"), ("The RN is here", "The RN is here"), ("music/idk.mp3", "music/idk.mp3"), ("What?", "What?")):
             self.assertEqual(APP.ask_words(src), ask)
 
+    def test_naughty(self):
+        for src, old, new in (("Hehe, you naughty boy!", "هيهي، أيها الولد المشاغب!", "هيهي، أيها الولد البذيء!"), ("Naughty dreams?", "أحلام شقية؟", "أحلام بذيئة؟"),
+                              ("So naughty.", "مشاغب جدًا.", "بذيء جدًا."), ("You naughty slut", "أيتها العاهرة المشاغبة", "أيتها العاهرة الداعرة"), ("Suck it, naughty boy", "مصه أيها الولد الشقي", "مصه أيها الولد الداعر"), ("You naughty girls", "أيتها الفتيات المشاغبات", "أيتها الفتيات البذيئات")):
+            self.assertEqual(APP.saved_fix(src, old), new, src)
+        for src, tr in (("A naughty imp follows us", "عفريت مشاغب يتبعنا"), ("You little troublemaker", "أيها المشاغب الصغير"), ("You're a brat.", "أنت شقي."), ("The naughty child", "الطفل المشاغب"), ("Study harder, naughty boy", "ادرس أكثر أيها الولد المشاغب")):
+            self.assertEqual(APP.saved_fix(src, tr), tr, src)
+
     def test_order_alone(self):
         for src, old, new in (("Sit.", "يجلس.", "اجلس."), ("Come. Let's talk.", "يأتي. لنتحدث.", "تعال. لنتحدث."), ("See? I knew it.", "يرى؟ كنت أعرف.", "أرأيت؟ كنت أعرف."),
                               ("I know. Sit.", "أعرف. يجلس.", "أعرف. اجلس."), ("Close. You remember.", "يغلق. تتذكر.", "قريب. تتذكر."), ("*Look!*", "*ينظر!*", "*انظر!*")):

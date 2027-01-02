@@ -246,7 +246,7 @@ def _body_fix(src, tr):
     return tr
 
 
-_WORDS_BAD = re.compile("مولودية|ترينيداد|وتف|ستفو|الميلاد|الخمسية|بكالوريوس|الصحة العالمية|الماجستير|تجارية|القادم|التالي|المقبل|بعد ذلك|دي[كو]|هرة|حمار|عسل|حصان|تش بي|نائب|نواب|ميجابكسل|م\\.ب|م بي|ميينيكو|ليرة|س بي|الاستشاري|جيل|[جغ]رام|[\\d\\]}]\\s*[زجغ](?![ء-ي])|كومينغ|بلدي")
+_WORDS_BAD = re.compile("مشاغب|شقي|مولودية|ترينيداد|وتف|ستفو|الميلاد|الخمسية|بكالوريوس|الصحة العالمية|الماجستير|تجارية|القادم|التالي|المقبل|بعد ذلك|دي[كو]|هرة|حمار|عسل|حصان|تش بي|نائب|نواب|ميجابكسل|م\\.ب|م بي|ميينيكو|ليرة|س بي|الاستشاري|جيل|[جغ]رام|[\\d\\]}]\\s*[زجغ](?![ء-ي])|كومينغ|بلدي")
 
 
 # عدّاد الخبرة في القوائم: «Next 50» و«50 Next» ليست «50 القادمة». العدد رقم أو متغير لعبة
@@ -306,6 +306,23 @@ def _stammer_fix(src, tr):
     return _STAMMER_AR.sub(rep, tr) if said else tr
 
 
+# naughty ← «بذيء»، أو «داعر» حين يكون السطر جنسياً صريحاً، لا «مشاغب» ولا «شقي» (قرار المستخدم 2027-01-02)، إلا عن طفل أو حيوان أو مخلوق صغير: هناك مشاغبة فعلاً
+_NAUGHTY = re.compile(r"\bnaught(?:y|ier|iest)\b", re.I)
+_NAUGHTY_OK = re.compile(r"\b(?:kid|child|student|pupil|toddler|imp|goblin|pupp|kitt|cat|dog|pet|monkey|santa|nice list|naughty list|corner|brother|sister|daughter|son|school\w*|study\w*|homework|exam|grade|teacher|little (?:girl|boy|one))(?:s|ies|y|en|ren|ten)?\b", re.I)
+_NAUGHTY_AR = re.compile(_AR_IN + r"([وفبكل]?(?:ال)?|[وف]?لل)(?:مشاغب|شقي|أشقي(?=اء))(ة|ون|ين|ات|اء|ًا|اً|ا|ه)?" + _AR_OUT)
+_NAUGHTY_SEX = re.compile(r"\b(?:cocks?|dicks?|puss(?:y|ies)|cunts?|fuck\w*|c+u+m+(?:s|ming|med)?|sluts?|slutty|whores?|bitch\w*|ass(?:es|hole)?|tits?|titties|boobs?|breasts?|nipples?|"
+                          r"clits?|sex\w*|suck\w*|lick\w*|orgasm\w*|horny|naked|nudes?|spank\w*|moan\w*|panties|erection|hard-on|blowjobs?|thrust\w*|penetrat\w*|semen|masturbat\w*)\b", re.I)
+_NAUGHTY_END = {"": "بذيء", "اء": "بذيئين", "ا": "بذيئًا", "اً": "بذيئًا", "ه": "بذيئة"}
+
+
+def _naughty_fix(src, tr):
+    if not _NAUGHTY.search(src) or _NAUGHTY_OK.search(src) or re.search(r"\bbrat|troublemak", src, re.I):
+        return tr
+    if _NAUGHTY_SEX.search(src):
+        return _NAUGHTY_AR.sub(lambda m: m.group(1) + "داعر" + {"اء": "ين", "ه": "ة"}.get(m.group(2), m.group(2) or ""), tr)
+    return _NAUGHTY_AR.sub(lambda m: m.group(1) + _NAUGHTY_END.get(m.group(2) or "", "بذيئ" + (m.group(2) or "")), tr)
+
+
 def words_fix(src, tr):
     """الترجمة وقد صُحّح فيها ما قرأه المترجم معنى آخر، والباقي كما هو."""
     if not isinstance(tr, str) or not isinstance(src, str):
@@ -325,6 +342,7 @@ def words_fix(src, tr):
     if _G_SRC.search(src) and not _G_NOT.search(src):
         out = re.sub(r"(⟧)(\s*)(?:[جغ]رام(?:ًا|اً|ا)?|[زجغ])(?![%s])" % _AR_L, r"\1\2G", _G_BAD.sub(r"\1G", out))
     out = _body_fix(src, _my_fix(src, _brand_fix(src, _cum_fix(src, out))))
+    out = _naughty_fix(src, out)
     out = _order_fix(protect(src)[0], out) if order else out
     out = _stammer_fix(src, out) if stammer else out
     return tr if out == masked else _sound_back(out, toks)
