@@ -7486,6 +7486,13 @@ class RefineSafety(_RefineCase):
         self.refine(llm)
         self.assertEqual(self.memory()[mine], "كتبتها أثناء التحسين")
 
+    def test_refined_line_keeps_character_gender(self):
+        """النموذج يكتب «أيكو يبتسم» أيضاً: ما حسّنه يُصحَّح بجنس الشخصية من نصوص اللعبة."""
+        with mock.patch.object(APP, "cast_learn", return_value={"Aiko": "f"}), \
+                mock.patch.object(APP, "cast_fix", side_effect=lambda s, t, cast: t + " " + cast["Aiko"]):
+            self.refine(self.better)
+        self.assertTrue(self.memory()[self.lines[0]].endswith(" f"))
+
     def test_refusal_text_never_written(self):
         bad = self.lines[1]
 
@@ -8230,6 +8237,51 @@ class MisreadWords(unittest.TestCase):
             self.assertIsNone(APP.known_ui(s), s)
         with mock.patch.object(APP.Translator, "_translate", side_effect=AssertionError("أُرسل للمترجم")):
             self.assertEqual(APP.Translator("google").translate(["images/a b.png"]), ({"images/a b.png": "images/a b.png"}, []))
+
+    def test_cast_gender_trait(self):
+        """«لينا متحمس»: الوصف بعد الاسم وما ربطه به بجنس الشخصية، ووصف غيرها يبقى."""
+        cast = {"Lena": "f", "Derek": "m"}
+        for src, tr, new in (("Lena is excited.", "لينا متحمس.", "لينا متحمسة."), ("Lena looks very tired...", "يبدو لينا متعبًا جدًا...", "تبدو لينا متعبة جدًا..."), ("She's so cute!", "انها لطيف جدا!", "انها لطيفة جدا!"),
+                             ("Derek was worried.", "كانت ديريك قلقة.", "كان ديريك قلق."), ("Lena is happy and calm.", "لينا سعيد وهادئ.", "لينا سعيدة وهادئة.")):
+            self.assertEqual(APP.cast_fix(src, tr, cast), new, src)
+            self.assertEqual(APP.cast_fix(src, new, cast), new, src)
+        for src, tr in (("Lena's words make you nervous", "كلمات لينا تجعلك متوترًا"), ("Lena's door is open", "باب لينا مفتوح"), ("She seems like she's upset.", "يبدو أنها مستاءة."), ("She felt a strange warmth", "شعرت بدفء غريب"),
+                        ("She is a beautiful sight", "إنها منظر جميل"), ("He had a visitor, a trader.", "كان لديه زائر، وهو تاجر.")):
+            self.assertEqual(APP.cast_fix(src, tr, cast), tr, src)
+
+    def test_own_words(self):
+        """«الهاتف الخاص بك» ← «هاتفك»، وما لا يُعرف مكان ضميره يبقى."""
+        for tr, new in (("في الكمبيوتر الخاص بك", "في كمبيوترك"), ("الكمبيوتر المحمول الخاص بك", "كمبيوترك المحمول"), ("غرفة النوم الخاصة بها", "غرفة نومها"), ("بالغرفة الخاصة بي", "بغرفتي"), ("القواعد الخاصة بهم", "قواعدهم"),
+                        ("الفصل الدراسي الخاص بي", "فصلي الدراسي"), ("أحب قضيب الخاص بك", "أحب قضيبك"), ("هذا هو الشيء الخاص بك", "هذا هو شيئك")):
+            self.assertEqual(APP.own_fix("", tr), new)
+        for tr in ("المني الخاص بك", "ضرب الرجل الكرة الخاص به", "زي الخادمة الخاص بها", "الجزء الخاص بك", "الشاي الخاص بي", "حساب خاص بك", "المقهى الخاص بك", "المهندسين الخاصين بك", "على الأقل الخاص"):
+            self.assertEqual(APP.own_fix("", tr), tr)
+
+    def test_left_names(self):
+        """اسم بقي لاتينياً وكُتب بالعربية في بقية اللعبة يُكتب بها، وما كتبه اللاعب يبقى، والملفات والمتغيرات لا تُمس."""
+        mem = {"I saw Diane there %d" % i: "رأيت ديان هناك" for i in range(5)}
+        bad = {"Is {b}Diane{/b} home?": ("هل {b}Diane{/b} في المنزل؟", "هل {b}ديان{/b} في المنزل؟"), "Ask Diane.": ("اسأل Diane.", "اسأل ديان."), "For Diane and me": ("لـ Diane وأنا", "لديان وأنا"),
+               "Tell {b}Mom{/b} now": ("أخبر {b}Mom{/b} الآن", "أخبر {b}أمي{/b} الآن")}
+        same = {"Diane.png is here now": "الملف Diane.png موجود هنا", "[Diane] smiles at you": "تبتسم لك [Diane] الآن", "Windows is fine": "نظام Windows جيد", "Diane ist nicht hier, mein Freund": "Diane ist nicht hier, mein صديق", "Karl left": "غادر Karl"}
+        mem.update({k: v[0] for k, v in bad.items()}, **same)
+        mem["Hi Diane!"] = "مرحبا Diane!"
+        APP.game_repair(mem, {"Hi Diane!": "مرحبا Diane!"})
+        self.assertEqual(mem["Hi Diane!"], "مرحبا Diane!")
+        for k, (_old, new) in bad.items():
+            self.assertEqual(mem[k], new, k)
+        for k, v in same.items():
+            self.assertEqual(mem[k], v, k)
+
+    def test_russian_words(self):
+        """الروسية تكتب جنس المتكلم («рада»)، وكلماتها تصل عبر الإنجليزية بمعنى آخر (ширинка ← «ذبابة»)."""
+        for src, tr, new in (("Я рада тебя видеть.", "أنا سعيد برؤيتك.", "أنا سعيدة برؤيتك."), ("Ты готова?", "هل أنت مستعد؟", "هل أنت مستعدة؟"), ("Я не уверена...", "لست متأكدًا...", "لست متأكدة..."), ("Она улыбнулась.", "ابتسم.", "ابتسم."),
+                             ("Она покраснела и отвернулась.", "احمر خجلا واستدار.", "احمرت خجلا واستدارت."), ("Либи сказала мне.", "ليبي قال لي.", "ليبي قالت لي."), ("Если хозяин доволен, я счастлива.", "إن كان السيد سعيدًا فأنا سعيد.", "إن كان السيد سعيدًا فأنا سعيدة."),
+                             ("Конечно, хозяин.", "بالطبع يا استاذ.", "بالطبع يا سيدي."), ("Расстегни ширинку.", "فك ذبابة الخاص بك.", "فك سحاب بنطالك."), ("Понял.", "حصلت عليه.", "فهمت."), ("Какого хрена?", "ما هي اللعنة؟", "ما هذا بحق الجحيم؟"),
+                             ("Эй, сука, стой!", "مهلا، الكلبة، توقف!", "مهلا، يا كلبة، توقف!"), ("Сука, я знал!", "الكلبة، كنت أعرف!", "اللعنة، كنت أعرف!"), ("Я хочу тебя трахнуть!", "أريد أن يمارس الجنس معك!", "أريد أن أنيكك!")):
+            self.assertEqual(APP.saved_fix(src, tr), new, src)
+            self.assertEqual(APP.saved_fix(src, new), new, src)
+        for src, tr in (("Я рад, что ты рада.", "أنا سعيد لأنك سعيد."), ("Команда рада.", "الفريق سعيد."), ("Дверь открылась.", "فتح الباب."), ("Я получила его.", "حصلت عليه."), ("I am glad", "أنا سعيد"), ("Подростки трахались", "مارسوا الجنس")):
+            self.assertEqual(APP.saved_fix(src, tr), tr, src)
 
     def test_cast_gender(self):
         """«Aiko يبتسم»: جنس الشخصية من نصوص اللعبة نفسها (she/he مع اسمها)، وما لم يتضح يبقى."""

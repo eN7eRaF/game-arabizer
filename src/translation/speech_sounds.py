@@ -373,7 +373,7 @@ def sound_left(src, tr, names=()):
 
 def sounds_repair(mem, mine=None, names=(), one_game=True):
     """يصحح الأصوات والكلمات (saved_fix) في ذاكرة ترجمة في مكانها، إلا ما كتبه اللاعب بيده (mine). يعيد {النص: ترجمته الجديدة}.
-    one_game=False: ذاكرة ألعاب كثيرة، فالاسم الواحد قد يكون لشخصيتين ولا يُصحَّح جنسه (cast_gender.py)."""
+    one_game=False: ذاكرة ألعاب كثيرة، فالاسم الواحد قد يكون لشخصيتين ولا يُصحَّح جنسه ولا كتابته (left_names.py)."""
     fixed = {}
     for k, v in mem.items() if isinstance(mem, dict) else ():
         new = saved_fix(k, v, names) if isinstance(v, str) else v
@@ -381,7 +381,7 @@ def sounds_repair(mem, mine=None, names=(), one_game=True):
             fixed[k] = new
     mem.update(fixed) if fixed else None
     if one_game and isinstance(mem, dict):
-        fixed.update(cast_repair(mem, mine))
+        fixed.update(game_repair(mem, mine))
     return fixed
 
 

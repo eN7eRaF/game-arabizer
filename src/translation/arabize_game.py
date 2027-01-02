@@ -512,6 +512,7 @@ def refine_game(root, cfg, cb, stop, chunk=40, save_every=100, down=None):
         cur = alive
         cb.service(cur, "")
     done, by = 0, {}  # by: كم جملة حسّنتها كل خدمة
+    cast = cast_learn(proj.memory)  # جنس كل شخصية من نصوص لعبتها: النموذج يخطئ فيه أيضاً
     fresh, refused = set(), set()  # وصلت ولم تُحفظ في اللعبة بعد / رفضها النموذج
     halted = not alive
 
@@ -586,7 +587,7 @@ def refine_game(root, cfg, cb, stop, chunk=40, save_every=100, down=None):
             break
         if stop.is_set() or _refine_blocked(root):
             break  # أُوقف أو أُزيل التعريب: لا نكتب شيئاً في ملفات اللعبة
-        proj.memory.update(got)
+        proj.memory.update({s: cast_fix(s, t, cast) for s, t in got.items()})
         fresh |= set(got)
         refused |= no
         drafts -= set(got) | no
