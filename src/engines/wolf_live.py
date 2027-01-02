@@ -70,6 +70,12 @@ def _wl_decode(b, style=None, size=0):
     return text + b[at:].decode("cp932", "replace"), codes
 
 
+def _wl_visual(row):
+    """ترتيب العرض. «[Esc]» في WOLF نص يراه اللاعب، لا رمز كما في محركات أخرى."""
+    row = "".join(t if i % 2 else t.replace("[", "\uE000").replace("]", "\uE001") for i, t in enumerate(re.split(r"(\\[cv]\[\d+\])", row)))
+    return arabize(row, "reshape_reverse", 0).replace("\uE000", "[").replace("\uE001", "]")
+
+
 def _wl_encode(text, codes):
     out, at = b"", 0
     for m in _WL_CODE.finditer(text):
@@ -118,13 +124,33 @@ def _wl_carry(rows):
     return out
 
 
-def wolf_live_fit(ar, limit, lines, width):
+def _wl_joins(rows, plain):
+    """الأسطر بعد وصل ما قُسم لضيق المربع وحده، ومعها النص في سطر واحد إن كان كلاماً لا قائمة.
+
+    plain: أسطر الأصل. فاصل بقي بعده مكان للكلمة التالية وضعه كاتب اللعبة، فلا يُوصل: قائمة أزرار، أو عناوين. ونهاية جملة، أو اسم
+    في أول سطر، يُوصلان إن ضاق المربع ولم يكن فيه غيرهما."""
+    whole = [" ".join(r.strip() for r in rows)]
+    if len(rows) != len(plain) or len(rows) < 2:
+        return [whole]
+    most, out, speech = max(map(len, plain)), [rows[0]], True
+    for i in range(1, len(rows)):
+        up, word = plain[i - 1].rstrip(), (plain[i].split() or [""])[0]
+        full, end = bool(word and up) and len(up) + 1 + len(word) > most, up[-1:] in tuple(".!?…\"'")
+        if full and not end and word[0].isalpha() and word[0] == word[0].lower():
+            out[-1] = out[-1].rstrip() + " " + rows[i].strip()
+        else:
+            out.append(rows[i])
+            speech = speech and (end or full)
+    return [out] + ([whole] if speech else [])
+
+
+def wolf_live_fit(ar, limit, lines, width, plain=()):
     """(الأسطر، تصغير الخط) بحيث لا يخرج النص عن عرض limit ولا يزيد على lines سطراً. الأفضل: كما هو، ثم اللف، ثم خط أصغر."""
     rows = ar.split("\n")
     lines = max(lines, len(rows))
     got = (rows, 1.0)
     for k in (1.0, 0.9, 0.8, 0.7):
-        for src in (rows, [" ".join(r.strip() for r in rows)]):
+        for src in [rows] + _wl_joins(rows, plain):
             got = ([x for r in src for x in _wl_wrap(r, limit / k, width)], k)
             if len(got[0]) <= lines and all(width(x) * k <= limit for x in got[0]):
                 return got
@@ -198,13 +224,13 @@ class WolfLive:
                 def width(s):
                     s = reshape(_WL_CODE.sub("", s))
                     return sum(cell * adv[c] if c in adv and c in S4_MAP else 0 if _is_harakah(c) else other for c in s)
-                rows, k = wolf_live_fit(ar, limit, most, width)
+                rows, k = wolf_live_fit(ar, limit, most, width, plain)
                 # جملة في مربع: يبدأ العربي من يمين المربع. اسم أو زر: يبقى مكان أصله
                 if not align and (len(rows) > 1 or limit >= 10 * size):
                     wide = limit
             code = _wl_size(int(round(size * k))) if k < 1 else b""
             right = _WL_ALIGN[align] if len(parts) == 1 else b""
-            out.append(head + code + b"\n".join(right + _wl_encode(arabize(r, "reshape_reverse", 0), codes) for r in _wl_carry(rows)) + tail)
+            out.append(head + code + b"\n".join(right + _wl_encode(_wl_visual(r), codes) for r in _wl_carry(rows)) + tail)
         return (b"".join(out), wide) if changed else (b"", 0)
 
     def post(self, body, gid, box, lead=""):

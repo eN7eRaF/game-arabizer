@@ -33,6 +33,10 @@ void healthy(void) {
     if (run_file[0]) { DeleteFileW(run_file); run_file[0] = 0; }
 }
 
+/* أغلق اللاعب النافذة. ليس عطلاً ولو علقت العملية بعدها فأُنهيت: يحدث في Wine على Mac */
+static void(WINAPI *real_quit)(int);
+static void WINAPI my_quit(int code) { healthy(); real_quit(code); }
+
 static int crashed_before(void) {
     WCHAR p[MAX_PATH];
     FILE *f;
@@ -64,6 +68,7 @@ static void start(void) {
     GetPrivateProfileStringW(L"live", L"face", L"", face, LF_FACESIZE, ini);
     if (!engine_find()) { logf_("off: unknown engine"); return; }
     if (crashed_before()) { logf_("off: crashed"); return; }
+    real_quit = hook_import("USER32.dll", "PostQuitMessage", my_quit);
     if (!font_start(font, face)) { logf_("off: font"); return; }
     GetPrivateProfileStringW(L"live", L"game", L"", id, 40, ini);
     for (i = 0; i < 39 && id[i]; i++) game[i] = (id[i] >= '0' && id[i] <= '9') || ((id[i] | 32) >= 'a' && (id[i] | 32) <= 'z') ? (char)id[i] : '_';

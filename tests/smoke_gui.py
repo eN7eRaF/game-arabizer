@@ -3967,7 +3967,8 @@ def drive():
 
         state["step"] = "wolf live menu"  # زر الترجمة أثناء اللعب في قائمة لعبة WOLF
         _gm = w.build_game_menu(renpy, dict(app_mod.lib_get(renpy) or {"name": "renpy"}, engine="wolf"))
-        assert any("أثناء اللعب" in a_.text() and a_.isChecked() for a_ in _gm.actions()), "لعبة WOLF بلا زر الترجمة أثناء اللعب"
+        _acts = [b_ for a_ in _gm.actions() for b_ in (a_.menu().actions() if a_.menu() else [a_])]  # في قائمة فرعية
+        assert any("احتياطية تلقائية أثناء اللعب" in a_.text() and a_.isChecked() for a_ in _acts), "لعبة WOLF بلا زر الترجمة أثناء اللعب"
         _gm.deleteLater()
         ok("✔ لعبة WOLF: زر الترجمة أثناء اللعب")
 

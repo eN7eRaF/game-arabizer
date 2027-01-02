@@ -16247,6 +16247,27 @@ class WolfLiveServer(unittest.TestCase):
         got, wide = self.reply(b"Hello there", "مرحبا بك")
         self.assertEqual((got, wide), (self.R + self.enc("مرحبا بك"), 0))
 
+    def test_keys_page(self):
+        """صفحة أزرار (Niplheim's Hunter على Mac): كل زر بسطره، وأقواسه نص يُرتَّب لا رمز يُثبَّت."""
+        en = b"This game uses basic controls.\n\nAccept  [Enter], [Z]\nCancel  [Esc], [X]\nDash  [Shift], [X] to stop."
+        ar = "تستخدم هذه اللعبة أزراراً أساسية.\n\nقبول [Enter]، [Z]\nإلغاء [Esc]، [X]\nركض [Shift]، [X] للتوقف."
+        with self.metrics(0.9):
+            got, _ = self.w.reply(en, self.d, [200, 20, 0, 0, 5, 0, 20], lambda _t: ar)
+        rows = got.split(b"\n")
+        self.assertEqual(len([r for r in rows if b"[" in r]), 3)
+        self.assertEqual(sum(b"[Z]" in r and b"[Esc]" in r for r in rows), 0)
+        self.assertEqual(APP._wl_visual("[Shift]، [X] قف"), APP.reshape("قف")[::-1] + " [X] ،[Shift]")
+        self.assertIn("[X]", APP._wl_visual("\\c[1]قف\\c[2] [X]"))
+
+    def test_lines_written_apart_stay_apart(self):
+        """فاصل بعده مكان للكلمة التالية وضعه كاتب اللعبة. وما قُسم لضيق المربع يُوصل، ونهاية الجملة توصل إن ضاق."""
+        self.assertEqual(APP._wl_joins(["ا", "ب", "ج"], ["Attack", "Guard", "Use an item now"]), [["ا", "ب", "ج"]])
+        keys = ["This game uses basic controls.", "Accept [Z]", "Cancel [X]"]
+        self.assertEqual(APP._wl_joins(["ا", "ب", "ج"], keys), [["ا", "ب", "ج"]])
+        self.assertEqual(APP._wl_joins(["ا", "ب"], ["They went to the town of", "Arden at dawn."]), [["ا", "ب"], ["ا ب"]])
+        self.assertEqual(APP._wl_joins(["ا", "ب"], ["He walked along the old", "road to town."]), [["ا ب"], ["ا ب"]])
+        self.assertEqual(APP._wl_joins(["ا", "ب"], ["Short one.", "And then a far longer line."]), [["ا", "ب"], ["ا ب"]])
+
     def test_nothing_to_translate(self):
         for t in (b"12/50", b"\x81\x9a\x81\x9a", b"Hello there"):
             self.assertEqual(self.reply(t, "Hello there"), (b"", 0))

@@ -224,6 +224,10 @@ int main(void) {
         } else if (line[0] == 'Q') {
             Sleep(atoi(hex));
             ((void(THISCALL *)(char *))again_)((char *)o - 8);
+        } else if (line[0] == 'B') {            /* أُغلقت النافذة ثم علقت العملية فأُنهيت */
+            PostQuitMessage(0);
+            printf("end\n");
+            TerminateProcess(GetCurrentProcess(), 0);
         } else if (line[0] == 'E') {            /* توقف مفاجئ كما تتعطل اللعبة */
             printf("end\n");
             TerminateProcess(GetCurrentProcess(), 0);

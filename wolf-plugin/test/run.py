@@ -240,6 +240,8 @@ def t_crash_guard(game):
     for had, left in ((None, "1"), ("1", "2")):
         play(game, hello + ["E 0"], strikes=had, after=after)
         assert after["run"] == left, (had, after)
+    play(game, hello + ["B 0"], strikes="1", after=after)
+    assert after["run"] is None, after
     out, asked, log = play(game, hello, lambda b, n: (200, HELLO_AR), strikes="2", after=after)
     assert shown(out[0])[0] == HELLO and not asked and "off: crashed" in log and after["run"] == "2", (out, log, after)
 
