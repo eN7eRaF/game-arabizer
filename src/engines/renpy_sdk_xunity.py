@@ -251,7 +251,7 @@ def _live_memory():
         with _LIVE_LOCK, open(os.path.join(CACHE_DIR, "live_memory.json"), encoding="utf-8") as f:
             d = json.load(f)
         if d.pop(SOUNDS_DONE, None) != FIXES_REV:  # حُفظت قبل آخر إصلاح (saved_fix): تُصحَّح مرة، وتُكتب مع أول إضافة
-            sounds_repair(d, manual_all())
+            sounds_repair(d, manual_all(), one_game=False)
         return d
     except Exception:  # noqa
         return {}

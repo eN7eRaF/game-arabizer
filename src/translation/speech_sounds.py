@@ -371,14 +371,17 @@ def sound_left(src, tr, names=()):
     return _sound_back(_SOUND_LATIN_LEFT.sub(lambda m: said.get(m.group(0).lower(), m.group(0)), mtr), toks)
 
 
-def sounds_repair(mem, mine=None, names=()):
-    """يصحح الأصوات والكلمات (saved_fix) في ذاكرة ترجمة في مكانها، إلا ما كتبه اللاعب بيده (mine). يعيد {النص: ترجمته الجديدة}."""
+def sounds_repair(mem, mine=None, names=(), one_game=True):
+    """يصحح الأصوات والكلمات (saved_fix) في ذاكرة ترجمة في مكانها، إلا ما كتبه اللاعب بيده (mine). يعيد {النص: ترجمته الجديدة}.
+    one_game=False: ذاكرة ألعاب كثيرة، فالاسم الواحد قد يكون لشخصيتين ولا يُصحَّح جنسه (cast_gender.py)."""
     fixed = {}
     for k, v in mem.items() if isinstance(mem, dict) else ():
         new = saved_fix(k, v, names) if isinstance(v, str) else v
         if new != v and (mine or {}).get(k) != v:
             fixed[k] = new
     mem.update(fixed) if fixed else None
+    if one_game and isinstance(mem, dict):
+        fixed.update(cast_repair(mem, mine))
     return fixed
 
 
