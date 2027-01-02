@@ -696,7 +696,8 @@ class LiveServer:
         if mode == "none":
             return t
         mode = mode if mode in MODES else "reshape_reverse"
-        return arabize(self._namebox(t, mode), mode, self.get_wrap() if wrap is None else wrap)
+        wrap = self.get_wrap() if wrap is None else wrap
+        return arabize(self._namebox(t, mode), mode, row_wrap(text, wrap) if mode == "reshape_reverse_lro" else wrap)
 
     def _namebox(self, t, mode):
         """اسم المتحدث في صندوق RPG Maker (\\nl<Man>) بترجمته. اسم جديد يُطلب الآن ويظهر من الرسالة التالية."""

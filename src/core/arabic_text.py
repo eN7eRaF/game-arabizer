@@ -426,6 +426,14 @@ _SHOWN_TOKEN = re.compile(r"\\(?:[NnPpVv]|c?self|[vsucn]db|sys)\[|\{\d+[^{}]*\}$
 _LIT_NL = re.compile(r"\\n(?![<\[]|[clrCLR]<(?!/?(?:b|i|u|s|color|size)\b))")
 
 
+def row_wrap(src, wrap, joined=False):
+    """طول السطر لنص RPG Maker: لعبة عرضت سطراً من 55 حرفاً عندها مكان له، فلا يُقسم العربي عند 40 (سطر وحيد صار سطرين)."""
+    if wrap != 40 or joined or not isinstance(src, str) or "<wordwrap>" in src.lower():  # 40: التلقائي. ما اختاره اللاعب يبقى
+        return wrap
+    wide = max((len(TOKEN_RE.sub("", x).strip()) for x in re.split(r"\r?\n|<br>", src)), default=0)
+    return min(70, int(wide * 1.25)) if 35 <= wide <= 64 else wrap   # أطول من ذلك: إضافة تلفّه بنفسها
+
+
 # محاذاة السطر وحده (MessageAlignmentEC وYanfly): سطر لُفّ إلى اثنين يحتاجها في الثاني أيضاً، وإلا قفز إلى اليسار وحده
 _LINE_ALIGN = re.compile(r"\s*(?:(?:\\[A-Za-z]{2,8}(?![A-Za-z\[])|\\[A-Za-z]{1,8}\[[^\]\n]*\]|\\[{}])\s*)*?(\\(?:a[clr]|p[cr]|center)(?![A-Za-z\[])|\\(?:ta|align)\[[^\]\n]*\]|<(center|right)>)", re.I)
 

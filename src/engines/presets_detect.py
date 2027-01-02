@@ -169,7 +169,9 @@ class Project:
             tr = {}
             tagged = isinstance(f["handler"], RpgMakerHandler) and rpgm_speaker_tag(f["path"])
             one_line = getattr(f["handler"], "one_line", ())  # خيار أو اسم: سطر واحد مهما طال
+            rows = isinstance(f["handler"], RpgMakerHandler)
             for eid, src in f["entries"]:
+                room = row_wrap(src, wrap, eid in getattr(f["handler"], "_joined", ())) if rows else wrap
                 t = self.memory.get(src)
                 if t and not code_intact(src, t):
                     t = None  # الترجمة غيّرت جزءاً من الكود: نترك النص الأصلي حتى لا تتعطل اللعبة
@@ -177,10 +179,10 @@ class Project:
                     m = _RPGM_SPEAKER.match(t) if tagged and _RPGM_SPEAKER.match(src) else None
                     if m:  # الاسم يبقى أول الرسالة بأقواسه لتأخذه الإضافة، والعكس للنص وحده
                         tr[eid] = "%s[%s]%s%s" % (m.group(1), arabize(m.group(2), mode, 0, strip_harakat), m.group(3),
-                                                  arabize(t[m.end():], mode, wrap, strip_harakat))
+                                                  arabize(t[m.end():], mode, room, strip_harakat))
                     else:
-                        tr[eid] = arabize(t, mode, 0 if eid in one_line else wrap, strip_harakat)
-                    if isinstance(f["handler"], RpgMakerHandler) and "<" in tr[eid]:
+                        tr[eid] = arabize(t, mode, 0 if eid in one_line else room, strip_harakat)
+                    if rows and "<" in tr[eid]:
                         tr[eid] = self._namebox_ar(tr[eid], mode, strip_harakat)
             if not tr and not keep_untranslated:
                 continue

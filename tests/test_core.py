@@ -8397,6 +8397,34 @@ label start:
         self.assertTrue(APP.english_redo("Get up,", "Get up،"))
         self.assertFalse(APP.english_redo("HP, MP", "HP، نقاط"))
 
+    def test_mio_is_a_name(self):
+        for src, tr, new in (("Mio", "مليون", "ميو"), ("Talk to Mio", "تحدث إلى مليون", "تحدث إلى ميو"), ("Mio's room", "غرفة المليون", "غرفة ميو"),
+                             ("5 Mio EUR", "5 مليون يورو", None), ("A million for Mio", "مليون لميو", None), ("One million", "مليون واحد", None)):
+            self.assertEqual(APP.saved_fix(src, tr), new or tr, src)
+
+    def test_line_the_game_shows_whole_stays_whole(self):
+        """سطر عرضته اللعبة كاملاً (55 حرفاً) لا يُقسم عربيُّه عند 40. وسطران ضُمّا، وما تلفّه إضافة، وما اختاره اللاعب: كما كان."""
+        src = "\\ac " + "All the shops in this town are open every day until ten"
+        tr = "\\ac" + "جميع المتاجر في هذه المدينة مفتوحة كل يوم حتى العاشرة"
+        self.assertEqual(APP.row_wrap(src, 40), int(len("All the shops in this town are open every day until ten") * 1.25))
+        for a in ((src, 40, True), (src + " " + src, 40), ("<WordWrap>" + src, 40), ("Short.", 40), (src, 30), (src, 0)):
+            self.assertEqual(APP.row_wrap(*a), a[1], a)
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        os.makedirs(os.path.join(d, "data"))
+        fp = os.path.join(d, "data", "Map001.json")
+        two = ["Every single shop that you can see here is open", "until the bells of the old tower ring again."]
+        end = {"code": 0, "indent": 0, "parameters": []}
+        _write(fp, json.dumps({"events": [{"pages": [{"list": [{"code": 401, "indent": 0, "parameters": [src]}, end] + [{"code": 401, "indent": 0, "parameters": [x]} for x in two] + [end]}]}]}))
+        h, p = APP.RpgMakerHandler(), APP.Project()
+        p.files = [{"path": fp, "root": d, "handler": h, "entries": h.extract(fp), "out": fp}]
+        p.memory = {src: tr, " ".join(two): "كل متجر تراه هنا مفتوح حتى تدق أجراس البرج القديم من جديد."}
+        p.export(None, "reshape_reverse_lro", 40, log=lambda *_: None)
+        rows = [c["parameters"][0] for c in json.load(open(fp, encoding="utf-8"))["events"][0]["pages"][0]["list"] if c["code"] == 401]
+        self.assertEqual([x.count("\n") for x in rows], [0, 1], rows)
+        srv = APP.LiveServer(lambda: None)
+        self.assertNotIn("\n", srv._finish(src, tr, "reshape_reverse_lro", 40))
+
     def test_wrapped_line_keeps_its_side(self):
         """جملة في وسط الشاشة (\\\\ac) لُفّت إلى سطرين: الثاني في الوسط أيضاً، لا في اليسار."""
         for code, n in (("\\ac", 3), ("\\fs[30]\\AC", 3), ("<center>", 3), ("\\c[3]", 0), ("", 0)):
@@ -21886,7 +21914,8 @@ class NatsumiOneLineTexts(unittest.TestCase):
     def test_long_choice_stays_on_one_line(self):
         src, out = self._run([{"code": 102, "parameters": [[self.LONG, "Cancel"], 1]},
                               {"code": 402, "parameters": [0, self.LONG]},
-                              {"code": 401, "parameters": [self.LONG]}], {self.LONG: self.LONG_AR})
+                              {"code": 401, "parameters": [self.LONG + " " + self.LONG]}],
+                             {self.LONG: self.LONG_AR, self.LONG + " " + self.LONG: self.LONG_AR + " " + self.LONG_AR})
         self.assertNotIn("\n", out[0]["parameters"][0][0])
         self.assertNotIn("\n", out[1]["parameters"][1])
         self.assertIn("\n", out[2]["parameters"][0])  # نافذة الحوار تبقى تُلف
