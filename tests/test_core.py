@@ -8406,6 +8406,8 @@ label start:
                 self.assertEqual(sum(bool(re.match(r"(?i)(\\fs\[30\])?(\\ac|<center>)", x)) for x in out), n, out)
             else:
                 self.assertFalse(any("\\ac" in x for x in out))
+        out = APP.arabize("<center>هذه جملة طويلة في وسط الشاشة وتحتاج إلى أسطر</center>", "reshape_reverse_lro", 18).split("\n")
+        self.assertEqual([(x.count("<center>"), x.count("</center>"), x.index("<center>") < x.index("</center>")) for x in out], [(1, 1, True)] * 3, out)
 
     def test_marks_drawn_with_their_letter(self):
         """RPG Maker MV يرسم حرفاً حرفاً: التنوين كان يُرسم وحده فوق الحرف التالي («عاًما»)."""
