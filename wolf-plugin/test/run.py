@@ -121,7 +121,7 @@ HELLO_AR = RIGHT + arabic(5) + b" " + RED + arabic(6) + END + b"."
 
 
 def t_first_then_arabic(game):
-    """الأصل أولاً، ثم العربي بعرض المربع الأول، ثم العربي فوراً عند التكرار وبلا طلب ثانٍ."""
+    """الأصل أولاً، ثم العربي بعرضه هو كما يظهر عند التكرار، ثم العربي فوراً وبلا طلب ثانٍ."""
     def answer(b, _n):
         time.sleep(0.3)
         return 200, HELLO_AR
@@ -132,22 +132,36 @@ def t_first_then_arabic(game):
     for line in out[1:3]:
         b, w, _ = shown(line)
         assert b == SIZE + HELLO_AR, b
-        assert w == width, ("box width", w, width)
+        assert w == shown(out[3])[1] - 10 < width, ("width", w, width)     # السطر الفارغ في الثاني 10
     b, w, _ = shown(out[3])
-    assert b == RIGHT + b"\n" + HELLO_AR and w < width, (b, w)
+    assert b == RIGHT + b"\n" + HELLO_AR, (b, w)
     assert shown(out[4])[0] == b"250", "رقم وحده يبقى"
     assert asked == [HELLO], asked
     assert "on" in log.split("\n"), log
 
 
+def t_late_size(game):
+    """الترجمة المتأخرة تغيّر مقاس الصورة معها، وإلا حسب المحرك وسط الإطار بعرضين فانزلق الاسم بينهما كل لحظة."""
+    two = HELLO_AR + b"\n" + arabic(3)
+    def answer(b, _n):
+        time.sleep(0.3)
+        return 200, HELLO_AR if b == HELLO else two
+    out, _, log = play(game, [text(0, HELLO), "D 0", "P 0", "W 0 20000", "P 0", text(1, HELLO), "D 1", "P 1",
+                              text(2, b"Mira says hello"), "D 2", "W 2 20000", "P 2"], answer)
+    size = [x[2:] for x in out if x[0] == "P"]
+    assert size[0][0] == size[0][1] == out[0][2], (size, out)
+    assert size[1] == size[2] and size[1][0] != size[0][0], ("late", size[1], "fresh", size[2])
+    assert size[3][2:] == ["40", "40"], ("two lines", size[3])
+
+
 def t_moved_object(game):
-    """المحرك ينقل كائن النص بعد تجهيزه، قبل وصول الترجمة وبعدها: يتبدل في مكانه الجديد وبعرض مربعه."""
+    """المحرك ينقل كائن النص بعد تجهيزه، قبل وصول الترجمة وبعدها: يتبدل في مكانه الجديد."""
     def answer(b, _n):
         time.sleep(0.3)
         return 200, HELLO_AR
     out, asked, _ = play(game, [text(0, HELLO), "D 0", "M 0 3", "W 3 20000", "M 3 5", "D 5"], answer)
-    width = shown(out[0])[1]
-    assert [shown(x)[:2] for x in out] == [(HELLO, width), (HELLO_AR, width), (HELLO_AR, width)], out
+    width, short = shown(out[0])[1], shown(out[2])[1]
+    assert [shown(x)[:2] for x in out] == [(HELLO, width), (HELLO_AR, short), (HELLO_AR, short)], out
     assert asked == [HELLO], asked
 
 
