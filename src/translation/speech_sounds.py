@@ -441,9 +441,10 @@ def unity_sounds(root):
                 ch += 1
         if ch:
             try:
-                with open(path + ".tmp", "w", encoding="utf-8-sig", newline="") as f:
+                tmp = "%s.%d.tmp" % (path, threading.get_ident())   # قد يصححه خيطان معاً (فتح البرنامج، وتشغيل اللعبة)
+                with open(tmp, "w", encoding="utf-8-sig", newline="") as f:
                     f.write("\n".join(lines))
-                os.replace(path + ".tmp", path)
+                os.replace(tmp, path)
                 n += ch
             except OSError:
                 continue

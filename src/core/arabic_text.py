@@ -422,14 +422,18 @@ def _visual_colored(line, lead=""):
 _SHOWN_TOKEN = re.compile(r"\\(?:[NnPpVv]|c?self|[vsucn]db|sys)\[|\{\d+[^{}]*\}$|%(?:\d+\$)?[sdif]$")
 
 
+# \nl< و\nc< و\nr<: صندوق الاسم يساراً ووسطاً ويميناً (Yanfly وDrill). بعد «n» وسم معروف (\nl<b>) = سطر جديد
+_LIT_NL = re.compile(r"\\n(?![<\[]|[clrCLR]<(?!/?(?:b|i|u|s|color|size)\b))")
+
+
 def arabize(text, mode="reshape_reverse", wrap=0, strip_harakat=False):
     """يجهّز النص العربي ليظهر صحيحاً داخل اللعبة."""
     if not text or mode == "none" or not has_arabic(text):
         return text
-    # \n الحرفية فاصل أسطر في بعض الألعاب، لكنها في RPG Maker رمز (\n<الاسم> صندوق الاسم، \n[1] اسم الممثل)
-    lit_nl = re.search(r"\\n(?![<\[])", text)
+    # \n الحرفية فاصل أسطر في بعض الألعاب، لكنها في RPG Maker رمز (\n<الاسم> و\nl<الاسم> صندوق الاسم، \n[1] اسم الممثل)
+    lit_nl = _LIT_NL.search(text)
     sep_default = "\\n" if (lit_nl and "\n" not in text) else "\n"
-    parts = re.split(r"(\r\n|\n|\\n(?![<\[]))", text)
+    parts = re.split(r"(\r\n|\n|%s)" % _LIT_NL.pattern, text)
     out = []
     for idx, part in enumerate(parts):
         if idx % 2:

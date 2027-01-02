@@ -18,6 +18,7 @@ import argparse
 import collections
 import contextlib
 import csv
+import difflib
 import io
 import json
 import os
@@ -35,6 +36,6 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.233.0"
+VERSION = "5.233.1"
 
 PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل عند الفتح، ويُغلق البرنامج بعد انتهائها (اختصار Steam)

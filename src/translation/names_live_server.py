@@ -681,7 +681,23 @@ class LiveServer:
         t = live_finish(text, t)
         if mode == "none":
             return t
-        return arabize(t, mode if mode in MODES else "reshape_reverse", self.get_wrap() if wrap is None else wrap)
+        mode = mode if mode in MODES else "reshape_reverse"
+        return arabize(self._namebox(t, mode), mode, self.get_wrap() if wrap is None else wrap)
+
+    def _namebox(self, t, mode):
+        """اسم المتحدث في صندوق RPG Maker (\\nl<Man>) بترجمته. اسم جديد يُطلب الآن ويظهر من الرسالة التالية."""
+        def rep(m):
+            n = m.group(2).strip()
+            with self.lock:
+                ar = self.memory.get(n) or (name_translit(n) if looks_like_name(n) else None)
+            if not re.search(r"\w", n) or has_arabic(n):
+                return m.group(0)
+            if not ar:
+                self.prefill([n])
+            if not ar or not has_arabic(ar) or TOKEN_RE.search(ar):
+                return m.group(0)
+            return m.group(1) + arabize(re.sub(r"[<>\n\\]", "", ar).strip(), mode) + m.group(3)
+        return _RPGM_NAMEBOX.sub(rep, t) if "<" in t and "\\" in t else t
 
     def peek(self, text, mode="reshape_reverse", wrap=None):
         """الترجمة إن كانت جاهزة (كما يعيدها translate)، وإلا None فوراً بلا طلب ولا انتظار. للترجمة المسبقة:

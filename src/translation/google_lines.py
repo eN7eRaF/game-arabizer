@@ -43,6 +43,23 @@ def join_split_lines(masked):
     return ("\n".join(out), sizes) if len(out) < len(lines) else (masked, None)
 
 
+_LINE_MARK = re.compile(r"[ \t]*(\r?\n|\\n)[ \t]*((?:[؟?!.،,…؛]+[)\"”»'’]*|[)”»]+[؟?!.،,…؛]*)(?![^\s]))[ \t]*")
+
+
+def line_mark_fix(src, tr):
+    """علامة ترقيم وحدها في أول سطر («بما يشعر\n؟») تعود إلى آخر كلمة. عدد الأسطر لا يتغيّر: إن خلا السطر أُنزلت إليه الكلمة معها."""
+    if not isinstance(tr, str) or not isinstance(src, str) or not _LINE_MARK.search(tr) or _LINE_MARK.search(src):
+        return tr
+
+    def put(m):
+        rest = tr[m.end():]
+        if rest and not re.match(r"\r?\n|\\n", rest):
+            return m.group(2) + m.group(1)
+        return "\0" + m.group(2) + m.group(1)
+    out = _LINE_MARK.sub(put, tr)
+    return re.sub(r" ([^ \n\0]+)\0([^\n\\]*)(\r?\n|\\n)", r"\3\1\2", out).replace("\0", "")
+
+
 def split_lines_back(tr, sizes):
     """الترجمة على أسطر الأصل نفسها. None إن تغيّر عدد أسطرها أو قصرت عنها."""
     parts = tr.split("\n")

@@ -463,6 +463,30 @@ def drive():
         for t_ in list(w._toasts):
             t_.dismiss()
         ok("✔ إضافة لم تعمل أثناء اللعب: إشعار بترجمة الشاشة بدلها")
+        # ملف ترجمة كبير لم يُصحَّح بعد: يُصحَّح قبل التشغيل في خيط آخر والنافذة لا تتوقف (Digimon Survive: 9 ثوانٍ)
+        _big = [os.path.join(_ug, "_big.txt")]
+        with open(_big[0], "w", encoding="utf-8") as _f:
+            _f.write("x" * 300000)
+        _keep = app_mod.unity_sounds, app_mod._xunity_files, app_mod.detect_game
+        _gate, _done, _e = threading.Event(), [], {"engine": "unity", "name": "Unity Live"}
+        app_mod.unity_sounds = lambda root: _gate.wait(10)
+        app_mod._xunity_files = lambda root: _big
+        app_mod.detect_game = lambda p_: {"root": p_}
+        try:
+            _t0 = time.time()
+            assert w.unity_fix_before(_ug, _e, lambda: _done.append(w.unity_fix_before(_ug, _e, None))) is True
+            assert w.unity_fix_before(_ug, _e, None) is True and not _done and time.time() - _t0 < 1   # ضغطة ثانية لا تشغّل مرتين
+            _gate.set()
+            for _ in range(60):
+                if _done:
+                    break
+                yield 50
+            assert _done == [False], _done
+            assert w.unity_fix_before(_ug, {"engine": "renpy"}, None) is False
+        finally:
+            app_mod.unity_sounds, app_mod._xunity_files, app_mod.detect_game = _keep
+            os.remove(_big[0])
+        ok("✔ تصحيح ترجمة لعبة Unity قبل تشغيلها لا يجمّد النافذة")
         # نسخة ماك/لينكس أصلية (run_bepinex.sh): الترجمة تُكتب داخل ملفات اللعبة (Stuck at Home)
         open(os.path.join(_ug, "run_bepinex.sh"), "w").close()
         _items = app_mod.lib_load()

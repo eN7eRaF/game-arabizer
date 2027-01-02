@@ -1,13 +1,23 @@
 # @arabizer-part indent=0
 # ===================== جنس المتكلم والمخاطَب: «أنا سعيدة» من Lena، و«هل تعرفين» لها =====================
 # الإنجليزية لا تكتب جنس I وyou، فيكتبهما المترجم مذكراً. يُعرفان من السطر (Mom نداءً، I'm your sister)، ومن صاحب السطر في ملفات
-# اللعبة (said)، وجنس كل شخصية من cast_learn. ما لم يُعرف بلا شك يبقى كما هو.
+# اللعبة (said)، وجنس كل شخصية من cast_learn. ما لم يُعرف بلا شك يبقى كما هو. والعكس أيضاً: «انا خائفة» من ولد ← «خائف».
 _TALK_F = ("mom|mommy|mother|mum|mama|ma['’]?am|madam|miss|missy|girl|sis|sister|milady|my lady|lady|princess|queen|your highness the queen|aunt|auntie|grandma|granny|grandmother|mistress|goddess|empress|duchess|woman|young lady")
 _TALK_NAMES = set("""Alice Amanda Amber Amy Andrea Angela Anna Anne Ashley Barbara Betty Brenda Brianna Carla Carmen Carol Caroline Cassie Catherine Charlotte Chloe Christina Cindy Claire Clara Crystal Cynthia Evangeline Penny Alexandra Alicia Bella Bianca Camila Carly Cecilia Celeste Eleanor Eliza Erika Esther Felicia Gabriella Gina Hilda Ingrid Isabel Isabelle Jade Jasmin Josephine Juliet Kayla Kendra Kira Lara Leah
-Lydia Maddie Madison Margaret Marina Maya Miranda Molly Natasha Nicola Paige Phoebe Priscilla Regina Rosie Sabrina Scarlett Selena Serena Sheila Sonia Tanya Teresa Tracy Ursula Valerie Vivian Yasmine Daisy Dana
+Lydia Maddie Madison Margaret Marina Maya Miranda Molly Natasha Nicola Paige Phoebe Priscilla Regina Rosie Sabrina Scarlett Selena Serena Sheila Sonia Tanya Teresa Tracy Ursula Valerie Vivian Yasmine
+Saki Miyuki Miu Sakura Yui Hina Akane Asuka Ayaka Ayame Ayumi Azusa Chihiro Chika Chiyo Emi Eri Fumiko Hanako Haruka Haruko Hitomi Honoka Kaori Kaede Kana Kanako Kasumi Keiko Kotone Kumiko Madoka Mai Maki Mami Mayu Mayumi Megumi
+Michiko Midori Mika Miku Misaki Mitsuki Miyako Miyu Mizuki Momoka Momoko Nanako Nanami Natsuki Natsumi Noriko Reiko Rika Riko Rin Rina Risa Ritsuko Sachiko Saori Satsuki Sayaka Sayuri Setsuna Shiori Shizuka Sumire Suzu Tomoko Tomoyo Tsubaki
+Umi Yoko Yoshiko Yukari Yukiko Yumi Yumiko Yuna Yuriko Daisy Dana
 Deborah Debbie Diana Diane Donna Doris Dorothy Elena Elizabeth Ella Ellen Emily Emma Erica Eva Evelyn Fiona Gloria Grace Hannah Heather Helen Holly Irene Iris Isabella Jane Janet Jasmine Jennifer Jenny Jessica Jill Joanna
 Judy Julia Julie Karen Kate Katherine Kathy Katie Kelly Kimberly Laura Lauren Lena Lily Linda Lisa Lucy Maria Marie Martha Mary Megan Melissa Mia Michelle Monica Nancy Naomi Natalie Nicole Nina Nora Olivia Pamela Patricia
 Paula Penelope Rachel Rebecca Rita Rosa Rose Roxanne Ruby Samantha Sandra Sara Sarah Sharon Sofia Sophia Sophie Stella Stephanie Susan Sylvia Tiffany Tina Vanessa Vera Veronica Victoria Violet Wendy Yvonne Zoe""".split())
+_TALK_MEN = set("""Adam Adrian Alan Albert Alexander Alfred Andrew Anthony Arthur Benjamin Bernard Bob Brandon Brian Bruce Carl Charles Christopher Craig Daniel David Dennis Derek Donald Douglas Edgar Edward Eric Ethan Frank Fred Gary George
+Gerald Gilbert Greg Gregory Harold Harry Henry Howard Hugo Ivan Jack Jacob James Jason Jeff Jeffrey Jeremy Jim Joe John Johnny Jonathan Joseph Joshua Kenneth Kevin Kyle Larry Leonard Louis Lucas Luke Marcus Mark Martin Matthew Michael Nathan
+Nicholas Oliver Oscar Patrick Paul Peter Philip Ralph Raymond Richard Robert Roger Ronald Roy Ryan Samuel Scott Sebastian Simon Stephen Steve Steven Theodore Thomas Timothy Tom Tommy Tyler Victor Vincent Walter William
+Takuma Kaito Minoru Shuuji Shuji Akira Atsushi Daichi Daisuke Eiji Fumio Goro Haruto Hayato Hideki Hideo Hiroki Hiroshi Hiroto Ichiro Isamu Jiro Junichi Katsuo Kazuki Kazuo Kazuya Keisuke Keita Kenichi Kenji Kenta Kentaro Koichi Koji Kosuke
+Makoto Manabu Masaki Masaru Masato Mitsuo Naoki Noboru Osamu Ren Ryoichi Ryosuke Ryota Ryuji Satoru Satoshi Shigeru Shinichi Shinji Shiro Shota Susumu Tadashi Taichi Takahiro Takashi Takeru Takeshi Takuya Taro Tatsuya Tetsuya Toshio Tsutomu
+Yamato Yasuo Yoichi Yoshio Yuichi Yuji Yusuke Yuta Yuto""".split())
+_TALK_M = "boy|man|guy|father|dad|daddy|husband|boyfriend|brother|son|uncle|king|prince|gentleman|grandpa|grandfather|mr|sir|lord|monk|priest|old man|young man"
 _TALK_TITLE = r"(?:(?:my |oh |dear |sweet |hey |Miss |Mrs\.? |Ms\.? |Aunt |Auntie |Lady |Queen |Princess |Mistress |Sister |Mother )*)"
 _TALK_GAP = r"(?:\{[^{}]*\}|<[^<>]*>|[\s\"“])*"
 _TALK_CALL = re.compile(r"(?:(?P<start>^)|(?P<comma>,)|[.!?…~-])" + _TALK_GAP + r"(?P<title>" + _TALK_TITLE + r")(?P<who>[A-Z][a-z]{2,}|(?i:" + _TALK_F + r"))" + _TALK_GAP + r"(?P<end>$|[,.!?…~])")
@@ -47,14 +57,16 @@ def name_gender(name, cast):
     for w in words:
         if re.fullmatch(_TALK_F + "|maid|waitress|nurse|witch|mrs|ms|nun|housewife|girls?", w.lower()):
             return "f"
+        if re.fullmatch(_TALK_M, w.lower()):
+            return "m"
         if cast.get(w):
             return cast[w]
-    return "f" if _TALK_NAMES & set(words) else None
+    return "f" if _TALK_NAMES & set(words) else "m" if _TALK_MEN & set(words) else None
 
 
 def talk_cast(said, cast):
     """{النص: (جنس المتكلم، جنس المخاطَب)} من [(النص، اسم صاحبه أو None للراوي)] بترتيب اللعبة. المخاطَب: من تحيط أسطره بالسطر وحده."""
-    out, clash = {}, set()
+    out = {}
     for i, (text, who) in enumerate(said):
         if not who:
             continue
@@ -62,9 +74,9 @@ def talk_cast(said, cast):
         other = near[0] if near and len(set(near)) == 1 and len(near) >= 2 else None
         got = (name_gender(who, cast), name_gender(other, cast) if other and not talk_other(text, other) else None)
         if out.setdefault(text, got) != got:
-            clash.add(text)
-            out[text] = tuple(a if a == b else None for a, b in zip(out[text], got))
-    return {t: g for t, g in out.items() if "f" in g}
+            # سطر واحد يقوله ولد وبنت، واللعبة تعرض له ترجمة واحدة: المذكر أصل العربية
+            out[text] = tuple(a if a == b else "m" if "m" in (a, b) else None for a, b in zip(out[text], got))
+    return {t: g for t, g in out.items() if any(g)}
 
 
 # ---------- «أنا سعيدة» ----------
@@ -82,6 +94,22 @@ def _talk_trait(rx, tr):
     new = rx.sub(put, tr)
     if new != tr:
         new = re.sub(r"(?<=ة)( و)([ء-ي]+)(ا|اً|ًا)?(?![ء-ي\u064b-\u0652])", lambda m: m.group(1) + m.group(2) + "ة" if m.group(2) in _TALK_ADJ else m.group(0), new)
+    return new
+
+
+_TALK_WAS = re.compile(r"(?<![ء-ي])[وف]?(?:كنت|أكن|لست|س?أكون|سأظل|ما زلت|لا زلت|لا أزال|أصبحت|تكن|س?تكون|لا تزال)(?![ء-ي])")
+
+
+def _talk_trait_m(rx, tr):
+    """العكس: «انا خائفة» ← «انا خائف»، و«كنت قلقة» ← «كنت قلقًا»."""
+    def put(m):
+        word = m.group(2)
+        if not word.endswith("ة") or word[:-1] not in _TALK_ADJ:
+            return m.group(0)
+        return m.group(1) + word[:-1] + ("ًا" if _TALK_WAS.search(m.group(1)) else "")
+    new = rx.sub(put, tr)
+    if new != tr:
+        new = re.sub(r"(?<=[ء-يً])( و)([ء-ي]+)ة(?![ء-يً-ْ])", lambda m: m.group(1) + m.group(2) if m.group(2) in _TALK_ADJ else m.group(0), new)
     return new
 
 
@@ -142,6 +170,28 @@ def _talk_verbs(src, tr):
     return _TALK_VERB.sub(put, tr)
 
 
+def _talk_you_m(tr):
+    """العكس: «هل تعرفين» لرجل ← «هل تعرف»، و«لا تقلقي» ← «لا تقلق»، و«أنتِ» ← «أنت»."""
+    if not _TALK_BACK:
+        for v in sorted(_TALK_VERBS):
+            for short in (False, True):
+                _TALK_BACK.setdefault(_talk_verb_f(v, "", short), v)
+
+    def put(m):
+        word, tail = m.group(3), m.group(4) or ""
+        verb = _TALK_BACK.get(word) or (_TALK_BACK.get(word + tail) if tail else None)
+        if verb and word not in _TALK_BACK:
+            tail = ""
+        if not verb or not word.endswith("ين") and not _TALK_CUT.search(tr[:m.start()]) and m.group(2) != "ل":
+            return m.group(0)
+        return m.group(1) + (m.group(2) or "") + (verb[:-1] + "ا" if tail and verb[-1] == "ى" else verb) + tail
+    return re.sub(r"(?<![ء-ي])([وف]?(?:أنت|إنك|أنك|لأنك|لك|منك|معك|عليك|بك))ِ", r"\1", _TALK_VERB.sub(put, tr))
+
+
+_TALK_BACK = {}
+_TALK_CUT = re.compile(r"(?<![ء-ي])[وف]?(?:لا|لم|لن|ألن|ألم|أن|لكي|كي|حتى) $")
+
+
 def _talk_orders(src, tr):
     low = src.lower()
 
@@ -157,7 +207,7 @@ def _talk_orders(src, tr):
 
 
 def talk_fix(src, tr, me=None, you=None):
-    """السطر بجنس متكلمه (me) ومخاطَبه (you) إن كانا امرأة."""
+    """السطر بجنس متكلمه (me) ومخاطَبه (you) إن عُرفا."""
     a, b = _CAST_CUT.split(src), _CAST_CUT.split(tr)
     seps = _CAST_CUT.findall(tr)
     if len(a) != len(b):
@@ -169,6 +219,10 @@ def talk_fix(src, tr, me=None, you=None):
             if re.search(r"\byou(?:['’]re| are| were|['’]ll| will| look| seem|['’]ve| have|['’]d| would| could)\b|\b(?:are|were) you\b|\byou\b.*\bbe\b", s, re.I):
                 t = _talk_trait(_TALK_YOU, t)
             t = _talk_orders(s, _talk_verbs(s, t))
+        if me == "m":
+            t = _talk_trait_m(_TALK_ME, t)
+        if you == "m" and re.search(r"\byou\b|\bdon['’]t\b", s, re.I):
+            t = _talk_you_m(_talk_trait_m(_TALK_YOU, t))
         b[i] = t
     return "".join(x + y for x, y in zip(b, seps + [""]))
 
@@ -184,7 +238,7 @@ def talk_repair(mem, mine=None, said=(), cast=None):
         line = re.match(r"([A-Z][\w ]{1,20}): \S", k)
         me = "f" if _TALK_ME_F.search(k) else "m" if _TALK_ME_M.search(k) else me or (name_gender(line.group(1), cast) if line else None)
         you = talk_called(k, cast) or you
-        if "f" not in (me, you):
+        if not (me or you):
             continue
         new = talk_fix(k, v, me, you)
         if new != v and (mine or {}).get(k) != v:

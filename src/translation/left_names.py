@@ -74,9 +74,10 @@ def left_names_repair(mem, mine=None):
 
 
 def game_repair(mem, mine=None, said=()):
-    """ما لا يُعرف إلا من نصوص اللعبة كلها: أسماء بقيت بالإنجليزية، ثم جنس الشخصيات، ومن يتكلم ومن يُخاطَب (said: talk_cast).
+    """ما لا يُعرف إلا من نصوص اللعبة كلها: أسماء بقيت بالإنجليزية أو كُتبت بأكثر من شكل، ثم جنس الشخصيات، ومن يتكلم ومن يُخاطَب (said: talk_cast).
     يعيد {النص: ترجمته الجديدة}."""
     fixed = left_names_repair(mem, mine)
+    fixed.update(name_forms_repair(mem, mine))
     cast = cast_learn(mem)
     fixed.update(cast_repair(mem, mine, cast))
     fixed.update(talk_repair(mem, mine, said, cast))

@@ -1229,7 +1229,7 @@ def unity_assets_extract(root, log=print, src_lang="en", progress=None, write_in
 def _unity_assets_scan(root, log=print, src_lang="en", progress=None, _nocache=False, write_index=True):
     """يمسح ملفات اللعبة (‎.assets والحزم) ويحفظ فهرساً بأماكن النصوص والخطوط. يعيد قائمة النصوص."""
     u, data_dir = _uf_data_dir(root)
-    _unity_assets_scan.cjk = {}
+    _unity_assets_scan.cjk, _unity_assets_scan.said = {}, []
     if not data_dir or not os.path.isdir(data_dir):
         return []
     files = [(p, k) for p, k in _uf_candidates(data_dir) if not _uf_other_lang_path(os.path.relpath(p, data_dir), src_lang)]
@@ -1321,7 +1321,7 @@ def _unity_assets_scan(root, log=print, src_lang="en", progress=None, _nocache=F
             new_cache[rel] = ce
             continue
         fi = {"kind": kind, "nodes": {}}
-        f_texts, f_fonts, f_fdiag, f_diag, f_mb = [], 0, [], [], {}
+        f_texts, f_fonts, f_fdiag, f_diag, f_mb, f_talk = [], 0, [], [], {}, []
         f_seen = set()
         _UF_CJK_SEEN.clear()
         for node, sf in sfs:
@@ -1352,6 +1352,15 @@ def _unity_assets_scan(root, log=print, src_lang="en", progress=None, _nocache=F
                         f_fonts += 1
                     continue
                 found = _uf_object_texts(sf, o, data, scripts, src_lang)
+                if o[3] == UF_CLASS_TEXTASSET:
+                    try:  # من يتكلم؟ (talk_files.py)
+                        nm, q = _uf_str(data, 0)
+                        n = _st.unpack("<i", data[q:q + 4])[0]
+                        said = None if _uf_other_lang_name(nm, src_lang) else talk_asset(data[q + 4:q + 4 + n].decode("utf-8").lstrip("\ufeff"))
+                        if said:
+                            f_talk.append(said)
+                    except Exception:  # noqa
+                        pass
                 if o[3] == UF_CLASS_MONOBEHAVIOUR:
                     try:  # تشخيص: أي أصناف فيها نصوص قصيرة لم نأخذها؟ (جداول ترجمة بأسماء غير معروفة)
                         cls = _uf_script_of(sf, data, scripts) or "?"
@@ -1393,7 +1402,7 @@ def _unity_assets_scan(root, log=print, src_lang="en", progress=None, _nocache=F
             diag.extend(f_diag)
         _mb_merge(mb_diag, f_mb)
         ce.update(index=fi if fi["nodes"] else None, texts=f_texts, fonts=f_fonts, fdiag=f_fdiag[:20],
-                  diag=f_diag, mb=f_mb, cjk=[_cjk_script(s) for s in _UF_CJK_SEEN])
+                  diag=f_diag, mb=f_mb, talk=f_talk, cjk=[_cjk_script(s) for s in _UF_CJK_SEEN])
         if ce.get("sig"):
             new_cache[rel] = ce
     try:
@@ -1404,6 +1413,7 @@ def _unity_assets_scan(root, log=print, src_lang="en", progress=None, _nocache=F
         pass
     _all = [x for ce_ in new_cache.values() for x in ce_.get("cjk") or []]
     _unity_assets_scan.cjk = {k: _all.count(k) for k in UF_CJK_LANGS}
+    _unity_assets_scan.said = talk_said([x for ce_ in new_cache.values() for x in ce_.get("talk") or []])
     sql = {}
     for p in _uf_sqlite_files(data_dir):
         rel = os.path.relpath(p, root)
