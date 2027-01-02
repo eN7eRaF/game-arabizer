@@ -142,7 +142,8 @@ class ChatRefine:
             if _refine_blocked(self.root):
                 return False
             mine = manual_load(self.root)
-            got = {s: t for s, t in got.items() if s not in mine}
+            cast = cast_learn(self.proj.memory) if got else {}
+            got = {s: cast_fix(s, t, cast) for s, t in got.items() if s not in mine}
             have = set(self.proj.sources())
             self.proj.memory.update(got)
             self.proj.memory.update({s: t for s, t in mine.items() if s in have})

@@ -471,4 +471,4 @@ def words_fix(src, tr):
 
 def saved_fix(src, tr, names=()):
     """كل ما يُصحَّح في ترجمة رجعت أو حُفظت، بلا ترجمة جديدة: الأصوات (speech_sounds.py) ثم الكلمات."""
-    return words_fix(src, sound_left(src, sound_fix(src, tr, names), names))
+    return own_fix(src, russian_fix(src, words_fix(src, sound_left(src, sound_fix(src, tr, names), names))))

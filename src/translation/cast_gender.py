@@ -21,8 +21,19 @@ _CAST_SKIP = {"لا", "لم", "لن", "سوف", "قد", "لقد", "أيضا", "�
 _CAST_IS = {"هي": "f", "إنها": "f", "انها": "f", "هو": "m", "إنه": "m", "انه": "m"}
 _CAST_CUT = re.compile(r"(?<=[.!?…؟])[\"”»]?\s+|(?:\{[wp][^{}]*\}\s*)+|\n")
 _CAST_WHILE = re.compile(r"(?<![ء-ي])(وهو |وهي |دون أن |قبل أن )([يت][ء-ي]{2,})")
-_CAST_LAT = [("sh|ch", "س"), ("th", "ت"), ("ph|f|v", "ف"), ("b|p", "ب"), ("t", "ت"), ("s|z|x", "س"), ("c|k|q|g|j", "ك"), ("d", "د"), ("r", "ر"), ("l", "ل"), ("m", "م"), ("n", "ن"), ("h", "ه"), ("[a-z]", "")]
+_CAST_LAT = [("sh|ch", "س"), ("th", "ت"), ("ph|f|v", "ف"), ("b|p", "ب"), ("t", "ت"), ("x", "كس"), ("s|z", "س"), ("c|k|q|g|j", "ك"), ("d", "د"), ("r", "ر"), ("l", "ل"), ("m", "م"), ("n", "ن"), ("h", "ه"), ("[a-z]", "")]
 _CAST_BONES = {}
+# الوصف بعد الاسم: «Lena is excited» ← «لينا متحمسة». المذكر وحده في القائمة، والمؤنث بزيادة ة
+_CAST_ADJ = set("سعيد مسرور متعب مرهق متحمس متوتر منزعج غاضب قلق خائف حزين مستعد جاهز متأكد واثق محرج محبط مرتاح مندهش متفاجئ مصدوم هادئ لطيف جميل رائع غريب غبي ذكي خجول غيور نائم مستيقظ عالق غارق وحيد جائع عطشان "
+                "مشغول مريض مجنون هائج مثار مثير متوهج شاحب عنيد مغرم فخور ممتن مذنب مرتبك متردد مستاء ساحر مذهل مقتنع يائس موجود جاد حذر قادر محظوظ عبقري وقح كسول مدهش متعاون مسؤول مشتت ضائع مهذب طيب".split())
+_CAST_LINK = set("كان كانت يكون تكون سيكون ستكون يكن تكن ليس ليست يزال تزال زال زالت يبدو تبدو بدا بدت يشعر تشعر شعر شعرت أصبح أصبحت ظل ظلت غير جدا للغاية حقا أيضا بالفعل لا لم لن ما لقد قد أن إن الآن دائما فقط تماما "
+                 "هي هو إنها انها إنه انه أنها أنه بالتأكيد".split())
+_CAST_TWIN = {"كان": "كانت", "يكون": "تكون", "سيكون": "ستكون", "يكن": "تكن", "ليس": "ليست", "يزال": "تزال", "زال": "زالت", "يبدو": "تبدو", "بدا": "بدت", "يشعر": "تشعر", "شعر": "شعرت", "أصبح": "أصبحت", "ظل": "ظلت", "هو": "هي", "إنه": "إنها",
+              "انه": "انها", "أنه": "أنها"}
+_CAST_UNTWIN = {v: k for k, v in _CAST_TWIN.items()}
+_CAST_BE = re.compile(r"^(?:\{[^{}]*\}|<[^<>]*>|\\+\w+\[\w*\]|[^\w{<\\])*(?:(She|He)|([A-Z][a-z]{2,}))(?:['’]s| is| was| looks?| looked| seems?| seemed| feels?| felt| became| becomes| gets| got)(?: been)?"
+                      r"(?: (?:\w+ly|so|very|still|already|not|too|just|also|a bit|a little|kind of|kinda|sort of|always|now|pretty|quite|even))* (?!\w+ly\b)([a-z]+)(?=\s*(?:$|[^\w\s'’]|\n|(?:and|but|to|with|about|that|at|for|by|in|of|now|today|"
+                      r"again|when|because|as|from|or|enough|right|until|huh|too|here|there|already|tonight|if|she|he|like|after|while)\b))")
 _CAST_AR = str.maketrans(dict({a: b for group, b in (("شصزثظذ", "س"), ("ط", "ت"), ("پ", "ب"), ("ڤ", "ف"), ("قجغخ", "ك"), ("ض", "د"), ("ح", "ه")) for a in group}, **dict.fromkeys("اأإآويىةءؤئع")))
 
 
@@ -88,15 +99,61 @@ def _cast_verb(word, who, past):
 
 
 def _cast_line(src, tr, cast, people=()):
+    tr = _cast_adj(src, tr, cast)
     got = _CAST_SUBJ.match(src)
     who = got and ({"She": "f", "He": "m"}.get(got.group(1)) or cast.get(got.group(2)))
     if not who:
         return tr
+    past, more = bool(re.fullmatch(_CAST_PAST, got.group(3))), len(re.findall(r"(?:\band|,|\bthen) (?:then )?%s(?:%s|[a-z]{2,}s)\b" % (_CAST_ADV, _CAST_PAST), src))
+    if re.search(r"\b(?:she|he|they|i)\b", src[got.end():], re.I):
+        more = 0
+    was, tr = tr, _cast_act(tr, who, got.group(2), past, more, people)
+    if tr != was and not re.search(r"\b(?:he|his|him)\b" if who == "f" else r"\b(?:she|hers?)\b", src, re.I):  # «وهو يلوح»، «دون أن ينظر»: الفاعل نفسه
+        tr = _CAST_WHILE.sub(lambda m: (("وهي " if who == "f" else "وهو ") if m.group(1).startswith("وه") else m.group(1)) + (_cast_verb(m.group(2), who, False) or m.group(2)), tr)
+    return tr
+
+
+def _cast_adj(src, tr, cast):
+    """«Lena is excited» ← «لينا متحمسة»، وما ربطها بالاسم («كانت لينا»). لا يُمس إن سبق الوصفَ اسم آخر («شعرت بفخر غريب»)."""
+    got = _CAST_BE.match(src)
+    who = got and ({"She": "f", "He": "m"}.get(got.group(1)) or cast.get(got.group(2)))
+    return _cast_trait(tr, who, got.group(2)) if who else tr
+
+
+def _cast_trait(tr, who, name=None):
+    words, edits, hit, named = list(re.finditer(r"[ء-ي\u064b-\u0652]+", tr)), {}, False, not name
+    for i, w in enumerate(words[:8]):
+        x = re.sub("[\u064b-\u0652]", "", w.group(0))
+        y = x[1:] if hit and x[0] == "و" and x not in _CAST_ADJ and x[:-1] not in _CAST_ADJ else x
+        if not hit and x in _CAST_LINK:
+            to = _CAST_TWIN.get(x) if who == "f" else _CAST_UNTWIN.get(x)
+            if to and not (re.fullmatch("[يت]بدو|بدا|بدت", x) and tr[w.end():].startswith((" أن", " ان", " وكأن", " كأن"))):  # «يبدو أنها»: بلا فاعل
+                edits[i] = to
+            continue
+        if not named and _cast_same(name, x):
+            named = True
+            continue
+        base = next((b for b in (y, y[:-1]) if b in _CAST_ADJ), None) if named else None
+        if base and y in (base, base + "ا", base + "ة"):
+            hit = True
+            if (y == base + "ة") != (who == "f"):
+                edits[i] = x[:len(x) - len(y)] + base + ("ة" if who == "f" else "ا" if y.endswith("ا") else "")
+            continue
+        break
+    if not hit:
+        return tr
+    for i in sorted(edits, reverse=True):
+        tr = tr[:words[i].start()] + edits[i] + tr[words[i].end():]
+    return tr
+
+
+def _cast_act(tr, who, name, past, more, people=()):
+    """أول فعل في السطر وما عُطف عليه (more) بجنس who. name: اسم الفاعل كما في الأصل، أو None لـ She وHe."""
     words = list(re.finditer(r"[ء-ي\u064b-\u0652]+", tr))
     plain = [re.sub("[\u064b-\u0652]", "", w.group(0)) for w in words[:5]]
     if len(plain) < 2 or re.search(r"[A-Za-z]", tr[:words[0].start()].replace("{", "").split("}")[-1]):
         return tr
-    past, name, at, edits = bool(re.fullmatch(_CAST_PAST, got.group(3))), got.group(2), None, {}
+    at, edits = None, {}
     if name:
         at = 1 if _cast_same(name, plain[0]) else 0 if _cast_same(name, plain[1]) else None
     elif plain[0] in _CAST_IS:
@@ -122,8 +179,7 @@ def _cast_line(src, tr, cast, people=()):
         if plain[0] not in ("هي", "هو"):
             return tr
         edits[0] = "هي" if who == "f" else "هو"
-    more = len(re.findall(r"(?:\band|,|\bthen) (?:then )?%s(?:%s|[a-z]{2,}s)\b" % (_CAST_ADV, _CAST_PAST), src))
-    if more and not re.search(r"\b(?:she|he|they|i)\b", src[got.end():], re.I):
+    if more:
         for i in range(at + 1, len(words)):
             w = re.sub("[\u064b-\u0652]", "", words[i].group(0))
             if more and w.startswith("و") and len(w) > 4:
@@ -133,8 +189,6 @@ def _cast_line(src, tr, cast, people=()):
                     more -= 1
     for i in sorted(edits, reverse=True):
         tr = tr[:words[i].start()] + edits[i] + tr[words[i].end():]
-    if not re.search(r"\b(?:he|his|him)\b" if who == "f" else r"\b(?:she|hers?)\b", src, re.I):  # «وهو يلوح»، «دون أن ينظر»: الفاعل نفسه
-        tr = _CAST_WHILE.sub(lambda m: (("وهي " if who == "f" else "وهو ") if m.group(1).startswith("وه") else m.group(1)) + (_cast_verb(m.group(2), who, False) or m.group(2)), tr)
     return tr
 
 

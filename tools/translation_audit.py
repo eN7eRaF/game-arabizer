@@ -54,8 +54,8 @@ def one(path):
             add("كلمة أو صوت بمعنى آخر (يصلحها هذا الإصدار)", k, v)
         mem[k] = new
     if os.path.basename(path) != "live_memory.json":
-        for k, v in app.cast_repair(mem).items():
-            add("فعل شخصية بجنس خاطئ (يصلحها هذا الإصدار)", k, v)
+        for k, v in app.game_repair(mem).items():
+            add("جنس شخصية أو اسم بقي بالإنجليزية (يصلحها هذا الإصدار)", k, v)
     for name, src, bad in LEFT:
         s, b = re.compile(src, re.I), re.compile(bad)
         for k, v in mem.items():
