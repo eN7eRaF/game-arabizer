@@ -279,7 +279,7 @@ def _body_fix(src, tr):
     return tr
 
 
-_WORDS_BAD = re.compile("[cC]+[uU]+[mM]|حفل|حزب|مشاغب|شقي|مولودية|ترينيداد|وتف|ستفو|الميلاد|الخمسية|بكالوريوس|الصحة العالمية|الماجستير|تجارية|القادم|التالي|المقبل|بعد ذلك|دي[كو]|هرة|حمار|عسل|حصان|تش بي|نائب|نواب|ميجابكسل|م\\.ب|م بي|ميينيكو|ليرة|س بي|الاستشاري|جيل|[جغ]رام|[\\d\\]}]\\s*[زجغ](?![ء-ي])|كومينغ|بلدي")
+_WORDS_BAD = re.compile("سخيف|جنس|ضاجع|اللعنة|موظر|[cC]+[uU]+[mM]|حفل|حزب|مشاغب|شقي|مولودية|ترينيداد|وتف|ستفو|الميلاد|الخمسية|بكالوريوس|الصحة العالمية|الماجستير|تجارية|القادم|التالي|المقبل|بعد ذلك|دي[كو]|هرة|حمار|عسل|حصان|تش بي|نائب|نواب|ميجابكسل|م\\.ب|م بي|ميينيكو|ليرة|س بي|الاستشاري|جيل|[جغ]رام|[\\d\\]}]\\s*[زجغ](?![ء-ي])|كومينغ|بلدي")
 
 
 # عدّاد الخبرة في القوائم: «Next 50» و«50 Next» ليست «50 القادمة». العدد رقم أو متغير لعبة
@@ -443,7 +443,7 @@ def words_fix(src, tr):
     if _G_SRC.search(src) and not _G_NOT.search(src):
         out = re.sub(r"(⟧)(\s*)(?:[جغ]رام(?:ًا|اً|ا)?|[زجغ])(?![%s])" % _AR_L, r"\1\2G", _G_BAD.sub(r"\1G", out))
     out = _body_fix(src, _my_fix(src, _brand_fix(src, _cum_fix(src, out))))
-    out = _party_fix(src, _naughty_fix(src, out))
+    out = fuck_fix(src, _party_fix(src, _naughty_fix(src, out)))
     out = _order_fix(protect(src)[0], out) if order else out
     out = _stammer_fix(src, out) if stammer else out
     return tr if out == masked else _sound_back(out, toks)

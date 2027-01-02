@@ -34,7 +34,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.225.4"
+VERSION = "5.225.5"
 
 PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل عند الفتح، ويُغلق البرنامج بعد انتهائها (اختصار Steam)
 # ---------------- ملاحظات التحديث (قسم «ملاحظات التحديث» في الإعدادات) ----------------
@@ -43,6 +43,9 @@ PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل ع
 # النوع من رقم الإصدار: آخر رقم 0 ← «تحديث كبير»، وغيره ← «إصلاح سريع» (يُغيَّر بـ "kind" عند الحاجة).
 
 PATCH_NOTES = [
+    {"v": "5.225.5", "date": "2027-01-02", "rearabize": True, "items": [
+        "كلمة fuck ومشتقاتها تأخذ معناها من السطر: الشتيمة «لعين» و«بحق الجحيم» لا «سخيف»، وfucked up «أفسدت الأمر» أو «مقرف»، والمعنى الجنسي بلفظه الصريح وبالصيغة الصحيحة",
+        "الترجمات المحفوظة تُصحَّح وحدها، ولا يُمس ما عدّلته بيدك"]},
     {"v": "5.225.4", "date": "2027-01-02", "rearabize": True, "items": [
         "ألعاب RPG Maker MV وMZ: الجملة المقسومة على سطرين تُترجم جملة واحدة، فلا ينعكس معناها. «تحديث التعريب» يترجم هذه الجمل وحدها من جديد",
         "اسم اللاعب في أول الجملة يظهر في أولها، لا ملتصقاً بآخرها، في كل لعبة تحتاج قلب ترتيب الحروف",
@@ -10480,7 +10483,7 @@ def _body_fix(src, tr):
     return tr
 
 
-_WORDS_BAD = re.compile("[cC]+[uU]+[mM]|حفل|حزب|مشاغب|شقي|مولودية|ترينيداد|وتف|ستفو|الميلاد|الخمسية|بكالوريوس|الصحة العالمية|الماجستير|تجارية|القادم|التالي|المقبل|بعد ذلك|دي[كو]|هرة|حمار|عسل|حصان|تش بي|نائب|نواب|ميجابكسل|م\\.ب|م بي|ميينيكو|ليرة|س بي|الاستشاري|جيل|[جغ]رام|[\\d\\]}]\\s*[زجغ](?![ء-ي])|كومينغ|بلدي")
+_WORDS_BAD = re.compile("سخيف|جنس|ضاجع|اللعنة|موظر|[cC]+[uU]+[mM]|حفل|حزب|مشاغب|شقي|مولودية|ترينيداد|وتف|ستفو|الميلاد|الخمسية|بكالوريوس|الصحة العالمية|الماجستير|تجارية|القادم|التالي|المقبل|بعد ذلك|دي[كو]|هرة|حمار|عسل|حصان|تش بي|نائب|نواب|ميجابكسل|م\\.ب|م بي|ميينيكو|ليرة|س بي|الاستشاري|جيل|[جغ]رام|[\\d\\]}]\\s*[زجغ](?![ء-ي])|كومينغ|بلدي")
 
 
 # عدّاد الخبرة في القوائم: «Next 50» و«50 Next» ليست «50 القادمة». العدد رقم أو متغير لعبة
@@ -10644,7 +10647,7 @@ def words_fix(src, tr):
     if _G_SRC.search(src) and not _G_NOT.search(src):
         out = re.sub(r"(⟧)(\s*)(?:[جغ]رام(?:ًا|اً|ا)?|[زجغ])(?![%s])" % _AR_L, r"\1\2G", _G_BAD.sub(r"\1G", out))
     out = _body_fix(src, _my_fix(src, _brand_fix(src, _cum_fix(src, out))))
-    out = _party_fix(src, _naughty_fix(src, out))
+    out = fuck_fix(src, _party_fix(src, _naughty_fix(src, out)))
     out = _order_fix(protect(src)[0], out) if order else out
     out = _stammer_fix(src, out) if stammer else out
     return tr if out == masked else _sound_back(out, toks)
@@ -10653,6 +10656,200 @@ def words_fix(src, tr):
 def saved_fix(src, tr, names=()):
     """كل ما يُصحَّح في ترجمة رجعت أو حُفظت، بلا ترجمة جديدة: الأصوات (speech_sounds.py) ثم الكلمات."""
     return words_fix(src, sound_left(src, sound_fix(src, tr, names), names))
+# ---------------- fuck حسب معناها في السطر ----------------
+# المترجم يكتب «سخيف» مكان fucking، و«مارس الجنس» بأي صيغة مكان الباقي. قرار المستخدم (2027-01-02): الجنسي الصريح «ينيك»،
+# والشتيمة «لعين» و«بحق الجحيم» و«أفسدت الأمر»: بقوة الأصل. ما لا يُعرف موضعه يبقى كما هو.
+_FUCK = re.compile(r"f+u+c+k+", re.I)
+_FUCK_YOUNG = re.compile(r"\b(?:child|children|kids?|toddlers?|minors?|under-?\s?aged?|preteens?|school ?(?:girl|boy)s?|loli\w*|shota\w*|1[0-7][- ]years?[- ]old)\b", re.I)
+_SILLY = re.compile(r"\b(?:ridicul|absurd|sill|ludicr|laugh|stupid|goof|trivial|inane|nonsens|petty|lame|cheesy|corny)\w*", re.I)
+_FW, _FE = _AR_IN, _AR_OUT
+_SEX_N = r" (?:ال)?جنس" + _FE
+
+# ---------- المعنى الجنسي ----------
+_SEX_MA = re.compile(_FW + r"([وف]?[لبك]?|[وف]?[لبك]?ال)م(?:مارسة(?: ال| )جنس|ضاجع[ةت])(ني|نا|ك|كم|ها|ه|هم|هن|ي)?" + r"(?: (مع)(ي|ك|كم|ه|ها|هم|هن|نا)?)?" + _FE)
+_SEX_VERB = re.compile(_FW + r"([وف]?)(س|ل)?([أتينُ]{0,2}|ا)(مارس|ضاجع)(ت|نا|وا|ون|ان|ن|ين|ي|ا)?(ني|نا|ك|كم|ها|ه|هم|هن)?" + _FE
+                       + r"(?(4)((?: ال| )جنس" + _FE + r")?)((?: مع(?:ي|ك|كم|ه|ها|هم|هن|نا)?" + _FE + r")?)")
+_SEX_OBJ = {"ي": "ني"}
+_SEX_ME = re.compile(r"\b(?:i(?:'m|’m| am|'ll|’ll|'d|’d)?|let me|(?:want|wants|wanted|need|needs|like|asked|beg\w*|told) me) (?:(?!you\b|him\b|her\b|them\b|he\b|she\b|they\b|we\b)[\w'’]+ ){0,4}?fuck(?:ing)?\b", re.I)
+_SEX_YOU = re.compile(r"\byou(?:'re|’re| are|'ll|’ll|'d|’d)? (?:(?!me\b|him\b|her\b|them\b|i\b|he\b|she\b|they\b|we\b)[\w'’]+ ){0,4}?fuck(?:ing)?\b", re.I)
+_SEX_DO = re.compile(r"(?:^|[.!?…~,;\"“(*}]|\band|\bthen|\bplease|\bnow|\bjust|\bcome here)\s*(?:\w-)?(?:fuck) (?:me|my|her|his|him|us|that|it|them|this)\b", re.I)
+_SEX_HARD = re.compile(r"\bfuck (me|her|him|us|them|my \w+|her \w+|his \w+|that \w+)\b(?=[^.!?]{0,20}\b(?:hard\w*|faster|deep\w*|senseless|raw|silly|like)\b)|\bfuck my (?:\w+ )?(?:ass|arse|pussy|mouth|throat|face|cunt|hole|tits|brains)\b", re.I)
+_FUCKED_UP = re.compile(r"\bfuck(?:ed|s|ing)? (?:(?:it|this|that|things|everything|all|one|something|him|her|me|you|us|them)(?: all)? )?up\b", re.I)
+_SEX_GET_UP = re.compile(r"\bget(?:s|ting)? fucked up\b", re.I)
+_SEX_SRC = re.compile(r"\bf+u+c+k+(?:s|ed|ing|in['’]?)?\b", re.I)
+_SEX_BY = re.compile(r"\b(?:get|gets|getting|got|gettin['’]|be|being|been|is|was|were|are) (?:\w+ )?fucked\b", re.I)
+
+
+def _sex_verb(src, m):
+    """الفعل بصيغته: يمارس الجنس معها ← ينيكها، مارسنا الجنس ← تنايكنا. None: ليس فعل جنس أو لا تُعرف صيغته."""
+    conj, pre, head, root, end, obj, sex, with_ = m.groups()
+    head, end, obj, with_ = (head or "").replace("ُ", ""), end or "", obj or "", (with_ or "").strip()
+    if root == "مارس" and not sex:
+        return None
+    who = with_[2:] if with_.startswith("مع") else ""
+    obj = obj or _SEX_OBJ.get(who, who)
+    has_obj = bool(obj or with_ == "مع")
+    past = not head
+    if _SEX_BY.search(src) and len(_SEX_SRC.findall(src)) == 1 and obj != "ني" and not (root == "ضاجع" and obj):  # مبني للمجهول: تُناك، نيكت
+        if with_ == "مع" or end in ("نا", "وا", "ون", "ان"):
+            return None
+        return conj + (pre or "") + (head + "ُناك" + end if head else "نيك" + end)
+    order = past and not pre and end in ("", "ي", "وا") and not re.search("fucked", src, re.I) and bool(re.search(r"\bfuck\b", src, re.I))
+    if head == "ي" and not end and not pre and obj == "ني" and _SEX_DO.search(src) and not re.search(r"(?:أن|سوف|لن|لا|لم|الذي|هو|كان|كيف|قد|\]) $", m.string[:m.start()]):
+        head, order = "", True
+    elif head == "ي" and not end and len(_SEX_SRC.findall(src)) == 1 and pre != "ل":  # «تريد أن يمارس الجنس معها» عن «You want to fuck her»
+        if _SEX_DO.search(src):
+            head, order = "", True
+        elif _SEX_YOU.search(src) and not _SEX_ME.search(src) and obj not in ("ك", "كم"):
+            head = "ت"
+        elif _SEX_ME.search(src) and not _SEX_YOU.search(src) and obj not in ("ني", "نا"):
+            head = "أ"
+    if not has_obj and (head == "ن" or end in ("نا", "وا", "ون", "ان")) and not order:
+        stem = head + "تنايك" if head else "تنايك"
+    elif head:
+        stem = head + "نيك"
+    elif order:
+        stem = "نيك"
+    elif end == "ت":
+        stem = "ناك" if re.search(r"\b(?:she|her|mother|mom|wife|girl|sister)\b", src, re.I) and not re.search(r"\b(?:i|you)(?:'ve|’ve)? (?:\w+ )?fucked\b", src, re.I) else "نك"
+    elif end == "نا" or end == "ن":
+        stem = "نك"
+    else:
+        stem = "ناك"
+    if end == "وا" and obj:
+        end = "و"
+    tail = " " if with_ == "مع" else ""
+    return (conj + (pre or "") + stem + end + obj + tail).rstrip()
+
+
+def _sex_fix(src, tr):
+    if _FUCK_YOUNG.search(src) or not _SEX_SRC.search(src) or _FUCKING_WITH.search(src):
+        return tr
+    if _SEX_HARD.search(src):
+        tr = re.sub(r"(?:اللعنة|تبا?ً?ا?) (?:علي|ل)(ها|ه|هم|نا|ي)?" + _FE + "(?= )",
+                    lambda m: "نيك" + {"ي": "ني", None: "ني"}.get(m.group(1), m.group(1) or ""), tr, count=1)
+        tr = re.sub(r"(?:اللعنة على|تبا?ً?ا? ل) ?(?=(?:مؤخرت|كس|فم|حلق|وجه|ثدي|ديك|قضيب))", "نيك ", tr, count=1)
+    if re.search(r"\b(?:well|freshly|thoroughly|just)[- ]fucked\b", src, re.I):
+        tr = re.sub(r"(?<= )(?:الذي |التي )?(?:يمارس|مارست?)" + _SEX_N + r"(?: جيد[اًا]*| بشكل جيد)?", "المنيوك", tr, count=1)
+    if _SEX_BY.search(src):  # «You get fucked» ← «تحصل على مارس الجنس»
+        tr = re.sub(_FW + r"([وفس]?)([أتين])(?:حصل) على (?:مارس|ممارسة)" + _SEX_N + "(?! مع)", r"\1\2ُناك", tr)
+        tr = re.sub(_FW + r"(?:أن )?([أتين])كون (?:قد )?مارس" + _SEX_N + "(?! مع)", lambda m: ("أن " if "أن " in m.group(0) else "") + m.group(1) + "ُناك", tr)
+        tr = re.sub(r"(?:إلى )?الحصول على (?:مارس|ممارسة)" + _SEX_N + "(?! مع)", "أن تُناك", tr)
+        if re.search(r"(?<!أن )(?:يتم|ليتم) (?:ممارسة|مارس)" + _SEX_N, tr):
+            tr = re.sub(r"(ل)?يتم (?:ممارسة|مارس)" + _SEX_N + "(?: معه[اما]*| مع)?", lambda m: ("ل" if m.group(1) else "") + "تُناك", tr)
+
+    def noun(m):
+        pre, mine, with_, who = m.groups()
+        after = re.match(r" \W*([ء-ي]+)", tr[m.end():])
+        if not with_ and not mine and after and not re.match(r"(?:في|على|من|حتى|مثل|مع|هو|هي|هذ\w|ذلك|أو|ثم|بـ?|الآن|قريب|بعد|قبل|أثناء|عن|إلى|كما|عندما|أليس|الشرجي|أمام[ء-ي]*|خلف[ء-ي]*|فوق[ء-ي]*|تحت[ء-ي]*|كل|سويًا|بعنف|لفترة|معًا|معا|طوال|أكثر|مرة|بال|بشكل|بق\w+|و[ء-ي]{3,}|ك[ء-ي]{2,}|ل[ء-ي]{2,}|ب[ء-ي]{2,}|ال[ء-ي]+ي?ة?)$", after.group(1)):
+            with_ = "مع"
+        if not with_ and not mine and re.match(r" ?[\[{]", tr[m.end():]) and re.search(r"\bfuck(?:ing)? [\[{]", src, re.I):
+            with_ = "مع"
+        if with_ and not mine and _SEX_BY.search(src) and len(_SEX_SRC.findall(src)) == 1:
+            return pre + ("لنيك" if pre.endswith("ل") else "النيك") + " مع" + (who or "")  # «getting fucked by him»: ليس هو المفعول
+        if "ال" in pre:
+            return m.group(0)
+        pro = who or mine or ""
+        return pre + ("نيك" + pro if pro or with_ else "النيك" if not pre.endswith("ل") else "لنيك")
+    # «مضاجعتها» و«ممارسة الجنس معها» ← «نيكها»، و«ممارسة الجنس مع فمك» ← «نيك فمك»
+    tr = _SEX_MA.sub(noun, tr)
+    return _SEX_VERB.sub(lambda m: _sex_verb(src, m) or m.group(0), tr)
+
+
+# ---------- الشتيمة ----------
+_SILLY_AR = r"([وفبكل]?(?:ال)?)سخيف(ة|ين|ون|ًا|اً|ا)?" + _FE
+_SO = r"(?:جد[اًا]+|للغاية)"
+_ADJ = r"(?!و|في |على |من |مع |الآن|ذلك|أليس|يا |لا )(?:ال)?([ء-ي]{2,}(?:ة|ًا|اً)?)"
+_NOT_ADJ = r"(?:بشكل )?(لا ي[ء-ي]+)"
+_FUCKING = re.compile(r"\bfuckin(?:g|['’])?(?!\w)", re.I)
+_FUCKING_DO = re.compile(r"(?i:\bfuckin(?:g|['’])? with (?:me|you|us|him|her|them)\b)|(?i:\b(?:is|was|were|are|['’]m|['’]s|['’]re) fucking )(?:[\[{]|(?i:m-me|me|my|a girl)\b)|(?i:\bmother fucking )|(?i:\ba good fucking\b)|(?i:no, fucking\b)|(?:\b(?:was|were|are|is|am|be|been|keep|kept|love|loves|like|stop|start\w*|no|this|brutal|animalistic|of|by|for)|['’](?:m|re|s)) (?:just |still )?fucking "
+                         r"(?:me|you|her|him|them|us|my|your|his|their|each|myself|yourself|himself|herself|again|until|just now|[A-Z]|\[|someone|like)|\bnot fucking\s*[.!]|\bno fucking until|\b(?:two|we(?:'|’)re|is|brutal|animalistic|this) fucking(?:,|\?| again| was| just now)|\bfucking (?:me|you|her|him|them|yourself|myself|herself|himself)\b")
+_ADJ_SRC = re.compile(r"\bfuckin(?:g|['’])? (?:hot|hard|good|wet|big|huge|strong|deep|tight|perfect|beautiful|gorgeous|sexy|cute|amazing|awesome|great|weird|cold|tired|thirsty|hungry|angry|horny|insane|crazy|scared|"
+                      r"serious|sick|bad|easy|close|small|tiny|long|thick|sweet|delicious|insatiable|tragic|embarrassing|miserable|brilliant|terrifying|scary|disgusting|gross|unbelievable|fantastic|massive|giant|rude|lucky|sorry|funny|boring|slow|fast|old|drunk|late|heavy|loud|incredible|stubborn|expensive|nice|pretty)\b", re.I)
+
+
+_FUCKING_VERB = re.compile(r"\bfuckin(?:g|['’])? (?:lov|hat|know|knew|want|need|swear|said|say|told|tell|did|do|hope|wish|kill|call|dare|get|got|go|giv|mak|made|believ|stop|wait|mean|tr(?:y|ied)|care|deserv|help|"
+                           r"talk|look|listen|shut|leav|left|take|took|hurt|die|beg|promis|think|thought|understand|hear|mov|com|look)\w*\b", re.I)
+_FUCKING_WITH = re.compile(r"\bfuck(?:ing|in['’]?|ed|s)? with (?:me|you|us|him|her|them|my (?:head|mind))\b", re.I)
+# «أنا سخيف بلدي…» عن «I'm fucking my…»: سخيف مكان الفعل نفسه
+_SILLY_VERB = [(re.compile(_FW + p + _FE), to) for p, to in (
+    (r"(أنا|كنت|أنني|الآن أنا) سخيف(?: لك)?", r"\1 أنيك"), (r"(أنت|كنتِ|أنك) سخيف", r"\1 تنيك"), (r"(هي|كانت|إنها|انها|أنها|والدتك|أمك|أمي|أختك|أختي) سخيفة?", r"\1 تنيك"),
+    (r"(هو|كان|إنه|انه|أنه|ابني|ابنك|أخي|والدي) سخيف", r"\1 ينيك"), (r"(نحن|كنا|أننا|إننا) سخيف(?:ين|ون)?", r"\1 نتنايك"), (r"(أنتما|كنتما) سخيف(?:ين|ان)?", r"\1 تتنايكان"),
+    (r"((?:أ|ت|ي|ن)حب|أحببت|استمر في|توقف عن) سخيف لك", r"\1 نيكك"), (r"((?:أ|ت|ي|ن)حب|أحببت|استمر في|توقف عن|لا|ليس|وليس) سخيف", r"\1 نيك"))]
+
+
+def _curse_fix(src, tr):
+    """«سخيف» مكان fucking ← «لعين» بعد الاسم، و«بشكل لعين» مع الصفة، و«بحق الجحيم» في السؤال."""
+    if "سخيف" in tr and _FUCKING_DO.search(src) and not _SILLY.search(src) and not _FUCK_YOUNG.search(src) and len(_FUCKING.findall(src)) == 1:
+        for rx, to in (((re.compile(r"(?:[أا]نت|[أا]نا|هو|هي) سخيف مع"), "تعبث مع"),) if _FUCKING_WITH.search(src) else _SILLY_VERB):
+            tr = rx.sub(to, tr)
+    if "سخيف" in tr and _FUCKING.search(src) and not _SILLY.search(src) and not _FUCKING_DO.search(src):
+        tr = re.sub(r"(?:لا توجد|ليست هناك|لا يوجد|ليس هناك) (?:أي )?(?:طريقة|وسيلة) سخيفة?" + _FE, "مستحيل، اللعنة" if re.search(r"fucking way\W*$", src, re.I) else "مستحيل", tr)
+        tr = re.sub(r"(?<![%s])مستحيل (?=ي[ء-ي])" % _AR_L, "مستحيل أن ", tr)
+        tr = re.sub(r"^(\W*)سخيفة? أخير[اًا]+" + _FE, r"\1أخيرًا، اللعنة", tr)
+        tr = re.sub(r"(?<![%s])سخيف(?:ة|ًا|اً)? " % _AR_L + _NOT_ADJ + _FE, r"\1 بشكل لعين", tr)
+        if _ADJ_SRC.search(src):
+            tr = re.sub(r"(?<![%s])سخيفة? " % _AR_L + _SO + " " + _ADJ + _FE, r"\1 بشكل لعين", tr)
+            tr = re.sub(r"(?<![%s])سخيفة? " % _AR_L + _ADJ + "(?: " + _SO + ")?" + _FE, r"\1 بشكل لعين", tr) if not re.search(r"[ء-ي]+ سخيفة? ?(?:[.!؟،…]|$)", tr) else tr
+            tr = re.sub(r"(?<= )" + _ADJ + " سخيفة?" + _FE, r"\1 بشكل لعين", tr)
+        if _FUCKING_VERB.search(src):  # «I fucking knew» ← «كنت أعرف، اللعنة»
+            tr = re.sub(r"(?<=[ء-ي]) سخيفة?(?=\s*(?:[.!؟?…~-]|$))", "، اللعنة", tr, count=1)
+        ends = {"ة": "ة", "ين": "ين", "ون": "ون"}
+
+        def adj(m):
+            pre, end = m.group(1), m.group(2) or ""
+            if end in ("ين", "ون"):
+                return pre + "ملاعين"
+            before = re.search(r"([%s]+) $" % _AR_L, tr[:m.start()])
+            word = before.group(1) if before else ""
+            if not end and word.endswith("ون"):
+                return ("ال" if word.startswith("ال") else "") + "ملاعين"
+            if not end and (word.endswith("ة") or word == "فوضى") or ends.get(end):
+                end = "ة"
+            return ("ال" if not pre and word.startswith("ال") and len(word) > 4 else pre) + "لعين" + ("ًا" if end in ("ًا", "اً", "ا") else end)
+        verb = _FUCKING_VERB.search(src) and re.search(r"(?<![%s])(?:([أا]نا|نحن|[أا]نت|هو|هي|[إا]نها?|أنني|أنه|أنها)) سخيفة? (?=[أنتي][ء-ي]{2,})" % _AR_L, tr)
+        if verb:
+            cut = re.search(r"\s*(?:[.!؟?…،]|$)", tr[verb.end():])
+            at = verb.end() + cut.start()
+            tr = tr[:verb.start()] + verb.group(1) + " " + tr[verb.end():at] + "، اللعنة" + tr[at:]
+        tr = re.sub(r"(?<![%s])" % _AR_L + _SILLY_AR, adj, tr)
+    tr = re.sub(_SO + "(?= بشكل لعين)", "", tr).replace("  بشكل لعين", " بشكل لعين") if "بشكل لعين" in tr else tr
+    tr = re.sub(_FW + r"(هذا|إنه|انه) ([ء-ي]{2,})ة بشكل لعين", r"\1 \2 بشكل لعين", tr)
+    if re.search(r"\b(?:what|who|why|how|where) the fuck\b", src, re.I):
+        tr = re.sub(r"(?<=[ء-ي]) واللعنة(?=\s*[؟?!])", " بحق الجحيم", tr)
+    if re.search(r"\bget the fuck (?:out|off|away)\b", src, re.I):
+        tr = re.sub(_FW + r"(?:اخرج|ابتعد|انزل)(?: من هنا)?،? اللعنة" + _FE, "انقلع من هنا", tr)
+    if re.search(r"mother ?fuck", src, re.I):
+        tr = re.sub(_FW + r"(?:ال)?موظر" + _FE, "ابن العاهرة", tr)
+    return tr
+
+
+def _ruin_fix(src, tr):
+    """fucked up: «مارس الجنس» ← «أفسدت الأمر» لمن فعل، و«مقرف» لما وُصف. و«I'm fucked» ← «انتهى أمري»."""
+    if _FUCKED_UP.search(src) and not re.search(r"\bgot (?:me|you) fucked", src, re.I) and not _SEX_GET_UP.search(src) and not re.search(r"\bup (?:the|her|his|my|your) (?:ass|arse|butt)|\bup against", src, re.I):
+        if re.search(r"\b(?:is|was|it's|it’s|that's|that’s|so|how|pretty|really|a|of|some|this|kinda|totally|completely|something) (?:so |really |pretty |kinda )?fucked up\b", src, re.I):
+            tr = re.sub(r"كيف مارس" + _SEX_N + " (?=هذا|ذلك)", "كم هو مقرف ", tr)
+            return re.sub(_FW + r"(?:مارس|يمارس)(?:ت)?" + _SEX_N, "مقرف", tr)
+        me = bool(re.search(r"\bi\b", src, re.I)) and not re.search(r"\b(?:he|she|they|you)\b", src, re.I)
+
+        def what(m, k):  # «مع كل شيء» ← « كل شيء»، و«مع شعرك» ← « شعرك»، وبلا مفعول ← « الأمر»
+            return " " if m.group(k) else " الأمر"
+        tr = re.sub(_FW + r"([وسف]?)([أتين])مارس" + _SEX_N + "( مع )?", lambda m: "%s%sفسد%s" % (m.group(1), "أ" if me and m.group(2) == "ي" else m.group(2), what(m, 3)), tr)
+        tr = re.sub(r"ممارسة" + _SEX_N + "( مع )?", lambda m: "إفساد" + what(m, 1), tr)
+        return re.sub(_FW + r"مارس(ت|نا|وا)?" + _SEX_N + r"( مع | (?=كل شيء|هذا الأمر|ذلك|هذا))?",
+                      lambda m: "أفسد" + (m.group(1) or ("ت" if me else "")) + what(m, 2), tr)
+    who = re.search(r"\b(i(?:'|’)?m|i am|we(?:'|’)re|we are|you(?:'|’)re|you are|they(?:'|’)re|they are|he(?:'|’)s|she(?:'|’)s) (?:(?!getting|got)\w+ )?fucked\b(?=\s*(?:[.!?…,]|$|if\b|now\b))", src, re.I)
+    if who and not re.search(r"\b(?:cock|pussy|ass|cum|hard|deep)\b", src, re.I):
+        end = {"i": "ي", "w": "نا", "y": "ك", "t": "هم", "h": "ه", "s": "ها"}[who.group(1)[0].lower()]
+        tr = re.sub(_FW + r"(?:(?:[أا]نا|نحن|[أا]نت|هو|هي|هم|[إوا]?[أا]?نني|[إوا]?[أا]?نا) )?(?:بالتأكيد )?(?:مارس(?:ت|نا|وا)?|نمارس|أمارس)" + _SEX_N + "(?! مع)", "انتهى أمر" + end, tr)
+    return tr
+
+
+def fuck_fix(src, tr):
+    """ترجمة سطر فيه fuck وقد أخذت كل كلمة معناها. ما لا تعرفه القواعد يبقى."""
+    if not _FUCK.search(src) or not re.search("سخيف|جنس|ضاجع|اللعنة|تبا|موظر", tr):
+        return tr
+    return _sex_fix(src, _curse_fix(src, _ruin_fix(src, tr)))
 # ---------------- كيف تصل الجملة إلى Google: الاسم كلمةً لا رمزاً، والجملة المقسومة سطراً واحداً، وبلا تأتأة ----------------
 # قياس 2027-01-01 على 92 جملة من ألعاب المستخدم: الرمز مكان الاسم يضيّع التأنيث وترتيب الكلام، وكل سطر وحده يُترجم جملةً
 # ناقصة، و«Y-You» تُقرأ «نعم». ما لم يُعرف فيه مكان الاسم أو السطر يُعاد بالطريقة القديمة، فلا يضيع اسم ولا وسم.
@@ -48870,7 +49067,7 @@ def _xunity_files(root):
 
 _LIVE_LOCK = threading.RLock()
 SOUNDS_DONE = "\x00sounds"  # في ملف الذاكرة المشتركة وحده: أصواتها مصححة (speech_sounds.py)، فلا تُفحص مع كل قراءة
-FIXES_REV = "6"  # يزيد مع كل إصلاح جديد في saved_fix، فتُصحَّح الذاكرة المحفوظة مرة أخرى
+FIXES_REV = "7"  # يزيد مع كل إصلاح جديد في saved_fix، فتُصحَّح الذاكرة المحفوظة مرة أخرى
 
 
 def _live_memory():
@@ -86312,7 +86509,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 40), ('core/startup_guard.py', 1086), ('core/telemetry.py', 1369), ('core/outbox.py', 1636), ('core/safe_archive.py', 1846), ('core/arabic_text.py', 1993), ('engines/formats_basic.py', 2498), ('engines/renpy_qsp_formats.py', 3179), ('engines/rgss_formats.py', 3919), ('engines/twine_tyrano_godot_formats.py', 5134), ('engines/more_engines.py', 5523), ('engines/web_story.py', 6328), ('engines/gamemaker.py', 6553), ('engines/system4.py', 7133), ('engines/electron_js.py', 7615), ('engines/pgmmv.py', 8101), ('translation/translator.py', 8441), ('translation/speech_sounds.py', 9745), ('translation/misread_words.py', 10203), ('translation/google_lines.py', 10656), ('engines/presets_detect.py', 10738), ('engines/html_unreal_wolf.py', 11263), ('engines/wolf_archive3.py', 13340), ('engines/wolf_images.py', 13483), ('engines/wolf_live.py', 13853), ('engines/godot_kirikiri.py', 14248), ('engines/artemis.py', 15116), ('engines/libgdx_java.py', 15442), ('platform/install_patches.py', 16129), ('platform/media_relay.py', 17647), ('engines/unity_infile.py', 17770), ('engines/fonts_live_hooks.py', 19761), ('engines/ue4ss_vtable_427.py', 22393), ('engines/ue4ss_compat.py', 23035), ('engines/ue_live_fonts.py', 23283), ('engines/ue_live_edit.py', 23541), ('engines/renpy_runtime.py', 23800), ('engines/renpy_web.py', 25392), ('translation/original_mode.py', 25496), ('translation/names_live_server.py', 25675), ('translation/controller.py', 26540), ('library/library.py', 27784), ('library/library_views.py', 28972), ('library/covers_sgdb.py', 29068), ('library/youtube.py', 30232), ('library/versions_discovery.py', 30374), ('library/store_secret.py', 30980), ('library/stores.py', 31061), ('library/settings_map.py', 32532), ('library/steam_agent.py', 32570), ('library/game_saves.py', 32800), ('library/game_envs.py', 32892), ('library/storage.py', 33228), ('library/storage_items.py', 33762), ('library/storage_tools.py', 33864), ('library/storage_copies.py', 34010), ('library/storage_prevent.py', 34244), ('library/downloads.py', 34285), ('library/steam_app.py', 34982), ('library/steamcmd.py', 35023), ('library/dl_engine.py', 35363), ('library/gog_files.py', 35805), ('library/epic_files.py', 36606), ('library/amazon_api.py', 37202), ('library/amazon_files.py', 37343), ('library/cloud_sync.py', 37676), ('library/gog_cloud.py', 38098), ('library/epic_cloud.py', 38284), ('library/gog_play.py', 38498), ('library/game_versions.py', 38576), ('library/shops.py', 38757), ('library/shop_front.py', 39338), ('runners/wine_nwjs.py', 39454), ('runners/rpgm_plugin_names.py', 40503), ('runners/wine_packages.py', 40610), ('runners/graphics.py', 41100), ('runners/wine_base.py', 41276), ('runners/steam_windows.py', 41421), ('runners/steam_library.py', 42276), ('runners/steam_verify.py', 42391), ('runners/steam_session.py', 42467), ('runners/steam_quiet.py', 42753), ('runners/steam_exit.py', 42798), ('runners/steam_offline.py', 42880), ('runners/steam_cloud.py', 42956), ('runners/steam_settings.py', 43050), ('library/steam_profile.py', 43278), ('library/store_card.py', 43459), ('library/itch_oauth.py', 43541), ('library/steam_local.py', 43620), ('library/install_options.py', 43776), ('library/game_facts.py', 43996), ('library/patch_fit.py', 44265), ('library/patch_index.py', 44357), ('library/steam_uninstall.py', 44444), ('runners/qsp_mkxp.py', 44536), ('runners/godot_runner.py', 45884), ('runners/love_nw_runner.py', 46026), ('runners/electron_runner.py', 46207), ('support/report_clean.py', 46373), ('support/report_digest.py', 46697), ('support/reports.py', 46851), ('support/report_send.py', 47726), ('support/fd_watch.py', 48029), ('launch/plan.py', 48117), ('launch/needs.py', 48346), ('launch/session.py', 48404), ('launch/profile.py', 48478), ('launch/fallback.py', 48591), ('engines/renpy_sdk_xunity.py', 48629), ('translation/arabize_game.py', 49085), ('translation/chat_refine.py', 49737), ('translation/faithful_lines.py', 49895), ('translation/game_card.py', 50131), ('translation/game_world.py', 50209), ('translation/game_glossary.py', 50291), ('screen/screen_core.py', 50787), ('screen/screen_lang.py', 54386), ('screen/anti_cheat.py', 54594), ('screen/screen_translate.py', 54654), ('screen/screen_context.py', 54833), ('screen/screen_scroll.py', 55106), ('ui/cli.py', 55260), ('ui/tk_gui.py', 55330), ('ui/design_tokens.py', 55895), ('ui/nav_map.py', 55944), ('ui/qt_config.py', 55974), ('ui/qt_start.py', 56544), ('ui/widgets_basic.py', 56733), ('ui/widgets_pages.py', 58866), ('ui/widgets_shop.py', 60507), ('ui/lib_cards.py', 60916), ('ui/lib_grid.py', 61346), ('ui/lib_list.py', 61963), ('ui/lib_recent.py', 62112), ('ui/lib_view_panel.py', 62373), ('ui/widgets_platform.py', 62440), ('bigscreen/big_shelf.py', 62599), ('ui/screen_overlay.py', 62915), ('ui/web_portal.py', 64451), ('ui/main_window.py', 64503), ('bigscreen/main_bigscreen.py', 64882), ('ui/main_library.py', 65078), ('ui/main_lib_owned.py', 65780), ('ui/main_lib_views.py', 65920), ('ui/main_game_page.py', 66049), ('ui/main_game_sections.py', 66740), ('ui/main_game_layouts.py', 67013), ('ui/main_game_settings.py', 67228), ('ui/main_game_quality.py', 67339), ('ui/main_operations.py', 67506), ('ui/main_downloads.py', 68983), ('ui/main_dl_library.py', 69729), ('ui/main_dl_app.py', 69897), ('ui/main_game_update.py', 69984), ('ui/main_play.py', 70258), ('ui/main_steam.py', 71261), ('ui/main_platform.py', 71411), ('ui/main_steam_settings.py', 71755), ('ui/main_steam_card.py', 71936), ('ui/main_store_card.py', 72166), ('ui/main_store_game.py', 72307), ('ui/main_store_cloud.py', 72477), ('ui/main_epic.py', 72737), ('ui/main_amazon.py', 72787), ('ui/main_store_play.py', 72816), ('ui/main_platform_settings.py', 72845), ('ui/main_store_settings.py', 72948), ('ui/main_steam_chat.py', 73011), ('ui/main_steam_exit.py', 73092), ('ui/main_steam_game.py', 73129), ('ui/main_game_addons.py', 73409), ('ui/main_game_patches.py', 73715), ('ui/launch_panel.py', 73866), ('ui/main_screen.py', 73957), ('update/main_update.py', 74662), ('ui/main_accounts_media.py', 74790), ('ui/main_stores.py', 75491), ('ui/main_shops.py', 76386), ('ui/main_shop_front.py', 76918), ('ui/main_shop_game.py', 77052), ('ui/install_dialog.py', 77231), ('ui/main_web.py', 77506), ('ui/main_store_login.py', 77797), ('ui/main_pages.py', 78073), ('ui/main_settings.py', 78589), ('ui/main_dialogs.py', 79251), ('ui/main_settings_extra.py', 79297), ('ui/main_reports.py', 79681), ('ui/main_storage.py', 79885), ('ui/main_nav.py', 80295), ('ui/main_jobs.py', 80582), ('ui/main_chat_refine.py', 81410), ('ui/main_glossary.py', 81583), ('ui/main_editor.py', 81873), ('ui/main_shared.py', 82269), ('bigscreen/gamepad.py', 82584), ('ui/qt_run.py', 83821), ('update/runtime_update.py', 83997), ('update/web_login_head.py', 84328), ('update/web_helper.py', 84440), ('update/steam_chat.py', 85020), ('update/sync.py', 85208), ('library/shared_library.py', 85438), ('update/icons.py', 85854), ('update/launch.py', 86316)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 40), ('core/startup_guard.py', 1089), ('core/telemetry.py', 1372), ('core/outbox.py', 1639), ('core/safe_archive.py', 1849), ('core/arabic_text.py', 1996), ('engines/formats_basic.py', 2501), ('engines/renpy_qsp_formats.py', 3182), ('engines/rgss_formats.py', 3922), ('engines/twine_tyrano_godot_formats.py', 5137), ('engines/more_engines.py', 5526), ('engines/web_story.py', 6331), ('engines/gamemaker.py', 6556), ('engines/system4.py', 7136), ('engines/electron_js.py', 7618), ('engines/pgmmv.py', 8104), ('translation/translator.py', 8444), ('translation/speech_sounds.py', 9748), ('translation/misread_words.py', 10206), ('translation/fuck_words.py', 10659), ('translation/google_lines.py', 10853), ('engines/presets_detect.py', 10935), ('engines/html_unreal_wolf.py', 11460), ('engines/wolf_archive3.py', 13537), ('engines/wolf_images.py', 13680), ('engines/wolf_live.py', 14050), ('engines/godot_kirikiri.py', 14445), ('engines/artemis.py', 15313), ('engines/libgdx_java.py', 15639), ('platform/install_patches.py', 16326), ('platform/media_relay.py', 17844), ('engines/unity_infile.py', 17967), ('engines/fonts_live_hooks.py', 19958), ('engines/ue4ss_vtable_427.py', 22590), ('engines/ue4ss_compat.py', 23232), ('engines/ue_live_fonts.py', 23480), ('engines/ue_live_edit.py', 23738), ('engines/renpy_runtime.py', 23997), ('engines/renpy_web.py', 25589), ('translation/original_mode.py', 25693), ('translation/names_live_server.py', 25872), ('translation/controller.py', 26737), ('library/library.py', 27981), ('library/library_views.py', 29169), ('library/covers_sgdb.py', 29265), ('library/youtube.py', 30429), ('library/versions_discovery.py', 30571), ('library/store_secret.py', 31177), ('library/stores.py', 31258), ('library/settings_map.py', 32729), ('library/steam_agent.py', 32767), ('library/game_saves.py', 32997), ('library/game_envs.py', 33089), ('library/storage.py', 33425), ('library/storage_items.py', 33959), ('library/storage_tools.py', 34061), ('library/storage_copies.py', 34207), ('library/storage_prevent.py', 34441), ('library/downloads.py', 34482), ('library/steam_app.py', 35179), ('library/steamcmd.py', 35220), ('library/dl_engine.py', 35560), ('library/gog_files.py', 36002), ('library/epic_files.py', 36803), ('library/amazon_api.py', 37399), ('library/amazon_files.py', 37540), ('library/cloud_sync.py', 37873), ('library/gog_cloud.py', 38295), ('library/epic_cloud.py', 38481), ('library/gog_play.py', 38695), ('library/game_versions.py', 38773), ('library/shops.py', 38954), ('library/shop_front.py', 39535), ('runners/wine_nwjs.py', 39651), ('runners/rpgm_plugin_names.py', 40700), ('runners/wine_packages.py', 40807), ('runners/graphics.py', 41297), ('runners/wine_base.py', 41473), ('runners/steam_windows.py', 41618), ('runners/steam_library.py', 42473), ('runners/steam_verify.py', 42588), ('runners/steam_session.py', 42664), ('runners/steam_quiet.py', 42950), ('runners/steam_exit.py', 42995), ('runners/steam_offline.py', 43077), ('runners/steam_cloud.py', 43153), ('runners/steam_settings.py', 43247), ('library/steam_profile.py', 43475), ('library/store_card.py', 43656), ('library/itch_oauth.py', 43738), ('library/steam_local.py', 43817), ('library/install_options.py', 43973), ('library/game_facts.py', 44193), ('library/patch_fit.py', 44462), ('library/patch_index.py', 44554), ('library/steam_uninstall.py', 44641), ('runners/qsp_mkxp.py', 44733), ('runners/godot_runner.py', 46081), ('runners/love_nw_runner.py', 46223), ('runners/electron_runner.py', 46404), ('support/report_clean.py', 46570), ('support/report_digest.py', 46894), ('support/reports.py', 47048), ('support/report_send.py', 47923), ('support/fd_watch.py', 48226), ('launch/plan.py', 48314), ('launch/needs.py', 48543), ('launch/session.py', 48601), ('launch/profile.py', 48675), ('launch/fallback.py', 48788), ('engines/renpy_sdk_xunity.py', 48826), ('translation/arabize_game.py', 49282), ('translation/chat_refine.py', 49934), ('translation/faithful_lines.py', 50092), ('translation/game_card.py', 50328), ('translation/game_world.py', 50406), ('translation/game_glossary.py', 50488), ('screen/screen_core.py', 50984), ('screen/screen_lang.py', 54583), ('screen/anti_cheat.py', 54791), ('screen/screen_translate.py', 54851), ('screen/screen_context.py', 55030), ('screen/screen_scroll.py', 55303), ('ui/cli.py', 55457), ('ui/tk_gui.py', 55527), ('ui/design_tokens.py', 56092), ('ui/nav_map.py', 56141), ('ui/qt_config.py', 56171), ('ui/qt_start.py', 56741), ('ui/widgets_basic.py', 56930), ('ui/widgets_pages.py', 59063), ('ui/widgets_shop.py', 60704), ('ui/lib_cards.py', 61113), ('ui/lib_grid.py', 61543), ('ui/lib_list.py', 62160), ('ui/lib_recent.py', 62309), ('ui/lib_view_panel.py', 62570), ('ui/widgets_platform.py', 62637), ('bigscreen/big_shelf.py', 62796), ('ui/screen_overlay.py', 63112), ('ui/web_portal.py', 64648), ('ui/main_window.py', 64700), ('bigscreen/main_bigscreen.py', 65079), ('ui/main_library.py', 65275), ('ui/main_lib_owned.py', 65977), ('ui/main_lib_views.py', 66117), ('ui/main_game_page.py', 66246), ('ui/main_game_sections.py', 66937), ('ui/main_game_layouts.py', 67210), ('ui/main_game_settings.py', 67425), ('ui/main_game_quality.py', 67536), ('ui/main_operations.py', 67703), ('ui/main_downloads.py', 69180), ('ui/main_dl_library.py', 69926), ('ui/main_dl_app.py', 70094), ('ui/main_game_update.py', 70181), ('ui/main_play.py', 70455), ('ui/main_steam.py', 71458), ('ui/main_platform.py', 71608), ('ui/main_steam_settings.py', 71952), ('ui/main_steam_card.py', 72133), ('ui/main_store_card.py', 72363), ('ui/main_store_game.py', 72504), ('ui/main_store_cloud.py', 72674), ('ui/main_epic.py', 72934), ('ui/main_amazon.py', 72984), ('ui/main_store_play.py', 73013), ('ui/main_platform_settings.py', 73042), ('ui/main_store_settings.py', 73145), ('ui/main_steam_chat.py', 73208), ('ui/main_steam_exit.py', 73289), ('ui/main_steam_game.py', 73326), ('ui/main_game_addons.py', 73606), ('ui/main_game_patches.py', 73912), ('ui/launch_panel.py', 74063), ('ui/main_screen.py', 74154), ('update/main_update.py', 74859), ('ui/main_accounts_media.py', 74987), ('ui/main_stores.py', 75688), ('ui/main_shops.py', 76583), ('ui/main_shop_front.py', 77115), ('ui/main_shop_game.py', 77249), ('ui/install_dialog.py', 77428), ('ui/main_web.py', 77703), ('ui/main_store_login.py', 77994), ('ui/main_pages.py', 78270), ('ui/main_settings.py', 78786), ('ui/main_dialogs.py', 79448), ('ui/main_settings_extra.py', 79494), ('ui/main_reports.py', 79878), ('ui/main_storage.py', 80082), ('ui/main_nav.py', 80492), ('ui/main_jobs.py', 80779), ('ui/main_chat_refine.py', 81607), ('ui/main_glossary.py', 81780), ('ui/main_editor.py', 82070), ('ui/main_shared.py', 82466), ('bigscreen/gamepad.py', 82781), ('ui/qt_run.py', 84018), ('update/runtime_update.py', 84194), ('update/web_login_head.py', 84525), ('update/web_helper.py', 84637), ('update/steam_chat.py', 85217), ('update/sync.py', 85405), ('library/shared_library.py', 85635), ('update/icons.py', 86051), ('update/launch.py', 86513)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)

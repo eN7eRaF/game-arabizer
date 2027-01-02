@@ -8191,6 +8191,19 @@ class MisreadWords(unittest.TestCase):
             self.assertEqual(APP.saved_fix(src, tr), tr, src)
         self.assertEqual(APP.ask_words("C-Cum?!"), "Ejaculate?!")
 
+    def test_fuck(self):
+        for src, old, new in (("You fucking idiot!", "أنت أحمق سخيف!", "أنت أحمق لعين!"), ("No fucking way!", "لا توجد طريقة سخيف!", "مستحيل، اللعنة!"), ("It was a fucking mess.", "لقد كانت فوضى سخيفة.", "لقد كانت فوضى لعينة."),
+                              ("You're so fucking hot.", "أنت سخيف جدا الساخنة.", "أنت ساخنة بشكل لعين."), ("I fucking love it!", "أنا أحب ذلك سخيف!", "أنا أحب ذلك، اللعنة!"), ("I fucking loved it", "أنا سخيف أحب ذلك", "أنا أحب ذلك، اللعنة"),
+                              ("This is fucked up!", "هذا مارس الجنس!", "هذا مقرف!"), ("I fucked up.", "أنا مارس الجنس.", "أنا أفسدت الأمر."), ("I'm fucked.", "أنا مارس الجنس.", "انتهى أمري."),
+                              ("What the fuck is that?!", "ما هذا واللعنة؟!", "ما هذا بحق الجحيم؟!"), ("That motherfucker!", "هذا موظر!", "هذا ابن العاهرة!"), ("Get the fuck out.", "اخرج اللعنة.", "انقلع من هنا."),
+                              ("Do you want me to fuck you?", "هل تريد مني أن يمارس الجنس معك؟", "هل تريد مني أن أنيكك؟"), ("They fuck her", "يمارسون الجنس معها", "ينيكونها"), ("We fucked wildly", "مارسنا الجنس بعنف", "تنايكنا بعنف"),
+                              ("He stopped fucking her.", "توقف عن مضاجعتها.", "توقف عن نيكها."), ("You get fucked by him", "هو يضاجعك", "هو ينيكك")):
+            self.assertEqual(APP.saved_fix(src, old), new, src)
+            self.assertEqual(APP.saved_fix(src, new), new, src)
+        for src, tr in (("How fucking ridiculous is that?", "كم هذا سخيف؟"), ("Fuck!", "اللعنة!"), ("Fuck you!", "اللعنة عليك!"), ("They had sex.", "مارسوا الجنس."), ("That is silly.", "هذا سخيف."),
+                        ("He practices his job, fuck", "يمارس عمله، اللعنة"), ("Fuck off, kid", "مارس الجنس، يا طفل")):
+            self.assertEqual(APP.saved_fix(src, tr), tr, src)
+
     def test_party(self):
         for src, old, new in (("Remove from Party", "إزالة من الحفلة", "إزالة من الفريق"), ("The party lost 5 HP!", "فقدت الحفلة 5 HP!", "فقد الفريق 5 HP!"),
                               ("{0} joined the party!", "{0} انضم للحفلة!", "{0} انضم للفريق!"), ("The Monster has joined your party.", "لقد انضم الوحش إلى حفلتك.", "لقد انضم الوحش إلى فريقك."),
