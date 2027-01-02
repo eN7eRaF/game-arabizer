@@ -179,8 +179,8 @@ def open_f95_store(self, url=None, pick=False, game=None):
     self.web_dl_window("f95_proc", args, "F95zone", cookie)
 
 
-def web_dl_window(self, attr, args, name, on_other=None):
-    """نافذة متصفح يُلتقط ما يُنزَّل منها. attr: أين تُحفظ عمليتها. on_other: أحداثها غير التنزيل."""
+def web_dl_window(self, attr, args, name, on_other=None, on_end=None):
+    """نافذة متصفح يُلتقط ما يُنزَّل منها. attr: أين تُحفظ عمليتها. on_other: أحداثها غير التنزيل. on_end: بعد إغلاقها."""
     st = {"safe": False}
 
     def on_event(ev):
@@ -197,8 +197,11 @@ def web_dl_window(self, attr, args, name, on_other=None):
         if crashed and not st["safe"] and n <= 1:
             st["safe"] = True
             setattr(self, attr, self.web_spawn(args, on_event, on_exit, safe=True))
-        elif crashed:
+            return
+        if crashed:
             self.toast("تعذر فتح نافذة %s" % name, "التفاصيل في logs/web_helper.log — استخدم «الإبلاغ عن مشكلة».", tone="warn")
+        if on_end:
+            on_end()
     setattr(self, attr, self.web_spawn(args, on_event, on_exit))
 
 

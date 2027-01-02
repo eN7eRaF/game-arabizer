@@ -813,6 +813,8 @@ class PadNav(QtCore.QObject):
             return self.main.set_pill.target()  # الإعدادات: القسم المفتوح
         if self.main.pages.currentIndex() == 7 and self.main.shop_front_on() and self.main.shop_hero is not None:
             return self.main.shop_hero.buy
+        if self.main.pages.currentIndex() == PAGE_FREE and self.main.free_hero is not None:
+            return self.main.free_hero.buy
         if self.main.pages.currentIndex() == 7 and self.main.shop_list.isVisible() and self.main.shop_list.count():
             return self.main.shop_list
         if self.main.pages.currentIndex() == 8 and self._alive(self.main.shop_go):

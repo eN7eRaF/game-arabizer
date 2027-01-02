@@ -111,6 +111,7 @@ def stores_populate(self, games=None):
     else:
         self.lib_new_sync()
     self.accounts_side_update()
+    self.free_sync()
 
 
 def stores_arabize(self, g):

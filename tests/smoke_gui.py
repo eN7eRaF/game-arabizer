@@ -2904,6 +2904,87 @@ def drive():
             w.store_cards_sync()
         ok("✔ بطاقات GOG وEpic Games وitch.io وأقسامها في الإعدادات: الحالات الثلاث، والطي، وتبديل الحساب، والإصلاح، والخروج")
 
+        state["step"] = "free games"  # «مجانية الآن»: القائمة، وصفحة المتجر، وما يحدث بعد إغلاقها. بقائمة ومتصفح وهميين
+        _keep = {n_: getattr(app_mod, n_) for n_ in ("epic_free_games", "store_account", "store_owned", "store_all")}
+        _sz, _acc, _fail, _calls, _sp, _said = w.size(), {}, [True], [], [], []
+        _im = QtGui.QImage(1280, 720, QtGui.QImage.Format.Format_RGB32)
+        _im.fill(QtGui.QColor("#35506B"))
+        os.makedirs(os.path.dirname(app_mod.media_file("https://images.test/free.png")), exist_ok=True)
+        assert _im.save(app_mod.media_file("https://images.test/free.png"), "PNG")
+
+        def _fg(i_, t_, left_):
+            return {"shop": "epic", "key": "epic-free:%d" % i_, "id": str(i_), "ns": "n%d" % i_, "title": t_, "dev": "", "free": True,
+                    "url": "https://store.epicgames.com/p/g%d" % i_, "image": "https://images.test/free.png", "hero": "", "tall": "",
+                    "short": "لعبة تعاونية لأربعة لاعبين.", "until": time.time() + left_}
+
+        def _free():
+            _calls.append(1)
+            if _fail[0]:
+                raise OSError("net")
+            return [_fg(1, "PAYDAY 3", 5 * 86400), _fg(2, "Second", 7300)]
+        app_mod.epic_free_games = _free
+        app_mod.store_account = lambda k_: _acc.get(k_)
+        _mine = {"key": "epic:App", "store": "epic", "id": "App", "ns": "n1", "title": "PAYDAY 3", "image": "", "works": ["windows"]}
+        app_mod.store_all = lambda *a_: [dict(_mine)] if _acc.get("got") else []
+        app_mod.store_owned = lambda k_, refresh=False, progress=None: _calls.append(k_) or []
+        w.web_ready = lambda ask=True: True
+        w.web_spawn = lambda args, on_event, on_exit, safe=False: _sp.append((args, on_exit)) or None
+        w.accounts_check = lambda force=False: None
+        w.toast = lambda *a_, **k_: _said.append(a_)
+        try:
+            w.resize(1400, 820)
+            w.shop_switch_to("free")
+            yield from until(lambda: w.free_retry.isVisible())
+            assert w.pages.currentIndex() == app_mod.PAGE_FREE and w.shop_bar_top.isVisible() and "تعذر" in w.free_msg.text(), w.free_msg.text()
+            assert w.navs[w.nav_page.index(7)].isChecked() and w.free_login.isVisible()
+            _fail[0] = False
+            w.free_retry.click()
+            yield from until(lambda: w.free_hero is not None)
+            yield 300
+            _h = w.free_hero
+            assert _h.isVisible() and _h.g["title"] == "PAYDAY 3" and _h.buy.text() == "احصل عليها" and not _h.more.isVisible(), _h.buy.text()
+            assert len(_h.thumbs) == 2 and not w.free_msg.isVisible() and not w.free_retry.isVisible()
+            shot(w, "free-now")
+            w.go(0)
+            w.go(app_mod.PAGE_FREE)  # محفوظة نصف ساعة
+            yield 100
+            assert len(_calls) == 2 and w.free_hero is _h and w.shop_seg.btns["free"].isChecked(), _calls
+            _h.buy.click()
+            assert _sp[0][0]["url"] == "https://store.epicgames.com/p/g1" and _sp[0][0]["mode"] == "shop", _sp
+            _sp[0][1](False, 3)  # أُغلقت بلا حساب مرتبط: لا ادعاء
+            assert not _said and "epic" not in _calls
+            _acc["epic"] = {"name": "Mo", "id": "e"}
+            _h.buy.click()
+            _sp[1][1](False, 3)  # لم يؤكد: القائمة بلا اللعبة، فلا «صارت لك»
+            yield from until(lambda: "epic" in _calls)
+            yield 200
+            assert not _said and _h.buy.text() == "احصل عليها", _said
+            _acc["got"] = {"id": 1}
+            _h.buy.click()
+            _sp[2][1](False, 3)
+            yield from until(lambda: _said)
+            assert "PAYDAY 3" in _said[0][0] and w.free_hero.buy.text() == "تنزيل وتثبيت" and not w.free_login.isVisible(), (_said, _h.buy.text())
+            w.resize(960, 640)
+            yield 200
+            shot(w, "free-now-mine")
+            w.free_games[1]["until"] = 1  # انتهى وقتها وهي معروضة
+            w.free_sync()
+            assert [x_["title"] for x_ in w.free_hero.games] == ["PAYDAY 3"]
+            w.shop_seg.btns["free"].click()
+            w.go_back()
+            assert w.pages.currentIndex() == 0
+        finally:
+            for k_, v_ in _keep.items():
+                setattr(app_mod, k_, v_)
+            for k_ in ("web_ready", "web_spawn", "accounts_check", "toast"):
+                w.__dict__.pop(k_, None)
+            w.free_at, w.free_games = 0, []
+            w.free_render()
+            w.stores_populate()
+            w.resize(_sz)
+            w.go(0)
+        ok("✔ «مجانية الآن»: القائمة وما في الحساب منها، وصفحة المتجر، ولا ادعاء قبل أن تظهر في القائمة")
+
         state["step"] = "store login"  # نافذة الدخول إلى GOG وEpic بكل حالاتها، بصفحة منصة وهمية
         _sp = []  # ما يصل لعملية الصفحة: الرأس وأيقوناته، وانهيار أول مرة يعيدها بالوضع الآمن
         w.web_spawn = lambda args, on_event, on_exit, safe=False: _sp.append((args, on_event, on_exit, safe)) or len(_sp)
@@ -3619,7 +3700,7 @@ def drive():
             yield 200
             assert w.pages.currentIndex() == 0
             w.go(7)
-            assert set(w.shop_seg.btns) == set(app_mod.SHOP_KINDS) and w.shop_bar_top.isVisible(), "في شريط المتاجر غير المتاجر"
+            assert list(w.shop_seg.btns) == ["free"] + list(app_mod.SHOP_KINDS) and w.shop_bar_top.isVisible(), "في شريط المتاجر غير المتاجر"
             w.shop_seg.btns["itch"].click()
             yield 400
             assert w.shop_front_box.isVisible() and not w.shop_host.isVisible() and w.shop_seg.btns["itch"].isChecked() and app_mod.load_cfg()["shop_last"] == "itch"

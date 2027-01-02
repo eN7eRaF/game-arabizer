@@ -327,6 +327,7 @@ class ShopHero(QtWidgets.QWidget):
     def sync(self):
         """زر الشراء يتبع حال اللعبة: تملكها، أو في مكتبتك، أو تُشترى."""
         self.buy.setText(self.main.shop_action_text(self.g))
+        self.more.setVisible(self.g["shop"] != "epic")  # زره الأول يفتح صفحتها
         self.place()
         self.update()
 
@@ -390,7 +391,8 @@ class ShopHero(QtWidgets.QWidget):
         n = shop_text(p, QtCore.QRectF(x, y, right - x, 34), shop_cost(g), 20, dark["text"], True)
         if g.get("base"):
             shop_text(p, QtCore.QRectF(x, y, right - x - n - 12, 34), "\u2066%s\u2069" % g["base"], 14, dark["muted"], strike=True)
-        sub = "، ".join(t for t in (self.main.shop_list.badge(g), shop_rate(g), g.get("genre") or g.get("engine") or "") if t)
+        sub = "، ".join(t for t in (self.main.shop_list.badge(g), g["key"].startswith("epic-free:") and free_until_text(g["until"]), shop_rate(g),
+                                   g.get("genre") or g.get("engine") or "") if t)
         if sub:
             y += 8 if not shop_cost(g) else -32  # متجر بلا أسعار: التقييم مكان السعر
             shop_text(p, QtCore.QRectF(x, y, tw, 24), sub, 13 + b, dark["muted"])

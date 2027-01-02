@@ -14,6 +14,9 @@ def shop_open_game(self, g, from_lib=False):
     """يعرض ما في القائمة فوراً، ثم يكمل الوصف والصور والروابط من صفحة اللعبة."""
     if not g:
         return
+    if g["shop"] == "epic":  # لا صفحة لها هنا: صفحتها في المتجر، أو حالها في مكتبتك
+        self.shop_download(g)
+        return
     self.shop_game, self.shop_from_lib = g["key"], from_lib
     self.shop_game_render(g, "جارٍ جلب صفحة اللعبة…")
     self.go(8)

@@ -462,7 +462,8 @@ def shop_menu_for(self, g, at):
         return
     m = QtWidgets.QMenu(self)
     m.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
-    m.addAction("افتح صفحتها", lambda: self.shop_open_game(g))
+    if g["shop"] != "epic":
+        m.addAction("افتح صفحتها", lambda: self.shop_open_game(g))
     m.addAction(self.shop_action_text(g), lambda: self.shop_download(g))
     m.addAction("افتح في الموقع", lambda: self.shop_open_site(g))
     m.popup(at)
@@ -487,6 +488,8 @@ def shop_action_text(self, g):
         return "تحديث" if e.get("new_ver") else "افتحها"
     if mine:
         return self.stores_action_text(mine)
+    if g["shop"] == "epic":
+        return "احصل عليها"
     if g["shop"] in ("steam", "gog"):
         return ("ثبّت من Steam" if g["shop"] == "steam" else "احصل عليها من GOG") if g.get("free") else \
             "اشترها من %s" % STORE_NAMES[g["shop"]]
@@ -508,6 +511,9 @@ def shop_download(self, g):
         return
     if self.stores_games.get(g["key"]):  # تملكها: التثبيت المعتاد
         self.store_action(self.stores_games[g["key"]])
+        return
+    if g["shop"] == "epic":
+        self.free_claim(g)
         return
     if g["shop"] in ("steam", "gog"):  # الشراء والإضافة إلى حسابك في الموقع الرسمي دائماً
         if g["shop"] == "steam" and g.get("free") and steam_app_here():

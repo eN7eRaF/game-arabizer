@@ -75,6 +75,7 @@ library/gog_play.py
 library/game_versions.py
 library/shops.py
 library/shop_front.py
+library/free_games.py
 runners/wine_nwjs.py
 runners/rpgm_plugin_names.py
 runners/wine_packages.py
@@ -184,6 +185,7 @@ ui/main_accounts_media.py
 ui/main_stores.py
 ui/main_shops.py
 ui/main_shop_front.py
+ui/main_free.py
 ui/main_shop_game.py
 ui/install_dialog.py
 ui/main_web.py
