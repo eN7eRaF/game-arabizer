@@ -2706,8 +2706,10 @@ def drive():
             shot(w, "two-cards")
             _acc.update(epic={"name": "Moayad E", "id": "e"}, itch={"name": "mo", "id": 5}, amazon={"name": "Mo", "id": "a"})
             w.acct_info.update(steam=("ok", "abukarar"), epic=("ok", ""), itch=("net", None))
+            w._store_try.update(dict.fromkeys(("epic", "itch", "amazon"), time.time()))  # وإلا أعاد مؤقت البرنامج المحاولة أثناء الانتظار فتغيّر الحال
             w.store_counts_soon()
             w.store_cards_sync()
+            w.store_cards_tick()
             yield from until(lambda: w.store_nums.get("amazon"))
             w.platform_chip.click()
             yield 200
