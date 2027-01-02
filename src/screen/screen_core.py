@@ -2706,7 +2706,7 @@ def game_translations(root):
     def add(k, v):
         if not isinstance(v, str) or not has_arabic(v):
             return
-        k, v = (" ".join(_STYLE_TAGS.sub("", x).split()) for x in (clean_ocr(k), sound_fix(k, v)))
+        k, v = (" ".join(_STYLE_TAGS.sub("", x).split()) for x in (clean_ocr(k), saved_fix(k, v)))
         n = screen_norm(k)
         if n and n not in _WORD_NAMES and not re.search(r"[\[\]{}\\<>%\uFB50-\uFDFF\uFE70-\uFEFC]", k + v):
             out.setdefault(n, {})[k] = v

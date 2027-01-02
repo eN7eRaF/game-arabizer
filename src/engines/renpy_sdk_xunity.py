@@ -243,13 +243,14 @@ def _xunity_files(root):
 
 _LIVE_LOCK = threading.RLock()
 SOUNDS_DONE = "\x00sounds"  # في ملف الذاكرة المشتركة وحده: أصواتها مصححة (speech_sounds.py)، فلا تُفحص مع كل قراءة
+FIXES_REV = "2"  # يزيد مع كل إصلاح جديد في saved_fix، فتُصحَّح الذاكرة المحفوظة مرة أخرى
 
 
 def _live_memory():
     try:
         with _LIVE_LOCK, open(os.path.join(CACHE_DIR, "live_memory.json"), encoding="utf-8") as f:
             d = json.load(f)
-        if d.pop(SOUNDS_DONE, None) is None:  # حُفظت قبل جدول الأصوات: تُصحَّح مرة، وتُكتب مع أول إضافة
+        if d.pop(SOUNDS_DONE, None) != FIXES_REV:  # حُفظت قبل آخر إصلاح (saved_fix): تُصحَّح مرة، وتُكتب مع أول إضافة
             sounds_repair(d, manual_all())
         return d
     except Exception:  # noqa
@@ -269,7 +270,7 @@ def live_memory_add(new):
         d.update(new)
         os.makedirs(CACHE_DIR, exist_ok=True)
         with open(p + ".tmp", "w", encoding="utf-8") as f:
-            json.dump(dict(d, **{SOUNDS_DONE: "1"}), f, ensure_ascii=False)
+            json.dump(dict(d, **{SOUNDS_DONE: FIXES_REV}), f, ensure_ascii=False)
         d.pop(SOUNDS_DONE, None)
         replace_busy(p + ".tmp", p)
         st = os.stat(p)

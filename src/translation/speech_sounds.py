@@ -351,10 +351,10 @@ def sound_fix(src, tr, names=()):
 
 
 def sounds_repair(mem, mine=None, names=()):
-    """يصحح الأصوات في ذاكرة ترجمة في مكانها، إلا ما كتبه اللاعب بيده (mine). يعيد {النص: ترجمته الجديدة}."""
+    """يصحح الأصوات والكلمات (saved_fix) في ذاكرة ترجمة في مكانها، إلا ما كتبه اللاعب بيده (mine). يعيد {النص: ترجمته الجديدة}."""
     fixed = {}
     for k, v in mem.items() if isinstance(mem, dict) else ():
-        new = sound_fix(k, v, names) if isinstance(v, str) else v
+        new = saved_fix(k, v, names) if isinstance(v, str) else v
         if new != v and (mine or {}).get(k) != v:
             fixed[k] = new
     mem.update(fixed) if fixed else None
@@ -386,9 +386,9 @@ def manual_all():
 
 
 def _shown_fix(src, shown, wrap=0):
-    """كما sound_fix لنص كُتب للعبة بحروف متصلة معكوسة. يعيد الجديد أو None."""
+    """كما saved_fix لنص كُتب للعبة بحروف متصلة معكوسة. يعيد الجديد أو None."""
     plain = unarabize(shown) if has_arabic(shown) else None
-    new = sound_fix(src, plain) if plain else None
+    new = saved_fix(src, plain) if plain else None
     return arabize(match_lines(src, new), "reshape_reverse", wrap) if new and new != plain else None
 
 
@@ -409,7 +409,7 @@ def unity_sounds(root):
             src = ln[:m.start()].replace("\\=", "=").replace("\\n", "\n")
             end = "\r" if ln.endswith("\r") else ""
             val = ln[m.end():].rstrip("\r").replace("\\=", "=").replace("\\n", "\n")
-            new = _shown_fix(src, val) if src not in mine and _sound_scan(protect(src)[0])[1] else None
+            new = _shown_fix(src, val) if src not in mine else None
             if new:
                 lines[i] = ln[:m.end()] + new.replace("\n", "\\n").replace("=", "\\=") + end
                 ch += 1
@@ -432,7 +432,7 @@ def ue_sounds(root):
             if "\v" in k or k in mine:
                 continue
             plain = (unarabize(v) or "") if has_arabic(v) else ""
-            new = sound_fix(k, plain)
+            new = saved_fix(k, plain)
             if new != plain:
                 fixed[k] = new
     return ue_live_save(root, fixed, lambda m: None) if fixed else 0

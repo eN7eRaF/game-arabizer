@@ -326,7 +326,7 @@ for _k, _v in GAME_TERMS.items():
 GAME_ABBR = frozenset(("HP", "MP", "SP", "AP", "TP", "BP", "CP", "JP", "PP", "LV", "Lv", "LVL", "Lvl", "EXP", "Exp",
                        "XP", "ATK", "DEF", "MAG", "MDEF", "MATK", "SPD", "AGI", "STR", "VIT", "INT", "DEX", "LUK",
                        "LCK", "MND", "SPR", "EVA", "ACC", "CRIT", "DMG", "KO", "MAX", "Max", "MAX HP", "MAX MP",
-                       "Max HP", "Max MP", "HP/MP"))
+                       "Max HP", "Max MP", "HP/MP", "NPC", "CG", "GP", "HUD"))
 # أسماء أزرار يد التحكم ولوحة المفاتيح: تبقى كما هي (ترجمة «Y» إلى «ي» أو «R1» إلى «1ر» تُفسد أيقونات الأزرار)
 BUTTON_TOKEN_RE = re.compile(r"^(?:[A-Z]|[LR][1-3]|[LR][BTS]|Z[LR]|SL|SR|LSB|RSB|Esc|Tab|Enter|Space|Shift|Ctrl|Alt|"
                              r"F\d{1,2}|PgUp|PgDn|Del|Ins|Home|End|[↑↓←→]|D-?Pad)$")
@@ -525,8 +525,8 @@ def known_ui(s):
     core = s.strip()
     if not core:
         return None
-    if core in GAME_ABBR or core.upper() in GAME_ABBR:
-        return s  # MP وHP وLV تبقى كما هي
+    if core == "G" or core in GAME_ABBR or core.upper() in GAME_ABBR:
+        return s  # G (العملة) وMP وHP وLV تبقى كما هي
     import unicodedata
     if len(core) == 1 and not core.isascii() and not unicodedata.category(core).startswith("Lo"):
         return s  # رمز وحده (α، ★، →): المترجم يكتبه كلمة («ألفا»)

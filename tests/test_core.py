@@ -8034,6 +8034,63 @@ class FaithfulLines(unittest.TestCase):
         self.assertEqual(APP.unclear_lines([["I don't fucking know.", "Fuck you!", "What the fuck?"]]), set())
 
 
+class MisreadWords(unittest.TestCase):
+    """طلب مؤيد (2027-01-02): عملة القوائم غريبة، وCum ← «نائب الرئيس»، وmy ← «بلدي». المقابل الخاطئ من ترجماته المحفوظة."""
+
+    def test_asked_with_a_clear_word(self):
+        asked = []
+
+        def google(_t, s):
+            asked.extend(s.split("\n"))
+            return "\n".join("ترجمة " + " ".join(re.findall("⟦[^⟧]*⟧", x)) for x in s.split("\n"))
+        with mock.patch.object(APP.Translator, "_google", google):
+            res, errs = APP.Translator("google").translate(["I'm about to cum!", "Covered in your cum.", "You have 500 G now", "It costs 500 gil.", "mp cost 5", "Document 7"])
+        self.assertEqual(errs, [])
+        self.assertIn("I'm about to ejaculate!", asked)
+        self.assertIn("Covered in your semen.", asked)
+        self.assertIn("Document 7", asked)
+        self.assertIn("G", res["You have 500 G now"])
+        self.assertIn("غيل", res["It costs 500 gil."])
+        self.assertIn("MP", res["mp cost 5"])
+        self.assertEqual(APP.known_ui(" G "), " G ")
+
+    def test_ai_gets_the_line_as_written(self):
+        t = APP.Translator("openai", api_key="k")
+        self.assertIn("cum", t._mask("I'm about to cum!")[0])
+
+    def test_wrong_reading_fixed(self):
+        for src, old, new in (
+                ("10/14 HP", "10/14 حصان", "10/14 HP"), ("MP: 5", "النائب: 5", "MP: 5"), ("0/5 MP", "0/5 ميجابكسل", "0/5 MP"),
+                ("Yes (500 G)", "نعم (500 جرام)", "نعم (500 G)"), (" 296 G", " 296 ج", " 296 G"), ("<CT>50 gil!", "50 جيل!<CT>", "50 غيل!<CT>"),
+                ("{b}Cost: 20 G{/b}", "{b}التكلفة: 20 جرام{/b}", "{b}التكلفة: 20 G{/b}"), ("NPC/Inn", "المجلس الوطني لنواب الشعب الصيني/نزل", "NPC/نزل"),
+                ("I'm about to cum!", "أنا على وشك نائب الرئيس!", "أنا على وشك القذف!"), ("I want to cum.", "أريد أن نائب الرئيس.", "أريد القذف."),
+                ("I'm cumming!", "أنا كومينغ!", "أنا أقذف!"), ("Your cum is hot", "نائب الرئيس الخاص بك ساخن", "المني الخاص بك ساخن"),
+                ("Я сейчас кончу.", "أنا على وشك نائب الرئيس.", "أنا على وشك القذف."),
+                ("My sword!", "سيف بلدي!", "سيفي!"), ("My room is big", "غرفة بلدي كبيرة", "غرفتي كبيرة"), ("Oh my...", "يا بلدي...", "يا إلهي..."),
+                ("My bad.", "بلدي سيئة.", "خطئي."), ("to my sword", "إلى بلدي السيف", "إلى سيفي")):
+            self.assertEqual(APP.saved_fix(src, old), new, src)
+
+    def test_right_reading_stays(self):
+        for src, tr in (("The vice president is here.", "نائب الرئيس هنا."), ("Your horse lost 5 HP", "خسر حصان 5 HP"), ("This is my country!", "هذا بلدي!"),
+                        ("The MP left parliament.", "غادر النائب البرلمان."), ("A new generation", "جيل جديد"), ("Add 20 grams of sugar", "أضف 20 جرام من السكر"),
+                        ("Deputy Cummings", "النائب كامينغز"), ("The deputy came.", "جاء النائب."), ("I brought my own", "أحضرت بلدي"), ("I hear you", "أسمعك")):
+            self.assertEqual(APP.saved_fix(src, tr), tr, src)
+
+    def test_hand_edit_stays(self):
+        mem = {"5 HP": "5 حصان", "6 HP": "6 حصان"}
+        APP.sounds_repair(mem, {"5 HP": "5 حصان"})
+        self.assertEqual(mem, {"5 HP": "5 حصان", "6 HP": "6 HP"})
+
+    def test_shared_memory_fixed_again(self):
+        """ذاكرة صُحّحت أصواتها في 5.221.3 تمر على الإصلاح الجديد مرة."""
+        p = os.path.join(APP.CACHE_DIR, "live_memory.json")
+        os.makedirs(APP.CACHE_DIR, exist_ok=True)
+        old = _read(p) if os.path.isfile(p) else None
+        self.addCleanup(lambda: _write(p, old) if old is not None else os.remove(p))
+        _write(p, json.dumps({"9 HP": "9 حصان", APP.SOUNDS_DONE: "1"}))
+        self.assertEqual(APP._live_memory(), {"9 HP": "9 HP"})
+
+
 class SpeechSounds(unittest.TestCase):
     """طلب مؤيد (2027-01-01): «Hm?» ← «جلالة الملك؟» في 20 ملفاً من ترجماته، وMmm ← «ط ط ط»."""
     GOOGLE = {"What is it?": "ما هذا؟", "Что это?": "ما هذا؟", "No chips": "لا رقائق", "Yes.": "نعم."}
@@ -8142,7 +8199,7 @@ class SpeechSounds(unittest.TestCase):
         s = APP.LiveServer(lambda: None)
         self.assertEqual(s.peek("Hm?", "none"), "همم؟")
         s._keep_sounds()
-        self.assertEqual(json.loads(_read(p)), {"Hm?": "همم؟", APP.SOUNDS_DONE: "1"})
+        self.assertEqual(json.loads(_read(p)), {"Hm?": "همم؟", APP.SOUNDS_DONE: APP.FIXES_REV})
         with mock.patch.object(APP, "sounds_repair", side_effect=AssertionError):
             self.assertEqual(APP._live_memory()["Hm?"], "همم؟")
 

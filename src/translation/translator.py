@@ -1087,7 +1087,7 @@ class Translator:
         masked, toks = protect(text)
         for i, rx in enumerate(self._gre):
             masked = rx.sub("⟦G%d⟧" % i, masked)
-        return sound_mask(masked, toks, self._user_terms), toks
+        return abbr_mask(sound_mask(masked, toks, self._user_terms), toks, self._user_terms), toks
 
     def _unglos(self, s):
         def rep(m):
@@ -1205,6 +1205,8 @@ class Translator:
         if self.provider == "ollama" and not getattr(self, "_ready", False):
             self.model = ensure_local_model(self.model, None, lambda m: None, stop)
         items = [(t,) + self._mask(t) for t in texts]
+        if self.kind in ("google", "ms", "ms_free", "deepl"):
+            items = [(t, ask_words(m), toks) for t, m, toks in items]
         if self.kind == "google":
             result, errors = self._google_all(items, progress, stop)
             limited = [src for src, e in errors if e and "google_429" in e]
