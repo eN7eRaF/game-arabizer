@@ -1,0 +1,18 @@
+# مؤقت: تجربة الإضافة داخل محرك WOLF الرسمي على Windows. يُحذف قبل الدمج.
+name: WOLF try (temporary)
+on:
+  push:
+    branches: [claude/project-thread-lxzbeb]
+    paths: [".github/workflows/wolf-try.yml", "wolf-plugin/tools/try_windows.py"]
+permissions:
+  contents: read
+jobs:
+  look:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          for u in https://silversecond.com/WolfRPGEditor/ https://silversecond.com/WolfRPGEditor/Help/ https://silversecond.com/WolfRPGEditor/download.html https://silversecond.com/WolfRPGEditor/Download.shtml; do
+            echo "== $u"; curl -sSL -m 30 -w '%{http_code} %{url_effective}\n' "$u" -o p.html || true
+            grep -oiE '(href|src)="[^"]+"' p.html | sort -u | head -80
+          done
