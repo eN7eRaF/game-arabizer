@@ -161,10 +161,10 @@ STEAMWIN_UI_EXES = ("steam.exe", "steamwebhelper.exe", "steamservice.exe", "stea
 
 
 def steamwin_reg_text():
-    """إعدادات Wine لبيئة ستيم: DXVK (dxgi/d3d11/d3d10core) وwinhttp/dwmapi (إضافات التعريب) للألعاب، ونوافذ ستيم نفسها
+    """إعدادات Wine لبيئة ستيم: DXVK (dxgi/d3d11/d3d10core) وwinhttp/dwmapi/winmm (إضافات التعريب) للألعاب، ونوافذ ستيم نفسها
     مستثناة من DXVK. 5.136.0 وضعها في بيئة التشغيل فحمّلتها نوافذ ستيم (steamwebhelper) فظهرت مربعاً أسود على الماك."""
     out = ["REGEDIT4", "", "[HKEY_CURRENT_USER\\Software\\Wine\\DllOverrides]"]
-    out += ['"%s"="native,builtin"' % n for n in tuple(DXVK_DLLS) + ("winhttp", "dwmapi")]
+    out += ['"%s"="native,builtin"' % n for n in tuple(DXVK_DLLS) + ("winhttp", "dwmapi", "winmm")]
     for exe in STEAMWIN_UI_EXES:
         out += ["", "[HKEY_CURRENT_USER\\Software\\Wine\\AppDefaults\\%s\\DllOverrides]" % exe]
         out += ['"%s"="builtin"' % n for n in DXVK_DLLS]
@@ -183,7 +183,7 @@ def steamwin_command(args):
     return [wine, os.path.join(steamwin_dir(), "steam.exe")] + STEAMWIN_CEF + list(args), env
 
 
-STEAMWIN_REG_VER = "3"  # يُرفع حين يتغير steamwin_reg_text فيُكتب السجل من جديد
+STEAMWIN_REG_VER = "4"  # يُرفع حين يتغير steamwin_reg_text فيُكتب السجل من جديد
 
 
 def _steamwin_prepare():

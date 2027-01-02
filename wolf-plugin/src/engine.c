@@ -194,10 +194,10 @@ static int THISCALL my_draw_220(DWORD o, DWORD paint, double x, double y) { retu
 static void find_measure(BYTE *t, BYTE *end) {
     BYTE *p, *q;
     DWORD at = 0, to[2], n;
-    for (p = t + 64; p < end; p++) {
+    for (p = t + 128; p < end; p++) {
         if (*p != 0xe8 || (DWORD)p + 5 + *(int *)(p + 1) != at_draw || memcmp(p - 5, "\x6a\x00\x8b\x4d", 4)
             || memcmp(p + 5, "\x8b\x45\x0c\xc7\x00\0\0\0\0\x8b\x4d\x08\xc7\x01\0\0\0\0", 18)) continue;
-        for (q = p; q > p - 64 && memcmp(q, "\x55\x8b\xec", 3); q--) ;
+        for (q = p; q > p - 128 && memcmp(q, "\x55\x8b\xec", 3); q--) ;
         if (at || memcmp(q, "\x55\x8b\xec", 3)) return;
         at = (DWORD)q;
     }
@@ -220,24 +220,36 @@ static void find_measure(BYTE *t, BYTE *end) {
     if (size_at[0]) measure = (void *)at;
 }
 
-/* دالة التجهيز ببصمتها (تنسخ +0x1c إلى +0x38 أول ما تبدأ)، والرسم هو الدالة الوحيدة التي تناديها.
-   أي اختلاف = محرك لا نعرفه = لا نلمس شيئاً */
+static int same(const BYTE *p, const short *sig, int n) {
+    int i;
+    for (i = 0; i < n && (sig[i] < 0 || p[i] == sig[i]); i++) ;
+    return i == n;
+}
+
+/* دالة التجهيز ببصمتها (تنسخ +0x1c إلى +0x38 أول ما تبدأ)، والرسم هو الدالة الوحيدة التي تناديها. منذ 2.255 بُني المحرك
+   بفحوص المترجم (/RTC): الكائن نفسه، وبداية الدوال أطول. أي اختلاف آخر = محرك لا نعرفه = لا نلمس شيئاً */
 int engine_find(void) {
-    static const short sig[] = {0x55, 0x8b, 0xec, 0x83, 0xec, -1, 0x89, 0x4d, -1, 0x8b, 0x45, -1, 0x83, 0xc0, 0x1c, 0x50,
-                                0x8b, 0x4d, -1, 0x83, 0xc1, 0x38, 0xe8};
+    static const short sig[] = {0x8b, 0x45, -1, 0x83, 0xc0, 0x1c, 0x50, 0x8b, 0x4d, -1, 0x83, 0xc1, 0x38, 0xe8};
+    static const short head[] = {0x55, 0x8b, 0xec, 0x83, 0xec, -1, 0x89, 0x4d, -1};
+    static const short checked[] = {0x55, 0x8b, 0xec, 0x83, 0xec, -1, 0x57, 0x51, 0x8d, 0x7d, -1, 0xb9, -1, 0, 0, 0,
+                                    0xb8, 0xcc, 0xcc, 0xcc, 0xcc, 0xf3, 0xab, 0x59, 0x89, 0x4d, -1};
     BYTE *b = (BYTE *)GetModuleHandleW(0), *p, *q, *t, *end;
     IMAGE_NT_HEADERS *nt = (void *)(b + ((IMAGE_DOS_HEADER *)b)->e_lfanew);
     IMAGE_SECTION_HEADER *s = IMAGE_FIRST_SECTION(nt);
-    int i, n = 0;
+    int n = 0;
     t = b + s->VirtualAddress;
     if (s->Misc.VirtualSize < 1024) return 0;
     end = t + s->Misc.VirtualSize - 64;
-    for (p = t; p < end; p++) {
-        for (i = 0; i < 23 && (sig[i] < 0 || p[i] == sig[i]); i++) ;
-        if (i == 23 && p[11] == p[8] && p[18] == p[8]) { at_prepare = (DWORD)p; n++; }
+    for (p = t + 32; p < end; p++) {
+        if (!same(p, sig, 14) || p[2] != p[9] || p[-1] != p[2]) continue;
+        if (same(p - 9, head, 9)) q = p - 9;
+        else if (same(p - 27, checked, 27)) q = p - 27;
+        else continue;
+        at_prepare = (DWORD)q;
+        at_copy = (DWORD)p + 18 + *(int *)(p + 14);
+        n++;
     }
     if (n != 1) return 0;
-    at_copy = at_prepare + 27 + *(int *)(at_prepare + 23);
     for (n = 0, p = t; p < end; p++) {
         if (*p != 0xe8 || (DWORD)p + 5 + *(int *)(p + 1) != at_prepare) continue;
         n++;
@@ -254,8 +266,8 @@ int engine_find(void) {
     find_measure(t, end);
     /* الرسم يتوقف عند موضعين: انتظار يعمل (wait > 0)، وموضع حرف زاد على (int)typed + بدايته */
     for (p = (BYTE *)at_draw; p < (BYTE *)at_draw + 0x1800 && p < end; p++) {
-        if (p[0] == 0x83 && p[1] >= 0xb8 && p[1] <= 0xbb && !p[6] && p[7] == 0x7e && p[15] == 0x8b
-            && *(DWORD *)(p + 17) == *(DWORD *)(p + 2) - 4) wait_at = *(DWORD *)(p + 2);
+        if (p[0] == 0x83 && p[1] >= 0xb8 && p[1] <= 0xbb && !p[6] && p[7] == 0x7e)
+            for (q = p + 12; q <= p + 15; q += 3) if (*q == 0x8b && *(DWORD *)(q + 2) == *(DWORD *)(p + 2) - 4) wait_at = *(DWORD *)(p + 2);
         if (wait_at && p[0] == 0xdd && p[1] >> 3 == 0x10 && p[6] == 0xe8 && *(DWORD *)(p + 2) < wait_at)
             for (q = p + 11; q < p + 24; q++) if (q[0] == 3 && q[1] >> 6 == 2 && *(DWORD *)(q + 2) == wait_at + 0x10) typed_at = *(DWORD *)(p + 2);
     }

@@ -102,17 +102,27 @@ __asm__(".intel_syntax noprefix\n.text\n"
 #ifdef UNKNOWN
         "nop\n"
         ".byte 0x55,0x8b,0xec,0x83,0xec,0x08,0x89,0x4d,0xfc,0x8b,0x45,0xfc,0x83,0xc0,0x1c,0x50,0x90,0x8b,0x4d,0xfc,0x83,0xc1,0x38\n"
+#elif defined(CHECKED)
+        ".byte 0x55,0x8b,0xec,0x83,0xec,0x10,0x57,0x51,0x8d,0x7d,0xf0,0xb9,4,0,0,0,0xb8,0xcc,0xcc,0xcc,0xcc,0xf3,0xab,0x59,0x89,0x4d,0xfc\n"
+        ".byte 0x8b,0x45,0xfc,0x83,0xc0,0x1c,0x50,0x8b,0x4d,0xfc,0x83,0xc1,0x38\n"
 #else
         ".byte 0x55,0x8b,0xec,0x83,0xec,0x08,0x89,0x4d,0xfc,0x8b,0x45,0xfc,0x83,0xc0,0x1c,0x50,0x8b,0x4d,0xfc,0x83,0xc1,0x38\n"
 #endif
         "call _copy_\n"
         "push dword ptr [ebp-4]\ncall _prepare_body\nadd esp,4\n"
+#ifdef CHECKED
+        "pop edi\n"
+#endif
         ".byte 0x8b,0xe5,0x5d,0xc3\n"
         "_copy_: jmp _copy_str_\n"
         "_draw_:\n"
         ".byte 0x55,0x8b,0xec,0x6a,0xff,0x68,0,0,0,0\n"
         "sub esp,8\nmov [ebp-16],ecx\n"
+#ifdef CHECKED
+        "jmp 2f\n.byte 0x83,0xb8,0xe8,0,0,0,0,0x7e,0x19,0x8b,0x4d,0xec,0x8b,0x91,0xe4,0,0,0\n"
+#else
         "jmp 2f\n.byte 0x83,0xba,0xe8,0,0,0,0,0x7e,0x1f,0x8b,0x85,0x90,0xfd,0xff,0xff,0x8b,0x88,0xe4,0,0,0\n"
+#endif
         ".byte 0xdd,0x81,0x88,0,0,0,0xe8,0,0,0,0,0x8b,0x95,0,0,0,0,0x03,0x82,0xf8,0,0,0\n2:"
         "push ecx\ncall _differs\nadd esp,4\ntest eax,eax\njz 1f\n"
         "mov ecx,[ebp-16]\ncall _prepare_\n"
@@ -120,7 +130,11 @@ __asm__(".intel_syntax noprefix\n.text\n"
         ".byte 0x8b,0xe5,0x5d\nret " STR(ARGS) "\n"
         /* قياس النص: منها ومن نداءاتها يُعرف أين تحفظ الصورة مقاسها */
         "_measure_:\n"
+#ifdef CHECKED
+        ".byte 0x55,0x8b,0xec,0x83,0xec,0x08,0x56,0xc7,0x45,0xf8,0xcc,0xcc,0xcc,0xcc,0xc7,0x45,0xfc,0xcc,0xcc,0xcc,0xcc,0x89,0x4d,0xf8\n"
+#else
         ".byte 0x55,0x8b,0xec,0x83,0xec,0x08,0x56,0x89,0x4d,0xf8\n"
+#endif
 #if ARGS == 0x1c
         "fld1\nsub esp,8\nfstp qword ptr [esp]\n"
 #endif
@@ -168,6 +182,19 @@ static int in_font(Ranges f, HDC d, WCHAR w) {
     return found;
 }
 
+#ifdef CHECKED
+/* منذ 2.255: دوال الرسم أيضاً بعناوين تُؤخذ وقت التشغيل وتبقى في بيانات المحرك، لا مستوردة */
+static DWORD(WINAPI *volatile outline_at)(HDC, UINT, UINT, LPGLYPHMETRICS, DWORD, LPVOID, const MAT2 *);
+static BOOL(WINAPI *volatile text_at)(HDC, int, int, LPCWSTR, int);
+static BOOL(WINAPI *volatile extent_at)(HDC, LPCWSTR, int, LPSIZE);
+static void(WINAPI *volatile quit_at)(int);
+#define PostQuitMessage quit_at
+#define GetGlyphOutlineW outline_at
+#define TextOutW text_at
+#undef GetTextExtentPoint32W
+#define GetTextExtentPoint32W extent_at
+#endif
+
 int main(void) {
     static Text text[8];
     static char line[40000], was[20000];
@@ -179,6 +206,12 @@ int main(void) {
     HFONT latin = CreateFontW(-100, 0, 0, 0, 400, 0, 0, 0, DEFAULT_CHARSET, 0, 0, 0, 0, L"Arial");
     SelectObject(d, font);
     ranges_early = ranges_find();
+#ifdef CHECKED
+    outline_at = (void *)GetProcAddress(GetModuleHandleW(L"gdi32.dll"), "GetGlyphOutlineW");
+    text_at = (void *)GetProcAddress(GetModuleHandleW(L"gdi32.dll"), "TextOutW");
+    quit_at = (void *)GetProcAddress(LoadLibraryW(L"user32.dll"), "PostQuitMessage");
+    extent_at = (void *)GetProcAddress(GetModuleHandleW(L"gdi32.dll"), "GetTextExtentPoint32W");
+#endif
     setvbuf(stdout, 0, _IONBF, 0);
     for (i = 0; i < 8; i++) text[i].shown.cap = text[i].source.cap = text[i].drawn.cap = 15;
     if (!f || !timeGetTime()) return 2;

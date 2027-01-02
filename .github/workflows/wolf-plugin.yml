@@ -9,12 +9,16 @@ on:
       - "wolf-plugin/**"
       - "!wolf-plugin/build/**"
       - "src/engines/system4.py"      # جدول الرموز المحجوزة للعربية
+      - "src/engines/wolf_live.py"
+      - "src/runners/steam_windows.py"   # سجل Steam لـ Windows على Mac
       - ".github/workflows/wolf-plugin.yml"
   pull_request:
     paths:
       - "wolf-plugin/**"
       - "!wolf-plugin/build/**"
       - "src/engines/system4.py"      # جدول الرموز المحجوزة للعربية
+      - "src/engines/wolf_live.py"
+      - "src/runners/steam_windows.py"   # سجل Steam لـ Windows على Mac
       - ".github/workflows/wolf-plugin.yml"
   workflow_dispatch:
 
@@ -56,7 +60,9 @@ jobs:
         env:
           WINEARCH: win32
           WINEPREFIX: ${{ runner.temp }}/wineprefix   # Wine يرفض مجلداً أبوه ليس ملكه، مثل /tmp
-        run: /tmp/py/bin/python wolf-plugin/test/run.py out
+        run: |
+          /tmp/py/bin/python wolf-plugin/test/run.py out
+          /tmp/py/bin/python wolf-plugin/test/program.py out
       - uses: actions/upload-artifact@v4
         with:
           name: wolf-plugin
@@ -80,6 +86,7 @@ jobs:
           path: out
       - run: python -m pip install -q fonttools
       - run: python wolf-plugin/test/run.py out
+      - run: python wolf-plugin/test/program.py out
 
   save:
     name: حفظ الإضافة المفحوصة

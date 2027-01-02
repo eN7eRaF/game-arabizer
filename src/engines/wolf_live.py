@@ -410,8 +410,6 @@ def wolf_live_roots(path):
 def wolf_live_why_not(root):
     """لماذا لا تعمل الترجمة أثناء اللعب في هذه اللعبة، أو "" إن كانت تعمل. الشك = لا نضع شيئاً."""
     import struct
-    if os.name == "nt":
-        return "لم تُجرَّب بعد على Windows"
     exe = next((os.path.join(root, n) for n in sorted(os.listdir(root)) if n.lower() == "game.exe"), None)
     if not exe:
         return "لا يوجد Game.exe"
@@ -460,6 +458,7 @@ def install_wolf_live(info, log=print):
     _wl_write_ini(root)
     wolf_live_reset(root)
     shutil.copyfile(dll, os.path.join(root, "winmm.dll"))
+    proton_dll_override(root, ["winmm"], log)  # Steam Deck: تعمل ولو فُتحت اللعبة من Steam والبرنامج مغلق
     log("WOLF: أُضيفت الترجمة أثناء اللعب")
     return True
 

@@ -140,9 +140,9 @@ int font_start(const WCHAR *file, const WCHAR *face) {
     path_near_game(p, file);
     if (!*face || !AddFontResourceExW(p, FR_PRIVATE, 0)) { logf_("font file %lu", GetLastError()); return 0; }
     lstrcpynW(our_face, face, LF_FACESIZE);
-    real_outline = hook_import("GDI32.dll", "GetGlyphOutlineW", my_outline);
-    real_text = hook_import("GDI32.dll", "TextOutW", my_text);
-    real_extent = hook_import("GDI32.dll", "GetTextExtentPoint32W", my_extent);
+    real_outline = hook_api("GDI32.dll", "GetGlyphOutlineW", my_outline);
+    real_text = hook_api("GDI32.dll", "TextOutW", my_text);
+    real_extent = hook_api("GDI32.dll", "GetTextExtentPoint32W", my_extent);
     /* المحرك يأخذ عنوانها وقت التشغيل: قد يكون أخذه قبلنا فنبدّله في بياناته، أو يأخذه بعدنا */
     real_ranges = (void *)GetProcAddress(GetModuleHandleW(L"gdi32.dll"), "GetFontUnicodeRanges");
     real_address = GetProcAddress;
