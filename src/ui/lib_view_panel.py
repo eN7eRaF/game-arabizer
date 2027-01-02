@@ -41,10 +41,7 @@ class LibViewPanel(GlassFilters):
         self.setFixedWidth(260)
         self.adjustSize()
         self.place()
-        QtWidgets.QApplication.instance().installEventFilter(self)
-        self.show()
-        self.raise_()
-        self.opts[self.main.lib_view_now()[0]].setFocus(Qt.FocusReason.PopupFocusReason)
+        self.pop(self.opts[self.main.lib_view_now()[0]])
 
     def sync(self):
         """ما اختير الآن، من اللوحة أو من لوحة المفاتيح."""
@@ -56,12 +53,6 @@ class LibViewPanel(GlassFilters):
         self.size_.setValue(size)
         for w in list(self.opts.values()) + [self.size_]:
             w.blockSignals(False)
-
-    def close_panel(self):
-        back = self.isAncestorOf(QtWidgets.QApplication.focusWidget() or self.anchor)
-        super().close_panel()
-        if back:
-            self.anchor.setFocus()
 
 
 def lib_view_keys(i):

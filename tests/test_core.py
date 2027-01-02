@@ -4850,7 +4850,7 @@ class OneAppEventFilter(unittest.TestCase):
     def test_only_app_events_and_open_panels(self):
         src = _read(os.path.join(H.REPO, "arabizer.py"))
         n = len(re.findall(r"(?:QApplication\.instance\(\)|\bapp)\.installEventFilter\(", src))
-        self.assertEqual(n, 4, "مرشّح جديد على كل البرنامج: استعمل app_events.add(self, أنواعه)")  # هو، وثلاث لوحات ما دامت مفتوحة
+        self.assertEqual(n, 3, "مرشّح جديد على كل البرنامج: استعمل app_events.add(self, أنواعه)")  # هو، ولوحتان ما دامتا مفتوحتين (GlassFilters.pop وغيرها)
 
 
 class SettingsSaveWhileRead(unittest.TestCase):
@@ -11625,6 +11625,19 @@ class StoreCard(unittest.TestCase):
         self._patch("store_installed_map", lambda: {"gog:0": a, "gog:1": b})
         self._patch("lib_load", lambda: [{"path": a, "name": "G0", "done": 5}])
         self.assertEqual(APP.store_counts(["gog"]), {"gog": {"games": 5, "here": 2, "ar": 1}})
+
+    def test_hidden_cards_of_old_button(self):
+        """من أخفى البطاقات كلها بزر الإصدار السابق تبقى مخفية، ثم يُظهر واحدة وحدها."""
+        kinds = ["steam", "gog", "epic"]
+        self.assertEqual(APP.cards_hidden({}, kinds), [])
+        c = {"steam_card": False}
+        self.assertEqual(APP.cards_hidden(c, kinds), kinds)
+        APP.cards_hidden_put(c, kinds, "gog", False)
+        self.assertEqual(c, {"cards_hidden": ["steam", "epic"]})
+        APP.cards_hidden_put(c, kinds, "gog", True)
+        APP.cards_hidden_put(c, kinds, "gog", True)
+        self.assertEqual(APP.cards_hidden(c, kinds), kinds)
+        self.assertEqual(APP.cards_hidden({"cards_hidden": "x"}, kinds), [])
 
     def test_epic_asks_about_each_game_once(self):
         """قائمة Epic تُجلب كل ساعة والبطاقة ظاهرة، ولكل لعبة طلب: ما عُرف لا يُسأل عنه ثانية، ولا يضيع اسمه إن انقطع."""

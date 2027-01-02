@@ -84,7 +84,7 @@ def build_home(self):
     self.main_btn.clicked.connect(lambda *_: add_menu.popup(self.main_btn.mapToGlobal(
         QtCore.QPoint(0, self.main_btn.height() + 6))))
     hdr_box.addWidget(self.main_btn, 0, Qt.AlignmentFlag.AlignVCenter)
-    self.platform_chip = button("", "pillIcon", self.platform_cards_toggle, "حساباتك")
+    self.platform_chip = AccountsRing(self.accounts_open)
     hdr_box.addWidget(self.platform_chip, 0, Qt.AlignmentFlag.AlignVCenter)
     left.addLayout(hdr_box)
     # الحالة والمصدر والترتيب: تُختار من صف التبويبات (build_lib_bar)

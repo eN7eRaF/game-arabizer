@@ -258,17 +258,22 @@ def report_history(self):
 
 
 # ================= لوحة الفلاتر الزجاجية (المكتبة) =================
+def glass_close(self, anchor=None):
+    """يغلق اللوحة المفتوحة. يعيد True إن كانت لوحة anchor نفسه: ضغطة ثانية على الزر تغلقها."""
+    old, self._glass = getattr(self, "_glass", None), None
+    if old is None:
+        return False
+    try:
+        same = old.isVisible() and old.anchor is anchor
+        old.close_panel()
+        return same
+    except RuntimeError:
+        return False
+
+
 def open_glass_filters(self, anchor, groups, after=None):
-    old = getattr(self, "_glass", None)
-    if old is not None:
-        try:
-            if old.isVisible() and old.anchor is anchor:  # ضغطة ثانية على الزر تغلقها
-                old.close_panel()
-                self._glass = None
-                return
-            old.close_panel()
-        except RuntimeError:
-            pass
+    if self.glass_close(anchor):
+        return
     self._glass = GlassFilters(self.centralWidget(), anchor, groups, after)
     after and after()
 

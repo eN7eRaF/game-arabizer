@@ -25,17 +25,8 @@ def lib_view_btn_sync(self):
 
 
 def lib_view_open(self):
-    old = getattr(self, "_glass", None)
-    self._glass = None
-    if old is not None:
-        try:
-            same = old.isVisible() and old.anchor is self.lib_view_btn
-            old.close_panel()
-            if same:  # ضغطة ثانية على الزر تغلقها
-                return
-        except RuntimeError:
-            pass
-    self._glass = LibViewPanel(self.centralWidget(), self.lib_view_btn, self)
+    if not self.glass_close(self.lib_view_btn):
+        self._glass = LibViewPanel(self.centralWidget(), self.lib_view_btn, self)
 
 
 def lib_view_set(self, view=None, size=None):
