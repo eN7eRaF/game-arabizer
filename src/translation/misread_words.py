@@ -246,7 +246,7 @@ def _body_fix(src, tr):
     return tr
 
 
-_WORDS_BAD = re.compile("مشاغب|شقي|مولودية|ترينيداد|وتف|ستفو|الميلاد|الخمسية|بكالوريوس|الصحة العالمية|الماجستير|تجارية|القادم|التالي|المقبل|بعد ذلك|دي[كو]|هرة|حمار|عسل|حصان|تش بي|نائب|نواب|ميجابكسل|م\\.ب|م بي|ميينيكو|ليرة|س بي|الاستشاري|جيل|[جغ]رام|[\\d\\]}]\\s*[زجغ](?![ء-ي])|كومينغ|بلدي")
+_WORDS_BAD = re.compile("حفل|حزب|مشاغب|شقي|مولودية|ترينيداد|وتف|ستفو|الميلاد|الخمسية|بكالوريوس|الصحة العالمية|الماجستير|تجارية|القادم|التالي|المقبل|بعد ذلك|دي[كو]|هرة|حمار|عسل|حصان|تش بي|نائب|نواب|ميجابكسل|م\\.ب|م بي|ميينيكو|ليرة|س بي|الاستشاري|جيل|[جغ]رام|[\\d\\]}]\\s*[زجغ](?![ء-ي])|كومينغ|بلدي")
 
 
 # عدّاد الخبرة في القوائم: «Next 50» و«50 Next» ليست «50 القادمة». العدد رقم أو متغير لعبة
@@ -323,6 +323,74 @@ def _naughty_fix(src, tr):
     return _NAUGHTY_AR.sub(lambda m: m.group(1) + _NAUGHTY_END.get(m.group(2) or "", "بذيئ" + (m.group(2) or "")), tr)
 
 
+# party ← «الفريق» حين يقول السطر نفسه إنها جماعة المغامرين، وإلا بقيت حفلة (قرار المستخدم 2027-01-02)
+_PARTY = re.compile(r"\bpart(?:y|ies)\b", re.I)
+_PARTY_VERB = (r"(?:(?:has|have|had|will|must|can|could|cannot|can't|didn't|did not|doesn't|was|were|is|are|then|quickly|finally|slowly|all|now|also) )*"
+               r"(?:lost|loses|found|finds|rush\w*|scamper\w*|encounter\w*|defeat\w*|approach\w*|stop(?:s|ped)?(?! being)|rest(?:s|ed)|march\w*|travel\w*|walk\w*|enter\w*|head(?:s|ed)|"
+               r"recover\w*|heal\w*|gain(?:s|ed)?|receiv\w*|obtain\w*|attack\w*|flee\w*|fled|escap\w*|surviv\w*|fought|fights?|retreat\w*|advanc\w*|pelted|ambush\w*|surround\w*|"
+               r"reach\w*|reveal\w*|discover\w*|investigat\w*|explor\w*|wiped|has \{|came across|comment|offered|follow\w*|cleared|kicked out|thrown out|put at risk)\b")
+_PARTY_SURE = re.compile(
+    r"\bparty(?:'s|’s)? (?:members?|leader|formation|management|inventory|menu|screen|tab|slots?|size|attack|defen[sc]e|loot|gold|hp|mp|sp|tp|level|wipe|composition|skills?|buffs?)\b"
+    r"|[‘'\"“]party[’'\"”] (?:tab|menu|screen)|\b(?:adventur\w+|search|rescue|hunting|scout\w*|raid\w*|war|landing|boarding|active|current|reserve|battle|hero'?s?|full) part(?:y|ies)\b"
+    r"|\b(?:remove\w*|add(?:ed)?|swap\w*) (?:\S+ ){0,3}(?:from|to|into|in) (?:the |your |my |our )?party\b|^\W*(?:remove from|add to) party\W*$"
+    r"|\b(?:has|have)(?: officially| now)? (?:joined|left) (?:the|your|my|our) party|\bjoin(?:s|ed|ing)? (?:your|my|our) party\b|\] (?:joined|left) the party|\} (?:joined|left) the party|%s (?:joined|left) the party|^\W*joined the party"
+    r"|\bmust be in (?:the|your) party|\bin (?:your|my) party\b(?=.*\b(?:battle|combat|level|skills?)\b)|\bparty (?:is|was|are|made) (?:\w+ )?(?:pelted|up of|wiped)\b"
+    r"|\b(?:the|your|our|my) party " + _PARTY_VERB + r"|\b(?:attack|pummel|ambush|surround|approach|damage|heal|restore|revive|strike|hit)(?:s|e[ds]|ed|ing)? (?:the |your |our )?(?:whole |entire )?party\b"
+    r"|\brest of (?:the|your|our|my) party (?:waited|stood|followed|looked|watched)|\baway from the rest of the party|\bdungeon\b.*\bpart(?:y|ies)\b|\bpart(?:y|ies)\b.*\bdungeon\b", re.I)
+_PARTY_GAME = re.compile(r"\b(?:[HMST]P|monsters?|goblins?|damage|attacks?|battles?|combat|buffs?|relics?|in a fight|allies|ally|quests?|inn|turns?|cast|heals?|inventory)\b|パーティ", re.I)
+_PARTY_FUN = re.compile(
+    r"\b(?:beach|birthday|pool|surprise|welcom\w*|farewell|dinner|cocktail|tea|garden|house|dance|dancing|halloween|christmas|costume|slumber|bachelor\w*|after|orgy|office|engagement|wedding|"
+    r"frat|sex|party (?:dress\w*|time|pooper|pill|planning|decorations?|hat|favors?)|parties|guests?|invit\w+|host\w*|throw(?:s|ing)? (?:a|an|the|this|that|him|her|you|me|us|one)|threw|drinks?|drunk|music|dj|celebrat\w*|festiv\w*|noble\w*|"
+    r"tonight|tomorrow|w(?:ound|ind\w*|inding) down|last night|(?:satur|sun|fri|mon|tues|wednes|thurs)day|weekend|at (?:the|this|a|that|your|my) party|party(?:'s|’s)? (?:over|started)|party (?:is|was|isn't|wasn't) over|class|school|college|balloons?|cake)\b|\b(?:thanks? (?:you )?for|tired of|crash|life of|not|enjoy\w*) the party\b", re.I)
+_PARTY_AR = re.compile(_AR_IN + r"([وف]?[بكل]?(?:ال)?|[وف]?لل)(?:حفل(?:ة|(?=ت[يكهن])|ًا|اً|ا)?|حزب(?:ًا|اً)?)(ت?(?:ي|ك|نا|ها|هم|ه|كم))?(ات)?" + _AR_OUT
+                       + r"( (?:بأكملها|كلها|بكاملها|بأسرها)" + _AR_OUT + r")?")
+_PARTY_SUBJ = re.compile(r"\b(?:the|your|our|my) party (?:" + _PARTY_VERB + r"|[a-z]{2,}ed\b|went|knew|heard|felt|made|took|left|came|can|will)", re.I)
+_PARTY_POLITICS = re.compile(r"\bpolitic\w*|\belect\w*|\bvot(?:e|ing)\w*|\bminister|\bcommunis\w*|\bthird[- ]part|\bcandidate|\bparliament|\bboth parties|\bgovernment", re.I)
+_PARTY_DID = re.compile(_AR_IN + r"([وف]?[ء-ي]{1,6}[ء-ئبت-ي])(ت) (?=(?:ال)?حفل[ةت])|" + _AR_IN + r"([وف]?س?)ت([ء-ي]{2,7}) (?=(?:ال)?حفل[ةت])")
+_PARTY_NOUN = re.compile(r"^(?:[وفبل]?(?:تحت|وقت|بيت|تشكيل|تكوين|تجهيز|تجاه|تقدم|ترتيب|تدريب|تخطيط|تنظيم|توقيت))$")
+_PARTY_ADJ = {"مكونة": "مكون", "مؤلفة": "مؤلف", "بها": "به", "التي": "الذي", "نفسها": "نفسه", "المعتادة": "المعتاد", "كاملة": "كامل", "الكاملة": "الكامل",
+              "صغيرة": "صغير", "الصغيرة": "الصغير", "كبيرة": "كبير", "الكبيرة": "الكبير", "قوية": "قوي", "جديدة": "جديد", "الجديدة": "الجديد",
+              "مغامرة": "مغامرين", "مداهمة": "مداهمة"}
+
+
+def _party_sure(src, tr):
+    """هل يقول السطر نفسه إن party جماعة اللاعب لا حفلة؟"""
+    if re.search(r"\bpart(?:y|ies) (?:pill|dress|time|pooper)|\w/\w", src, re.I) and not _PARTY_SURE.search(src):
+        return False
+    if _PARTY_SURE.search(src):
+        return True
+    if _PARTY_FUN.search(src):
+        return False
+    if "حزب" in tr and re.search(r"\b(?:the|your|our|my|his|her|'s) party\b", src, re.I) and not _PARTY_POLITICS.search(src):
+        return True  # «الحزب» بلا كلام سياسة خطأ دائماً
+    return any(_PARTY.search(x) and _PARTY_GAME.search(x) for x in re.split(r"[.!?\n]", src))
+
+
+def _party_verb(m):
+    word = m.group(0).strip()
+    if _PARTY_NOUN.match(word):
+        return m.group(0)
+    return m.group(1) + " " if m.group(2) else m.group(3) + "ي" + m.group(4) + " "
+
+
+def _party_fix(src, tr):
+    """party «الفريق» لا «الحفلة» ولا «الحزب»، والفعل والتوكيد قبلها وبعدها بالمذكر."""
+    if not ("حفل" in tr or "حزب" in tr) or not _PARTY.search(src) or not _party_sure(src, tr):
+        return tr
+    if _PARTY_SUBJ.search(src):
+        tr = _PARTY_DID.sub(_party_verb, tr)
+    tr = re.sub(r"(فقد|خسر)ت (?=(?:ال)?حفل[ةت])", r"\1 ", tr)
+
+    def one(m):
+        if m.group(3):
+            return m.group(0)
+        tail = {"بأكملها": " بأكمله", "كلها": " كله", "بكاملها": " بكامله", "بأسرها": " بأسره"}.get((m.group(4) or "").strip(), "")
+        return m.group(1) + "فريق" + (m.group(2) or "").lstrip("ت") + ("ًا" if re.search(r"(?:ًا|اً)$", m.group(0)) else "") + tail
+    fem = bool(re.search(r"حفل[ةت]", tr))
+    tr = re.sub(_AR_IN + r"((?:[وف]?[بكل])?(?:ال)?|[وف]?لل)حفلات" + _AR_OUT, r"\1فرق", _PARTY_AR.sub(one, tr))
+    return re.sub(r"(فريق(?:ك|ي|نا|ها|ه)?) ([ء-ي]+)" + _AR_OUT, lambda m: m.group(1) + " " + _PARTY_ADJ.get(m.group(2), m.group(2)), tr) if fem else tr
+
+
 def words_fix(src, tr):
     """الترجمة وقد صُحّح فيها ما قرأه المترجم معنى آخر، والباقي كما هو."""
     if not isinstance(tr, str) or not isinstance(src, str):
@@ -342,7 +410,7 @@ def words_fix(src, tr):
     if _G_SRC.search(src) and not _G_NOT.search(src):
         out = re.sub(r"(⟧)(\s*)(?:[جغ]رام(?:ًا|اً|ا)?|[زجغ])(?![%s])" % _AR_L, r"\1\2G", _G_BAD.sub(r"\1G", out))
     out = _body_fix(src, _my_fix(src, _brand_fix(src, _cum_fix(src, out))))
-    out = _naughty_fix(src, out)
+    out = _party_fix(src, _naughty_fix(src, out))
     out = _order_fix(protect(src)[0], out) if order else out
     out = _stammer_fix(src, out) if stammer else out
     return tr if out == masked else _sound_back(out, toks)

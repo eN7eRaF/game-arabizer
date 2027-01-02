@@ -8182,6 +8182,19 @@ class MisreadWords(unittest.TestCase):
         for src, tr in (("A naughty imp follows us", "عفريت مشاغب يتبعنا"), ("You little troublemaker", "أيها المشاغب الصغير"), ("You're a brat.", "أنت شقي."), ("The naughty child", "الطفل المشاغب"), ("Study harder, naughty boy", "ادرس أكثر أيها الولد المشاغب")):
             self.assertEqual(APP.saved_fix(src, tr), tr, src)
 
+    def test_party(self):
+        for src, old, new in (("Remove from Party", "إزالة من الحفلة", "إزالة من الفريق"), ("The party lost 5 HP!", "فقدت الحفلة 5 HP!", "فقد الفريق 5 HP!"),
+                              ("{0} joined the party!", "{0} انضم للحفلة!", "{0} انضم للفريق!"), ("The Monster has joined your party.", "لقد انضم الوحش إلى حفلتك.", "لقد انضم الوحش إلى فريقك."),
+                              ("Heals the entire party.", "يشفي الحفلة بأكملها.", "يشفي الفريق بأكمله."), ("The party stopped at the gate.", "توقفت الحفلة عند البوابة.", "توقف الفريق عند البوابة."),
+                              ("Those not currently in my party.", "ليسوا في حزبي حاليًا.", "ليسوا في فريقي حاليًا."), ("Eventually, the party will reach the gate.", "ستصل الحفلة إلى البوابة.", "سيصل الفريق إلى البوابة."),
+                              ("Do we start a search party?", "هل نبدأ حفلة بحث؟", "هل نبدأ فريق بحث؟")):
+            self.assertEqual(APP.saved_fix(src, old), new, src)
+            self.assertEqual(APP.saved_fix(src, new), new, src)
+        for src, tr in (("Thanks for the party!", "شكرا على الحفلة!"), ("This is my kind of party.", "هذا هو نوع حفلتي."), ("You all showed up for my party!", "حضرتم لحفلتي!"),
+                        ("Beach party: Finale", "حفلة الشاطئ: النهاية"), ("I'll join the party tonight", "سأنضم إلى الحفلة الليلة"), ("The party isn't over.", "الحفلة لم تنته."),
+                        ("Vote for the party!", "صوّت للحزب!"), ("They throw a party after the battle", "يقيمون حفلة بعد المعركة"), ("A concert", "حفل موسيقي")):
+            self.assertEqual(APP.saved_fix(src, tr), tr, src)
+
     def test_order_alone(self):
         for src, old, new in (("Sit.", "يجلس.", "اجلس."), ("Come. Let's talk.", "يأتي. لنتحدث.", "تعال. لنتحدث."), ("See? I knew it.", "يرى؟ كنت أعرف.", "أرأيت؟ كنت أعرف."),
                               ("I know. Sit.", "أعرف. يجلس.", "أعرف. اجلس."), ("Close. You remember.", "يغلق. تتذكر.", "قريب. تتذكر."), ("*Look!*", "*ينظر!*", "*انظر!*")):
