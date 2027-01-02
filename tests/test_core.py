@@ -8386,6 +8386,21 @@ label start:
             else:
                 self.assertFalse(any("\\ac" in x for x in out))
 
+    def test_marks_drawn_with_their_letter(self):
+        """RPG Maker MV يرسم حرفاً حرفاً: التنوين كان يُرسم وحده فوق الحرف التالي («عاًما»)."""
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("بلا node")
+        live = APP.RPGM_LIVE_JS.replace("__PORT__", "1").replace("__MODE__", "x").replace("__WRAP__", "0").replace("__NAMES__", "{}")
+        js = """var window=globalThis,drawn=[];setInterval=function(){};function Bitmap(){};Bitmap.prototype.drawText=function(t){drawn.push(t)};
+function Window_Base(){this.contents=new Bitmap()};Window_Base.prototype.processNormalCharacter=function(ts){this.contents.drawText(ts.text[ts.index++])};
+%s;var w=new Window_Base(),ts={text:%s,index:0};while(ts.index<ts.text.length)w.processNormalCharacter(ts);console.log(JSON.stringify(drawn));"""
+        text = APP.arabize("عامًا a", "reshape_reverse")
+        out = subprocess.run([node, "-e", js % (live, json.dumps(text))], capture_output=True, text=True, encoding="utf-8", timeout=60)
+        drawn = [x.replace("\u202d", "") for x in json.loads(out.stdout)]
+        self.assertEqual("".join(drawn), text)
+        self.assertEqual([x for x in drawn if "\u064b" in x], ["\ufee3\u064b"])
+
     def test_namebox_side_letter(self):
         """‎\\nl<Man>‎ صندوق اسم لا سطر جديد: كان الاسم يظهر وسط الجملة ولونه يمتد. واسمه يُترجم أثناء اللعب."""
         tag = "\\nl<\\fb\\cc[#ffdd46]Man>"

@@ -312,8 +312,20 @@ RPGM_LIVE_JS = r"""// Arabizer_Live.js — أضافه معرّب الألعاب:
     // كل نص يُرسم (القوائم ونصوص الإضافات): يُترجم في الخلفية ثم تُحدَّث النوافذ
     if (typeof Bitmap !== "undefined") {
         var _draw = Bitmap.prototype.drawText;
-        var PF = /[\uFB50-\uFDFF\uFE70-\uFEFF]/;
+        var PF = /[\uFB50-\uFDFF\uFE70-\uFEFF]/, MARK = "";
+        // RPG Maker MV يرسم الرسالة حرفاً حرفاً، فيُرسم التنوين والشدة وحدهما فوق الحرف التالي («عاًما»): يُرسمان مع حرفهما
+        if (typeof Window_Base !== "undefined" && Window_Base.prototype.processNormalCharacter && !Window_Base.prototype.flushTextState) {
+            var _pnc = Window_Base.prototype.processNormalCharacter;
+            Window_Base.prototype.processNormalCharacter = function (ts) {
+                var m = ts && typeof ts.text === "string" ? /^[\uFB50-\uFDFF\uFE70-\uFEFF]([\u064B-\u065F\u0670]+)/.exec(ts.text.substr(ts.index, 8)) : null;
+                if (!m) { return _pnc.apply(this, arguments); }
+                ts.text = ts.text.slice(0, ts.index + 1) + ts.text.slice(ts.index + m[0].length);
+                MARK = m[1];
+                try { return _pnc.apply(this, arguments); } finally { MARK = ""; }
+            };
+        }
         Bitmap.prototype.drawText = function (text) {
+            if (MARK && typeof text === "string" && text.length === 1) { arguments[0] = text + MARK; }
             if (typeof text === "string" && text.length > 1) { arguments[0] = tr(text, false); }
             // العربي مجهّز مسبقاً بترتيب العرض ويبدأ كل سطر بـ LRO. إضافات الرسائل التي تعيد لفّ الأسطر
             // (VisuMZ MessageCore في Futa Concoction) تبدأ سطراً جديداً بلا LRO فيقلبه المتصفح ثانية: نضيفه لكل جزء يُرسم
