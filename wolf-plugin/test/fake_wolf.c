@@ -3,6 +3,7 @@
    T <رقم الكائن> <نص بالست عشري>   ضع هذا النص الأصلي في الكائن
    D <رقم الكائن>                  ارسم إطاراً واطبع ما ظهر
    W <رقم الكائن> <ملي ثانية>      ارسم كل 5 ملي ثانية حتى يتغير المعروض أو ينتهي الوقت
+   P <رقم الكائن>                  مقاس الصورة التي فيها النص: العرض والارتفاع، كل واحد مرتين (بداية الحركة ونهايتها)
    M <رقم الكائن> <رقم آخر>        انقل الكائن إلى مكان آخر في الذاكرة كما يفعل محرك 2.20
    G <رمز الحرف بالست عشري>        عرض الحرف كما ترسمه GDI
    R <رمز الحرف بالست عشري>        هل يجده المحرك في خط لاتيني؟ ما لا يجده في نطاقات الخط لا يرسمه */
@@ -19,8 +20,8 @@
 #define THISCALL __attribute__((thiscall))
 
 typedef struct { DWORD proxy; union { char in[16]; char *out; } u; DWORD n, cap; } Str;
-typedef struct { Str shown, source, drawn; char gap[0xf4 - 3 * 28]; int width; } Text;
-typedef char offsets[sizeof(Str) == 28 && sizeof(Text) == 0xf8 ? 1 : -1];
+typedef struct { Str shown, source, drawn; char gap[0xf4 - 3 * 28]; int width; char gap2[0x1b8 - 0xf8]; int size[4]; } Text;
+typedef char offsets[sizeof(Str) == 28 && sizeof(Text) == 0x1c8 ? 1 : -1];
 #define CHARS(s) ((s)->cap >= 16 ? (s)->u.out : (s)->u.in)
 
 static void set(Str *s, const char *t, DWORD n) {
@@ -57,6 +58,14 @@ int draw_body(Text *o, const DWORD *a) {
     return 7;
 }
 
+/* قياس النص كما في المحرك: يُنادى الرسم بلا رسم، ثم يُحسب المقاس */
+void size_body(Text *o, int *w, int *h) {
+    DWORD i;
+    *w = o->width;
+    *h = 20;
+    for (i = 0; i < o->shown.n; i++) if (CHARS(&o->shown)[i] == '\n') *h += 20;
+}
+
 /* بداية كل دالة بالبايتات التي يولّدها مترجم المحرك نفسه */
 __asm__(".intel_syntax noprefix\n.text\n"
         "_prepare_:\n"
@@ -77,8 +86,26 @@ __asm__(".intel_syntax noprefix\n.text\n"
         "mov ecx,[ebp-16]\ncall _prepare_\n"
         "1: lea eax,[ebp+8]\npush eax\npush dword ptr [ebp-16]\ncall _draw_body\nadd esp,8\n"
         ".byte 0x8b,0xe5,0x5d\nret " STR(ARGS) "\n"
+        /* قياس النص: منها ومن نداءاتها يُعرف أين تحفظ الصورة مقاسها */
+        "_measure_:\n"
+        ".byte 0x55,0x8b,0xec,0x83,0xec,0x08,0x56,0x89,0x4d,0xf8\n"
+#if ARGS == 0x1c
+        "fld1\nsub esp,8\nfstp qword ptr [esp]\n"
+#endif
+        "fld1\nsub esp,8\nfstp qword ptr [esp]\nfld1\nsub esp,8\nfstp qword ptr [esp]\n"
+        ".byte 0x6a,0x00,0x8b,0x4d,0xf8\ncall _draw_\n"
+        ".byte 0x8b,0x45,0x0c,0xc7,0x00,0,0,0,0,0x8b,0x4d,0x08,0xc7,0x01,0,0,0,0\n"
+        "push [ebp+12]\npush [ebp+8]\npush [ebp-8]\ncall _size_body\nadd esp,12\n"
+        ".byte 0x5e,0x8b,0xe5,0x5d\nret 8\n"
+        /* الصورة: النص بعد 8 بايت من بدايتها، ومقاسها بعده */
+        "_picture_:\n"
+        ".byte 0x55,0x8b,0xec,0x83,0xec,0x40,0x89,0x4d,0xc4\n"
+        ".byte 0x8d,0x55,0xf0,0x52,0x8d,0x45,0xec,0x50,0x8b,0x4d,0xc4,0x83,0xc1,0x08\ncall _measure_\n"
+        ".byte 0x8b,0x4d,0xc4,0x8b,0x55,0xec,0x89,0x91,0xc0,1,0,0,0x8b,0x45,0xc4,0x8b,0x4d,0xf0,0x89,0x88,0xc8,1,0,0\n"
+        ".byte 0x8b,0x4d,0xc4,0x8b,0x55,0xec,0x89,0x91,0xc4,1,0,0,0x8b,0x45,0xc4,0x8b,0x4d,0xf0,0x89,0x88,0xcc,1,0,0\n"
+        ".byte 0x8b,0xe5,0x5d,0xc3\n"
         ".att_syntax\n");
-extern char draw_[] __asm__("_draw_");
+extern char draw_[] __asm__("_draw_"), picture_[] __asm__("_picture_");
 
 static int paint(Text *o, DWORD on) {
 #if ARGS == 0x1c
@@ -143,6 +170,8 @@ int main(void) {
             text[(line[4] - '0') & 7] = *o;
             memset(o, 0, sizeof *o);
             o->shown.cap = o->source.cap = o->drawn.cap = 15;
+        } else if (line[0] == 'P') {
+            printf("P %ld %d %d %d %d\n", (long)(o - text), o->size[0], o->size[1], o->size[2], o->size[3]);
         } else if (line[0] == 'T') {
             static char raw[20000];
             for (k = 0; hex[2 * k] > ' '; k++) { unsigned v; sscanf(hex + 2 * k, "%2x", &v); raw[k] = (char)v; }
@@ -156,7 +185,7 @@ int main(void) {
             ms = line[0] == 'W' ? atoi(hex) : 0;
             strcpy(was, "");
             /* كالمحرك: القياس مرة حين يوضع النص (منه يُحسب المربع)، ثم الرسم وحده كل إطار */
-            if (differs(o) && paint(o, 0) != 7) return 3;
+            if (differs(o)) ((void(THISCALL *)(char *))picture_)((char *)o - 8);
             for (;;) {
                 DWORD t1 = timeGetTime();
                 if (paint(o, 1) != 7) { printf("bad return\n"); return 3; }
@@ -175,6 +204,7 @@ int main(void) {
         }
     }
     timeEndPeriod(1);
+    Sleep(500);     /* لعبة تُغلق في أول أجزاء من الثانية يُسقطها Wine أحياناً وخيوط الإضافة ما زالت تبدأ، ولا لعبة حقيقية كذلك */
     printf("end\n");
     return 0;
 }
