@@ -165,6 +165,13 @@ class JsonHandler(Handler):
 
     def write(self, path, out_path, tr):
         data, txt, bom = self._load(path)
+        self._put(data, tr)
+        compact = "\n" not in txt.strip()
+        out = json.dumps(data, ensure_ascii=False, indent=None if compact else 2,
+                         separators=(",", ":") if compact else None)
+        _write_text(out_path, out, bom)
+
+    def _put(self, data, tr):
         for p, _ in list(self._walk(data, [])):
             pid = json.dumps(p, ensure_ascii=False)
             if pid in tr:
@@ -172,10 +179,6 @@ class JsonHandler(Handler):
                 for k in p[:-1]:
                     node = node[k]
                 node[p[-1]] = tr[pid]
-        compact = "\n" not in txt.strip()
-        out = json.dumps(data, ensure_ascii=False, indent=None if compact else 2,
-                         separators=(",", ":") if compact else None)
-        _write_text(out_path, out, bom)
 
 
 # ---------- RPG Maker MV / MZ ----------
@@ -253,6 +256,17 @@ def _join_split_words(text, vocab):
     return "".join(parts)
 
 
+def _rpgm_manual(path):
+    """ما كتبه اللاعب بيده لهذه اللعبة: سطر عدّله لا يُضم إلى غيره، فلا يضيع تعديله."""
+    d = os.path.dirname(os.path.abspath(path))
+    for _ in range(6):
+        got = manual_load(d)
+        if got or os.path.dirname(d) == d:
+            return got
+        d = os.path.dirname(d)
+    return {}
+
+
 class RpgMakerHandler(JsonHandler):
     name = "RPG Maker MV/MZ"
 
@@ -260,6 +274,7 @@ class RpgMakerHandler(JsonHandler):
         self.one_line = set()  # معرّفات نصوص السطر الواحد: لا تُلف عند الكتابة
         self._labels = False
         self._vocab = frozenset()
+        self._joined = {}  # معرّف أول سطر ← معرّفات الأسطر التي ضُمّت إليه
 
     def _load(self, path):
         data, txt, bom = JsonHandler._load(self, path)
@@ -313,7 +328,42 @@ class RpgMakerHandler(JsonHandler):
             pre, core, post = self._slot(code, v)
             if core.strip() and v.strip().lower() not in assets and (core == v or looks_translatable(core)):
                 out.append((json.dumps(p, ensure_ascii=False), code, pre, core, post))
+        return self._join_rows(path, out)
+
+    def _join_rows(self, path, rows):
+        """جملة قُسمت على سطرين (أمران 401 متتاليان) تُترجم جملة واحدة: «pray that the guild / doesn't have…» صار معناها عكسه."""
+        self._joined, out, i = {}, [], 0
+        mine = _rpgm_manual(path) if any(r[1] in (401, 405) for r in rows) else {}
+        while i < len(rows):
+            j, at = i + 1, json.loads(rows[i][0])
+            while rows[i][1] in (401, 405) and j < len(rows) and rows[j][1] == rows[i][1] and \
+                    json.loads(rows[j][0]) == at[:-3] + [at[-3] + j - i] + at[-2:]:
+                j += 1
+            run = rows[i:j]
+            if len(run) > 1 and not any("\n" in r[3] or r[3] in mine for r in run):
+                masked, toks = protect("\n".join(r[3] for r in run))
+                text, sizes = join_split_lines(masked)
+                if sizes and sum(sizes) == len(run):
+                    k = 0
+                    for line, n in zip(text.split("\n"), sizes):
+                        if n > 1:
+                            self._joined[run[k][0]] = [r[0] for r in run[k + 1:k + n]]
+                        out.append(run[k][:3] + ((_sound_back(line, toks) if n > 1 else run[k][3]),) + run[k][4:])
+                        k += n
+                    i = j
+                    continue
+            out += run
+            i = j
         return out
+
+    def _put(self, data, tr):
+        JsonHandler._put(self, data, tr)
+        gone = [json.loads(x) for first, rest in self._joined.items() if first in tr for x in rest]
+        for p in sorted(gone, key=lambda p: p[-3], reverse=True):  # السطر الذي ضُمّ كلامه إلى ما قبله
+            node = data
+            for k in p[:-3]:
+                node = node[k]
+            del node[p[-3]]
 
     def extract(self, path):
         rows = self._entries(path, self._load(path)[0])

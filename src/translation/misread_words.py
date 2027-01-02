@@ -4,7 +4,7 @@
 # يمس إلا المقابل الخاطئ نفسه، وإن كان في الأصل ما يبرره (vice، horse، country) تركه.
 
 # ---------- قبل الإرسال ----------
-_CUM_RX = re.compile(r"(?<![\w'’\-])(c+u+m+(?:m+ed|m*i+n+g*|s|m+y)?)(?![\w’\-]|'(?!s\b))(?! laude)", re.I)
+_CUM_RX = re.compile(r"(?<![\w'’\-])(?:c-)*(c+u+m+(?:m+ed|m*i+n+g*|s|m+y)?)(?![\w’\-]|'(?!s\b))(?! laude)", re.I)
 # ما قبلها يدل على أنها اسم («your cum»، «of cum») لا فعل. «her cum» فعل بعد make/let/watch وحدها
 _CUM_NOUN = re.compile(r"(?:\b(?:the|my|your|his|our|their|its|of|hot|warm|sticky|thick|fresh|more|some|any|much|this|that|with|in|into|"
                        r"swallow\w*|drink\w*|taste\w*|eat\w*|lick\w*|drip\w*|leak\w*|pump\w*|shoot\w*|spill\w*|full of)|"
@@ -128,7 +128,40 @@ _V_RULES = [(re.compile(p), r) for p, r in (
     (r"ل%s" % _N, "للمني"), (r"([وفبك]?)%s" % _N, r"\1المني"))]
 
 
+_CUM_LEFT = re.compile(r"(?<![\w'’\-])((?:[cCجسك]-)*)(c+u+m+(?:i+n+g+|s)?)(?![\w'’\-])(?! laude)", re.I)
+_CUM_SHE = re.compile(r"(?:^|\s)(?:هي|[إاأ]نها|الأم|أمك|أمي|والدتك|الفتاة)\s+$")
+
+
+def _cum_left(src, tr):
+    """الكلمة التي تركها المترجم بحروفها («C-Cum؟!»، «هي cums») ← العربية، والتأتأة معها."""
+    masked, toks = protect(tr)
+    kinds = [_cum_kind(src, m) for m in _CUM_RX.finditer(src)]
+    she = re.search(r"\b(?:she|her|mom|mommy|girl)\b", src, re.I) and not re.search(r"\b(?:he|his|him)\b", src, re.I)
+
+    def rep(m):
+        w, before = m.group(2).lower(), masked[:m.start()]
+        if not (m.group(2)[1:].islower() or m.group(2).isupper()):
+            return m.group(0)  # CuM: اسم
+        if w.endswith("s"):
+            to = "تقذف" if she or _CUM_SHE.search(before) else "يقذف"
+        elif re.search(r"(?:^|\s)(?:عن|من|على وشك)\s+$", before):
+            to = "القذف"
+        elif re.search(r"(?:^|\s)كس\S*\s+$", before):
+            to = "يقذف"
+        elif not w.endswith("g") and len(set(kinds)) == 1 and kinds[0] == "n":
+            to = "المني"
+        elif re.search(r"(?:^|\s)أريد\s+$", before):
+            to = "أن أقذف"
+        else:
+            to = "أقذف"
+        return (to[0] + "-") * m.group(1).count("-") + to
+    out = re.sub(r"سأفعل (?=أقذف)", "سوف ", _CUM_LEFT.sub(rep, masked))
+    return _sound_back(re.sub(r"(?<=[تي]قذف) في (?=(?:جميع|كل) )|(?<=[تي]قذف) في (?=(?:على|داخل|في|من) )", " ", out), toks)
+
+
 def _cum_fix(src, tr):
+    if _CUM_LEFT.search(tr) and re.search("[ء-ي]", tr):
+        tr = _cum_left(src, tr)
     dep = _DEP_BAD if _CUM_RX.search(src) and not re.search(r"(?<![A-Za-z])mp(?![A-Za-z])", src, re.I) else _VP_BAD
     vp = not _VP_OK.search(src) and dep.search(tr)
     ing = re.search(r"c+u+m+i+n", src, re.I) and _COMING_BAD.search(tr)
@@ -246,7 +279,7 @@ def _body_fix(src, tr):
     return tr
 
 
-_WORDS_BAD = re.compile("مولودية|ترينيداد|وتف|ستفو|الميلاد|الخمسية|بكالوريوس|الصحة العالمية|الماجستير|تجارية|القادم|التالي|المقبل|بعد ذلك|دي[كو]|هرة|حمار|عسل|حصان|تش بي|نائب|نواب|ميجابكسل|م\\.ب|م بي|ميينيكو|ليرة|س بي|الاستشاري|جيل|[جغ]رام|[\\d\\]}]\\s*[زجغ](?![ء-ي])|كومينغ|بلدي")
+_WORDS_BAD = re.compile("[cC]+[uU]+[mM]|حفل|حزب|مشاغب|شقي|مولودية|ترينيداد|وتف|ستفو|الميلاد|الخمسية|بكالوريوس|الصحة العالمية|الماجستير|تجارية|القادم|التالي|المقبل|بعد ذلك|دي[كو]|هرة|حمار|عسل|حصان|تش بي|نائب|نواب|ميجابكسل|م\\.ب|م بي|ميينيكو|ليرة|س بي|الاستشاري|جيل|[جغ]رام|[\\d\\]}]\\s*[زجغ](?![ء-ي])|كومينغ|بلدي")
 
 
 # عدّاد الخبرة في القوائم: «Next 50» و«50 Next» ليست «50 القادمة». العدد رقم أو متغير لعبة
@@ -306,6 +339,91 @@ def _stammer_fix(src, tr):
     return _STAMMER_AR.sub(rep, tr) if said else tr
 
 
+# naughty ← «بذيء»، أو «داعر» حين يكون السطر جنسياً صريحاً، لا «مشاغب» ولا «شقي» (قرار المستخدم 2027-01-02)، إلا عن طفل أو حيوان أو مخلوق صغير: هناك مشاغبة فعلاً
+_NAUGHTY = re.compile(r"\bnaught(?:y|ier|iest)\b", re.I)
+_NAUGHTY_OK = re.compile(r"\b(?:kid|child|student|pupil|toddler|imp|goblin|pupp|kitt|cat|dog|pet|monkey|santa|nice list|naughty list|corner|brother|sister|daughter|son|school\w*|study\w*|homework|exam|grade|teacher|little (?:girl|boy|one))(?:s|ies|y|en|ren|ten)?\b", re.I)
+_NAUGHTY_AR = re.compile(_AR_IN + r"([وفبكل]?(?:ال)?|[وف]?لل)(?:مشاغب|شقي|أشقي(?=اء))(ة|ون|ين|ات|اء|ًا|اً|ا|ه)?" + _AR_OUT)
+_NAUGHTY_SEX = re.compile(r"\b(?:cocks?|dicks?|puss(?:y|ies)|cunts?|fuck\w*|c+u+m+(?:s|ming|med)?|sluts?|slutty|whores?|bitch\w*|ass(?:es|hole)?|tits?|titties|boobs?|breasts?|nipples?|"
+                          r"clits?|sex\w*|suck\w*|lick\w*|orgasm\w*|horny|naked|nudes?|spank\w*|moan\w*|panties|erection|hard-on|blowjobs?|thrust\w*|penetrat\w*|semen|masturbat\w*)\b", re.I)
+_NAUGHTY_END = {"": "بذيء", "اء": "بذيئين", "ا": "بذيئًا", "اً": "بذيئًا", "ه": "بذيئة"}
+
+
+def _naughty_fix(src, tr):
+    if not _NAUGHTY.search(src) or _NAUGHTY_OK.search(src) or re.search(r"\bbrat|troublemak", src, re.I):
+        return tr
+    if _NAUGHTY_SEX.search(src):
+        return _NAUGHTY_AR.sub(lambda m: m.group(1) + "داعر" + {"اء": "ين", "ه": "ة"}.get(m.group(2), m.group(2) or ""), tr)
+    return _NAUGHTY_AR.sub(lambda m: m.group(1) + _NAUGHTY_END.get(m.group(2) or "", "بذيئ" + (m.group(2) or "")), tr)
+
+
+# party ← «الفريق» حين يقول السطر نفسه إنها جماعة المغامرين، وإلا بقيت حفلة (قرار المستخدم 2027-01-02)
+_PARTY = re.compile(r"\bpart(?:y|ies)\b", re.I)
+_PARTY_VERB = (r"(?:(?:has|have|had|will|must|can|could|cannot|can't|didn't|did not|doesn't|was|were|is|are|then|quickly|finally|slowly|all|now|also) )*"
+               r"(?:lost|loses|found|finds|rush\w*|scamper\w*|encounter\w*|defeat\w*|approach\w*|stop(?:s|ped)?(?! being)|rest(?:s|ed)|march\w*|travel\w*|walk\w*|enter\w*|head(?:s|ed)|"
+               r"recover\w*|heal\w*|gain(?:s|ed)?|receiv\w*|obtain\w*|attack\w*|flee\w*|fled|escap\w*|surviv\w*|fought|fights?|retreat\w*|advanc\w*|pelted|ambush\w*|surround\w*|"
+               r"reach\w*|reveal\w*|discover\w*|investigat\w*|explor\w*|wiped|has \{|came across|comment|offered|follow\w*|cleared|kicked out|thrown out|put at risk)\b")
+_PARTY_SURE = re.compile(
+    r"\bparty(?:'s|’s)? (?:members?|leader|formation|management|inventory|menu|screen|tab|slots?|size|attack|defen[sc]e|loot|gold|hp|mp|sp|tp|level|wipe|composition|skills?|buffs?)\b"
+    r"|[‘'\"“]party[’'\"”] (?:tab|menu|screen)|\b(?:adventur\w+|search|rescue|hunting|scout\w*|raid\w*|war|landing|boarding|active|current|reserve|battle|hero'?s?|full) part(?:y|ies)\b"
+    r"|\b(?:remove\w*|add(?:ed)?|swap\w*) (?:\S+ ){0,3}(?:from|to|into|in) (?:the |your |my |our )?party\b|^\W*(?:remove from|add to) party\W*$"
+    r"|\b(?:has|have)(?: officially| now)? (?:joined|left) (?:the|your|my|our) party|\bjoin(?:s|ed|ing)? (?:your|my|our) party\b|\] (?:joined|left) the party|\} (?:joined|left) the party|%s (?:joined|left) the party|^\W*joined the party"
+    r"|\bmust be in (?:the|your) party|\bin (?:your|my) party\b(?=.*\b(?:battle|combat|level|skills?)\b)|\bparty (?:is|was|are|made) (?:\w+ )?(?:pelted|up of|wiped)\b"
+    r"|\b(?:the|your|our|my) party " + _PARTY_VERB + r"|\b(?:attack|pummel|ambush|surround|approach|damage|heal|restore|revive|strike|hit)(?:s|e[ds]|ed|ing)? (?:the |your |our )?(?:whole |entire )?party\b"
+    r"|\brest of (?:the|your|our|my) party (?:waited|stood|followed|looked|watched)|\baway from the rest of the party|\bdungeon\b.*\bpart(?:y|ies)\b|\bpart(?:y|ies)\b.*\bdungeon\b", re.I)
+_PARTY_GAME = re.compile(r"\b(?:[HMST]P|monsters?|goblins?|damage|attacks?|battles?|combat|buffs?|relics?|in a fight|allies|ally|quests?|inn|turns?|cast|heals?|inventory)\b|パーティ", re.I)
+_PARTY_FUN = re.compile(
+    r"\b(?:beach|birthday|pool|surprise|welcom\w*|farewell|dinner|cocktail|tea|garden|house|dance|dancing|halloween|christmas|costume|slumber|bachelor\w*|after|orgy|office|engagement|wedding|"
+    r"frat|sex|party (?:dress\w*|time|pooper|pill|planning|decorations?|hat|favors?)|parties|guests?|invit\w+|host\w*|throw(?:s|ing)? (?:a|an|the|this|that|him|her|you|me|us|one)|threw|drinks?|drunk|music|dj|celebrat\w*|festiv\w*|noble\w*|"
+    r"tonight|tomorrow|w(?:ound|ind\w*|inding) down|last night|(?:satur|sun|fri|mon|tues|wednes|thurs)day|weekend|at (?:the|this|a|that|your|my) party|party(?:'s|’s)? (?:over|started)|party (?:is|was|isn't|wasn't) over|class|school|college|balloons?|cake)\b|\b(?:thanks? (?:you )?for|tired of|crash|life of|not|enjoy\w*) the party\b", re.I)
+_PARTY_AR = re.compile(_AR_IN + r"([وف]?[بكل]?(?:ال)?|[وف]?لل)(?:حفل(?:ة|(?=ت[يكهن])|ًا|اً|ا)?|حزب(?:ًا|اً)?)(ت?(?:ي|ك|نا|ها|هم|ه|كم))?(ات)?" + _AR_OUT
+                       + r"( (?:بأكملها|كلها|بكاملها|بأسرها)" + _AR_OUT + r")?")
+_PARTY_SUBJ = re.compile(r"\b(?:the|your|our|my) party (?:" + _PARTY_VERB + r"|[a-z]{2,}ed\b|went|knew|heard|felt|made|took|left|came|can|will)", re.I)
+_PARTY_POLITICS = re.compile(r"\bpolitic\w*|\belect\w*|\bvot(?:e|ing)\w*|\bminister|\bcommunis\w*|\bthird[- ]part|\bcandidate|\bparliament|\bboth parties|\bgovernment", re.I)
+_PARTY_DID = re.compile(_AR_IN + r"([وف]?[ء-ي]{1,6}[ء-ئبت-ي])(ت) (?=(?:ال)?حفل[ةت])|" + _AR_IN + r"([وف]?س?)ت([ء-ي]{2,7}) (?=(?:ال)?حفل[ةت])")
+_PARTY_NOUN = re.compile(r"^(?:[وفبل]?(?:تحت|وقت|بيت|تشكيل|تكوين|تجهيز|تجاه|تقدم|ترتيب|تدريب|تخطيط|تنظيم|توقيت))$")
+_PARTY_ADJ = {"مكونة": "مكون", "مؤلفة": "مؤلف", "بها": "به", "التي": "الذي", "نفسها": "نفسه", "المعتادة": "المعتاد", "كاملة": "كامل", "الكاملة": "الكامل",
+              "صغيرة": "صغير", "الصغيرة": "الصغير", "كبيرة": "كبير", "الكبيرة": "الكبير", "قوية": "قوي", "جديدة": "جديد", "الجديدة": "الجديد",
+              "مغامرة": "مغامرين", "مداهمة": "مداهمة"}
+
+
+def _party_sure(src, tr):
+    """هل يقول السطر نفسه إن party جماعة اللاعب لا حفلة؟"""
+    if re.search(r"\bpart(?:y|ies) (?:pill|dress|time|pooper)|\w/\w", src, re.I) and not _PARTY_SURE.search(src):
+        return False
+    if _PARTY_SURE.search(src):
+        return True
+    if _PARTY_FUN.search(src):
+        return False
+    if "حزب" in tr and re.search(r"\b(?:the|your|our|my|his|her|'s) party\b", src, re.I) and not _PARTY_POLITICS.search(src):
+        return True  # «الحزب» بلا كلام سياسة خطأ دائماً
+    return any(_PARTY.search(x) and _PARTY_GAME.search(x) for x in re.split(r"[.!?\n]", src))
+
+
+def _party_verb(m):
+    word = m.group(0).strip()
+    if _PARTY_NOUN.match(word):
+        return m.group(0)
+    return m.group(1) + " " if m.group(2) else m.group(3) + "ي" + m.group(4) + " "
+
+
+def _party_fix(src, tr):
+    """party «الفريق» لا «الحفلة» ولا «الحزب»، والفعل والتوكيد قبلها وبعدها بالمذكر."""
+    if not ("حفل" in tr or "حزب" in tr) or not _PARTY.search(src) or not _party_sure(src, tr):
+        return tr
+    if _PARTY_SUBJ.search(src):
+        tr = _PARTY_DID.sub(_party_verb, tr)
+    tr = re.sub(r"(فقد|خسر)ت (?=(?:ال)?حفل[ةت])", r"\1 ", tr)
+
+    def one(m):
+        if m.group(3):
+            return m.group(0)
+        tail = {"بأكملها": " بأكمله", "كلها": " كله", "بكاملها": " بكامله", "بأسرها": " بأسره"}.get((m.group(4) or "").strip(), "")
+        return m.group(1) + "فريق" + (m.group(2) or "").lstrip("ت") + ("ًا" if re.search(r"(?:ًا|اً)$", m.group(0)) else "") + tail
+    fem = bool(re.search(r"حفل[ةت]", tr))
+    tr = re.sub(_AR_IN + r"((?:[وف]?[بكل])?(?:ال)?|[وف]?لل)حفلات" + _AR_OUT, r"\1فرق", _PARTY_AR.sub(one, tr))
+    return re.sub(r"(فريق(?:ك|ي|نا|ها|ه)?) ([ء-ي]+)" + _AR_OUT, lambda m: m.group(1) + " " + _PARTY_ADJ.get(m.group(2), m.group(2)), tr) if fem else tr
+
+
 def words_fix(src, tr):
     """الترجمة وقد صُحّح فيها ما قرأه المترجم معنى آخر، والباقي كما هو."""
     if not isinstance(tr, str) or not isinstance(src, str):
@@ -325,6 +443,7 @@ def words_fix(src, tr):
     if _G_SRC.search(src) and not _G_NOT.search(src):
         out = re.sub(r"(⟧)(\s*)(?:[جغ]رام(?:ًا|اً|ا)?|[زجغ])(?![%s])" % _AR_L, r"\1\2G", _G_BAD.sub(r"\1G", out))
     out = _body_fix(src, _my_fix(src, _brand_fix(src, _cum_fix(src, out))))
+    out = _party_fix(src, _naughty_fix(src, out))
     out = _order_fix(protect(src)[0], out) if order else out
     out = _stammer_fix(src, out) if stammer else out
     return tr if out == masked else _sound_back(out, toks)
@@ -332,4 +451,4 @@ def words_fix(src, tr):
 
 def saved_fix(src, tr, names=()):
     """كل ما يُصحَّح في ترجمة رجعت أو حُفظت، بلا ترجمة جديدة: الأصوات (speech_sounds.py) ثم الكلمات."""
-    return words_fix(src, sound_fix(src, tr, names))
+    return words_fix(src, sound_left(src, sound_fix(src, tr, names), names))

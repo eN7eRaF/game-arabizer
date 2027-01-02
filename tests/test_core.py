@@ -4130,6 +4130,49 @@ class RpgmEditorNames(unittest.TestCase):
             self.assertEqual([t for _i, t in h.extract(q)], ["Healing herb", "Restores some health."])
 
 
+class RpgmSplitSentence(unittest.TestCase):
+    """لقطة مؤيد من Island Saga (2027-01-02): «\\N[1]، pray that the guild / doesn't have an HR department.» تُرجم كل سطر وحده
+    فانعكس المعنى، وظهر اسم اللاعب ملتصقاً بآخر السطر بدل أوله."""
+    LINES = ["Nadia:", "\\N[1], pray that the guild ", "doesn't have an HR department.", "The shop is open now."]
+    JOINED = "\\N[1], pray that the guild doesn't have an HR department."
+
+    def _file(self, d, lines):
+        os.makedirs(os.path.join(d, "www", "data"), exist_ok=True)
+        p = os.path.join(d, "www", "data", "CommonEvents.json")
+        cmds = [{"code": 101, "indent": 0, "parameters": ["", 0, 0, 2]}] + [{"code": 401, "indent": 0, "parameters": [x]} for x in lines]
+        with open(p, "w", encoding="utf-8") as f:
+            json.dump([None, {"id": 1, "name": "x", "list": cmds + [{"code": 0, "indent": 0, "parameters": []}]}], f)
+        return p
+
+    def test_joined_and_written(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = self._file(d, self.LINES)
+            h = APP.RpgMakerHandler()
+            rows = h.extract(p)
+            self.assertEqual([t for _i, t in rows], ["Nadia:", self.JOINED, "The shop is open now."])
+            out = os.path.join(d, "out.json")
+            h.write(p, out, {i: "س%d" % n for n, (i, _t) in enumerate(rows)})
+            got = json.loads(_read(out))[1]["list"]
+            self.assertEqual([c["parameters"][0] for c in got if c["code"] == 401], ["س0", "س1", "س2"])
+            self.assertEqual(got[-1]["code"], 0)
+            h.write(p, out, {rows[0][0]: "ن"})  # بلا ترجمة للجملة: أسطرها الأصلية كما هي
+            self.assertEqual([c["parameters"][0] for c in json.loads(_read(out))[1]["list"] if c["code"] == 401], ["ن"] + self.LINES[1:])
+
+    def test_separate_sentences_and_hand_edits_stay(self):
+        with tempfile.TemporaryDirectory() as d:
+            lines = ["Welcome to the guild.", "Please sign your name here."]
+            self.assertEqual([t for _i, t in APP.RpgMakerHandler().extract(self._file(d, lines))], lines)
+            with mock.patch.object(APP, "manual_load", lambda r: {"doesn't have an HR department.": "بيدي"} if r == d else {}):
+                self.assertEqual([t for _i, t in APP.RpgMakerHandler().extract(self._file(d, self.LINES))], self.LINES)
+
+    def test_name_at_the_start_of_an_arabic_line(self):
+        for src in ("\\N[1]، ادعُ", "{0} نقطة", "%s فاز"):
+            out = APP.arabize(src, "reshape_reverse")
+            self.assertTrue(out.endswith(re.match(r"\\N\[1\]|\{0\}|%s", src).group(0)), ascii(out))
+        self.assertTrue(APP.arabize("\\C[2]مرحبا", "reshape_reverse").startswith("\\C[2]"))
+        self.assertTrue(APP.arabize("\\n<ندى>مرحبا", "reshape_reverse").startswith("\\n<"))
+
+
 class HtmlEntitiesInReply(unittest.TestCase):
     """رد المترجم أحياناً مهرّب كصفحة ويب (&gt; مكان >): يُفك، إلا ما كان في نص اللعبة نفسه."""
 
@@ -8131,6 +8174,35 @@ class MisreadWords(unittest.TestCase):
         for src, ask in (("Wh-What is it?", "What is it?"), ("Wh... what?", "What... what?"), ("wtf bro", "what the fuck bro"), ("I need it rn", "I need it right now"),
                          ("44 bc", "44 bc"), ("The RN is here", "The RN is here"), ("music/idk.mp3", "music/idk.mp3"), ("What?", "What?")):
             self.assertEqual(APP.ask_words(src), ask)
+
+    def test_naughty(self):
+        for src, old, new in (("Hehe, you naughty boy!", "هيهي، أيها الولد المشاغب!", "هيهي، أيها الولد البذيء!"), ("Naughty dreams?", "أحلام شقية؟", "أحلام بذيئة؟"),
+                              ("So naughty.", "مشاغب جدًا.", "بذيء جدًا."), ("You naughty slut", "أيتها العاهرة المشاغبة", "أيتها العاهرة الداعرة"), ("Suck it, naughty boy", "مصه أيها الولد الشقي", "مصه أيها الولد الداعر"), ("You naughty girls", "أيتها الفتيات المشاغبات", "أيتها الفتيات البذيئات")):
+            self.assertEqual(APP.saved_fix(src, old), new, src)
+        for src, tr in (("A naughty imp follows us", "عفريت مشاغب يتبعنا"), ("You little troublemaker", "أيها المشاغب الصغير"), ("You're a brat.", "أنت شقي."), ("The naughty child", "الطفل المشاغب"), ("Study harder, naughty boy", "ادرس أكثر أيها الولد المشاغب")):
+            self.assertEqual(APP.saved_fix(src, tr), tr, src)
+
+    def test_left_in_english(self):
+        for src, old, new in (('"C-Cum?! Wh-What are you...? Anhhh!', '"C-Cum؟! م-ما أنت...؟ Anhhh!', '"أ-أقذف؟! م-ما أنت...؟ آآه!'), ("She cums on the floor.", "إنها cums على الأرض.", "إنها تقذف على الأرض."),
+                              ("Grr... I'll get you!", "Grr... سأنال منك!", "غررر... سأنال منك!"), ("{i}Ooooh{/i}, nice", "{i}Ooooh{/i}، جميل", "{i}أووووه{/i}، جميل"), ("GRR!", "GRR!", "غررر!")):
+            self.assertEqual(APP.saved_fix(src, old), new, src)
+            self.assertEqual(APP.saved_fix(src, new), new, src)
+        for src, tr in (("Anh, come here", "Anh، تعال هنا"), ("The CuM test", "اختبار CuM"), ("magna cum laude", "magna cum laude مع مرتبة"), ("HM", "HM"), ("Ren'Py [ah] file", "ملف [ah]"), ("The Ugh family is here", "عائلة Ugh هنا")):
+            self.assertEqual(APP.saved_fix(src, tr), tr, src)
+        self.assertEqual(APP.ask_words("C-Cum?!"), "Ejaculate?!")
+
+    def test_party(self):
+        for src, old, new in (("Remove from Party", "إزالة من الحفلة", "إزالة من الفريق"), ("The party lost 5 HP!", "فقدت الحفلة 5 HP!", "فقد الفريق 5 HP!"),
+                              ("{0} joined the party!", "{0} انضم للحفلة!", "{0} انضم للفريق!"), ("The Monster has joined your party.", "لقد انضم الوحش إلى حفلتك.", "لقد انضم الوحش إلى فريقك."),
+                              ("Heals the entire party.", "يشفي الحفلة بأكملها.", "يشفي الفريق بأكمله."), ("The party stopped at the gate.", "توقفت الحفلة عند البوابة.", "توقف الفريق عند البوابة."),
+                              ("Those not currently in my party.", "ليسوا في حزبي حاليًا.", "ليسوا في فريقي حاليًا."), ("Eventually, the party will reach the gate.", "ستصل الحفلة إلى البوابة.", "سيصل الفريق إلى البوابة."),
+                              ("Do we start a search party?", "هل نبدأ حفلة بحث؟", "هل نبدأ فريق بحث؟")):
+            self.assertEqual(APP.saved_fix(src, old), new, src)
+            self.assertEqual(APP.saved_fix(src, new), new, src)
+        for src, tr in (("Thanks for the party!", "شكرا على الحفلة!"), ("This is my kind of party.", "هذا هو نوع حفلتي."), ("You all showed up for my party!", "حضرتم لحفلتي!"),
+                        ("Beach party: Finale", "حفلة الشاطئ: النهاية"), ("I'll join the party tonight", "سأنضم إلى الحفلة الليلة"), ("The party isn't over.", "الحفلة لم تنته."),
+                        ("Vote for the party!", "صوّت للحزب!"), ("They throw a party after the battle", "يقيمون حفلة بعد المعركة"), ("A concert", "حفل موسيقي")):
+            self.assertEqual(APP.saved_fix(src, tr), tr, src)
 
     def test_order_alone(self):
         for src, old, new in (("Sit.", "يجلس.", "اجلس."), ("Come. Let's talk.", "يأتي. لنتحدث.", "تعال. لنتحدث."), ("See? I knew it.", "يرى؟ كنت أعرف.", "أرأيت؟ كنت أعرف."),

@@ -13,15 +13,15 @@ _SOUND_TABLE = [
     ("إيه", "ي", "eh э"),
     ("أمم", "م", "um erm эм"),
     ("آآ", "آ", "uh er ээ"),
-    ("أوه", "و", "oh о ох ой"),
-    ("أووه", "و", "ooh ooo whoa woah whoah ого оо"),
-    ("آه", "آ", "ah aaa ах аа"),
+    ("أوه", "و", "oh uoh ouh ohgh ongh ngoh о ох ой"),
+    ("أووه", "و", "ooh ooo uooh ngooh whoa woah whoah ого оо"),
+    ("آه", "آ", "ah aaa anhh ах аа"),
     ("واو", "ا", "wow вау"),
-    ("أوو", "و", "aw"),
+    ("أوو", "و", "aw uww"),
     ("آي", "آ", "ow ай"),
     ("آخ", "آ", "ouch"),
     ("أرغ", "ر", "argh urgh agh"),
-    ("نغه", "غ", "ngh нгх нгхх nh hn nnh"),
+    ("نغه", "غ", "ngh нгх нгхх nh hn nnh nngg"),
     ("هنغ", "ن", "hng hngh"),
     ("أفف", "ف", "ugh"),
     ("أوف", "و", "oof"),
@@ -44,9 +44,9 @@ _SOUND_TABLE = [
     ("أوبس", "و", "oops whoops woops упс"),
     ("ياي", "ا", "yay"),
     ("ووهوو", "و", "woohoo"),
-    ("إييي", "ي", "eek eep"),
+    ("إييي", "ي", "eek eep ihh"),
     ("كياا", "ا", "kya kyaa kyah"),
-    ("غررر", "ر", "grr гр грр"),
+    ("غررر", "ر", "grr grrh гр грр"),
     ("بررر", "ر", "brr бр брр"),
     ("ززز", "ز", "zzz"),
     ("احم", "م", "ahem кхм"),
@@ -350,6 +350,25 @@ def sound_fix(src, tr, names=()):
     for n in sorted(edits, reverse=True):
         mtr = mtr[:segs[n][0]] + edits[n] + mtr[segs[n][1]:]
     return _sound_back(mtr, ttoks)
+
+
+_SOUND_LATIN_LEFT = re.compile(r"(?<![\w'’\-\[{\\/])[A-Za-z]{2,}(?:-[A-Za-z]+)*(?![\w'’\-\]}=/])")
+
+
+def sound_left(src, tr, names=()):
+    """صوت في الأصل تركه المترجم بحروفه («أنت...؟ Anhhh!») ← مقابله العربي. ما ليس صوتاً منفصلاً في الأصل لا يُمس."""
+    left = {w.lower() for w in _SOUND_LATIN_LEFT.findall(tr) if is_sound(w)} if isinstance(tr, str) and isinstance(src, str) else ()
+    if not left:
+        return tr
+    if not has_arabic(tr):
+        got = sound_split(src, names) if src.strip() == tr.strip() else None
+        return got[0] if got and not got[1] else tr
+    parts, groups, sound = _sound_scan(protect(src)[0], names)
+    said = {parts[j][1].lower(): sound(j)[0] for a, b in groups for j in range(a, b + 1) if parts[j][0] == "w" and sound(j)}
+    if not left & set(said):
+        return tr
+    mtr, toks = protect(tr)
+    return _sound_back(_SOUND_LATIN_LEFT.sub(lambda m: said.get(m.group(0).lower(), m.group(0)), mtr), toks)
 
 
 def sounds_repair(mem, mine=None, names=()):
