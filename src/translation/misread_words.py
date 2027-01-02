@@ -469,6 +469,26 @@ def words_fix(src, tr):
     return tr if out == masked else _sound_back(out, toks)
 
 
+_TEX_QUOTE = re.compile("``|\'\'|[\"”«»]")
+
+
+def quote_fix(src, tr):
+    """Google يرد على قوس الحوار الياباني 「 بعلامة `` (2027-01-02: 「お前か。 ← «``هل أنت؟»)، وقد يغلقه بـ '' أو " أو لا يغلقه."""
+    if not isinstance(tr, str) or "``" not in tr or not isinstance(src, str) or "``" in src:
+        return tr
+    opened = []
+
+    def mark(m):
+        q, before, after = m.group(0), tr[:m.start()][-1:], tr[m.end():][:1]
+        if q in ("``", "«") or q == '"' and after.strip() and not before.strip() and opened[-1:] != [q]:
+            opened.append(q)
+            return q if q == '"' else "«"
+        if not opened:
+            return q if q == '"' else "»"
+        return '"' if opened.pop() == '"' else "»"
+    return _TEX_QUOTE.sub(mark, tr)
+
+
 def saved_fix(src, tr, names=()):
     """كل ما يُصحَّح في ترجمة رجعت أو حُفظت، بلا ترجمة جديدة: الأصوات (speech_sounds.py) ثم الكلمات."""
-    return roman_fix(src, own_fix(src, russian_fix(src, words_fix(src, sound_left(src, sound_fix(src, tr, names), names)))))
+    return roman_fix(src, quote_fix(src, own_fix(src, russian_fix(src, words_fix(src, sound_left(src, sound_fix(src, tr, names), names))))))

@@ -598,6 +598,8 @@ def finish_in_place(info, proj, mode, wrap=0, strip_harakat=False, log=print):
     engine_post_finish(info, log)
     if info.get("engine") in LIVE_ENGINES:
         install_engine_live(info, log)
+    if info.get("engine") == "wolf":
+        wolf_live_refresh(info["root"])
     return n
 
 

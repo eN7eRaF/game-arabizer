@@ -232,6 +232,8 @@ def load_project(folder, cb=None):
             proj.files = [{"path": info["root"], "root": info["root"], "handler": None,
                            "entries": [(str(i), k) for i, k in enumerate(keys)]}]
             proj.memory = mem
+    if info["engine"] == "wolf":
+        wolf_live_add(info, proj)
     return info, proj
 
 
@@ -285,10 +287,15 @@ def save_project(info, proj, cfg, cb=None):
         ue_live_save(info["root"], proj.memory, cb.log)
     elif proj.in_place():
         finish_in_place(info, proj, game_mode(info), game_wrap(info, cfg), strip, cb.log)
+    elif info["engine"] == "wolf" and proj.files:  # لم تُعرَّب ملفاتها: كل نصوصها من الترجمة أثناء اللعب
+        _wl_save(info["root"], proj.memory)
+        wolf_live_refresh(info["root"])
+        return
     else:
         raise RuntimeError("لا توجد لعبة محددة للحفظ عليها")
-    total = len(proj.sources())
-    lib_update(info, total, sum(1 for s in proj.sources() if proj.memory.get(s)))
+    extra = {t for f in proj.files if f.get("handler") is None for _i, t in f["entries"]} if info["engine"] == "wolf" else ()
+    srcs = [s for s in proj.sources() if s not in extra]  # العدد في المكتبة للملفات، كما حسبه التعريب
+    lib_update(info, len(srcs), sum(1 for s in srcs if proj.memory.get(s)))
 
 
 # ---------------- فحص سلامة التعريب ----------------

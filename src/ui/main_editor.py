@@ -325,6 +325,8 @@ def save_to_game(self):
             if m0 is not None:
                 try:
                     manual_mark(self.info["root"], {s: mem.get(s) for s in set(m0) | set(mem) if m0.get(s) != mem.get(s)})
+                    if self.info.get("engine") == "wolf":
+                        wolf_live_refresh(self.info["root"])  # بعد manual_mark: منه أسماء المتحدثين
                 except Exception:  # noqa
                     pass
                 self._mem0 = self.model.mem0 = dict(mem)

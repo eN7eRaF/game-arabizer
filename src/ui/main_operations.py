@@ -1413,6 +1413,7 @@ def watch_external(self, p, tries=0, max_tries=40):
                 elif self.sessions.get(p) is sess:  # انتهت اللعبة
                     del self.sessions[p]
                     session_close(sess)
+                    self.wolf_session_done(p, sess.t0)
                     if self.game_path == p:
                         self.set_play_state(p, "idle")
                 elif tries < max_tries:  # ما زالت تبدأ (GameHub يجهّزها): نعيد الفحص حتى دقيقتين

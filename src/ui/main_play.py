@@ -341,6 +341,7 @@ def poll_running(self):
                 QtCore.QTimer.singleShot(300, lambda pp=p: self.unity_letter_check(pp))
             self.statusBar().showMessage("⏹ أُغلقت %s" % e.get("name", ""), 6000)
             self.store_cloud_after(p)
+            self.wolf_session_done(p, t0)
             if self.pages.currentIndex() == 0:
                 self.refresh_library()
             if getattr(self, "quit_after_game", None) and os.path.abspath(p) == self.quit_after_game:

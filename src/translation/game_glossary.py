@@ -427,15 +427,16 @@ def _glossary_write(root, cfg, changes, quiet):
     return len(new)
 
 
-def glossary_run(root, cfg, cb, stop):
-    """في الخلفية بعد الترجمة الأولى: يبني القاموس ثم يصحح الجمل المتأثرة وحدها. تبقى ترجمتها القديمة حتى تصل
+def glossary_run(root, cfg, cb, stop, build=True):
+    """في الخلفية بعد الترجمة الأولى، أو بعد إغلاق لعبة تُرجم أثناءها جديد (build=False: بلا بناء القاموس من الصفر): يبني القاموس ثم يصحح الجمل المتأثرة وحدها. تبقى ترجمتها القديمة حتى تصل
     الصحيحة. يعيد {"fixed"، "searched"، "wiki"}، أو None للعبة أُزيل تعريبها."""
     if _refine_blocked(root):
         return None
     quiet = Callbacks(log=lambda m: None, status=lambda m: None)
     info, proj = load_project(root, quiet)
     meta, searched = glossary_meta(root), False
-    if cfg.get("auto_names", True):
+    wolf_live_settle(info, proj, cfg, cb, root)
+    if build and cfg.get("auto_names", True):
         meta, searched = glossary_build(info, proj, cfg, cb, stop)
     out = {"fixed": 0, "searched": searched, "wiki": meta.get("wiki") or ""}
     pairs = names_load(root)
@@ -492,6 +493,6 @@ def glossary_run(root, cfg, cb, stop):
         meta = glossary_meta(root)
         meta["tried"] = tried
         glossary_meta_save(root, meta)
-    if not stop.is_set():
+    if build and not stop.is_set():
         lib_set(root, glossary_at=time.time() if searched or not cfg.get("auto_names", True) or meta.get("asked") else None)
     return out

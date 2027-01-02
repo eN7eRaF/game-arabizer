@@ -37,6 +37,7 @@ class Main(QtWidgets.QMainWindow):
         self.refine_paused = set()
         self.chat_root = None
         self.glossary_root, self.glossary_text, self.glossary_line = None, "", None
+        self.glossary_live = set()  # لعبة دورها لأجل ما تُرجم أثناء اللعب فقط (wolf_session_done)
         self.glossary_queue, self.glossary_since = [], {}
         self.glossary_stop = threading.Event()
         self.glossary_timer = QtCore.QTimer(self)
