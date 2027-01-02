@@ -8497,12 +8497,13 @@ class SpeechSounds(unittest.TestCase):
         """في الخلفية يترك التصحيح الدور للواجهة، وفي التعريب نفسه لا ينام. والنتيجة واحدة."""
         mem = {"Hm? %d" % i: "جلالة الملك؟ %d" % i for i in range(300)}
         a, b = dict(mem), dict(mem)
-        with mock.patch.object(APP.time, "sleep") as nap:
+        naps = []
+        with fake_sleep(naps.append):
             APP.sounds_repair(a)
-            self.assertFalse(nap.called)
+            self.assertEqual(naps, [])
             with mock.patch.object(APP, "QUIET_RUN", 0), APP.quiet_work():
                 APP.sounds_repair(b)
-            self.assertTrue(nap.called)
+            self.assertTrue(naps)
             self.assertIs(APP.paced(mem), mem)
         self.assertEqual(a, b)
 
