@@ -4130,6 +4130,49 @@ class RpgmEditorNames(unittest.TestCase):
             self.assertEqual([t for _i, t in h.extract(q)], ["Healing herb", "Restores some health."])
 
 
+class RpgmSplitSentence(unittest.TestCase):
+    """لقطة مؤيد من Island Saga (2027-01-02): «\\N[1]، pray that the guild / doesn't have an HR department.» تُرجم كل سطر وحده
+    فانعكس المعنى، وظهر اسم اللاعب ملتصقاً بآخر السطر بدل أوله."""
+    LINES = ["Nadia:", "\\N[1], pray that the guild ", "doesn't have an HR department.", "The shop is open now."]
+    JOINED = "\\N[1], pray that the guild doesn't have an HR department."
+
+    def _file(self, d, lines):
+        os.makedirs(os.path.join(d, "www", "data"), exist_ok=True)
+        p = os.path.join(d, "www", "data", "CommonEvents.json")
+        cmds = [{"code": 101, "indent": 0, "parameters": ["", 0, 0, 2]}] + [{"code": 401, "indent": 0, "parameters": [x]} for x in lines]
+        with open(p, "w", encoding="utf-8") as f:
+            json.dump([None, {"id": 1, "name": "x", "list": cmds + [{"code": 0, "indent": 0, "parameters": []}]}], f)
+        return p
+
+    def test_joined_and_written(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = self._file(d, self.LINES)
+            h = APP.RpgMakerHandler()
+            rows = h.extract(p)
+            self.assertEqual([t for _i, t in rows], ["Nadia:", self.JOINED, "The shop is open now."])
+            out = os.path.join(d, "out.json")
+            h.write(p, out, {i: "س%d" % n for n, (i, _t) in enumerate(rows)})
+            got = json.loads(_read(out))[1]["list"]
+            self.assertEqual([c["parameters"][0] for c in got if c["code"] == 401], ["س0", "س1", "س2"])
+            self.assertEqual(got[-1]["code"], 0)
+            h.write(p, out, {rows[0][0]: "ن"})  # بلا ترجمة للجملة: أسطرها الأصلية كما هي
+            self.assertEqual([c["parameters"][0] for c in json.loads(_read(out))[1]["list"] if c["code"] == 401], ["ن"] + self.LINES[1:])
+
+    def test_separate_sentences_and_hand_edits_stay(self):
+        with tempfile.TemporaryDirectory() as d:
+            lines = ["Welcome to the guild.", "Please sign your name here."]
+            self.assertEqual([t for _i, t in APP.RpgMakerHandler().extract(self._file(d, lines))], lines)
+            with mock.patch.object(APP, "manual_load", lambda r: {"doesn't have an HR department.": "بيدي"} if r == d else {}):
+                self.assertEqual([t for _i, t in APP.RpgMakerHandler().extract(self._file(d, self.LINES))], self.LINES)
+
+    def test_name_at_the_start_of_an_arabic_line(self):
+        for src in ("\\N[1]، ادعُ", "{0} نقطة", "%s فاز"):
+            out = APP.arabize(src, "reshape_reverse")
+            self.assertTrue(out.endswith(re.match(r"\\N\[1\]|\{0\}|%s", src).group(0)), ascii(out))
+        self.assertTrue(APP.arabize("\\C[2]مرحبا", "reshape_reverse").startswith("\\C[2]"))
+        self.assertTrue(APP.arabize("\\n<ندى>مرحبا", "reshape_reverse").startswith("\\n<"))
+
+
 class HtmlEntitiesInReply(unittest.TestCase):
     """رد المترجم أحياناً مهرّب كصفحة ويب (&gt; مكان >): يُفك، إلا ما كان في نص اللعبة نفسه."""
 

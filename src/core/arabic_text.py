@@ -418,6 +418,10 @@ def _visual_colored(line, lead=""):
     return "".join(out)
 
 
+# رمز يحل محله كلام يراه اللاعب (اسم الممثل أو رقم) لا تنسيق: مكانه يتبع ترتيب الجملة كأي كلمة («\\N[1]، ادعُ» ظهرت «بروتاج» في آخرها)
+_SHOWN_TOKEN = re.compile(r"\\(?:[NnPpVv]|c?self|[vsucn]db|sys)\[|\{\d+[^{}]*\}$|%(?:\d+\$)?[sdif]$")
+
+
 def arabize(text, mode="reshape_reverse", wrap=0, strip_harakat=False):
     """يجهّز النص العربي ليظهر صحيحاً داخل اللعبة."""
     if not text or mode == "none" or not has_arabic(text):
@@ -444,7 +448,7 @@ def arabize(text, mode="reshape_reverse", wrap=0, strip_harakat=False):
                 # رموز التنسيق في أول السطر (الخط، الحجم، المحاذاة) تبقى في أوله لتُطبَّق على النص بعدها
                 while True:
                     m0 = TOKEN_RE.match(ln)
-                    if not m0 or m0.start() != 0:
+                    if not m0 or m0.start() != 0 or _SHOWN_TOKEN.match(m0.group(0)):
                         break
                     lead += m0.group(0)
                     ln = ln[m0.end():]
