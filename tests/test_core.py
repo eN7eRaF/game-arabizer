@@ -8182,6 +8182,15 @@ class MisreadWords(unittest.TestCase):
         for src, tr in (("A naughty imp follows us", "عفريت مشاغب يتبعنا"), ("You little troublemaker", "أيها المشاغب الصغير"), ("You're a brat.", "أنت شقي."), ("The naughty child", "الطفل المشاغب"), ("Study harder, naughty boy", "ادرس أكثر أيها الولد المشاغب")):
             self.assertEqual(APP.saved_fix(src, tr), tr, src)
 
+    def test_left_in_english(self):
+        for src, old, new in (('"C-Cum?! Wh-What are you...? Anhhh!', '"C-Cum؟! م-ما أنت...؟ Anhhh!', '"أ-أقذف؟! م-ما أنت...؟ آآه!'), ("She cums on the floor.", "إنها cums على الأرض.", "إنها تقذف على الأرض."),
+                              ("Grr... I'll get you!", "Grr... سأنال منك!", "غررر... سأنال منك!"), ("{i}Ooooh{/i}, nice", "{i}Ooooh{/i}، جميل", "{i}أووووه{/i}، جميل"), ("GRR!", "GRR!", "غررر!")):
+            self.assertEqual(APP.saved_fix(src, old), new, src)
+            self.assertEqual(APP.saved_fix(src, new), new, src)
+        for src, tr in (("Anh, come here", "Anh، تعال هنا"), ("The CuM test", "اختبار CuM"), ("magna cum laude", "magna cum laude مع مرتبة"), ("HM", "HM"), ("Ren'Py [ah] file", "ملف [ah]"), ("The Ugh family is here", "عائلة Ugh هنا")):
+            self.assertEqual(APP.saved_fix(src, tr), tr, src)
+        self.assertEqual(APP.ask_words("C-Cum?!"), "Ejaculate?!")
+
     def test_party(self):
         for src, old, new in (("Remove from Party", "إزالة من الحفلة", "إزالة من الفريق"), ("The party lost 5 HP!", "فقدت الحفلة 5 HP!", "فقد الفريق 5 HP!"),
                               ("{0} joined the party!", "{0} انضم للحفلة!", "{0} انضم للفريق!"), ("The Monster has joined your party.", "لقد انضم الوحش إلى حفلتك.", "لقد انضم الوحش إلى فريقك."),

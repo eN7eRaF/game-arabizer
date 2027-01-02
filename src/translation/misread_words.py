@@ -4,7 +4,7 @@
 # يمس إلا المقابل الخاطئ نفسه، وإن كان في الأصل ما يبرره (vice، horse، country) تركه.
 
 # ---------- قبل الإرسال ----------
-_CUM_RX = re.compile(r"(?<![\w'’\-])(c+u+m+(?:m+ed|m*i+n+g*|s|m+y)?)(?![\w’\-]|'(?!s\b))(?! laude)", re.I)
+_CUM_RX = re.compile(r"(?<![\w'’\-])(?:c-)*(c+u+m+(?:m+ed|m*i+n+g*|s|m+y)?)(?![\w’\-]|'(?!s\b))(?! laude)", re.I)
 # ما قبلها يدل على أنها اسم («your cum»، «of cum») لا فعل. «her cum» فعل بعد make/let/watch وحدها
 _CUM_NOUN = re.compile(r"(?:\b(?:the|my|your|his|our|their|its|of|hot|warm|sticky|thick|fresh|more|some|any|much|this|that|with|in|into|"
                        r"swallow\w*|drink\w*|taste\w*|eat\w*|lick\w*|drip\w*|leak\w*|pump\w*|shoot\w*|spill\w*|full of)|"
@@ -128,7 +128,40 @@ _V_RULES = [(re.compile(p), r) for p, r in (
     (r"ل%s" % _N, "للمني"), (r"([وفبك]?)%s" % _N, r"\1المني"))]
 
 
+_CUM_LEFT = re.compile(r"(?<![\w'’\-])((?:[cCجسك]-)*)(c+u+m+(?:i+n+g+|s)?)(?![\w'’\-])(?! laude)", re.I)
+_CUM_SHE = re.compile(r"(?:^|\s)(?:هي|[إاأ]نها|الأم|أمك|أمي|والدتك|الفتاة)\s+$")
+
+
+def _cum_left(src, tr):
+    """الكلمة التي تركها المترجم بحروفها («C-Cum؟!»، «هي cums») ← العربية، والتأتأة معها."""
+    masked, toks = protect(tr)
+    kinds = [_cum_kind(src, m) for m in _CUM_RX.finditer(src)]
+    she = re.search(r"\b(?:she|her|mom|mommy|girl)\b", src, re.I) and not re.search(r"\b(?:he|his|him)\b", src, re.I)
+
+    def rep(m):
+        w, before = m.group(2).lower(), masked[:m.start()]
+        if not (m.group(2)[1:].islower() or m.group(2).isupper()):
+            return m.group(0)  # CuM: اسم
+        if w.endswith("s"):
+            to = "تقذف" if she or _CUM_SHE.search(before) else "يقذف"
+        elif re.search(r"(?:^|\s)(?:عن|من|على وشك)\s+$", before):
+            to = "القذف"
+        elif re.search(r"(?:^|\s)كس\S*\s+$", before):
+            to = "يقذف"
+        elif not w.endswith("g") and len(set(kinds)) == 1 and kinds[0] == "n":
+            to = "المني"
+        elif re.search(r"(?:^|\s)أريد\s+$", before):
+            to = "أن أقذف"
+        else:
+            to = "أقذف"
+        return (to[0] + "-") * m.group(1).count("-") + to
+    out = re.sub(r"سأفعل (?=أقذف)", "سوف ", _CUM_LEFT.sub(rep, masked))
+    return _sound_back(re.sub(r"(?<=[تي]قذف) في (?=(?:جميع|كل) )|(?<=[تي]قذف) في (?=(?:على|داخل|في|من) )", " ", out), toks)
+
+
 def _cum_fix(src, tr):
+    if _CUM_LEFT.search(tr) and re.search("[ء-ي]", tr):
+        tr = _cum_left(src, tr)
     dep = _DEP_BAD if _CUM_RX.search(src) and not re.search(r"(?<![A-Za-z])mp(?![A-Za-z])", src, re.I) else _VP_BAD
     vp = not _VP_OK.search(src) and dep.search(tr)
     ing = re.search(r"c+u+m+i+n", src, re.I) and _COMING_BAD.search(tr)
@@ -246,7 +279,7 @@ def _body_fix(src, tr):
     return tr
 
 
-_WORDS_BAD = re.compile("حفل|حزب|مشاغب|شقي|مولودية|ترينيداد|وتف|ستفو|الميلاد|الخمسية|بكالوريوس|الصحة العالمية|الماجستير|تجارية|القادم|التالي|المقبل|بعد ذلك|دي[كو]|هرة|حمار|عسل|حصان|تش بي|نائب|نواب|ميجابكسل|م\\.ب|م بي|ميينيكو|ليرة|س بي|الاستشاري|جيل|[جغ]رام|[\\d\\]}]\\s*[زجغ](?![ء-ي])|كومينغ|بلدي")
+_WORDS_BAD = re.compile("[cC]+[uU]+[mM]|حفل|حزب|مشاغب|شقي|مولودية|ترينيداد|وتف|ستفو|الميلاد|الخمسية|بكالوريوس|الصحة العالمية|الماجستير|تجارية|القادم|التالي|المقبل|بعد ذلك|دي[كو]|هرة|حمار|عسل|حصان|تش بي|نائب|نواب|ميجابكسل|م\\.ب|م بي|ميينيكو|ليرة|س بي|الاستشاري|جيل|[جغ]رام|[\\d\\]}]\\s*[زجغ](?![ء-ي])|كومينغ|بلدي")
 
 
 # عدّاد الخبرة في القوائم: «Next 50» و«50 Next» ليست «50 القادمة». العدد رقم أو متغير لعبة
@@ -418,4 +451,4 @@ def words_fix(src, tr):
 
 def saved_fix(src, tr, names=()):
     """كل ما يُصحَّح في ترجمة رجعت أو حُفظت، بلا ترجمة جديدة: الأصوات (speech_sounds.py) ثم الكلمات."""
-    return words_fix(src, sound_fix(src, tr, names))
+    return words_fix(src, sound_left(src, sound_fix(src, tr, names), names))
