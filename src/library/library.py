@@ -217,7 +217,7 @@ def _moved_pairs(old, new, depth=4):
 
 
 # مجلدات البيانات المسمّاة بمسار اللعبة: بصمة المسار (ومعها لاحقة، أو قبلها qnav_)، أو «اسم المجلد-بصمة»
-GAME_KEYED_DIRS = ("memories", "drafts", "flags", "refused", "names", "manual", "nwjs_profiles", "qnav_saves", "patches",
+GAME_KEYED_DIRS = ("memories", "drafts", "flags", "refused", "split", "names", "manual", "nwjs_profiles", "qnav_saves", "patches",
                    "wine-games", "proton", "renpyweb", "love_games", "nw_apps")
 
 

@@ -722,6 +722,23 @@ def tag_word_left(src, tr):
     return False
 
 
+_COLOR_SPAN = re.compile(r"(<color=[^<>]{1,30}>|\{color=[^{}]{1,30}\}|\\[cC]\[\d+\])([^<>{}\\\n]{2,40}?)(</color>|\{/color\}|\\[cC]\[\d+\])", re.I)
+
+
+def color_left(src, tr):
+    """كلمات ملونة بقيت بالإنجليزية في الترجمة كما في الأصل («<color=…>landmark</color>»). الأسماء لها طريقها."""
+    if not isinstance(src, str) or not isinstance(tr, str) or not has_arabic(tr):
+        return []
+    was = {m.group(2).strip() for m in _COLOR_SPAN.finditer(src)}
+    return [w for w in dict.fromkeys(m.group(2).strip() for m in _COLOR_SPAN.finditer(tr))
+            if w in was and re.fullmatch(r"[a-z][a-z'’ -]{1,38}", w) and not is_sound(w)]
+
+
+def color_put(tr, said):
+    """الكلمات الملونة وقد تُرجمت وحدها (said) في مكانها، واللون كما هو."""
+    return _COLOR_SPAN.sub(lambda m: m.group(1) + (said.get(m.group(2).strip()) or m.group(2)) + m.group(3), tr)
+
+
 def unwrap_emph(src):
     """الجملة بلا وسوم التأكيد حول كلماتها (تُترجم الكلمة مع جملتها؛ يضيع الخط المائل وحده)."""
     return _EMPH_SPAN.sub(lambda m: m.group(2), src)
@@ -1159,6 +1176,13 @@ class Translator:
                 said = {}
             said = {r: self.finish_tr(r, v) for r, v in said.items() if v}
             out.update({k: english_runs_put(k, v, said) for k, v in out.items() if english_runs(k, v)})
+        hues = list(dict.fromkeys(w for k, v in out.items() for w in color_left(k, v)))
+        if hues and not (stop and stop.is_set()):   # كلمة ملونة بقيت بالإنجليزية: تُترجم وحدها، ويبقى لونها
+            try:
+                said = {w: known_ui(w) or self.finish_tr(w, v) for w, v in self._translate(hues, None, stop)[0].items() if v}
+            except Exception:  # noqa
+                said = {}
+            out.update({k: color_put(v, said) for k, v in out.items() if color_left(k, v)})
         out.update({k: v for k, v in names.items() if v})
         out.update(exact)
         return out, errs

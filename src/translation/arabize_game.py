@@ -77,7 +77,7 @@ def arabize_game(folder, cfg, cb):
         proj.files = [{"path": info["root"], "root": info["root"], "handler": None,
                        "entries": [(str(i), k) for i, k in enumerate(keys)]}]
         proj.memory = mem
-        if proj.missing() or said:   # المترجم كله قد يكون صحّحه من يتكلم
+        if proj.missing() or said or split_todo(proj, info["root"], cfg=cfg):   # المترجم كله قد يكون صحّحه من يتكلم
             cb.stage(2)
             translate_project(proj, cfg, cb, draft_root=info["root"], said=said)
         cb.stage(3)

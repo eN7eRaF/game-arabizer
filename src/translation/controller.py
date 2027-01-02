@@ -318,10 +318,30 @@ GAME_TERMS = {
     "Discount": "الخصم", "Vendor": "البائع", "Vendor's Offer": "عرض البائع", "Merchant": "التاجر", "One-Handed": "بيد واحدة", "Two-Handed": "بيدين",
     "HPRegen": "تجدد HP", "HP Regen": "تجدد HP", "MPRegen": "تجدد MP", "MP Regen": "تجدد MP",
     "SPRegen": "تجدد SP", "SP Regen": "تجدد SP",
+    # أزرار القتال وشروح الأزرار: Google يقرأ End Turn «نهاية المنعطف»، وMenu «قائمة طعام»، وFree Cursor «المؤشر مجاني»
+    "End Turn": "إنهاء الدور", "End Turn Command": "أمر إنهاء الدور", "Turn Order": "ترتيب الأدوار", "Your Turn": "دورك", "Enemy Turn": "دور العدو",
+    "Turn Camera": "تدوير الكاميرا", "Rotate Camera": "تدوير الكاميرا", "Zoom Camera": "تقريب الكاميرا", "Camera Zoom": "تقريب الكاميرا",
+    "Move Camera": "تحريك الكاميرا", "Stow Camera": "إخفاء الكاميرا", "Reset Camera": "إعادة الكاميرا", "Free Camera": "كاميرا حرة",
+    "Free Cursor": "مؤشر حر", "Move Cursor": "تحريك المؤشر", "Free Battle": "معركة حرة", "Free Battles": "معارك حرة", "Free Action": "تحرك حر", "Free Action!": "تحرك حر!",
+    "Free Actions": "التحرك الحر", "Free Roam": "تجوال حر", "Free Talk": "حديث حر", "Battle Backup": "دعم القتال",
+    "Pause Menu": "قائمة الإيقاف", "Battle Menu": "قائمة المعركة", "Open Menu": "فتح القائمة", "Close Menu": "إغلاق القائمة", "Open Pause Menu": "فتح قائمة الإيقاف",
+    "Back Log": "سجل الحوار", "Open Backlog": "فتح سجل الحوار", "Open Backlog Screen": "فتح سجل الحوار", "Message Log": "سجل الحوار", "Text Log": "سجل الحوار",
+    "Skip Mode": "وضع التخطي", "Auto Mode": "الوضع التلقائي", "SE Volume": "مستوى المؤثرات", "SFX Volume": "مستوى المؤثرات", "BGM Volume": "مستوى الموسيقى",
+    "Switch Page": "تبديل الصفحة", "Switch Tab": "تبديل التبويب", "Switch Tabs": "تبديل التبويب", "Switch Details": "تبديل التفاصيل",
+    "Switch Units": "تبديل الوحدات", "Switch Profile": "تبديل الملف", "Change Page": "تغيير الصفحة", "Full Screen": "ملء الشاشة",
+    "Attack Break": "كسر الهجوم", "Guard Break": "كسر الدفاع", "Defense Break": "كسر الدفاع", "Armor Break": "كسر الدرع", "Speed Break": "كسر السرعة",
+    "Attack Charge": "شحن الهجوم", "Guard Charge": "شحن الدفاع", "Speed Charge": "شحن السرعة", "Attack Up": "زيادة الهجوم", "Attack Down": "خفض الهجوم",
+    "Defense Up": "زيادة الدفاع", "Defense Down": "خفض الدفاع", "Speed Up": "زيادة السرعة", "Speed Down": "خفض السرعة",
+    "PHYS ATK": "الهجوم الجسدي", "PHYS DEF": "الدفاع الجسدي", "SP ATK": "الهجوم الخاص", "SP DEF": "الدفاع الخاص",
+    "MOVE TYPE": "نوع الحركة", "MOVE AMT": "مسافة الحركة", "VERT MOVE": "الحركة العمودية", "All-Rounder": "متعدد المهارات",
+    "Type Advantage": "تفوّق الأنواع", "Type Chart": "جدول الأنواع", "Type Strengths & Weaknesses": "قوة الأنواع وضعفها",
     "Silence": "صمت", "Blind": "عمى", "Confusion": "ارتباك", "Revive": "إحياء", "Heal": "علاج",
 }
 for _k, _v in GAME_TERMS.items():
     KNOWN_UI.setdefault(_k, _v)
+# كلمة وحدها: لا تدخل GAME_TERMS لأن المصطلح هناك يُطابق ما يشبهه بحرف (Scroll ← Stroll)
+KNOWN_UI.update({"Menu": "القائمة", "Backlog": "سجل الحوار", "Scroll": "تمرير", "Information": "معلومات", "Execute": "تنفيذ", "Turn": "الدور",
+                 "Command": "الأمر", "Commands": "الأوامر", "Cursor": "المؤشر", "Camera": "الكاميرا"})
 # مختصرات الخصائص: تبقى بحروفها اللاتينية كما في الألعاب المعرّبة (Google يجعل MP «النائب»)
 GAME_ABBR = frozenset(("HP", "MP", "SP", "AP", "TP", "BP", "CP", "JP", "PP", "LV", "Lv", "LVL", "Lvl", "EXP", "Exp",
                        "XP", "ATK", "DEF", "MAG", "MDEF", "MATK", "SPD", "AGI", "STR", "VIT", "INT", "DEX", "LUK",
@@ -467,7 +487,7 @@ def unity_clean_autotr(root, wrap=None):
                     ch += 1
                     out.append(ln)
                     continue
-            kv = KNOWN_UI.get(kk.strip()) or (name_translit(kk) if looks_like_name(kk) else None)
+            kv = known_ui(kk.strip()) or (name_translit(kk) if looks_like_name(kk) else None)
             if not kv and _name_candidate(kk.strip()) and "=" in ln:
                 v0 = ln[_m.end():]
                 if len(v0.split()) >= 2 or not has_arabic(v0):
@@ -539,6 +559,10 @@ def known_ui(s):
         return s  # رمز وحده (α، ★، →): المترجم يكتبه كلمة («ألفا»)
     v = KNOWN_UI.get(core) or _KNOWN_UI_LOW.get(core.lower()) or _known_ui_typo(core)
     if v is None:
+        m = re.fullmatch(r"(Tip: |)([^+:]{3,40}?)(\+{0,3})", core)  # «Tip: Free Cursor»، و«Guard Break+»
+        v = (m.group(1) or m.group(3)) and _KNOWN_UI_LOW.get(m.group(2).lower()) if m else None
+        v = ("نصيحة: " if m.group(1) else "") + v + m.group(3) if v else None
+    if v is None:
         return next_count(s)
     return s[:len(s) - len(s.lstrip())] + v + s[len(s.rstrip()):]
 
@@ -599,7 +623,7 @@ def translate_project(proj, cfg, cb, todo=None, draft_root=None, said=()):
                     proj.memory[_s] = _t
     todo = proj.missing() if todo is None else list(todo)
     if not todo:
-        if said:   # لا جديد يُترجم، لكن ملفات اللعبة تقول من يتكلم
+        if split_redo(proj, cfg, cb, draft_root, _mine) or said:   # لا جديد يُترجم، لكن ملفات اللعبة تقول من يتكلم
             game_repair(proj.memory, _mine, said)
         _strength_step(proj, cfg, cb, draft_root, ())
         return 0, 0
@@ -621,6 +645,9 @@ def translate_project(proj, cfg, cb, todo=None, draft_root=None, said=()):
         cb.status("جارٍ ترجمة %d نص... (يمكنك الإيقاف في أي وقت، وما تُرجم يُحفظ)" % len(todo))
         res, errs = make_translator(cfg, draft_root).translate(todo, progress=cb.progress, stop=cb.stop)
     proj.memory.update(res)
+    if draft_root:
+        split_mark(draft_root, res)
+        split_redo(proj, cfg, cb, draft_root, _mine)
     for _s in _old:   # لم تصل ترجمتها الجديدة: القديمة أفضل من لا شيء
         proj.memory.setdefault(_s, _old[_s])
     label_checked_add((_s, _t) for _s, _t in res.items() if english_redo(_s, _t))
