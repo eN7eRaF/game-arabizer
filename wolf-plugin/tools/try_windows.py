@@ -135,7 +135,6 @@ def code(path):
                     print("CODE", hex(k.start()), base64.b64encode(d[k.start() - 100:k.start() + 0x180]).decode(), flush=True)
 
 
-code(exe)
 
 
 def shot(name):
