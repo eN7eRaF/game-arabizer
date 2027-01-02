@@ -36,6 +36,11 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.234.2"
+VERSION = "5.234.3"
+
+# PySide6 يُنشئ أنواع Qt عند أول استعمال، فكان أول رسم للبطاقات يُنشئ نحو مئة منها داخل paintEvent والخيوط الخلفية تعمل،
+# ويتوقف البرنامج هناك على ويندوز (0xC0000005): 11 من 474 فتحة، وصفر من 552 بهذا السطر.
+# تُنشأ كلها عند الاستيراد (نحو 0.15 ث). قبل أي استيراد له.
+os.environ.setdefault("PYSIDE6_OPTION_LAZY", "0")
 
 PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل عند الفتح، ويُغلق البرنامج بعد انتهائها (اختصار Steam)

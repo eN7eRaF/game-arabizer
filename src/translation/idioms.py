@@ -47,12 +47,82 @@ _IDIOM_TEXT = r"""
 \b(?:i'm|i am) not mad\b ;; (?:أنا )?لست مجنون(?:ًا|اً|ا|ة)? ;; لست غاضبًا
 \bno telling what\b ;; لا يمكننا إخبارنا بما|ليس هناك ما يمكن أن يخبرنا بما|لا أقول ما ;; لا أحد يعلم ما
 ^\W*yo\b\s*[,!] ;; يو(?=\s*[،,!]) ;; هيه
+(?<!come )\bevolve to{2,}\b ;; (?:(?:الاعوجاج|الالتواء) )?(?:ي|ت)?تطور (?:أيض(?:ًا|اً|ا)|كذلك) ;; تطور إلى
+\b(?:no|sorry|well),? i'm afraid not\b ;; لا أخشى ذلك ;; للأسف لا
+\bcome to think of it\b ;; تعال للتفكير في (?:الأمر|ذلك) ;; بعد التفكير في الأمر
+(?:^|[.!?…] )\W*to think\b(?! about| of) ;; للتفكير في أن|أعتقد أن ;; من كان يظن أن
+\bfirst things first\b ;; (?:أول الأشياء|الأشياء الأولى) أول(?:ًا|اً|ا) ;; الأهم أولًا
+\bthat's not it\b ;; (?:هذا|ذلك) ليس (?:كل شيء(?: على الإطلاق)?|هو(?: الأمر)?) ;; ليس الأمر كذلك
+(?:^|[.!?…] |so, )\W*this is it\b ;; (?:هذا|ذلك) كل شيء ;; حانت اللحظة
+\byes!? that's it! ;; هذا كل شيء ;; هذا هو
+\bcalm yourself\b ;; (?:يرجى )?تهدئة نفسك ;; اهدأ
+\bjust watch me\b ;; فقط شاهد(?:ني| me) ;; راقبني فحسب
+\bjust (?:teasing|kidding|messing|joking)\b ;; كنت مجرد (?:إغاظة|مزاح|مزحة|العبث) ;; كنت أمزح
+\bmake it out okay\b ;; (?:سوف )?نجعل الأمر على ما يرام ;; سننجو
+\bmy bad\b ;; يا سيئ?ء? ;; خطئي
+\bforget i said\b ;; ننسى أنني ;; انسَ أنني
+^(?!.*\b(?:stop|halt|stand)\b).*\bwhoa\b ;; قف(?: قف)* ;; مهلًا
+^(?!.*\b(?:stop|halt|stand)\b).*\bwhoa\b.*\bwhoa\b ;; مهل(?:ًا|اً|ا)، مهل(?:ًا|اً|ا) ;; مهلًا مهلًا
+\bwhoops(?:y|ie)?\b ;; صيحة ;; عفوًا
+\*cough ;; السعال ;; سعال
+\bwhat gives\b ;; ماذا يعطي ;; ما الحكاية
+\bwebs\b(?!ite) ;; الويب ;; شباك العنكبوت
+\btall tales?\b ;; (?:حكايات|قصص) طويلة ;; حكايات خيالية
+\bpint-? ?sized\b ;; بحجم (?:نصف لتر|باينت|مكيال) ;; صغار
+\ball sizzle and no steak\b ;; كل شيء أزيز ولا (?:يوجد )?شريحة لحم ;; كلام كثير بلا فعل
+\bego trip\b ;; تذهب في رحلة (?:الأنا|غرور) ;; تتعالى على غيرك
+\b(?:when|as) (?:i|we) came to ?(?:$|[.,…]) ;; (?:وصلنا|أتينا|جئنا) إلى ;; استعدنا وعينا
+\b(?:easy|simple) as pie\b ;; مثل (?:ال)?فطيرة ;; للغاية
+\brunning on empty\b ;; الركض وأنت فارغ ;; أن تكمل وأنت منهك
+\bfish in a barrel\b ;; (?:مثل )?(?:ال)?سمك في (?:ال)?برميل ;; صيد سهل
+\bpay you back for (?:saving|rescuing|helping)\b ;; أدفع لك المال ;; أرد لك الجميل
+\bwhadda ?ya care\b|\bwhat do you care\b ;; ماذا يهمني ;; ما شأنك
+\b(?:there|there,) you see! ;; هناك، ترى ;; أرأيت
+\bcleared out of\b ;; (?:قد )?تم تطهيرهم من هنا ;; غادروا المكان
+\bsilence your phone\b ;; هل صمت هاتفك ;; هل كتمت صوت هاتفك
+\bout of it\b ;; أنك خرجت قليل(?:ًا|اً|ا) عن ذلك ;; أنك لست على طبيعتك
 \btip of the iceberg\b ;; (?:طرف|قمة) جبل الجليد ;; غيض من فيض
 \bcost an arm and a leg\b ;; (?:كلف|يكلف|تكلف)(?:ني|ك|ه|نا)? ذراعًا وساقًا ;; كلف ثمنًا باهظًا
 \bpiece of cake\b ;; (?:لقد )?(?:كانت |ستكون |سيكون )?قطعة (?:من )?(?:ال)?كعك(?:ة)? ;; أمر سهل
 \bwork(?:ed)? up\b(?! (?:a|an|the|some|to)\b) ;; ما الذي (?:اشتغلت|عملت) عليه(?: جميعًا)? ;; ما الذي يزعجك هكذا
 """
 _IDIOM_ROWS, _IDIOM_ANY = [], []
+# «لدينا لإنقاذ ريو» ← «علينا إنقاذ ريو». «everything I have to protect her» ملك، لا وجوب
+_MUST_SRC = re.compile(r"\b(?:have|has|had|gotta) (?:got )?to\b|\bgotta\b")
+_MUST_OWN = re.compile(r"\b(?:everything|all|what|whatever|nothing|anything|something|reason|time|chance|power|strength|no one|nobody)(?: that)? (?:\w+ )?(?:\w+ )?(?:have|has|had|got) to\b")
+_MUST_AR = re.compile(r"(?<![ء-ي])(?<!ما )(?<!شيء )(و|ف)?لدي(نا|ك|كم|ه|ها|هم)?(\s+)ل((?:ل[ء-ي]{4,}|[ء-ي]+ة|[أإا][ء-ي]{3,}|م(?:ساعد|واجه|حارب|قابل|تابع|غادر|قاتل)[ةت][ء-ي]*))(?![ء-ي])")
+_TALK_OF = re.compile(r"(?:تحدث|الحديث|نتحدث|يتحدث) عن (?:أمر )?([ء-ي]+(?: ال[ء-ي]+)?)")
+_ALL_DO = {"كن": "كونوا", "انتظر": "انتظروا", "اهدأ": "اهدؤوا", "توقف": "توقفوا", "انظر": "انظروا", "اسمع": "اسمعوا", "استمع": "استمعوا", "أسرع": "أسرعوا", "اركض": "اركضوا",
+           "احذر": "احذروا", "ابق": "ابقوا", "تعال": "تعالوا", "استعد": "استعدوا", "اتبعني": "اتبعوني", "تماسك": "تماسكوا", "اهرب": "اهربوا", "تراجع": "تراجعوا", "استيقظ": "استيقظوا"}
+
+
+def must_fix(low, tr):
+    if not _MUST_SRC.search(low) or _MUST_OWN.search(low):
+        return tr
+
+    def put(m):
+        verb = m.group(4)
+        said = "ال" + verb[1:] if verb[0] == "ل" else "أن " + verb if re.match("[أنيت]", verb) and not re.match("إ|أ[ء-ي]+ة$|أخذ|أكل|ت[ء-ي]{2,}[يو][ء-ي]", verb) else verb
+        return "%sعلي%s%s%s" % (m.group(1) or "", m.group(2) or "", m.group(3), said)
+    return _MUST_AR.sub(put, tr)
+
+
+def everyone_fix(src, tr):
+    """«كن حذرا، الجميع!» ← «كونوا حذرين يا رفاق!». «Agumon, everyone…» نداء لاثنين لا يُمس."""
+    if "، الجميع" not in tr or not re.search(r", ?everyone\b", src) or re.search(r"(?:^|[.!?…]\s*)\W*(?:[A-Z][a-z]+ )?(?!Okay|Hey|Hi\b|Hello|Right|Alright|Sorry|Thanks|Well|Yeah|Yes|No\b|Listen|Hurry|Quick|Wait|Run|Stop|Look|Attention|Careful|Welcome|Goodbye|Bye|Morning|Quiet|Cheers)[A-Z][a-z]+, ?everyone\b", src):
+        return tr
+
+    def put(m):
+        said = re.sub(r"^(\W*)([ء-ي]+)", lambda w: w.group(1) + _ALL_DO.get(w.group(2), w.group(2)), m.group(1))
+        return re.sub(r"(?<=كونوا )(حذر|مستعد|هادئ)(?:ًا|اً|ا)?(?![ء-ي])", r"\1ين", said) + " يا رفاق"
+    return re.sub(r"([^.!?؟…\n]*)، الجميع(?=\s*(?:[.!؟?…]|$))", put, tr)
+
+
+def talk_about_fix(low, tr):
+    """«Talk about pathetic» تعجب لا طلب حديث: «يا له من مثير للشفقة»."""
+    if not re.search(r"(?:^|[.!?…] )\W*talk about (?!it\b|that\b|this\b|what|how|them|him|her|me\b|us\b|your|our|my|the\b)", low):
+        return tr
+    return _TALK_OF.sub(lambda m: "يا له من " + re.sub(r"(?<![ء-ي])ال(?=[ء-ي]{3})", "", m.group(1)), tr, count=1)
 
 
 def _idiom_rows():
@@ -71,6 +141,7 @@ def idiom_fix(src, tr):
         return tr
     rows = _idiom_rows()
     low = re.sub(r"\s+", " ", src.lower().replace("’", "'"))
+    tr = talk_about_fix(low, everyone_fix(src, must_fix(low, tr)))
     if not _IDIOM_ANY[0].search(low):
         return tr
     for en, bad, good in rows:

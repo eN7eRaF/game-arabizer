@@ -4797,7 +4797,7 @@ class UiFreezeWatch(unittest.TestCase):
             self.assertIn("الواجهة لا تستجيب", txt)
             self.assertIn("freeze_here_for_test", txt)
             self.assertIn("-- بعد", txt)  # أكثر من عيّنة في تجمّد قصير: هل بقي في المكان نفسه؟
-            self.assertIn("انتهى التجمّد", txt)
+            self.assertRegex(txt, r"انتهى التجمّد.*عمل المعالج")
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 
@@ -8280,6 +8280,28 @@ class MisreadWords(unittest.TestCase):
         APP.talk_repair(mem, {}, (), {"Mika": "f", "Kenta": "m"})
         self.assertEqual(list(mem.values()), ["مهلا، ميكا! أنت لن تغادري، أليس كذلك؟", "ميكا، أنت لن تهربي، أليس كذلك؟", "ميكا، هل كينتا تعرف ما تريد؟"])
         self.assertEqual(APP.saved_fix("Yo, Mika! Over here!", "يو، ميكا! هنا!"), "هيه، ميكا! هنا!")
+
+    def test_sentence_sense(self):
+        """عيّنة 320 سطراً (2027-01-02): الوجوب، ونداء الجميع، والتعجب، وتعابير بحروفها. ما يشبهها وليس منها يبقى."""
+        for src, tr, want in (("We have to save Lora!", "لدينا لإنقاذ لورا!", "علينا إنقاذ لورا!"), ("I have to stay calm.", "لدي لأبقى هادئًا.", "علي أن أبقى هادئًا."),
+                              ("I have to find them.", "لدي للعثور عليهم.", "علي العثور عليهم."), ("You have to help me.", "لديك لمساعدتي.", "عليك مساعدتي."),
+                              ("We have to take it.", "لدينا لأخذها.", "علينا أخذها."), ("This is all I have to give.", "هذا كل ما لدي لأعطيه.", "هذا كل ما لدي لأعطيه."),
+                              ("Damn, I have a bad feeling. We gotta go.", "اللعنة، لدي شعور سيئ. علينا الذهاب.", "اللعنة، لدي شعور سيئ. علينا الذهاب."),
+                              ("Be careful, everyone!", "كن حذرا، الجميع!", "كونوا حذرين يا رفاق!"), ("Mika, everyone... Thank you.", "ميكا، الجميع... شكرًا.", "ميكا، الجميع... شكرًا."),
+                              ("Talk about a big win!", "تحدث عن الفوز الكبير!", "يا له من فوز كبير!"), ("Talk about your family.", "تحدث عن عائلتك.", "تحدث عن عائلتك."),
+                              ("No, that's not it!", "لا، هذا ليس كل شيء!", "لا، ليس الأمر كذلك!"), ("That's not everything.", "هذا ليس كل شيء.", "هذا ليس كل شيء."),
+                              ("This is it.", "هذا كل شيء.", "حانت اللحظة."), ("What is... ah, whoa! Hold on!", "ما هذا... آه، قف! انتظر!", "ما هذا... آه، مهلًا! انتظر!"), ("Hey, whoa! Stop right there!", "مهلا، قف! توقف مكانك!", "مهلا، قف! توقف مكانك!"),
+                              ("First things first, we eat.", "أول الأشياء أولاً، نأكل.", "الأهم أولًا، نأكل.")):
+            self.assertEqual(APP.saved_fix(src, tr), want, src)
+
+    def test_cast_and_names_more(self):
+        """«Mika's really important» صفة بعد الاسم، و«makes me so mad» متكلمة، واسم كله حروف علة، واسم قُرئ اختصاراً."""
+        mem = {"Mika's really important to us.": "ميكا مهم حقًا لنا.", "I figured Mika was scared.": "ظننت أن ميكا خائف.", "Kenta is important.": "كينتا مهم."}
+        APP.cast_any_repair(mem, {}, {"Mika": "f", "Kenta": "m"})
+        self.assertEqual(list(mem.values()), ["ميكا مهمة حقًا لنا.", "ظننت أن ميكا خائفة.", "كينتا مهم."])
+        mem = {"Aio": "آيو", "You're late, Aio.": "تأخرت يا ايو.", "Aio. What now?": "المعهد الدولي للبصريات. ماذا الآن؟", "No. Wait.": "لا. انتظر."}
+        APP.latin_repair(mem)
+        self.assertEqual(list(mem.values())[1:], ["تأخرت يا آيو.", "آيو. ماذا الآن؟", "لا. انتظر."])
 
     def test_talk_gender(self):
         """«هل تعرفين، لينا؟»: جنس المخاطَب من النداء، والمتكلم من اسمه في ملفات اللعبة. ما لم يُعرف يبقى."""

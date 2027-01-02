@@ -58,10 +58,11 @@ def name_forms(mem, known=None):
         low.update(set(re.findall(r"\b[a-z]{3,}\b", k)))
         names = {n for n in _form_names(k) if len(n) > 2}
         high.update(names)
-        words = {s for w in set(re.findall("[ء-ي]{3,}", v)) for s in _form_stems(w)}
+        raw = set(re.findall("[ء-ي]{3,}", v))
+        words = {s for w in raw for s in _form_stems(w)}
         total.update(words)
         if names:
-            lines.append((names, words))
+            lines.append((names, words, raw))
         for n in names:
             rows.setdefault(n, collections.Counter()).update(words)
     like = {}
@@ -82,10 +83,11 @@ def name_forms(mem, known=None):
             like[n] = (best, {w for w in forms if w != best and (short or _form_near(w, best) >= 0.7 and _form_same(_form_ar(w), _form_ar(best)))})
     bests = {b for b, _o in like.values()}
     alone, seen = collections.Counter(), collections.Counter()
-    for names, words in lines:   # الشكل الآخر يأتي مكان الاسم لا معه: «تعاملكم» في سطر فيه «تاكوما» كلمة عادية
+    for names, words, raw in lines:   # الشكل الآخر يأتي مكان الاسم لا معه: «تعاملكم» في سطر فيه «تاكوما» كلمة عادية
         for n in names & set(like):
             best, forms = like[n]
-            for w in forms & words:
+            mine = {w for r in raw if best not in _form_stems(r) for w in _form_stems(r)}   # «ابرامون» من «لابرامون» نفسها ليست شكلاً آخر
+            for w in forms & mine:
                 seen[n, w] += 1
                 alone[n, w] += best not in words
     out = {}
