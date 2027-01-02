@@ -2906,7 +2906,7 @@ def drive():
             w.store_cards_sync()
         ok("✔ بطاقات GOG وEpic Games وitch.io وأقسامها في الإعدادات: الحالات الثلاث، والطي، وتبديل الحساب، والإصلاح، والخروج")
 
-        state["step"] = "free games"  # «مجانية الآن»: القائمة، وصفحة المتجر، وما يحدث بعد إغلاقها. بقائمة ومتصفح وهميين
+        state["step"] = "free games"  # «مجانية الآن»: القائمة، وصفحة المتجر، وما يحدث بعد إغلاقها. بقائمة وهمية، وما كان سيُفتح في المتصفح
         _keep = {n_: getattr(app_mod, n_) for n_ in ("epic_free_games", "store_account", "store_owned", "store_all")}
         _sz, _acc, _fail, _calls, _sp, _said = w.size(), {}, [True], [], [], []
         _im = QtGui.QImage(1280, 720, QtGui.QImage.Format.Format_RGB32)
@@ -2929,10 +2929,9 @@ def drive():
         _mine = {"key": "epic:App", "store": "epic", "id": "App", "ns": "n1", "title": "PAYDAY 3", "image": "", "works": ["windows"]}
         app_mod.store_all = lambda *a_: [dict(_mine)] if _acc.get("got") else []
         app_mod.store_owned = lambda k_, refresh=False, progress=None: _calls.append(k_) or []
-        w.web_ready = lambda ask=True: True
-        w.web_spawn = lambda args, on_event, on_exit, safe=False: _sp.append((args, on_exit)) or None
+        w.open_url = _sp.append
         w.accounts_check = lambda force=False: None
-        w.toast = lambda *a_, **k_: _said.append(a_)
+        w.toast = lambda *a_, **k_: _said.append(a_) if "لك" in a_[0] else None  # إشعارات غيرها قد تصل أثناءه
         try:
             w.resize(1400, 820)
             w.shop_switch_to("free")
@@ -2951,21 +2950,29 @@ def drive():
             w.go(app_mod.PAGE_FREE)  # محفوظة نصف ساعة
             yield 100
             assert len(_calls) == 2 and w.free_hero is _h and w.shop_seg.btns["free"].isChecked(), _calls
+            def _back():  # رجع إلى البرنامج بعد المتصفح
+                w.free_claimed["at"] -= 9
+                app.applicationStateChanged.emit(QtCore.Qt.ApplicationState.ApplicationActive)
             _h.buy.click()
-            assert _sp[0][0]["url"] == "https://store.epicgames.com/p/g1" and _sp[0][0]["mode"] == "shop", _sp
-            _sp[0][1](False, 3)  # أُغلقت بلا حساب مرتبط: لا ادعاء
+            assert _sp == ["https://store.epicgames.com/p/g1"] and "PAYDAY 3" in w.free_sub.text(), (_sp, w.free_sub.text())
+            shot(w, "free-now-wait")
+            _back()  # بلا حساب مرتبط: لا ادعاء
             assert not _said and "epic" not in _calls
             _acc["epic"] = {"name": "Mo", "id": "e"}
-            _h.buy.click()
-            _sp[1][1](False, 3)  # لم يؤكد: القائمة بلا اللعبة، فلا «صارت لك»
-            yield from until(lambda: "epic" in _calls)
-            yield 200
-            assert not _said and _h.buy.text() == "احصل عليها", _said
+            app.applicationStateChanged.emit(QtCore.Qt.ApplicationState.ApplicationActive)  # قبل 5 ثوانٍ: هو فتح المتصفح نفسه
+            _back()  # لم يؤكد بعد: القائمة بلا اللعبة، فلا «صارت لك»، والانتظار باقٍ
+            yield from until(lambda: "epic" in _calls and not w.free_claimed["busy"])
+            assert not _said and _h.buy.text() == "احصل عليها" and "PAYDAY 3" in w.free_sub.text(), _said
             _acc["got"] = {"id": 1}
-            _h.buy.click()
-            _sp[2][1](False, 3)
+            w.free_games = [dict(g_) for g_ in w.free_games]  # تجددت القائمة أثناء الانتظار
+            w.free_render()
+            _back()
             yield from until(lambda: _said)
-            assert "PAYDAY 3" in _said[0][0] and w.free_hero.buy.text() == "تنزيل وتثبيت" and not w.free_login.isVisible(), (_said, _h.buy.text())
+            assert "PAYDAY 3" in _said[0][0] and w.free_hero.buy.text() == "تنزيل وتثبيت" and not w.free_login.isVisible(), _said
+            assert w.free_claimed is None and "متصفحك" not in w.free_sub.text()
+            app.applicationStateChanged.emit(QtCore.Qt.ApplicationState.ApplicationActive)  # لا شيء ينتظر
+            yield 100
+            assert len(_said) == 1 and _calls.count("epic") == 2, (_said, _calls)
             w.resize(960, 640)
             yield 200
             shot(w, "free-now-mine")
@@ -2978,7 +2985,7 @@ def drive():
         finally:
             for k_, v_ in _keep.items():
                 setattr(app_mod, k_, v_)
-            for k_ in ("web_ready", "web_spawn", "accounts_check", "toast"):
+            for k_ in ("open_url", "accounts_check", "toast"):
                 w.__dict__.pop(k_, None)
             w.free_at, w.free_games = 0, []
             w.free_render()

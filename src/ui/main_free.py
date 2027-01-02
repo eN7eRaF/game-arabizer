@@ -89,7 +89,9 @@ def free_sync(self, draw=True):
     if getattr(self, "free_sub", None) is None:
         return
     on = bool(store_account("epic"))
-    self.free_sub.setText("\u200f" + ("ما تأخذه يبقى لك، ويظهر في مكتبتك" if on else "ما تأخذه يبقى لك. ادخل بحسابك لتظهر ألعابك هنا"))
+    self.free_sub.setText("\u200f" + (
+        "فُتحت «\u2068%s\u2069» في متصفحك: اضغط Get وأكّد الطلب، ثم ارجع إلى هنا" % self.free_claimed["g"]["title"] if self.free_claimed else
+        "ما تأخذه يبقى لك، ويظهر في مكتبتك" if on else "ما تأخذه يبقى لك. ادخل بحسابك لتظهر ألعابك هنا"))
     self.free_login.setVisible(not on)
     live = [g for g in self.free_games if g["until"] > time.time()]
     if draw and len(live) != len(self.free_games):
@@ -103,37 +105,50 @@ def free_sync(self, draw=True):
 
 
 def free_claim(self, g):
-    """صفحة اللعبة الرسمية في المتصفح المدمج. الدخول وتاريخ الميلاد والتأكيد من اللاعب، والبرنامج لا يضغط شيئاً في الصفحة."""
-    if not self.web_ready():
-        return
-    self.free_claimed = g
-    pr = getattr(self, "free_proc", None)
-    if self.web_alive(pr):
-        self.web_send(pr, cmd="open", url=g["url"])
-        return
-    self.web_dls = getattr(self, "web_dls", {})
-    self.web_dl_window("free_proc", {"mode": "shop", "url": g["url"], "home": EPIC_FREE_PAGE, "title": "Epic Games", "size": [1200, 860],
-                                     "note": "اضغط Get ثم أكّد الطلب، وأغلق النافذة"}, "Epic Games", on_end=self.free_claim_end)
+    """صفحة اللعبة الرسمية في متصفح الجهاز، والطلب كله فيها من اللاعب. المتصفح المدمج لا يصلح هنا: يدخل اللاعب بحسابه ثم
+    يرفضه فحص «لست روبوتاً» من Epic (تجربة حقيقية على Mac في 5.228.0)، ولا نتجاوز هذا الفحص."""
+    if self.free_claimed is None:
+        QtWidgets.QApplication.instance().applicationStateChanged.connect(self.free_back)
+    self.free_claimed = {"g": g, "until": time.time() + 3600, "at": time.time(), "busy": False}
+    self.open_url(g["url"])
+    self.free_sync()
 
 
-def free_claim_end(self):
-    """أُغلقت الصفحة: تُجلب قائمة الحساب من جديد، ومنها وحدها نعرف هل أُضيفت اللعبة."""
-    g, self.free_claimed = self.free_claimed, None
-    if g is None or not store_account("epic"):
+def free_back(self, state):
+    """عاد اللاعب إلى البرنامج بعد فتح المتصفح: تُجلب قائمة حسابه، ومنها وحدها نعرف هل أُضيفت اللعبة. يتكرر مع كل عودة
+    حتى تظهر أو تمر ساعة."""
+    c = self.free_claimed
+    if state != Qt.ApplicationState.ApplicationActive or c is None or c["busy"]:
         return
+    if time.time() > c["until"]:
+        return self.free_claim_over()
+    if time.time() - c["at"] < 5 or not store_account("epic"):
+        return
+    c["busy"] = True
 
     def job():
+        all_ = None
         try:
             store_owned("epic", True)
             all_ = store_all()
         except Exception as ex:  # noqa
             _diag("epic after claim: %r" % ex)
-            return
 
         def done():
+            c.update(busy=False, at=time.time())
+            if all_ is None or self.free_claimed is not c:
+                return
             self.stores_populate(all_)
-            x = self.stores_games.get(g["key"])
+            self.free_sync()
+            x = next((x for x in self.stores_games.values() if x["store"] == "epic" and x.get("ns") == c["g"]["ns"]), None)
             if x is not None:
-                self.toast("صارت «%s» لك" % g["title"], "في مكتبتك، «غير مثبتة».", "ok", (("تنزيل وتثبيت", lambda: self.store_action(x)),))
+                self.free_claim_over()
+                self.toast("صارت «%s» لك" % c["g"]["title"], "في مكتبتك، «غير مثبتة».", "ok", (("تنزيل وتثبيت", lambda: self.store_action(x)),))
         self.bridge.ui.emit(done)
     threading.Thread(target=job, daemon=True).start()
+
+
+def free_claim_over(self):
+    self.free_claimed = None
+    QtWidgets.QApplication.instance().applicationStateChanged.disconnect(self.free_back)
+    self.free_sync()
