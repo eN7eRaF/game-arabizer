@@ -17,7 +17,9 @@ static void(THISCALL *real_prepare)(DWORD);
 static int(THISCALL *real_draw)(DWORD, DWORD, double, double, double);
 static int(THISCALL *real_draw_220)(DWORD, DWORD, double, double);
 static void *(THISCALL *copy_str)(Str *, const Str *);
+static void(THISCALL *measure)(DWORD, int *, int *);   /* قياس النص كما تقيسه اللعبة حين تضعه في صورة */
 static DWORD at_prepare, at_draw, at_copy;
+static DWORD size_at[2];                    /* مكان عرض الصورة وارتفاعها من كائن النص، وكل منهما مرتان: بداية الحركة ونهايتها */
 static int draw_args;                       /* بايت: 0x1c في 2.23 و2.24، و0x14 في 2.20 */
 
 /* أكواد بداية الرسالة (الخط والحجم والمحاذاة) تختلف من مكان إلى آخر للجملة نفسها: خارج مفتاح الترجمة.
@@ -109,6 +111,16 @@ static int pass(DWORD o, DWORD paint, double x, double y, double z) {
     return draw_args == 0x1c ? real_draw(o, paint, x, y, z) : real_draw_220(o, paint, x, y);
 }
 
+/* اللعبة تحسب مكان الصورة من مقاس نصها المحفوظ، وتقيسه من جديد كلما أعادت وضعها: لو بقي مقاس الأصل تحت العربي
+   لانزلقت الصورة بين مكانين بلا توقف. النص خارج الصور لا مقاس له هنا، فلا يُلمس */
+static void new_size(DWORD o, int width) {
+    int i, k, is[2], old[2], *at;
+    measure(o, &is[0], &is[1]);
+    for (i = 0; i < 2; i++) old[i] = *(int *)(o + size_at[i]);
+    if (width <= 0 || old[0] != width) return;
+    for (i = 0; i < 2; i++) for (at = (int *)(o + size_at[i]), k = 0; k < 2; k++) if (at[k] == old[i]) at[k] = is[i];
+}
+
 /* المحرك ينقل كائن النص في الذاكرة بين تجهيزه ورسمه (2.20)، فلا يُحفظ عنوانه: يُعرف من محتواه هل تأخرت ترجمته */
 static int draw(DWORD o, DWORD paint, double x, double y, double z) {
     int n, width;
@@ -117,15 +129,41 @@ static int draw(DWORD o, DWORD paint, double x, double y, double z) {
         width = WIDTH(o);
         DRAWN(o)->n = 0;                    /* يُجهَّز من جديد في هذا الإطار نفسه */
         CHARS(DRAWN(o))[0] = 0;
-        if (paint & 255) {                  /* يُقاس العربي قبل رسمه، والمربع يبقى بعرضه */
-            pass(o, 0, 1.0, 1.0, z);
-            if (WIDTH(o) < width) WIDTH(o) = width;
+        if (paint & 255) {                  /* يُقاس العربي قبل رسمه */
+            if (measure) new_size(o, width);
+            else pass(o, 0, 1.0, 1.0, z);
         }
     }
     return pass(o, paint, x, y, z);
 }
 static int THISCALL my_draw(DWORD o, DWORD paint, double x, double y, double z) { return draw(o, paint, x, y, z); }
 static int THISCALL my_draw_220(DWORD o, DWORD paint, double x, double y) { return draw(o, paint, x, y, 1.0); }
+
+/* دالة القياس تنادي الرسم بلا رسم ثم تصفّر الناتجين، ومن يناديها يحفظ العرض ثم الارتفاع في الصورة (النص بعد 8 بايت
+   من بدايتها). مكانهما يختلف بين الإصدارات فيُقرأ من الكود، ولا يُعتمد إلا إن اتفق عليه كل من يناديها */
+static void find_measure(BYTE *t, BYTE *end) {
+    BYTE *p, *q;
+    DWORD at = 0, to[2], n;
+    for (p = t + 64; p < end; p++) {
+        if (*p != 0xe8 || (DWORD)p + 5 + *(int *)(p + 1) != at_draw || memcmp(p - 5, "\x6a\x00\x8b\x4d", 4)
+            || memcmp(p + 5, "\x8b\x45\x0c\xc7\x00\0\0\0\0\x8b\x4d\x08\xc7\x01\0\0\0\0", 18)) continue;
+        for (q = p; q > p - 64 && memcmp(q, "\x55\x8b\xec", 3); q--) ;
+        if (at || memcmp(q, "\x55\x8b\xec", 3)) return;
+        at = (DWORD)q;
+    }
+    if (!at) return;
+    for (p = t + 64; p < end; p++) {
+        if (*p != 0xe8 || (DWORD)p + 5 + *(int *)(p + 1) != at || memcmp(p - 3, "\x83\xc1\x08", 3)) continue;
+        for (n = 0, q = p + 5; n < 2 && (*q == 0x8b || *q == 0x89); q += q[1] >> 6 == 1 ? 3 : 6) {
+            if (q[1] >> 6 != 1 && q[1] >> 6 != 2) break;
+            if (*q == 0x89) to[n++] = q[1] >> 6 == 2 ? *(DWORD *)(q + 2) - 8 : 0;
+        }
+        if (n < 2 || to[0] < 0x100 || to[0] > 0x400 || to[1] != to[0] + 8 || (size_at[0] && size_at[0] != to[0])) return;
+        size_at[0] = to[0];
+        size_at[1] = to[1];
+    }
+    if (size_at[0]) measure = (void *)at;
+}
 
 /* دالة التجهيز ببصمتها (تنسخ +0x1c إلى +0x38 أول ما تبدأ)، والرسم هو الدالة الوحيدة التي تناديها.
    أي اختلاف = محرك لا نعرفه = لا نلمس شيئاً */
@@ -157,11 +195,13 @@ int engine_find(void) {
         draw_args = p[3] == 0xc2 ? *(WORD *)(p + 4) : 0;
         break;
     }
-    return draw_args == 0x1c || draw_args == 0x14;
+    if (draw_args != 0x1c && draw_args != 0x14) return 0;
+    find_measure(t, end);
+    return 1;
 }
 
 int engine_start(void) {
-    logf_("prepare %lx draw %lx args %x", at_prepare, at_draw, draw_args);
+    logf_("prepare %lx draw %lx args %x size %lx", at_prepare, at_draw, draw_args, measure ? size_at[0] : 0);
     copy_str = (void *)at_copy;
     if (!(real_prepare = hook_code(at_prepare, my_prepare, 6))) return 0;
     if (draw_args == 0x1c) return (real_draw = hook_code(at_draw, my_draw, 5)) != 0;
