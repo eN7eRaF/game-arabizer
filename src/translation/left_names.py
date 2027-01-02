@@ -69,4 +69,5 @@ def game_repair(mem, mine=None):
     """ما لا يُعرف إلا من نصوص اللعبة كلها: أسماء بقيت بالإنجليزية، ثم جنس الشخصيات. يعيد {النص: ترجمته الجديدة}."""
     fixed = left_names_repair(mem, mine)
     fixed.update(cast_repair(mem, mine))
+    fixed.update(roman_repair(mem, mine))
     return fixed
