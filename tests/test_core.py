@@ -8226,7 +8226,7 @@ class MisreadWords(unittest.TestCase):
             self.assertEqual(APP.saved_fix(src, new), new, src)
         for src, tr in (("Left or right?", "يسار أم يمين؟"), ("Turn right", "انعطف يمين"), ("Miss World", "ملكة جمال العالم"), ("You must pay a fine.", "عليك دفع غرامة."), ("The old mine is full of ores", "المنجم القديم مليء بالخامات"),
                         ("Enter your birth date", "أدخل تاريخ ميلادك"), ("Two goblins and an orc", "عفاريت وأورك"), ("History buffs love it", "هواة التاريخ يحبونه"), ("He forged the documents", "وثائق مزورة"), ("This level is harder", "هذا المستوى أصعب"),
-                        ("He had a heart stroke", "السكتة الدماغية"), ("Plug in the cable", "القابس"), ("Yo, what's up, you?", "يو، ما الأخبار؟"), ("The donkey moved its ass", "الحمار"), ("My company hired you", "شركتي وظفتك"),
+                        ("He had a heart stroke", "السكتة الدماغية"), ("Plug in the cable", "القابس"), ("The yo-yo hit you", "لعبة اليو يو ضربتك"), ("The donkey moved its ass", "الحمار"), ("My company hired you", "شركتي وظفتك"),
                         ("The child sat on his ass", "حمار"), ("Holy water", "الماء المقدس"), ("Don't screw this up", "لا المسمار هذا")):
             self.assertEqual(APP.saved_fix(src, tr), tr, src)
 
@@ -8272,6 +8272,14 @@ class MisreadWords(unittest.TestCase):
                "I": "أنا", "II": "٢", "Sad I": "حزين أنا", "the night I": "الليلة أنا", "Stun I": "صاعق أنا", "Stun II": "صاعق ٢"}
         APP.sounds_repair(mem, {"Stun I": "صاعق أنا"})
         self.assertEqual(list(mem.values()), ["دش مع أمي 1", "دش مع أمي 2", "وضعية اليوجا 1", "وضعية اليوجا 2", "وضعية اليوجا 5", "1", "2", "حزين 1", "الليلة أنا", "صاعق أنا", "صاعق 2"])
+
+    def test_call_after_a_word(self):
+        """لقطة Digimon Survive: النداء بعد «Hey,» والنفي «will not» كانا يتركان الفعل مذكراً."""
+        mem = {"Hey, Mika! You aren't leaving, are you?": "مهلا، ميكا! أنت لن تغادر، أليس كذلك؟", "Mika, you will not run away, will you?": "ميكا، أنت لن تهرب، أليس كذلك؟",
+               "Mika, will Kenta know what you want?": "ميكا، هل كينتا تعرف ما تريد؟"}
+        APP.talk_repair(mem, {}, (), {"Mika": "f", "Kenta": "m"})
+        self.assertEqual(list(mem.values()), ["مهلا، ميكا! أنت لن تغادري، أليس كذلك؟", "ميكا، أنت لن تهربي، أليس كذلك؟", "ميكا، هل كينتا تعرف ما تريد؟"])
+        self.assertEqual(APP.saved_fix("Yo, Mika! Over here!", "يو، ميكا! هنا!"), "هيه، ميكا! هنا!")
 
     def test_talk_gender(self):
         """«هل تعرفين، لينا؟»: جنس المخاطَب من النداء، والمتكلم من اسمه في ملفات اللعبة. ما لم يُعرف يبقى."""

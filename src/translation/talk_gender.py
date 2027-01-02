@@ -20,7 +20,7 @@ Yamato Yasuo Yoichi Yoshio Yuichi Yuji Yusuke Yuta Yuto""".split())
 _TALK_M = "boy|man|guy|father|dad|daddy|husband|boyfriend|brother|son|uncle|king|prince|gentleman|grandpa|grandfather|mr|sir|lord|monk|priest|old man|young man"
 _TALK_TITLE = r"(?:(?:my |oh |dear |sweet |hey |Miss |Mrs\.? |Ms\.? |Aunt |Auntie |Lady |Queen |Princess |Mistress |Sister |Mother )*)"
 _TALK_GAP = r"(?:\{[^{}]*\}|<[^<>]*>|[\s\"“])*"
-_TALK_CALL = re.compile(r"(?:(?P<start>^)|(?P<comma>,)|[.!?…~-])" + _TALK_GAP + r"(?P<title>" + _TALK_TITLE + r")(?P<who>[A-Z][a-z]{2,}|(?i:" + _TALK_F + r"))" + _TALK_GAP + r"(?P<end>$|[,.!?…~])")
+_TALK_CALL = re.compile(r"(?:(?P<start>^)|(?P<comma>,)|[.!?…~-])" + _TALK_GAP + r"(?P<title>" + _TALK_TITLE + r")(?P<who>[A-Z][a-z]{2,}|(?i:" + _TALK_F + r"))" + _TALK_GAP + r"(?=(?P<end>$|[,.!?…~]))")   # العلامة لا تُستهلك: «Hey, Mika!» نداءان متتاليان
 _TALK_ME_F = re.compile(r"\bI(?:['’]m| am| was|['’]ll be) (?:just |only |still |also |really )?(?:a|an|your|his|her|their|the|such a)(?: (?!(?:with|of|to|for|and|or|like|about|from|in|at|on)\b)[\w-]+){0,2} (?:girl|woman|mother|mom|mommy|wife|girlfriend|sister|daughter|aunt|lady|queen|princess|maid|mistress|witch|goddess|nun|waitress|actress|housewife|widow)\b(?!['’]s| of an?\b|-| ?fuck)")
 _TALK_ME_M = re.compile(r"\bI(?:['’]m| am| was|['’]ll be) (?:just |only |still |also |really )?(?:a|an|your|his|her|their|the|such a)(?: (?!(?:with|of|to|for|and|or|like|about|from|in|at|on)\b)[\w-]+){0,2} (?:boy|man|guy|father|dad|husband|boyfriend|brother|son|uncle|king|prince|gentleman)\b(?!['’]s)")
 
@@ -30,9 +30,9 @@ def talk_called(src, cast):
     got = set()
     for m in _TALK_CALL.finditer(src):
         who, title = m.group("who"), m.group("title")
-        if not m.group("comma") and m.group("end") in ("", ".", "!", "?", "…", "~") and not (m.group("start") and len(src) > m.end()) and len(re.findall("[A-Za-z]+", src)) > 3 and not re.search(r"[.!?…~]" + _TALK_GAP + "$", src[:m.start() + 1]):
+        if not m.group("comma") and m.group("end") in ("", ".", "!", "?", "…", "~") and not (m.group("start") and len(src) > m.end("end")) and len(re.findall("[A-Za-z]+", src)) > 3 and not re.search(r"[.!?…~]" + _TALK_GAP + "$", src[:m.start() + 1]):
             continue
-        if re.match(r"\s*(?:and|or|,\s*and)\b", src[m.end():]) or re.search(r"\b(?:you|and|or|with),?\s*$", src[:m.start() + 1]):   # «you, Azami, and me»: سرد لا نداء
+        if re.match(r"\s*(?:and|or|,\s*and)\b", src[m.end("end"):]) or re.search(r"\b(?:you|and|or|with),?\s*$", src[:m.start() + 1]):   # «you, Azami, and me»: سرد لا نداء
             continue
         if who in ("Mrs", "Mr", "Ms") or is_sound(who) or re.search(r"(.)\1\1", who):   # «Hmmm, look»
             continue
@@ -147,7 +147,7 @@ def _talk_verb_f(stem, tail, short):
 def _talk_verbs(src, tr):
     """أفعال المخاطَب في جملة فاعلها you. ليس فيها she ولا it ولا اسم امرأة فاعلاً، وإلا بقيت."""
     ban = not re.search(r"\byou\b", src, re.I) and re.search(r"\b(?:don['’]t|do not|never)\b", src, re.I)
-    if not ban and (not re.search(r"\byou\b(?! (?:guys|two|all|girls|both|boys)\b)", src, re.I) or re.search(r"\b(?:she|it|he|they|that|this|which)(?:['’](?:s|d|ll|re))?(?: \w+ly)? [a-z]+|\bwho (?!(?:are|were|do|did|have|will|would) you)[a-z]+|\b(?:does|did|is|was|has|can|will) (?:your|my|the|his|her|our|this|that|[A-Z][a-z]+ (?!you))\b", src, re.I)):
+    if not ban and (not re.search(r"\byou\b(?! (?:guys|two|all|girls|both|boys)\b)", src, re.I) or re.search(r"\b(?:she|it|he|they|that|this|which)(?:['’](?:s|d|ll|re))?(?: \w+ly)? [a-z]+|\bwho (?!(?:are|were|do|did|have|will|would) you)[a-z]+|\b(?:does|did|is|was|has|can|will) (?:your|my|the|his|her|our|this|that|every\w+|any\w+|some\w+|no ?(?:one|body)|(?!(?i:not|you)\b)(?-i:[A-Z])[a-z]+ (?!you))\b", src, re.I)):
         return tr
     no = bool(re.search(r"(?:^|[,.!?…;] ?|\b(?:so|and|but|please|just|hey) )(?:[A-Z][a-z]+, )?(?:please )?(?:don['’]t|do not|never)\b", src, re.I))
 
