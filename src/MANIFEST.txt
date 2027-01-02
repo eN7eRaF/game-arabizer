@@ -214,6 +214,7 @@ ui/qt_run.py
 update/runtime_update.py
 update/web_login_head.py
 update/web_helper.py
+update/web_read.py
 update/steam_chat.py
 update/sync.py
 library/shared_library.py

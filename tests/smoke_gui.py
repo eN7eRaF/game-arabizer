@@ -2930,6 +2930,10 @@ def drive():
         app_mod.store_all = lambda *a_: [dict(_mine)] if _acc.get("got") else []
         app_mod.store_owned = lambda k_, refresh=False, progress=None: _calls.append(k_) or []
         w.open_url = _sp.append
+        _pr = []  # قراءة صفحة Amazon: عملية وهمية
+        w.web_ready = lambda ask=True: True
+        w.web_spawn = lambda args, on_event, on_exit, safe=False, flag="--web": _pr.append((args, on_event, on_exit, flag))
+        w.prime_at = 0
         w.accounts_check = lambda force=False: None
         w.toast = lambda *a_, **k_: _said.append(a_) if "لك" in a_[0] else None  # إشعارات غيرها قد تصل أثناءه
         try:
@@ -2973,6 +2977,33 @@ def drive():
             app.applicationStateChanged.emit(QtCore.Qt.ApplicationState.ApplicationActive)  # لا شيء ينتظر
             yield 100
             assert len(_said) == 1 and _calls.count("epic") == 2, (_said, _calls)
+            assert len(_pr) == 1 and _pr[0][3] == "--read" and _pr[0][0]["url"] == app_mod.PRIME_PAGE and w.prime_row is None, _pr
+            _pr[0][2](False, 0)  # لم تُقرأ: يبقى زر الصفحة، ولا محاولة ثانية فوراً
+            w.free_load()
+            assert w.prime_row is None and "صفحة Amazon" in w.prime_sub.text() and len(_pr) == 1, w.prime_sub.text()
+            w.prime_at = 0
+            w.free_load()
+            _u = "https://luna.amazon.com/claims/%s/dp/amzn1.pg.item.%d"
+            _pr[1][1]({"text": json.dumps([{"t": t_, "u": _u % (s_, i_), "i": "https://images.test/free.png"} for i_, (t_, s_) in enumerate((
+                ("Construction Simulator 3", "cs-gog"), ("Payday 3", "pd-epic"), ("Bloodshed", "b-epic"), ("Arcadia", "arcadia"), ("WarBreeds", "wb-gog")))])})
+            _pr[1][2](False, 1)
+            yield 200
+            _pc = w.prime_row.cards
+            assert [(c_.get.text(), c_.code.isHidden()) for c_ in _pc] == [("احصل عليها", False), ("تنزيل وتثبيت", True), ("احصل عليها", True),
+                                                                         ("احصل عليها", True), ("احصل عليها", False)], [c_.get.text() for c_ in _pc]
+            w.resize(1400, 1300)
+            yield 300
+            assert all(c_.isVisible() and c_.get.geometry().top() >= c_.card.geometry().bottom() for c_ in _pc)
+            shot(w, "free-now-prime")
+            _pc[0].get.click()
+            assert _sp[-1] == _u % ("cs-gog", 0) and "Construction" in w.prime_sub.text() and "Construction" not in w.free_sub.text()
+            _pc[0].code.click()
+            assert _sp[-1] == app_mod.GOG_REDEEM
+            _acc["gog"] = {"name": "Mo"}
+            app_mod.store_all = lambda *a_: [dict(_mine), dict(_mine, key="gog:7", store="gog", id="7", title="Construction Simulator 3")]
+            _back()
+            yield from until(lambda: len(_said) == 2)
+            assert "gog" in _calls and "Construction" in _said[1][0] and _pc[0].code.isHidden() and _pc[0].get.text() == "تنزيل وتثبيت", _said
             w.resize(960, 640)
             yield 200
             shot(w, "free-now-mine")
@@ -2985,9 +3016,9 @@ def drive():
         finally:
             for k_, v_ in _keep.items():
                 setattr(app_mod, k_, v_)
-            for k_ in ("open_url", "accounts_check", "toast"):
+            for k_ in ("open_url", "accounts_check", "toast", "web_ready", "web_spawn"):
                 w.__dict__.pop(k_, None)
-            w.free_at, w.free_games = 0, []
+            w.free_at, w.free_games, w.prime_games = 0, [], []
             w.free_render()
             w.stores_populate()
             w.resize(_sz)

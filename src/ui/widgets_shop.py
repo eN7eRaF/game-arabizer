@@ -3,9 +3,9 @@
 # الشكل: (نسبة ارتفاع الصورة إلى عرضها، ارتفاع ما تحتها، أقل عرض للبطاقة، أكثر عدد أعمدة، المسافة بينها)
 SHOP_CARD = {"deal": (212 / 456, 72, 280, 3, 16), "rank": (0, 76, 420, 2, 40), "poster": (1.5, 72, 150, 6, 16),
              "feature": (0.8, 116, 280, 3, 24), "mini": (0, 112, 300, 3, 16), "small": (0.8, 52, 170, 5, 16),
-             "tile": (9 / 16, 52, 210, 4, 16),
+             "tile": (9 / 16, 52, 210, 4, 16), "prime": (9 / 16, 100, 210, 4, 16),
              "thumb": (443 / 1372, 0, 100, 4, 12)}
-SHOP_CARD_BIG = {"deal": 84, "rank": 92, "poster": 86, "feature": 140, "mini": 128, "small": 64, "tile": 64, "thumb": 0}
+SHOP_CARD_BIG = {"deal": 84, "rank": 92, "poster": 86, "feature": 140, "mini": 128, "small": 64, "tile": 64, "prime": 124, "thumb": 0}
 _AR_LINE = int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignAbsolute | Qt.AlignmentFlag.AlignVCenter)
 
 
@@ -263,6 +263,42 @@ class ShopCard(QtWidgets.QAbstractButton):
         shop_text(p, QtCore.QRectF(0, y + 22 + b, w, 20 + b), "\u200f" + t, 12 + b, "muted")
 
 
+class PrimeCard(QtWidgets.QWidget):
+    """لعبة من ألعاب Prime: صورتها ومنصتها، وتحتها زرها. لعبة GOG زرها الثاني يفتح صفحة تفعيل الرمز."""
+    def __init__(self, main, g):
+        super().__init__()
+        self.main, self.g = main, g
+        g["when"] = STORE_NAMES.get(g["on"], "")
+        self.card = ShopCard(main, g, "tile")
+        self.get = button("", "pillBtn", lambda: main.shop_download(g))
+        self.code = button("فعّل الرمز", "quiet", lambda: main.free_claim(g, GOG_REDEEM), "يفتح صفحة تفعيل الرموز في GOG")
+        for w in (self.card, self.get, self.code):
+            w.setParent(self)
+        self.sync()
+
+    def sync(self):
+        t = self.main.shop_action_text(self.g)
+        self.get.setText(t)
+        self.get.setAccessibleName("%s: %s" % (t, self.g["title"]))
+        self.code.setAccessibleName("فعّل الرمز في GOG: " + self.g["title"])
+        self.code.setVisible(self.g["on"] == "gog" and self.g["key"] not in self.main.stores_games)
+        self.place()
+        self.card.update()
+
+    def place(self):
+        w, x = self.width(), self.width()
+        self.card.setGeometry(0, 0, w, round(w * 9 / 16) + (SHOP_CARD_BIG["tile"] if BIGMODE["on"] else SHOP_CARD["tile"][1]))
+        h = self.get.sizeHint().height()
+        for b in (self.get, self.code):
+            s = b.sizeHint()
+            b.setGeometry(x - s.width(), self.height() - h, s.width(), h)
+            x -= s.width() + 8
+
+    def resizeEvent(self, ev):
+        super().resizeEvent(ev)
+        self.place()
+
+
 class ShopRow(QtWidgets.QWidget):
     """صف بطاقات من شكل واحد، يبدأ من اليمين. ما لا يملأ سطراً كاملاً يُخفى، والترتيب المرقّم عمودان من أعلى لأسفل."""
     def __init__(self, cards, style):
@@ -282,8 +318,8 @@ class ShopRow(QtWidgets.QWidget):
             rows = -(-n // cols)
             show, vg = n, 0
         else:
-            show, vg = n // cols * cols, gap
-            rows = show // cols
+            show, vg = n if self.style_ == "prime" else n // cols * cols, gap
+            rows = -(-show // cols)
         for i, c in enumerate(self.cards):
             r, k = (i % rows, i // rows) if self.style_ == "rank" else divmod(i, cols)
             c.setVisible(i < show)

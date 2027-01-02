@@ -131,5 +131,6 @@ def shop_front_art(self):
         self.shop_hero.sync()
     for c in self.shop_front_box.findChildren(ShopCard):
         c.update()
+    self.free_sync()
 
 

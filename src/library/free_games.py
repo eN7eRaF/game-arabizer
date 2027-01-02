@@ -60,3 +60,35 @@ def free_until_text(end, now=None):
         return "بقي أقل من ساعة" if left < 3600 else "بقيت " + ar_n(int(left // 3600), "ساعة واحدة", "ساعتان", "ساعات", "ساعة")
     t = time.localtime(end)
     return "حتى %d %s" % (t.tm_mday, MONTHS_AR[t.tm_mon - 1])
+
+
+# ما تعطيه Amazon مع اشتراك Prime: صفحتها عامة، لكنها تُرسم بـ JavaScript، فتُقرأ بـ web_read.py بلا حساب.
+GOG_REDEEM = "https://www.gog.com/redeem"
+PRIME_PAGE = "https://luna.amazon.com/claims/home"
+# للعبة الواحدة روابط عدة بالمسار نفسه: لافتة أعلى الصفحة أولاً، ثم بطاقتها في القائمة، ورابط «Claim …» بلا صورة. المأخوذ: البطاقة.
+PRIME_JS = r"""(function(){var o={};document.querySelectorAll('a[href*="/claims/"][href*="/dp/"]').forEach(function(a){
+var m=a.querySelector('img'),t=m&&(m.alt||a.getAttribute('aria-label')||'').trim();
+if(t)o[a.pathname]={t:t,u:a.origin+a.pathname,i:m.currentSrc||m.src||''}});
+var v=Object.values(o);return v.length?JSON.stringify(v):''})()"""
+
+
+def prime_games(text):
+    """ألعاب صفحة Prime من نص PRIME_JS. المنصة التي يعمل عليها الرمز من آخر اسم الرابط وحده، وغير المعروفة تبقى فارغة."""
+    out = []
+    for x in json.loads(text or "[]"):
+        m = re.fullmatch(r"https://luna\.amazon\.com/claims/([\w%.\-]+)/dp/(amzn1\.pg\.item\.[\w\-]+)", x.get("u") or "")
+        if not m or not x.get("t"):
+            continue
+        k = re.search(r"-(gog|epic)$", m[1])
+        pic = x.get("i") or ""
+        out.append({"shop": "prime", "key": "prime:" + m[2], "id": m[2], "title": x["t"], "on": k[1] if k else "", "url": x["u"],
+                    "image": pic if pic.startswith("https://") else "", "dev": "", "hero": "", "tall": "", "short": ""})
+    return out
+
+
+def free_owned_key(g, owned):
+    """مفتاح اللعبة المجانية في ألعاب حسابك (stores_games)، أو فارغ. Epic بمعرفها، وPrime باسمها في المنصة التي يعمل عليها رمزها."""
+    if g["shop"] == "epic":
+        return next((k for k, x in owned.items() if x["store"] == "epic" and x.get("ns") and x["ns"] == g["ns"]), "")
+    name = _norm_name(g["title"])
+    return next((k for k, x in owned.items() if x["store"] == (g["on"] or "amazon") and name and _norm_name(x["title"]) == name), "")
