@@ -40,6 +40,33 @@ if soft == "1":
     import re
     t = re.sub("SoftModeFlag=\\d", "SoftModeFlag=1", t) if "SoftModeFlag" in t else t + "\nSoftModeFlag=1\n"
     open(ini, "w", encoding="cp932").write(t)
+
+
+def pe_info(path):
+    import re
+    import struct
+    d = open(path, "rb").read()
+    e = struct.unpack_from("<I", d, 60)[0]
+    n, opt = struct.unpack_from("<H", d, e + 6)[0], struct.unpack_from("<H", d, e + 20)[0]
+    print("PE linker", d[e + 26], d[e + 27], "size", len(d))
+    for i in range(n):
+        o = e + 24 + opt + 40 * i
+        name, vs, va, rs, raw = struct.unpack_from("<8sIIII", d, o)
+        c = d[raw:raw + min(rs, 200000)]
+        print("  ", name, hex(vs), hex(va), hex(rs), "kinds", len(set(c)), "zeros %.2f" % (c.count(0) / max(1, len(c))))
+        if i == 0:
+            t, base = d[raw:raw + rs], va
+    for tag, rx in (("2.24", rb"\x55\x8b\xec\x83\xec.\x89\x4d.\x8b\x45.\x83\xc0\x1c\x50\x8b\x4d.\x83\xc1\x38\xe8"),
+                    ("copy28", rb"\x83[\xc0-\xc7]\x1c.{1,6}\x83[\xc0-\xc7]\x38.{0,3}\xe8"), ("lea28", rb"\x8d.\x1c.{0,6}\x8d.\x38.{0,6}\xe8"),
+                    ("lea28b", rb"\x8d.\x38.{0,6}\x8d.\x1c.{0,6}\xe8"), ("lea24", rb"\x8d.\x18.{0,6}\x8d.\x30.{0,6}\xe8"),
+                    ("lea24b", rb"\x8d.\x30.{0,6}\x8d.\x18.{0,6}\xe8"), ("copy24", rb"\x83[\xc0-\xc7]\x18.{1,6}\x83[\xc0-\xc7]\x30.{0,3}\xe8")):
+        m = [x.start() for x in re.finditer(rx, t, re.S)]
+        print("  SIG", tag, len(m))
+        for x in m[:6]:
+            print("    ", hex(base + x), t[max(0, x - 24):x + 72].hex())
+
+
+pe_info(exe)
 app = try_server.program()
 app.LIVE_PORT = 47821
 app._fresh_file = lambda *_a: os.path.join(HERE, "..", "build", "winmm.dll")
@@ -90,8 +117,17 @@ def windows(pid):
     return out
 
 
-def play(tag, n):
-    print("before", app.wolf_live_before_run(root, live))
+def shot(name):
+    import base64
+    im = ImageGrab.grab().convert("RGB")
+    im.thumbnail((720, 540))
+    b = io.BytesIO()
+    im.save(b, "JPEG", quality=55)
+    print("SHOT", name, base64.b64encode(b.getvalue()).decode(), flush=True)
+
+
+def play(tag, n, plugin=True):
+    print("before", app.wolf_live_before_run(root, live) if plugin else "no plugin")
     g = subprocess.Popen([exe], cwd=root)
     for i in range(n):
         time.sleep(4)
@@ -100,7 +136,8 @@ def play(tag, n):
             break
         w = windows(g.pid)
         print(tag, i, w, flush=True)
-        ImageGrab.grab().save("shots/%s_%s_%02d.png" % (ver, tag, i))
+        if i in (0, 2, 4, 7, 12):
+            shot("%s_%s_%02d" % (ver, tag, i))
         if w:
             U.SetForegroundWindow(w[0][0])
             time.sleep(0.2)
@@ -116,7 +153,15 @@ def play(tag, n):
     print(open(os.path.join(root, "arabizer_live.log"), errors="replace").read()[-1500:] if os.path.exists(os.path.join(root, "arabizer_live.log")) else "no log")
 
 
+import shutil  # noqa: E402
+dll = os.path.join(root, "winmm.dll")
+shutil.move(dll, dll + ".off")
+play("bare", 8, False)
+shutil.move(dll + ".off", dll)
 play("a", 14)
 live.stop()
 play("b", 5)
+print(subprocess.run(["powershell", "-NoProfile", "-Command", "Get-WinEvent -FilterHashtable @{LogName='Application';Id=1000} -MaxEvents 6 | ForEach-Object { $_.TimeCreated; $_.Message }"],
+                     capture_output=True, text=True, errors="replace").stdout)
+sys.stdout.flush()
 os._exit(0)
