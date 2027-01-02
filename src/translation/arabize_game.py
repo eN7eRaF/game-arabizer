@@ -166,7 +166,7 @@ def arabize_game(folder, cfg, cb):
                "البداية. RPG_RT.exe الأصلي لا يعرض العربية." % (info["label"], done, len(keys), RM2K_LANG_DIR))
         return done_result(proj, "✔ تم تعريب اللعبة!", msg)
 
-    # ---------- Godot / Unreal بلا ملفات نصوص قابلة للتعريب: تُترجم أثناء اللعب ----------
+    # ---------- Godot / Unreal / WOLF بلا ملفات نصوص قابلة للتعريب: تُترجم أثناء اللعب ----------
     if not info["files"] and info["engine"] in LIVE_ENGINES:
         cb.stage(1)
         cb.status("جارٍ إضافة الترجمة أثناء اللعب إلى اللعبة...")
@@ -181,6 +181,8 @@ def arabize_game(folder, cfg, cb):
     cb.status("تم اكتشاف %s — جارٍ استخراج النصوص..." % info["label"])
     proj = prepare_in_place(info, cb.log)
     if not proj.files:
+        if info["engine"] == "wolf" and install_engine_live(info, cb.log):  # فشل تعريب الملفات كله: المباشر وحده
+            return done_result(None, "✔ تم تجهيز اللعبة للتعريب أثناء اللعب!", live_tips(info))
         return {"ok": False, "title": "لا توجد نصوص", "info": info, "proj": None,
                 "message": "الملفات موجودة لكن لا تحتوي نصوصاً قابلة للترجمة."}
     cb.stage(2)
@@ -198,7 +200,7 @@ def arabize_game(folder, cfg, cb):
     if done < total:
         msg += "\n\nبعض النصوص لم تُترجم. اضغط «متابعة» على اللعبة في المكتبة لإكمالها."
     if info["engine"] in LIVE_ENGINES:
-        msg += "\n\n" + live_tips(info)
+        msg = (msg + "\n\n" + live_tips(info)).rstrip()
     return done_result(proj, "✔ تم تعريب اللعبة!", msg)
 
 

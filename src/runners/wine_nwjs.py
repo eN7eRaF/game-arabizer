@@ -677,6 +677,8 @@ def run_windows_exe(exe, kind, tool, root=None, more=(), at=None, store_env=None
         overrides.append("winhttp=n,b")  # ليعمل BepInEx / XUnity (تعريب Unity)
     if root and ue4ss_present(root):
         overrides.append("dwmapi=n,b")  # ليعمل UE4SS (ترجمة Unreal أثناء اللعب)
+    if wolf_live_roots(os.path.dirname(exe)):
+        overrides.append("winmm=n,b")  # ترجمة WOLF أثناء اللعب
     if overrides:
         env["WINEDLLOVERRIDES"] = ";".join(overrides + ([env["WINEDLLOVERRIDES"]] if env.get("WINEDLLOVERRIDES") else []))
     cwd = os.path.dirname(exe)

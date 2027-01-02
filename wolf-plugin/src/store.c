@@ -14,7 +14,8 @@ enum { WAITING, ASKING, DONE };
 typedef struct Entry {
     struct Entry *next, *queue;
     char *text, *ar;
-    int n, ar_n, state, tries;
+    int n, ar_n, state, tries, width;
+    Box box;
     DWORD again;                /* لا يُطلب قبل هذا الوقت */
 } Entry;
 
@@ -22,9 +23,8 @@ static Entry *table[BUCKETS], *first, *last;
 static int count, port;
 static CRITICAL_SECTION lock;
 static HANDLE wake;
-static volatile LONG version;             /* يبدأ من 0: لا ترجمة وصلت بعد */
-
-LONG store_version(void) { return version; }
+static DWORD started;
+static char game_id[40];
 
 static Entry *find(const char *s, int n, int make) {
     unsigned h = 5381;
@@ -49,11 +49,6 @@ char *store_get(const char *s, int n, int *out_n) {
     Entry *e;
     EnterCriticalSection(&lock);
     e = find(s, n, 0);
-    if (!e && (e = find(s, n, 1))) {
-        if (last) last->queue = e; else first = e;
-        last = e;
-        ReleaseSemaphore(wake, 1, 0);
-    }
     if (e && e->ar && (t = malloc(e->ar_n + 1))) {
         memcpy(t, e->ar, e->ar_n + 1);
         *out_n = e->ar_n;
@@ -62,14 +57,28 @@ char *store_get(const char *s, int n, int *out_n) {
     return t;
 }
 
-int store_ready(const char *s, int n) {
+int store_state(const char *s, int n, int *width, Box *box) {
     int r;
     Entry *e;
     EnterCriticalSection(&lock);
     e = find(s, n, 0);
-    r = e && e->ar;
+    r = !e ? NEW : e->ar ? READY_NOW : ASKED;
+    *width = e ? e->width : 0;
+    if (e) *box = e->box;
     LeaveCriticalSection(&lock);
     return r;
+}
+
+void store_ask(const char *s, int n, const Box *b) {
+    Entry *e;
+    EnterCriticalSection(&lock);
+    if (!find(s, n, 0) && (e = find(s, n, 1))) {
+        e->box = *b;
+        if (last) last->queue = e; else first = e;
+        last = e;
+        ReleaseSemaphore(wake, 1, 0);
+    }
+    LeaveCriticalSection(&lock);
 }
 
 /* ترجمة بلا حرف عربي واحد ليست ترجمة (وبه يعرف المحرك أنها معروضة) */
@@ -79,16 +88,16 @@ static int arabic(const char *s, int n) {
     return 0;
 }
 
-/* ملف البرنامج: «ARWL1» ثم سجلات (طول الأصل، طول العربي، الأصل، العربي). ملف ناقص يُقرأ منه السليم */
+/* ملف البرنامج: «ARWL2» ثم سجلات (طول الأصل، طول العربي، عرض المحاذاة، الأصل، العربي). ملف ناقص يُقرأ منه السليم */
 static void load(void) {
     WCHAR p[MAX_PATH];
     FILE *f;
     char head[5];
-    int size[2], got = 0;
+    int size[3], got = 0;
     path_near_game(p, L"arabizer_live.dat");
     if (!(f = _wfopen(p, L"rb"))) return;
-    if (fread(head, 1, 5, f) == 5 && !memcmp(head, "ARWL1", 5))
-        while (fread(size, 4, 2, f) == 2 && size[0] > 0 && size[0] < TEXT_MAX && size[1] > 0 && size[1] < REPLY_MAX) {
+    if (fread(head, 1, 5, f) == 5 && !memcmp(head, "ARWL2", 5))
+        while (fread(size, 4, 3, f) == 3 && size[0] > 0 && size[0] < TEXT_MAX && size[1] > 0 && size[1] < REPLY_MAX) {
             char *s = malloc(size[0]), *t = malloc(size[1] + 1);
             Entry *e = 0;
             if (s && t && fread(s, 1, size[0], f) == (size_t)size[0] && fread(t, 1, size[1], f) == (size_t)size[1]
@@ -99,6 +108,7 @@ static void load(void) {
             t[size[1]] = 0;
             e->ar = t;
             e->ar_n = size[1];
+            e->width = size[2];
             e->state = DONE;
             got++;
         }
@@ -107,10 +117,11 @@ static void load(void) {
 }
 
 /* يعيد رمز الرد (200 وما شابه)، أو 0 إن كان البرنامج مغلقاً، أو -1 إن انقطع الاتصال. الجسم في *out */
-static int ask(const Entry *e, char **out, int *out_n) {
+static int ask(const Entry *e, char **out, int *out_n, int *width) {
     struct sockaddr_in a = {0};
     DWORD wait = 130000;
-    char head[160], *b = 0;
+    char head[460], *b = 0;
+    const Box *q = &e->box;
     int cap = 4096, n = 0, r, code = -1;
     SOCKET k = socket(AF_INET, SOCK_STREAM, 0);
     a.sin_family = AF_INET;
@@ -119,7 +130,9 @@ static int ask(const Entry *e, char **out, int *out_n) {
     if (k == INVALID_SOCKET) return 0;
     if (connect(k, (struct sockaddr *)&a, sizeof a)) { closesocket(k); return 0; }
     setsockopt(k, SOL_SOCKET, SO_RCVTIMEO, (char *)&wait, sizeof wait);
-    r = sprintf(head, "POST /wolf HTTP/1.0\r\nHost: 127.0.0.1\r\nContent-Type: application/octet-stream\r\nContent-Length: %d\r\n\r\n", e->n);
+    r = sprintf(head, "POST /wolf?g=%s HTTP/1.0\r\nHost: 127.0.0.1\r\nContent-Type: application/octet-stream\r\n"
+                "X-Box: %d %d %d %d %d %d %d\r\nX-Lead: %s\r\nContent-Length: %d\r\n\r\n",
+                game_id, q->width, q->size, q->x, q->y, q->lines, q->align, q->cell, q->lead, e->n);
     if (send(k, head, r, 0) == r && send(k, e->text, e->n, 0) == e->n && (b = malloc(cap + 1))) {
         while ((r = recv(k, b + n, cap - n, 0)) > 0) {
             n += r;
@@ -132,13 +145,14 @@ static int ask(const Entry *e, char **out, int *out_n) {
         }
         b[n] = 0;
         if (!r && n > 12 && !memcmp(b, "HTTP/1.", 7)) {
-            char *body = strstr(b, "\r\n\r\n"), *len = strstr(b, "Content-Length:");
+            char *body = strstr(b, "\r\n\r\n"), *len = strstr(b, "Content-Length:"), *wide = strstr(b, "X-Width:");
             if (body) {
                 body += 4;
                 *out_n = n - (int)(body - b);
                 /* رد مقطوع ليس ترجمة */
                 if (len && len < body && atoi(len + 15) == *out_n && *out_n < REPLY_MAX) {
                     code = atoi(b + 9);
+                    if (wide && wide < body) *width = atoi(wide + 8);
                     if (code == 200 && *out_n && (*out = malloc(*out_n + 1))) memcpy(*out, body, *out_n + 1);
                 }
             }
@@ -154,8 +168,9 @@ static DWORD WINAPI __attribute__((noreturn)) worker(void *unused) {
     for (;;) {
         Entry *e, *prev = 0;
         char *t = 0;
-        int n = 0, code;
+        int n = 0, code, width = 0;
         WaitForSingleObject(wake, 500);
+        if (GetTickCount() - started > 60000) healthy();
         EnterCriticalSection(&lock);
         for (e = first; e && (int)(GetTickCount() - e->again) < 0; prev = e, e = e->queue) ;
         if (e) {
@@ -166,7 +181,7 @@ static DWORD WINAPI __attribute__((noreturn)) worker(void *unused) {
         }
         LeaveCriticalSection(&lock);
         if (!e) continue;
-        code = ask(e, &t, &n);
+        code = ask(e, &t, &n, &width);
         if (t && !arabic(t, n)) { free(t); t = 0; n = 0; }
         EnterCriticalSection(&lock);
         if (code) e->tries++;
@@ -174,6 +189,7 @@ static DWORD WINAPI __attribute__((noreturn)) worker(void *unused) {
             e->state = DONE;
             e->ar = t;
             e->ar_n = n;
+            e->width = width;
         } else {                /* البرنامج مغلق أو تعثّر: يعود إلى آخر الصف */
             e->state = WAITING;
             e->again = GetTickCount() + 2000;
@@ -181,15 +197,16 @@ static DWORD WINAPI __attribute__((noreturn)) worker(void *unused) {
             last = e;
         }
         LeaveCriticalSection(&lock);
-        if (t) InterlockedIncrement(&version);
         logf_("reply %d: %d -> %d", code, e->n, n);
     }
 }
 
-void store_start(int p) {
+void store_start(int p, const char *game) {
     WSADATA w;
     int i;
     port = p;
+    started = GetTickCount();
+    lstrcpynA(game_id, game, sizeof game_id);
     InitializeCriticalSection(&lock);
     wake = CreateSemaphoreW(0, 0, 0x7fffffff, 0);
     load();

@@ -1173,10 +1173,14 @@ def _tmp_plugin_enabled(root):
 
 
 def _tmp_plugin_file(name, magic):
-    """ينزّل ملفاً من ملفات الإضافة ويعيد مساره. نحدّثه في كل تعريب، ونرجع للنسخة المحفوظة إن تعذّر الاتصال."""
+    return _fresh_file(TMP_PLUGIN_URL.rsplit("/", 1)[0] + "/" + name, name, magic)
+
+
+def _fresh_file(url, name, magic):
+    """ينزّل ملفاً من ملفات إضافاتنا ويعيد مساره. نحدّثه في كل تعريب، ونرجع للنسخة المحفوظة إن تعذّر الاتصال."""
     cache = os.path.join(CACHE_DIR, "downloads", name)
     try:
-        data = _http_raw(TMP_PLUGIN_URL.rsplit("/", 1)[0] + "/%s?t=%d" % (name, int(time.time())), timeout=20)
+        data = _http_raw("%s?t=%d" % (url, int(time.time())), timeout=20)
         if not data.startswith(magic) or len(data) < 4096:
             raise RuntimeError("ملف غير صالح")
         os.makedirs(os.path.dirname(cache), exist_ok=True)

@@ -58,6 +58,8 @@ def game_closed_ok(self, p):
     box.exec()
     if box.clickedButton() is not close:
         return False
+    for r in wolf_live_roots(p):  # أغلقناها نحن: ليست عطلاً
+        wolf_live_reset(r)
     try:
         proc.terminate()
         proc.wait(timeout=5)

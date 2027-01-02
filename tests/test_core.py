@@ -16214,6 +16214,188 @@ class SystemFontCopy(unittest.TestCase):
         self.assertEqual((fam, os.path.basename(path), getsize(path)), ("Tahoma", "Tahoma.ttf", 200000))
 
 
+class WolfLiveServer(unittest.TestCase):
+    """الترجمة أثناء اللعب لمحرك WOLF 2.x: ما يرد به البرنامج على الإضافة، وتركيبها وإزالتها."""
+    R, SIZE = b"\x01\x02\x15", b"\x01\x05\x03"
+
+    @staticmethod
+    def color(n):
+        return bytes((1, 6, 2, 14, 14, 14 + n, 1))
+
+    @staticmethod
+    def font(n):
+        return bytes((1, 4, 17, 14 + n, 1))
+
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.d, ignore_errors=True)
+        self.live = types.SimpleNamespace(translate=lambda t, _m: self.tr[t], peek=lambda t, _m: self.tr.get(t))
+        self.live.wolf = self.w = APP.WolfLive(self.live)
+        self.tr = {}
+
+    def enc(self, s):
+        return APP.s4_encode(APP.arabize(s, "reshape_reverse", 0))
+
+    def reply(self, body, ar, box=(0, 0, 0, 0, 1, 0, 0), root=None, lead=b""):
+        return self.w.reply(body, root, list(box), lambda _t: ar, lead)
+
+    def metrics(self, per=0.5):
+        """كل حرف نصف حجم الخط: يُحسب اللف باليد."""
+        return mock.patch.object(APP, "_wl_advances", lambda _p: {c: per for c in APP.S4_MAP})
+
+    def test_plain_sentence(self):
+        got, wide = self.reply(b"Hello there", "مرحبا بك")
+        self.assertEqual((got, wide), (self.R + self.enc("مرحبا بك"), 0))
+
+    def test_keys_page(self):
+        """صفحة أزرار (Niplheim's Hunter على Mac): كل زر بسطره، وأقواسه نص يُرتَّب لا رمز يُثبَّت."""
+        en = b"This game uses basic controls.\n\nAccept  [Enter], [Z]\nCancel  [Esc], [X]\nDash  [Shift], [X] to stop."
+        ar = "تستخدم هذه اللعبة أزراراً أساسية.\n\nقبول [Enter]، [Z]\nإلغاء [Esc]، [X]\nركض [Shift]، [X] للتوقف."
+        with self.metrics(0.9):
+            got, _ = self.w.reply(en, self.d, [200, 20, 0, 0, 5, 0, 20], lambda _t: ar)
+        rows = got.split(b"\n")
+        self.assertEqual(len([r for r in rows if b"[" in r]), 3)
+        self.assertEqual(sum(b"[Z]" in r and b"[Esc]" in r for r in rows), 0)
+        self.assertEqual(APP._wl_visual("[Shift]، [X] قف"), APP.reshape("قف")[::-1] + " [X] ،[Shift]")
+        self.assertIn("[X]", APP._wl_visual("\\c[1]قف\\c[2] [X]"))
+
+    def test_lines_written_apart_stay_apart(self):
+        """فاصل بعده مكان للكلمة التالية وضعه كاتب اللعبة. وما قُسم لضيق المربع يُوصل، ونهاية الجملة توصل إن ضاق."""
+        self.assertEqual(APP._wl_joins(["ا", "ب", "ج"], ["Attack", "Guard", "Use an item now"]), [["ا", "ب", "ج"]])
+        keys = ["This game uses basic controls.", "Accept [Z]", "Cancel [X]"]
+        self.assertEqual(APP._wl_joins(["ا", "ب", "ج"], keys), [["ا", "ب", "ج"]])
+        self.assertEqual(APP._wl_joins(["ا", "ب"], ["They went to the town of", "Arden at dawn."]), [["ا", "ب"], ["ا ب"]])
+        self.assertEqual(APP._wl_joins(["ا", "ب"], ["He walked along the old", "road to town."]), [["ا ب"], ["ا ب"]])
+        self.assertEqual(APP._wl_joins(["ا", "ب"], ["Short one.", "And then a far longer line."]), [["ا", "ب"], ["ا ب"]])
+
+    def test_nothing_to_translate(self):
+        for t in (b"12/50", b"\x81\x9a\x81\x9a", b"Hello there"):
+            self.assertEqual(self.reply(t, "Hello there"), (b"", 0))
+
+    def test_codes_stay_on_their_words(self):
+        """«المال» بلونها، والرقم بخطه، والنقطتان بجانب الكلمة (شاشة الحفظ في Niplheim's Hunter)."""
+        body = self.color(3) + b"Money" + self.color(0) + self.font(1) + b": 1000G"
+        seen = []
+        got, _ = self.w.reply(body, None, [0, 0, 0, 0, 1, 0, 0], lambda t: seen.append(t) or t.replace("Money", "المال"))
+        self.assertEqual(seen, ["Money\\c[1]: 1000G"])  # لون البداية خارج النص
+        plain, money = self.font(1) + self.color(0), self.font(0) + self.color(3)
+        self.assertEqual(got, self.color(3) + self.R + plain + b"1000G :" + money + self.enc("المال") + plain)
+
+    def test_style_before_text_is_restored(self):
+        got, _ = self.reply(b"Hi " + self.color(5) + b"friend", "مرحبا \\c[1]صديقي", lead=self.color(2))
+        self.assertTrue(got.endswith(self.color(2) + self.enc("مرحبا ") + self.color(5)), got)
+
+    def test_numbers_over_64(self):
+        self.assertEqual(APP._wl_size(300), self.SIZE + b"\x12\x3a\x01")  # كما كتبه محرك 2.24 لـ ‎\f[300]‎
+
+    def test_ruby_and_placed_parts(self):
+        place = b"\x01\x05\x1d\x5f\x0f\x01"
+        seen = []
+        self.w.reply(b"Ask \x01\x02\x09Mira,mi-ra] now" + place + b"Leave", None, [0, 0, 0, 0, 1, 0, 0], lambda t: seen.append(t) or "نعم")
+        self.assertEqual(seen, ["Ask Mira now", "Leave"])
+        got, _ = self.reply(b"Accept" + place + b"Leave", "نعم")
+        self.assertEqual(got, self.enc("نعم") + place + self.enc("نعم"))  # لا محاذاة: لكل جزء مكانه
+
+    def test_long_line_wraps_when_box_has_room(self):
+        ar = "واحد اثنان ثلاثة اربعة خمسة"  # 27 حرفاً × 10 = 270
+        with self.metrics():
+            self.w.learn(self.d, [200, 20, 140, 587, 3, 0, 20])  # مربع مرّ فيه ثلاثة أسطر
+            got, wide = self.reply(b"x" * 18 + b" words", ar, (180, 20, 140, 587, 1, 0, 20), self.d)
+            rows = got.split(b"\n")
+            self.assertEqual((len(rows), wide), (2, 200))
+            self.assertTrue(all(r.startswith(self.R) for r in rows) and self.SIZE not in got)
+
+    def test_long_button_shrinks(self):
+        """سطر واحد لا مكان تحته: يصغر الخط ولا يخرج. والقصير كما هو."""
+        with self.metrics():
+            got, wide = self.reply(b"Settings now", "واحد اثنان ثل", (110, 20, 10, 10, 1, 0, 20), self.d)
+            self.assertTrue(got.startswith(APP._wl_size(16) + self.R), got)
+            self.assertEqual((got.count(b"\n"), wide), (0, 0))
+            self.assertNotIn(self.SIZE, self.reply(b"Settings now", "واحد", (110, 20, 10, 10, 1, 0, 20), self.d)[0])
+
+    def test_centered_stays_centered(self):
+        with self.metrics():
+            got, wide = self.reply(b"Hello there my old friend", "مرحبا بك", (400, 20, 0, 0, 1, 1, 20), self.d)
+        self.assertEqual((got[:3], wide), (b"\x01\x02\x14", 0))
+
+    def game(self, lang=1, magic=0):
+        root = os.path.join(self.d, "game")
+        os.makedirs(os.path.join(root, "Data", "BasicData"))
+        pe = bytearray(4096)
+        pe[:2], pe[0x3c], pe[0x80:0x86] = b"MZ", 0x80, b"PE\0\0\x4c\x01"
+        Path(root, "Game.exe").write_bytes(pe)
+        dat = bytearray(APP.WOLF_MAGIC + bytes([magic]) + b"\0" * 60)
+        dat[0x0a:0x0e] = struct.pack("<I", 40)
+        dat[0x0e + APP.WOLF_LANG] = lang
+        Path(root, "Data", "BasicData", "Game.dat").write_bytes(dat)
+        return root
+
+    def test_where_it_is_installed(self):
+        if os.name == "nt":
+            self.assertTrue(APP.wolf_live_why_not(self.game()))
+            return
+        root = self.game()
+        self.assertEqual(APP.wolf_live_why_not(root), "")
+        Path(root, "winmm.dll").write_bytes(b"MZ")
+        self.assertIn("إضافة أخرى", APP.wolf_live_why_not(root))
+        for kw in ({"lang": 5}, {"magic": 0x55}):
+            shutil.rmtree(root)
+            self.assertTrue(APP.wolf_live_why_not(self.game(**kw)), kw)
+
+    @unittest.skipIf(os.name == "nt", "المرحلة 4")
+    def test_install_run_guard_restore(self):
+        root = self.game()
+        before = {p: p.read_bytes() for p in Path(root).rglob("*") if p.is_file()}
+        dll = os.path.join(self.d, "dll")
+        Path(dll).write_bytes(b"MZ plugin")
+        with mock.patch.object(APP, "_fresh_file", lambda *_a: dll), mock.patch.object(APP, "_rgss_font", lambda _l: ("f", "F")), \
+                mock.patch.object(APP, "_ensure_module", lambda *_a: True), \
+                mock.patch.object(APP, "_ttf_rename", lambda _s, d, _n: Path(d).write_bytes(b"ttf")):
+            self.assertTrue(APP.install_engine_live({"engine": "wolf", "root": root}, lambda *_: None))
+        self.assertTrue(APP.live_tips({"engine": "wolf", "root": root}))
+        self.assertEqual(APP.proton_overrides_for(root), ["winmm"])
+        ini = Path(root, APP.WOLF_LIVE_INI)
+        self.assertIn("port=%d\n" % APP.LIVE_PORT, ini.read_text())
+        gid = re.search("game=(.+)", ini.read_text())[1]
+        self.tr = {"Hello there": "مرحبا بك"}
+        with mock.patch.object(APP, "lib_load", lambda: [{"engine": "wolf", "path": root}]):
+            got, _ = self.w.post(b"Hello there", gid, "110 20 1 2 1 0 20", "0102")
+        dat = Path(root, APP.WOLF_LIVE_DAT)
+        self.assertEqual(dat.read_bytes(), b"ARWL2" + struct.pack("<iii", 11, len(got), 0) + b"Hello there" + got)
+        self.tr = {"Hello there": "أهلاً"}  # حُسّنت الترجمة: المحفوظ يتجدد قبل فتح اللعبة
+        self.assertFalse(APP.wolf_live_before_run(root, self.live))
+        self.assertIn(self.enc("أهلاً"), dat.read_bytes())
+        Path(root, APP.WOLF_LIVE_RUN).write_text("2")
+        self.assertTrue(APP.wolf_live_before_run(root, self.live))
+        with mock.patch.object(APP, "live_tr_on", lambda _r: False):
+            APP.live_apply_flag(root)
+        self.assertIn("port=1\n", ini.read_text())
+        self.assertFalse(Path(root, APP.WOLF_LIVE_RUN).exists())
+        APP.restore_original(root)
+        after = {p: p.read_bytes() for p in Path(root).rglob("*") if p.is_file() and "_arabizer_backup" not in str(p)}
+        self.assertEqual(after, before)
+
+    def test_server_route(self):
+        """الطلب كما ترسله الإضافة، والرد كما تقرؤه."""
+        import http.client
+        srv = APP.LiveServer(lambda: None)
+        srv.translate = lambda t, _m: {"Hello there": "مرحبا بك"}[t]
+        with mock.patch.object(APP, "LIVE_PORT", 0):
+            self.assertTrue(srv.start())
+        try:
+            for body, want in ((b"Hello there", 200), (b"12", 204), (b"Unknown text", 500)):
+                c = http.client.HTTPConnection("127.0.0.1", srv.httpd.server_address[1], timeout=10)
+                c.request("POST", "/wolf?g=", body, {"X-Box": "110 20 1 2 1 0 20", "X-Lead": ""})
+                r = c.getresponse()
+                self.assertEqual(r.status, want)
+                data = r.read()
+                if want == 200:
+                    self.assertEqual((data, r.getheader("X-Width")), (self.R + self.enc("مرحبا بك"), "0"))
+                c.close()
+        finally:
+            srv.stop()
+
+
 class WolfImageText(unittest.TestCase):
     """أزرار البداية والقائمة في ألعاب WOLF صور مكتوب عليها: تُقرأ، ويُمسح ما كُتب، ويُرسم العربي مكانه داخل الأرشيف."""
 

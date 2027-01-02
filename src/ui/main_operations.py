@@ -639,7 +639,7 @@ def build_game_menu(self, p, it):
             t.addAction("⏸  إيقاف التعريب مؤقتاً", lambda *_: main.toggle_renpy_script(p, False))
         elif st is False:
             t.addAction("▶  إعادة تفعيل التعريب", lambda *_: main.toggle_renpy_script(p, True))
-    if it.get("engine") in ("qsp", "unity", "renpy", "rpgmaker", "godot3", "godot4", "unreal"):
+    if it.get("engine") in ("qsp", "unity", "renpy", "rpgmaker", "godot3", "godot4", "unreal", "wolf"):
         a = t.addAction("🪄  ترجمة احتياطية تلقائية أثناء اللعب")
         a.setCheckable(True)
         a.setChecked(it.get("live_tr", True) is not False)

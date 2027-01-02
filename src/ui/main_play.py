@@ -67,6 +67,13 @@ def play(self, p, skip_upd=False, part_ok=False):
             ue_sounds(_ur)
         except Exception:  # noqa
             pass
+    if e.get("engine") == "wolf":
+        try:
+            if wolf_live_before_run(p, self.live):
+                self.toast("توقفت الترجمة أثناء اللعب لـ «%s»" % e.get("name", game_name(p)),
+                           "أُغلقت اللعبة مرتين بعد فتحها. لإعادتها أوقف خيارها من قائمة اللعبة ثم فعّله.", "warn")
+        except Exception:  # noqa
+            pass
     if IS_LINUX:  # ستيم دك: Proton يحمّل ملفات الإضافات (UE4SS / BepInEx) — يُعاد كل تشغيل (أول تشغيل يُنشئ مجلده)
         try:
             _dl = proton_overrides_for(detect_game(p).get("root") or p)

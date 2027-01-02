@@ -433,11 +433,13 @@ def _unity_tips(u, offline=False, live=True):
     return msg
 
 
-LIVE_ENGINES = ("godot3", "godot4", "unreal")
+LIVE_ENGINES = ("godot3", "godot4", "unreal", "wolf")
 
 
 def live_tips(info):
-    """تعليمات الترجمة أثناء اللعب لـ Godot / Unreal."""
+    """تعليمات الترجمة أثناء اللعب لـ Godot / Unreal / WOLF، أو "" للعبة WOLF لا تدعمها الإضافة."""
+    if info.get("engine") == "wolf" and not wolf_live_roots(info.get("root")):
+        return ""
     msg = ("🪄 الترجمة الاحتياطية أثناء اللعب مفعّلة:\n"
            "شغّل اللعبة واترك هذا البرنامج مفتوحاً؛ كل نص يظهر بالإنجليزي يتحول للعربية خلال لحظات ويُحفظ،\n"
            "فيظهر عربياً مباشرة في المرات القادمة حتى والبرنامج مغلق. (تُطفأ من قائمة اللعبة في المكتبة)")
@@ -448,6 +450,8 @@ def live_tips(info):
                     "إن كانت اللعبة لم تُشغَّل من قبل: شغّلها مرة ثم مرة ثانية ليبدأ التعريب.")
         elif sys.platform == "darwin":
             msg += "\nعلى Mac: شغّلها من المكتبة عبر CrossOver أو Wine ويُضبط التشغيل تلقائياً."
+    if info.get("engine") == "wolf" and sys.platform == "darwin":
+        msg += "\n\nعلى Mac: شغّل اللعبة من المكتبة."
     return msg
 
 

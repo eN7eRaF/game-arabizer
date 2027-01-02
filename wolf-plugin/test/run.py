@@ -41,7 +41,7 @@ def advance(form, size):
 
 class Server:
     def __init__(self, answer):
-        self.asked = []
+        self.asked, self.heads = [], []
         outer = self
 
         class H(http.server.BaseHTTPRequestHandler):
@@ -51,8 +51,11 @@ class Server:
             def do_POST(self):
                 body = self.rfile.read(int(self.headers["Content-Length"]))
                 outer.asked.append(body)
-                code, out = answer(body, outer.asked.count(body))
+                outer.heads.append((self.path, self.headers["X-Box"], self.headers["X-Lead"]))
+                code, out, *wide = answer(body, outer.asked.count(body))
                 self.send_response(code)
+                if wide:
+                    self.send_header("X-Width", str(wide[0]))
                 self.send_header("Content-Length", str(len(out)))
                 self.end_headers()
                 self.wfile.write(out)
@@ -73,8 +76,8 @@ def wine_env(dlls=""):
     return dict(keep, LC_ALL="C.UTF-8", WINEDEBUG="-all", WINEDLLOVERRIDES=dlls + ";mscoree,mshtml=")
 
 
-def play(game, scene, answer=None, on=1, ini=True, dat=None):
-    """يشغّل اللعبة الوهمية بمشهد، ويعيد (سطورها، ما طُلب من الخادم، سجل الإضافة)."""
+def play(game, scene, answer=None, on=1, ini=True, dat=None, strikes=None, after=None):
+    """يشغّل اللعبة الوهمية بمشهد، ويعيد (سطورها، ما طُلب من الخادم، سجل الإضافة). strikes: ما في ملف حارس الأعطال قبلها."""
     srv = Server(answer) if answer else None
     d = tempfile.mkdtemp(prefix="wolf لعبة ")      # اسم مجلد عربي كما عند اللاعب
     try:
@@ -85,10 +88,14 @@ def play(game, scene, answer=None, on=1, ini=True, dat=None):
             f.write("".join(s + "\n" for s in scene))
         if ini:
             with open(os.path.join(d, "arabizer_live.ini"), "w") as f:
-                f.write("[live]\non=%d\nport=%d\nface=%s\n" % (on, srv.port if srv else 9, FACE))
+                f.write("[live]\non=%d\nport=%d\nface=%s\ngame=ab12\n" % (on, srv.port if srv else 9, FACE))
         if dat is not None:
             with open(os.path.join(d, "arabizer_live.dat"), "wb") as f:
                 f.write(dat)
+        run = os.path.join(d, "arabizer_live.run")
+        if strikes:
+            with open(run, "w") as f:
+                f.write(strikes)
         cmd = [os.path.join(d, "Game.exe")]
         r = subprocess.run(cmd if os.name == "nt" else ["wine"] + cmd, cwd=d, env=wine_env("winmm=n,b"), stdout=subprocess.PIPE,
                            stderr=subprocess.PIPE, timeout=90)
@@ -99,7 +106,9 @@ def play(game, scene, answer=None, on=1, ini=True, dat=None):
         assert r.returncode == 0 and lines and lines[-1] == "end", (game, r.returncode, lines[-3:], log,
                                                                      r.stderr.decode("utf-8", "replace")[-300:])
         want_on = ini and on and game != "fakeold.exe"
-        assert not want_on or "on" in log.split("\n"), (game, log)
+        assert not want_on or "on" in log.split("\n") or strikes == "2", (game, log)
+        if after is not None:
+            after.update(run=open(run).read() if os.path.exists(run) else None, heads=srv.heads if srv else [])
         return [x.split(" ") for x in lines[:-1]], srv.asked if srv else [], log
     finally:
         if srv:
@@ -154,6 +163,14 @@ def t_late_size(game):
     assert size[3][2:] == ["40", "40"], ("two lines", size[3])
 
 
+def t_late_and_placed_again(game):
+    """اللعبة تعيد وضع الصورة بعد وصول الترجمة وقبل رسمها: تكتب مقاس العربي فوق أحد المقاسين وحده (اهتزاز الأسماء على Mac)."""
+    out, _, _ = play(game, [text(0, HELLO), "D 0", "Q 0 1500", "D 0", "P 0", "Q 0 1", "D 0", "P 0"], lambda b, n: (200, HELLO_AR))
+    assert shown(out[1])[0] == HELLO_AR, out
+    for size in (x[2:] for x in out if x[0] == "P"):
+        assert size[0] == size[1] != out[0][2], (size, out)
+
+
 def t_moved_object(game):
     """المحرك ينقل كائن النص بعد تجهيزه، قبل وصول الترجمة وبعدها: يتبدل في مكانه الجديد."""
     def answer(b, _n):
@@ -180,19 +197,53 @@ def t_never_waits(game):
 
 def t_program_closed(game):
     """البرنامج مغلق: اللعبة بأصلها، والمحفوظ عربي."""
-    dat = b"ARWL1" + struct.pack("<ii", len(HELLO), len(HELLO_AR)) + HELLO + HELLO_AR
+    dat = b"ARWL2" + struct.pack("<iii", len(HELLO), len(HELLO_AR), 900) + HELLO + HELLO_AR
     out, _, log = play(game, [text(0, HELLO), "D 0", text(1, b"Another sentence"), "W 1 1500"], dat=dat)
     assert shown(out[0])[0] == HELLO_AR and shown(out[1])[0] == b"Another sentence", out
-    assert "saved 1" in log, log
+    assert shown(out[0])[1] == 900 and "saved 1" in log, (out, log)
 
 
 def t_bad_saved_file(game):
     """ملف محفوظ مقطوع أو تالف: يُقرأ السليم منه ولا تتوقف اللعبة."""
-    good = b"ARWL1" + struct.pack("<ii", len(HELLO), len(HELLO_AR)) + HELLO + HELLO_AR
-    for bad, want in ((good + struct.pack("<ii", 50, 90) + b"cut", HELLO_AR), (good + b"\xff" * 64, HELLO_AR),
+    good = b"ARWL2" + struct.pack("<iii", len(HELLO), len(HELLO_AR), 0) + HELLO + HELLO_AR
+    for bad, want in ((good + struct.pack("<iii", 50, 90, 0) + b"cut", HELLO_AR), (good + b"\xff" * 64, HELLO_AR),
                       (good[:40], HELLO), (b"", HELLO), (b"\xff" * 999, HELLO)):
         out, _, _ = play(game, [text(0, HELLO), "D 0"], dat=bad)
         assert shown(out[0])[0] == want, (bad[:12], out)
+
+
+def t_box(game):
+    """الطلب يحمل رقم اللعبة ومكان النص ومقاسه ومحاذاته، والرد يحمل العرض الذي يُحاذى العربي فيه."""
+    after = {}
+    out, _, log = play(game, [text(0, SIZE + b"\x01\x02\x14" + HELLO + b"\nand more"), "X 0 40 300", "D 0", "W 0 20000", "D 0",
+                              "P 0", "D 0"], lambda b, n: (200, HELLO_AR, 500), after=after)
+    width = shown(out[0])[1]
+    assert after["heads"] == [("/wolf?g=ab12", "%d 20 40 300 2 1 20" % (width - 90), (SIZE + b"\x01\x02\x14").hex())], (after, log)
+    assert [shown(x)[1] for x in out[2:3] + out[4:]] == [500, 500], out
+
+
+def t_shown_at_once(game):
+    """المكتوب بترتيب العرض لا يُكشف حرفاً حرفاً (يبدأ من آخره): يظهر كاملاً، والأصل يُكشف كما هو."""
+    out, _, _ = play(game, [text(0, HELLO), "S 0 3", "D 0", "W 0 20000", text(0, b"Another one"), "D 0"],
+                     lambda b, n: (200, HELLO_AR) if b == HELLO else (204, b""))
+    assert [shown(x)[0] for x in out] == [HELLO[:3], HELLO_AR, b"Ano"], out
+    out, _, _ = play(game, [text(0, HELLO), "K 0 4", "D 0", "W 0 20000", text(0, b"Another one"), "D 0"],
+                     lambda b, n: (200, HELLO_AR) if b == HELLO else (204, b""))
+    assert [shown(x)[0] for x in out] == [HELLO[:4], HELLO_AR, b"Anot"], out
+
+
+def t_crash_guard(game):
+    """إغلاق سليم لا يُحسب. توقف مفاجئ يُعدّ، وبعد اثنين متتاليين تبقى الإضافة ساكنة واللعبة بأصلها."""
+    hello, after = [text(0, HELLO), "W 0 700"], {}
+    play(game, hello, strikes="1", after=after)
+    assert after["run"] is None, after
+    for had, left in ((None, "1"), ("1", "2")):
+        play(game, hello + ["E 0"], strikes=had, after=after)
+        assert after["run"] == left, (had, after)
+    play(game, hello + ["B 0"], strikes="1", after=after)
+    assert after["run"] is None, after
+    out, asked, log = play(game, hello, lambda b, n: (200, HELLO_AR), strikes="2", after=after)
+    assert shown(out[0])[0] == HELLO and not asked and "off: crashed" in log and after["run"] == "2", (out, log, after)
 
 
 def t_server_errors(game):

@@ -34,7 +34,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.224.2"
+VERSION = "5.225.0"
 
 PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل عند الفتح، ويُغلق البرنامج بعد انتهائها (اختصار Steam)
 # ---------------- ملاحظات التحديث (قسم «ملاحظات التحديث» في الإعدادات) ----------------
@@ -43,6 +43,12 @@ PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل ع
 # النوع من رقم الإصدار: آخر رقم 0 ← «تحديث كبير»، وغيره ← «إصلاح سريع» (يُغيَّر بـ "kind" عند الحاجة).
 
 PATCH_NOTES = [
+    {"v": "5.225.0", "date": "2027-01-02", "rearabize": True, "items": [
+        "ألعاب WOLF RPG القديمة (2.x) على Mac وLinux: ما فات تعريب الملفات يُترجم وأنت تلعب، في الحوار والقوائم وشاشة الحفظ. يظهر أصل الجملة لحظة أول مرة ثم العربي، وبعدها يظهر العربي فوراً",
+        "إن لم يمكن تعريب ملفات اللعبة، تعمل بالترجمة أثناء اللعب وحدها",
+        "الترجمة أثناء اللعب تغيّر ما يُرسم على الشاشة فقط: لا تمس ملفات اللعبة ولا حفظك، و«استرجاع الأصل» يزيل كل ما أُضيف",
+        "إن أُغلقت اللعبة مرتين بعد فتحها، يوقف البرنامج الإضافة وتعمل اللعبة بدونها. ومن قائمة اللعبة توقفها أو تشغّلها بنفسك",
+        "ترتيب الأرقام بعد كلمة عربية ملوّنة صار صحيحاً: «المال: 1000»"]},
     {"v": "5.224.2", "date": "2027-01-02", "rearabize": True, "items": [
         "الترجمة الآلية لا تكتب «العلامة التجارية الجديدة» مكان brand new: صارت «جديدة تماماً». وbrand حين تعني وسم لعنة أو وسماً على الجسد صارت «العلامة». الماركات الحقيقية لا تتغير",
         "عدّاد الخبرة في القوائم «NEXT 50» صار «التالي: 50» لا «50 القادمة»",
@@ -2214,7 +2220,8 @@ def restore_tokens(text, toks):
 # 3) الاتجاه (Bidi) — تحويل إلى الترتيب المرئي للمحركات التي لا تدعم RTL
 # =====================================================================
 _MIRROR = {"(": ")", ")": "(", "[": "]", "]": "[", "{": "}", "}": "{",
-           "<": ">", ">": "<", "«": "»", "»": "«"}
+           "<": ">", ">": "<", "«": "»", "»": "«",
+           "\uE000": "\uE001", "\uE001": "\uE000"}  # قوسان يراهما اللاعب حيث «[» و«]» عند TOKEN_RE رمز (wolf_live.py)
 _TAG_RE = re.compile(r"^(?:<(/?)([A-Za-z][\w-]*)|\{(/?)([A-Za-z]\w*)|\[(/?)([A-Za-z]\w*))")
 
 
@@ -2347,6 +2354,20 @@ def _has_words(s):
 COLOR_RE = re.compile(r"\\[Cc]\[(\d+)\]")
 
 
+def _visual_edges(s):
+    """جزء بلا عربية وسط سطر عربي: رموز طرفيه تتبع السطر، فـ «: 1000G» بعد «المال» تُرسم «1000G :» والنقطتان بجانب الكلمة."""
+    a, b = 0, len(s)
+    tok = [m.span() for m in TOKEN_RE.finditer(s)]
+    while a < b and _char_class(s[a]) == "O" and not any(x <= a < y for x, y in tok):
+        a += 1
+    while b > a and _char_class(s[b - 1]) == "O" and not any(x < b <= y for x, y in tok):
+        b -= 1
+
+    def turn(t):
+        return "".join(_MIRROR.get(c, c) for c in reversed(t))
+    return turn(s[b:]) + s[a:b] + turn(s[:a])
+
+
 def _visual_colored(line, lead=""):
     """عكس سطر فيه ألوان (\\C[n] في RPG Maker، \\c[n] في WOLF) مع إبقاء كل لون على كلماته بعد العكس.
     الرمز يُكتب بالحرف الذي كتبته اللعبة: WOLF لا يفهم الحرف الكبير فيعرضه نصاً."""
@@ -2370,7 +2391,7 @@ def _visual_colored(line, lead=""):
         if want != shown:
             out.append(code % want)
             shown = want
-        out.append(_visual_line(txt))
+        out.append(_visual_line(txt) if has_arabic(txt) else _visual_edges(txt))
     if final is not None and final != shown:
         out.append(code % final)  # نعيد اللون الذي يتوقعه ما بعد السطر
     return "".join(out)
@@ -13550,6 +13571,401 @@ def wolf_images_drop(root):
             else:
                 os.remove(b)
     return changed
+# ================= WOLF RPG Editor 2.x: الترجمة أثناء اللعب =================
+# wolf-plugin/ (winmm.dll بجانب اللعبة) يرسل كل جملة تُرسم ومقاسها إلى ‎POST /wolf‎، ونرد بها عربية جاهزة للرسم: حروف
+# محجوزة (S4_MAP) بترتيب العرض، ملفوفة داخل مربعها. اللعبة لا ترى العربي في منطقها ولا في حفظها.
+WOLF_LIVE_INI = "arabizer_live.ini"
+WOLF_LIVE_DAT = "arabizer_live.dat"      # ما تقرؤه الإضافة عند البدء: يظهر بلا البرنامج
+WOLF_LIVE_BOXES = "arabizer_live.boxes"  # سطر لكل جملة: [الأصل بالست عشري، العرض، حجم الخط، س، ص، الأسطر، المحاذاة، ارتفاع خطنا، أكواد بدايته]
+WOLF_LIVE_RUN = "arabizer_live.run"      # حارس الأعطال داخل الإضافة: كم مرة توقفت اللعبة قبل أن تكمل دقيقة
+WOLF_LIVE_FONT = "arabizer_live.ttf"
+WOLF_LIVE_FACE = "Arabizer Live"         # غير اسم خط تعريب الملفات: خطان باسم واحد يختار Windows بينهما كما يشاء
+WOLF_LIVE_FILES = ("winmm.dll", WOLF_LIVE_INI, WOLF_LIVE_FONT, WOLF_LIVE_DAT, WOLF_LIVE_BOXES, WOLF_LIVE_RUN, "arabizer_live.log")
+WOLF_LIVE_URL = "https://raw.githubusercontent.com/eN7eRaF/game-arabizer/main/wolf-plugin/build/winmm.dll"
+WOLF_LIVE_MAGIC = b"ARWL2"
+
+# الأكواد بعد تجهيز المحرك: 1، ثم طول ما بعده (ومعه بايت الطول)، ثم نوعه وقيمه. العدد رقمان أو ثلاثة بأساس 64، كل رقم ومعه
+# 14، ثم 1. قُرئت من محرك 2.24 وهو يجهّز كل كود: 2 اللون، 3 حجم الخط، 9 ‎\r‎، 0x13 إلى 0x15 المحاذاة، 0x18 و0x19 تحريك،
+# 0x1d و0x1e مكان
+_WL_ALIGN = (b"\x01\x02\x15", b"\x01\x02\x14", b"\x01\x02\x15")     # ‎<R>‎ لليسار واليمين، و‎<C>‎ للوسط
+_WL_PLACE = re.compile(rb"(\x01\x05[\x18\x19\x1d\x1e]...)", re.S)            # «ابدأ الرسم من هنا»: ما بعده جملة مستقلة
+_WL_HEAD = re.compile(rb"(?:\x01\x06\x02.{4}|\x01\x05\x03.{3}|\x01\x04\x11..)*", re.S)
+_WL_TAIL = re.compile(rb"(?:\x01\x06\x02.{4}|\x01\x05\x03.{3}|\x01\x04\x11..|[\n ])*\Z", re.S)
+_WL_STYLE = (17, 3, 2)                                                # الخط ثم الحجم ثم اللون
+_WL_RUBY = re.compile(rb"\x01\x02\x09([^,\]\n]*),[^\]\n]*\]")       # ‎\r[كلمة,قراءتها]‎: القراءة لا تُترجم
+_WL_SIDE = re.compile(rb"\x01\x02([\x13-\x15])")
+_WL_COLOR0 = b"\x01\x06\x02\x0e\x0e\x0e\x01"                          # لون الكتابة المعتاد ‎\c[0]‎
+_WL_CODE = re.compile(r"\\[cv]\[(\d+)\]")
+
+
+def _wl_codes(b):
+    """(مكانه، الكود) لكل كود في النص."""
+    i = 0
+    while i < len(b):
+        if b[i] == 1 and i + 1 < len(b) and b[i + 1]:
+            yield i, b[i:i + 1 + b[i + 1]]
+            i += 1 + b[i + 1]
+        else:
+            i += 2 if (0x81 <= b[i] <= 0x9f or 0xe0 <= b[i] <= 0xfc) else 1
+
+
+def _wl_style(codes, style):
+    """يجدّد الهيئة ‎{نوع الكود: الكود}‎ بما مرّ من لون وحجم وخط."""
+    for c in codes:
+        if c[2:3] and c[2] in _WL_STYLE:
+            style[c[2]] = c
+    return style
+
+
+def _wl_decode(b, style=None, size=0):
+    """(النص، أكواده). كل تغيير لون أو حجم أو خط يصير ‎\\c[رقم]‎ فيه الهيئة كلها، فتبقى على كلمتها بعد عكس السطر. وغيره ‎\\v[رقم]‎.
+    المترجم يحمي الاثنين. والأول (‎\\c[0]‎) هو الهيئة قبل النص."""
+    b = _WL_RUBY.sub(rb"\1", b)
+    found = list(_wl_codes(b))
+    used = [t for t in _WL_STYLE if any(c[2:3] and c[2] == t for _i, c in found)]
+    first = {2: _WL_COLOR0, 3: _wl_size(size or 20), 17: b"\x01\x04\x11\x0e\x01"}
+    now = {t: (style or {}).get(t, first[t]) for t in used}
+    codes, text, at, last = [b"".join(now.values())], "", 0, -1
+    for i, c in found:
+        text += b[at:i].decode("cp932", "replace")
+        at = i + len(c)
+        kind = "v"
+        if c[2:3] and c[2] in now:
+            now[c[2]], kind = c, "c"
+            c = b"".join(now[t] for t in used)
+            if last == i and text.endswith("\\c[%d]" % (len(codes) - 1)):  # لون وخط معاً: هيئة واحدة
+                codes[-1], last = c, at
+                continue
+        codes.append(c)
+        text += "\\%s[%d]" % (kind, len(codes) - 1)
+        last = at
+    return text + b[at:].decode("cp932", "replace"), codes
+
+
+def _wl_visual(row):
+    """ترتيب العرض. «[Esc]» في WOLF نص يراه اللاعب، لا رمز كما في محركات أخرى."""
+    row = "".join(t if i % 2 else t.replace("[", "\uE000").replace("]", "\uE001") for i, t in enumerate(re.split(r"(\\[cv]\[\d+\])", row)))
+    return arabize(row, "reshape_reverse", 0).replace("\uE000", "[").replace("\uE001", "]")
+
+
+def _wl_encode(text, codes):
+    out, at = b"", 0
+    for m in _WL_CODE.finditer(text):
+        out += s4_encode(text[at:m.start()]) + (codes[int(m[1])] if int(m[1]) < len(codes) else b"")
+        at = m.end()
+    return out + s4_encode(text[at:])
+
+
+_WL_FONTS = {}
+
+
+def _wl_advances(path):
+    """{الحرف: عرضه} من ارتفاع الخط كله، أو None بلا خط."""
+    try:
+        key = (path, os.path.getmtime(path))
+        if key not in _WL_FONTS:
+            from fontTools.ttLib import TTFont
+            f = TTFont(path)
+            per = float(f["OS/2"].usWinAscent + f["OS/2"].usWinDescent) or 1.0
+            _WL_FONTS[key] = {chr(c): f["hmtx"][g][0] / per for c, g in f.getBestCmap().items()}
+        return _WL_FONTS[key]
+    except Exception:  # noqa
+        return None
+
+
+def _wl_wrap(line, limit, width):
+    """يلف سطراً واحداً بعرضه الحقيقي."""
+    out, cur = [], ""
+    for w in line.split(" "):
+        cand = cur + " " + w if cur else w
+        if cur and width(cand) > limit:
+            out.append(cur)
+            cur = w
+        else:
+            cur = cand
+    return out + [cur]
+
+
+def _wl_carry(rows):
+    """اللون المفتوح في آخر سطر يبدأ به ما بعده: كل سطر يُعكس وحده."""
+    out, color = [], ""
+    for r in rows:
+        out.append(color + r)
+        cs = COLOR_RE.findall(r)
+        color = "\\c[%s]" % cs[-1] if cs else color
+    return out
+
+
+def _wl_joins(rows, plain):
+    """الأسطر بعد وصل ما قُسم لضيق المربع وحده، ومعها النص في سطر واحد إن كان كلاماً لا قائمة.
+
+    plain: أسطر الأصل. فاصل بقي بعده مكان للكلمة التالية وضعه كاتب اللعبة، فلا يُوصل: قائمة أزرار، أو عناوين. ونهاية جملة، أو اسم
+    في أول سطر، يُوصلان إن ضاق المربع ولم يكن فيه غيرهما."""
+    whole = [" ".join(r.strip() for r in rows)]
+    if len(rows) != len(plain) or len(rows) < 2:
+        return [whole]
+    most, out, speech = max(map(len, plain)), [rows[0]], True
+    for i in range(1, len(rows)):
+        up, word = plain[i - 1].rstrip(), (plain[i].split() or [""])[0]
+        full, end = bool(word and up) and len(up) + 1 + len(word) > most, up[-1:] in tuple(".!?…\"'")
+        if full and not end and word[0].isalpha() and word[0] == word[0].lower():
+            out[-1] = out[-1].rstrip() + " " + rows[i].strip()
+        else:
+            out.append(rows[i])
+            speech = speech and (end or full)
+    return [out] + ([whole] if speech else [])
+
+
+def wolf_live_fit(ar, limit, lines, width, plain=()):
+    """(الأسطر، تصغير الخط) بحيث لا يخرج النص عن عرض limit ولا يزيد على lines سطراً. الأفضل: كما هو، ثم اللف، ثم خط أصغر."""
+    rows = ar.split("\n")
+    lines = max(lines, len(rows))
+    got = (rows, 1.0)
+    for k in (1.0, 0.9, 0.8, 0.7):
+        for src in [rows] + _wl_joins(rows, plain):
+            got = ([x for r in src for x in _wl_wrap(r, limit / k, width)], k)
+            if len(got[0]) <= lines and all(width(x) * k <= limit for x in got[0]):
+                return got
+    return got
+
+
+def _wl_size(px):
+    return bytes((1, 5, 3, 14 + px // 64, 14 + px % 64, 1))
+
+
+class WolfLive:
+    """رد البرنامج على الإضافة، وما يحفظه بجانب كل لعبة."""
+
+    def __init__(self, live):
+        self.live, self.lock = live, threading.Lock()
+        self.roots, self.places = {}, {}
+
+    def root(self, gid):
+        if gid and gid not in self.roots:
+            for e in lib_load():
+                if e.get("engine") == "wolf":
+                    for r in wolf_live_roots(e.get("path") or ""):
+                        self.roots[wolf_live_id(r)] = r
+        return self.roots.get(gid)
+
+    def places_of(self, root):
+        """{مكان النص: [أعرض ما رُسم فيه، أكثر أسطره]}: مربع الحوار يُعرف مما مرّ فيه."""
+        if root not in self.places:
+            self.places[root] = {}
+            for row in _wl_boxes(root):
+                self.learn(root, row[1:8])
+        return self.places[root]
+
+    def learn(self, root, box):
+        w, size, x, y, lines, _align, _cell = box
+        p = self.places.setdefault(root, {}).setdefault((x, y, size), [0, 1])
+        p[0], p[1] = max(p[0], w), max(p[1], lines)
+        return p
+
+    def reply(self, body, root, box, ask, lead=b""):
+        """(الجملة جاهزة للرسم، العرض الذي تُحاذى فيه أو 0)، أو (b"", 0) إن لم يكن فيها ما يُترجم."""
+        w, size, _x, _y, lines, align, cell = box
+        style = _wl_style([c for _i, c in _wl_codes(lead)], {})
+        parts, out, changed, wide = _WL_PLACE.split(body), [], False, 0
+        adv = _wl_advances(os.path.join(root, WOLF_LIVE_FONT)) if root and size > 0 else None
+        if adv:
+            self.places_of(root)
+            limit, most = self.learn(root, box)
+        for i, part in enumerate(parts):
+            head = _WL_HEAD.match(part).group(0)
+            core = part[len(head):]
+            tail = _WL_TAIL.search(core).group(0)
+            core = core[:len(core) - len(tail)]
+            side = _WL_SIDE.search(core)
+            if side:  # محاذاة داخل الجملة: للسطر كله
+                align, core = side.group(1)[0] - 0x13, _WL_SIDE.sub(b"", core)
+            _wl_style([c for _i, c in _wl_codes(head)], style)
+            text, codes = _wl_decode(core, style, size)
+            _wl_style([c for _i, c in _wl_codes(core + tail)], style)
+            ar = ask(text) if not i % 2 and not live_skip_text(_WL_CODE.sub("", text)) else ""
+            if not has_arabic(ar or ""):
+                out.append(part)
+                continue
+            changed = True
+            rows, k = ar.split("\n"), 1.0
+            if len(parts) == 1 and adv and w > 0:
+                plain = [_WL_CODE.sub("", r) for r in text.split("\n")]
+                # حروف خط اللعبة نفسه (المسافة واللاتينية والأرقام) لا نعرف عرضها: متوسطها من الأصل الذي رُسم
+                other = min(size, max(size / 5.0, w / float(max(1, max(len(r.encode("cp932", "replace")) for r in plain)))))
+
+                def width(s):
+                    s = reshape(_WL_CODE.sub("", s))
+                    return sum(cell * adv[c] if c in adv and c in S4_MAP else 0 if _is_harakah(c) else other for c in s)
+                rows, k = wolf_live_fit(ar, limit, most, width, plain)
+                # جملة في مربع: يبدأ العربي من يمين المربع. اسم أو زر: يبقى مكان أصله
+                if not align and (len(rows) > 1 or limit >= 10 * size):
+                    wide = limit
+            code = _wl_size(int(round(size * k))) if k < 1 else b""
+            right = _WL_ALIGN[align] if len(parts) == 1 else b""
+            out.append(head + code + b"\n".join(right + _wl_encode(_wl_visual(r), codes) for r in _wl_carry(rows)) + tail)
+        return (b"".join(out), wide) if changed else (b"", 0)
+
+    def post(self, body, gid, box, lead=""):
+        """طلب من اللعبة: يترجم وينتظر، ثم يحفظ بجانبها لتظهر فوراً في المرة القادمة ولو كان البرنامج مغلقاً."""
+        root = self.root(gid)
+        try:
+            box = [int(v) for v in (box or "").split()]
+        except ValueError:
+            box = []
+        if len(box) != 7 or box[5] not in (0, 1, 2):
+            box = [0, 0, 0, 0, 1, 0, 0]
+        lead = bytes.fromhex(lead) if re.fullmatch(r"(?:[0-9a-f]{2})*", lead or "") else b""
+        ar, wide = self.reply(body, root, box, lambda t: self.live.translate(t, "none"), lead)
+        if ar and root:
+            with self.lock:
+                try:
+                    with open(os.path.join(root, WOLF_LIVE_BOXES), "a", encoding="utf-8") as f:
+                        f.write(json.dumps([body.hex()] + box + [lead.hex()]) + "\n")
+                    with open(os.path.join(root, WOLF_LIVE_DAT), "ab") as f:
+                        f.write((b"" if f.tell() else WOLF_LIVE_MAGIC) + _wl_record(body, ar, wide))
+                except OSError:
+                    pass
+        return ar, wide
+
+    def rebuild(self, root):
+        """قبل فتح اللعبة: يكتب المحفوظ من جديد بأحدث ترجمة (بعد التعديل أو التحسين) وبما عُرف عن كل مربع."""
+        rows = {r[0]: r for r in _wl_boxes(root)}
+        self.places.pop(root, None)
+        out, n = [WOLF_LIVE_MAGIC], 0
+        for key, *box, lead in rows.values():
+            try:
+                body = bytes.fromhex(key)
+                ar, wide = self.reply(body, root, box, lambda t: self.live.peek(t, "none"), bytes.fromhex(lead))
+            except Exception:  # noqa
+                continue
+            if ar:
+                out.append(_wl_record(body, ar, wide))
+                n += 1
+        if n:  # ذاكرة الترجمة مُسحت: يبقى المحفوظ كما هو
+            p = os.path.join(root, WOLF_LIVE_DAT)
+            with self.lock:
+                with open(p + ".tmp", "wb") as f:
+                    f.write(b"".join(out))
+                os.replace(p + ".tmp", p)
+        return n
+
+
+def _wl_record(body, ar, wide):
+    import struct
+    return struct.pack("<iii", len(body), len(ar), wide) + body + ar
+
+
+def _wl_boxes(root):
+    out = []
+    try:
+        with open(os.path.join(root, WOLF_LIVE_BOXES), encoding="utf-8", errors="replace") as f:
+            for ln in f:
+                try:
+                    r = json.loads(ln)
+                    if len(r) == 9 and isinstance(r[0], str) and isinstance(r[8], str) and all(isinstance(v, int) for v in r[1:8]) and r[6] in (0, 1, 2):
+                        out.append(r)
+                except (ValueError, TypeError):
+                    continue  # سطر انقطعت كتابته
+    except OSError:
+        pass
+    return out
+
+
+def wolf_live_id(root):
+    import hashlib
+    return hashlib.md5(os.path.abspath(root).encode("utf-8")).hexdigest()[:12]
+
+
+def wolf_live_roots(path):
+    """مجلدات هذه اللعبة التي فيها الإضافة (مجلد المكتبة، أو مجلد مشغّلها داخله)."""
+    if not path or not os.path.isdir(path):
+        return []
+    subs = [path]
+    try:
+        subs += [os.path.join(path, n) for n in sorted(os.listdir(path)) if os.path.isdir(os.path.join(path, n))]
+    except OSError:
+        pass
+    return [d for d in subs if os.path.isfile(os.path.join(d, WOLF_LIVE_INI)) and os.path.isfile(os.path.join(d, "winmm.dll"))]
+
+
+def wolf_live_why_not(root):
+    """لماذا لا تعمل الترجمة أثناء اللعب في هذه اللعبة، أو "" إن كانت تعمل. الشك = لا نضع شيئاً."""
+    import struct
+    if os.name == "nt":
+        return "لم تُجرَّب بعد على Windows"
+    exe = next((os.path.join(root, n) for n in sorted(os.listdir(root)) if n.lower() == "game.exe"), None)
+    if not exe:
+        return "لا يوجد Game.exe"
+    with open(exe, "rb") as f:
+        b = f.read(4096)
+    at = struct.unpack_from("<I", b, 0x3c)[0] if b[:2] == b"MZ" and len(b) >= 0x40 else 0
+    if b[at:at + 6] != b"PE\0\0\x4c\x01":
+        return "مشغّلها ليس 32 بت"
+    if os.path.isfile(os.path.join(root, "winmm.dll")) and not os.path.isfile(os.path.join(root, WOLF_LIVE_INI)):
+        return "فيها winmm.dll من إضافة أخرى"
+    gd = os.path.join(root, "Data", "BasicData", "Game.dat")
+    try:
+        with open(gd, "rb") as f:
+            b = f.read()
+    except OSError:
+        b = wolf_original_bytes(root, "Data/BasicData/Game.dat") or b""
+    if len(b) < 0x20 or not wolf_sjis(b):
+        return "إصدار المحرك ليس 2.x"
+    if _wu32(b, 0x0a) > WOLF_LANG and b[0x0e + WOLF_LANG] > 1:  # انظر install_wolf_font: المحرك يكسر الرمز المزدوج
+        return "لغة النص في Game.dat تكسر الحروف"
+    return ""
+
+
+def _wl_write_ini(root, path=None):
+    with open(os.path.join(root, WOLF_LIVE_INI), "w", encoding="ascii") as f:
+        f.write("[live]\non=1\nport=%d\nface=%s\ngame=%s\n" % (LIVE_PORT if live_tr_on(path or root) else 1, WOLF_LIVE_FACE, wolf_live_id(root)))
+
+
+def install_wolf_live(info, log=print):
+    """يضع إضافة الترجمة أثناء اللعب بجانب اللعبة. «استرجاع الأصل» يزيل كل ملفاتها، ولا يتغير ملف من ملفات اللعبة."""
+    import shutil
+    root = info["root"]
+    why = wolf_live_why_not(root)
+    if why:
+        log("WOLF: بلا ترجمة أثناء اللعب (%s)" % why)
+        return False
+    if not _ensure_module("fontTools", "fonttools", log):
+        log("WOLF: بلا ترجمة أثناء اللعب (تعذر تجهيز fontTools لقياس النص)")
+        return False
+    src, _fam = _rgss_font(log)
+    if not src:
+        return False
+    dll = _fresh_file(WOLF_LIVE_URL, "arabizer_wolf_winmm.dll", b"MZ")
+    _record_installed(root, list(WOLF_LIVE_FILES))
+    _ttf_rename(src, os.path.join(root, WOLF_LIVE_FONT), WOLF_LIVE_FACE)
+    _wl_write_ini(root)
+    wolf_live_reset(root)
+    shutil.copyfile(dll, os.path.join(root, "winmm.dll"))
+    log("WOLF: أُضيفت الترجمة أثناء اللعب")
+    return True
+
+
+def wolf_live_reset(root):
+    """ينسى حارس الأعطال ما سبق: أُعيد التعريب، أو ضغط اللاعب الزر، أو أوقف البرنامج اللعبة بنفسه."""
+    try:
+        os.remove(os.path.join(root, WOLF_LIVE_RUN))
+    except OSError:
+        pass
+
+
+def wolf_live_before_run(path, live=None):
+    """قبل فتح اللعبة: يجدّد المحفوظ والإعداد. يعيد True إن أوقف حارس الأعطال الإضافة (توقفت اللعبة مرتين معها)."""
+    stopped = False
+    for root in wolf_live_roots(path):
+        _wl_write_ini(root, path)
+        if live is not None:
+            live.wolf.rebuild(root)
+        try:
+            with open(os.path.join(root, WOLF_LIVE_RUN)) as f:
+                stopped = f.read(1) >= "2" or stopped
+        except OSError:
+            pass
+    return stopped
 # ---------- Godot: أرشيف ‎.pck‎ (منفصل أو مدمج في الملف التنفيذي) ----------
 GODOT_TEXT_EXT = (".json", ".csv", ".tscn", ".tres", ".dtl", ".dialogue")
 
@@ -16605,10 +17021,14 @@ def _tmp_plugin_enabled(root):
 
 
 def _tmp_plugin_file(name, magic):
-    """ينزّل ملفاً من ملفات الإضافة ويعيد مساره. نحدّثه في كل تعريب، ونرجع للنسخة المحفوظة إن تعذّر الاتصال."""
+    return _fresh_file(TMP_PLUGIN_URL.rsplit("/", 1)[0] + "/" + name, name, magic)
+
+
+def _fresh_file(url, name, magic):
+    """ينزّل ملفاً من ملفات إضافاتنا ويعيد مساره. نحدّثه في كل تعريب، ونرجع للنسخة المحفوظة إن تعذّر الاتصال."""
     cache = os.path.join(CACHE_DIR, "downloads", name)
     try:
-        data = _http_raw(TMP_PLUGIN_URL.rsplit("/", 1)[0] + "/%s?t=%d" % (name, int(time.time())), timeout=20)
+        data = _http_raw("%s?t=%d" % (url, int(time.time())), timeout=20)
         if not data.startswith(magic) or len(data) < 4096:
             raise RuntimeError("ملف غير صالح")
         os.makedirs(os.path.dirname(cache), exist_ok=True)
@@ -21115,6 +21535,8 @@ def proton_overrides_for(root):
         if os.path.isfile(os.path.join(b, "dwmapi.dll")) and _ue4ss_dll_dir(b):
             out.append("dwmapi")
             break
+    if wolf_live_roots(root):
+        out.append("winmm")
     return out
 
 
@@ -21129,7 +21551,7 @@ def proton_ensure_library(log=lambda m: None):
     n = 0
     for e in lib_load():
         r = e.get("path") or ""
-        if e.get("engine") not in ("unreal", "unity") or not os.path.isdir(r):
+        if e.get("engine") not in ("unreal", "unity", "wolf") or not os.path.isdir(r):
             continue
         try:
             if e.get("engine") == "unreal":
@@ -21554,7 +21976,7 @@ def install_unreal_live(info, log=print):
 
 
 def install_engine_live(info, log=print):
-    """الترجمة الاحتياطية أثناء اللعب لمحركي Godot و Unreal (حسب إعداد live_godot / live_unreal)."""
+    """الترجمة الاحتياطية أثناء اللعب لمحركات Godot و Unreal و WOLF (حسب إعداد live_godot / live_unreal / live_wolf)."""
     eng = info.get("engine")
     cfg = load_cfg()
     try:
@@ -21562,6 +21984,8 @@ def install_engine_live(info, log=print):
             return install_godot_live(info, log)
         if eng == "unreal" and cfg.get("live_unreal", True):
             return install_unreal_live(info, log)
+        if eng == "wolf" and cfg.get("live_wolf", True):
+            return install_wolf_live(info, log)
     except Exception as ex:  # noqa
         log("تعذر إضافة الترجمة أثناء اللعب: %s" % friendly_error(ex))
     return False
@@ -24634,7 +25058,7 @@ def live_apply_flag(root, log=print):
     n = 0
     targets = {"Arabizer_Live.js": r"(var PORT = )\d+", "zz_arabizer.rpy": r"(127\.0\.0\.1:)\d+",
                "AutoTranslatorConfig.ini": r"(127\.0\.0\.1:)\d+", "arabizer_live.gd": r"(const PORT = )\d+",
-               "main.lua": r"(local PORT = )\d+"}
+               "main.lua": r"(local PORT = )\d+", WOLF_LIVE_INI: r"(port=)\d+"}
     for dp, dns, fns in os.walk(root):
         if os.path.relpath(dp, root).count(os.sep) >= 8:
             dns[:] = []
@@ -24651,6 +25075,8 @@ def live_apply_flag(root, log=print):
                     with open(fp, "w", encoding="utf-8") as f:
                         f.write(t2)
                     n += 1
+                if fn == WOLF_LIVE_INI:
+                    wolf_live_reset(dp)
             except OSError as ex:
                 log("تعذر تعديل %s: %s" % (fn, ex))
     return n
@@ -25493,6 +25919,7 @@ class LiveServer:
         self.q = queue.Queue()
         self.pre = set()  # نصوص في صف الترجمة المسبقة لم تُطلب بعد
         self.pq = queue.Queue()  # ترجمة مسبقة لكل نصوص اللعبة (Godot: ملف الترجمة الإنجليزي كاملاً)
+        self.wolf = WolfLive(self)
         self.inflight = {}  # نص -> حدث الانتظار (نص واحد لا يُترجم مرتين)
         threading.Thread(target=self._worker, daemon=True).start()
 
@@ -25726,6 +26153,8 @@ class LiveServer:
                 body, code = b"0", 200
                 try:
                     n = int(self.headers.get("Content-Length") or 0)
+                    if u.path == "/wolf":
+                        return self.wolf(u, self.rfile.read(min(n, 1 << 16)))
                     data = json.loads(self.rfile.read(min(n, 8 << 20)).decode("utf-8", "replace") or "[]")
                     if u.path == "/prefill" and isinstance(data, list):
                         body = str(srv.prefill(data[:20000])).encode()
@@ -25737,6 +26166,26 @@ class LiveServer:
                     self.send_response(code)
                     self.send_header("Content-Type", "text/plain; charset=utf-8")
                     self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
+
+            def wolf(self, u, text):
+                """إضافة WOLF: النص كما جهّزه المحرك ← العربي جاهزاً للرسم، أو 204 إن لم يكن فيه ما يُترجم."""
+                try:
+                    body, wide = srv.wolf.post(text, (urllib.parse.parse_qs(u.query).get("g") or [""])[0], self.headers.get("X-Box"),
+                                               self.headers.get("X-Lead"))
+                    code = 200 if body else 204
+                    if body:
+                        srv.on_event("ok", "")
+                except Exception as e:  # noqa
+                    body, code, wide = b"", 500, 0
+                    srv.on_event("err", str(e))
+                try:
+                    self.send_response(code)
+                    self.send_header("Content-Length", str(len(body)))
+                    self.send_header("X-Width", str(wide))
                     self.end_headers()
                     self.wfile.write(body)
                 except (BrokenPipeError, ConnectionResetError):
@@ -39401,6 +39850,8 @@ def run_windows_exe(exe, kind, tool, root=None, more=(), at=None, store_env=None
         overrides.append("winhttp=n,b")  # ليعمل BepInEx / XUnity (تعريب Unity)
     if root and ue4ss_present(root):
         overrides.append("dwmapi=n,b")  # ليعمل UE4SS (ترجمة Unreal أثناء اللعب)
+    if wolf_live_roots(os.path.dirname(exe)):
+        overrides.append("winmm=n,b")  # ترجمة WOLF أثناء اللعب
     if overrides:
         env["WINEDLLOVERRIDES"] = ";".join(overrides + ([env["WINEDLLOVERRIDES"]] if env.get("WINEDLLOVERRIDES") else []))
     cwd = os.path.dirname(exe)
@@ -48330,11 +48781,13 @@ def _unity_tips(u, offline=False, live=True):
     return msg
 
 
-LIVE_ENGINES = ("godot3", "godot4", "unreal")
+LIVE_ENGINES = ("godot3", "godot4", "unreal", "wolf")
 
 
 def live_tips(info):
-    """تعليمات الترجمة أثناء اللعب لـ Godot / Unreal."""
+    """تعليمات الترجمة أثناء اللعب لـ Godot / Unreal / WOLF، أو "" للعبة WOLF لا تدعمها الإضافة."""
+    if info.get("engine") == "wolf" and not wolf_live_roots(info.get("root")):
+        return ""
     msg = ("🪄 الترجمة الاحتياطية أثناء اللعب مفعّلة:\n"
            "شغّل اللعبة واترك هذا البرنامج مفتوحاً؛ كل نص يظهر بالإنجليزي يتحول للعربية خلال لحظات ويُحفظ،\n"
            "فيظهر عربياً مباشرة في المرات القادمة حتى والبرنامج مغلق. (تُطفأ من قائمة اللعبة في المكتبة)")
@@ -48345,6 +48798,8 @@ def live_tips(info):
                     "إن كانت اللعبة لم تُشغَّل من قبل: شغّلها مرة ثم مرة ثانية ليبدأ التعريب.")
         elif sys.platform == "darwin":
             msg += "\nعلى Mac: شغّلها من المكتبة عبر CrossOver أو Wine ويُضبط التشغيل تلقائياً."
+    if info.get("engine") == "wolf" and sys.platform == "darwin":
+        msg += "\n\nعلى Mac: شغّل اللعبة من المكتبة."
     return msg
 
 
@@ -48515,7 +48970,7 @@ def arabize_game(folder, cfg, cb):
                "البداية. RPG_RT.exe الأصلي لا يعرض العربية." % (info["label"], done, len(keys), RM2K_LANG_DIR))
         return done_result(proj, "✔ تم تعريب اللعبة!", msg)
 
-    # ---------- Godot / Unreal بلا ملفات نصوص قابلة للتعريب: تُترجم أثناء اللعب ----------
+    # ---------- Godot / Unreal / WOLF بلا ملفات نصوص قابلة للتعريب: تُترجم أثناء اللعب ----------
     if not info["files"] and info["engine"] in LIVE_ENGINES:
         cb.stage(1)
         cb.status("جارٍ إضافة الترجمة أثناء اللعب إلى اللعبة...")
@@ -48530,6 +48985,8 @@ def arabize_game(folder, cfg, cb):
     cb.status("تم اكتشاف %s — جارٍ استخراج النصوص..." % info["label"])
     proj = prepare_in_place(info, cb.log)
     if not proj.files:
+        if info["engine"] == "wolf" and install_engine_live(info, cb.log):  # فشل تعريب الملفات كله: المباشر وحده
+            return done_result(None, "✔ تم تجهيز اللعبة للتعريب أثناء اللعب!", live_tips(info))
         return {"ok": False, "title": "لا توجد نصوص", "info": info, "proj": None,
                 "message": "الملفات موجودة لكن لا تحتوي نصوصاً قابلة للترجمة."}
     cb.stage(2)
@@ -48547,7 +49004,7 @@ def arabize_game(folder, cfg, cb):
     if done < total:
         msg += "\n\nبعض النصوص لم تُترجم. اضغط «متابعة» على اللعبة في المكتبة لإكمالها."
     if info["engine"] in LIVE_ENGINES:
-        msg += "\n\n" + live_tips(info)
+        msg = (msg + "\n\n" + live_tips(info)).rstrip()
     return done_result(proj, "✔ تم تعريب اللعبة!", msg)
 
 
@@ -64119,7 +64576,7 @@ def qt_gui():
                             pass
             threading.Thread(target=_clean_unity_all, daemon=True).start()
             if self.live.start():
-                self.live_lbl.setText("جاهزة لألعاب Unity وRen'Py وRPG Maker وGodot وUnreal.")
+                self.live_lbl.setText("جاهزة لألعاب Unity وRen'Py وRPG Maker وGodot وUnreal وWOLF.")
             else:
                 self.live_lbl.setText("تعمل في نافذة أخرى من البرنامج.")
             self.go(0)
@@ -67407,7 +67864,7 @@ def qt_gui():
                     t.addAction("⏸  إيقاف التعريب مؤقتاً", lambda *_: main.toggle_renpy_script(p, False))
                 elif st is False:
                     t.addAction("▶  إعادة تفعيل التعريب", lambda *_: main.toggle_renpy_script(p, True))
-            if it.get("engine") in ("qsp", "unity", "renpy", "rpgmaker", "godot3", "godot4", "unreal"):
+            if it.get("engine") in ("qsp", "unity", "renpy", "rpgmaker", "godot3", "godot4", "unreal", "wolf"):
                 a = t.addAction("🪄  ترجمة احتياطية تلقائية أثناء اللعب")
                 a.setCheckable(True)
                 a.setChecked(it.get("live_tr", True) is not False)
@@ -69585,6 +70042,13 @@ def qt_gui():
                                    % screen_hotkey_text(), "warn")
                     ue_live_profile_existing(_ur)
                     ue_sounds(_ur)
+                except Exception:  # noqa
+                    pass
+            if e.get("engine") == "wolf":
+                try:
+                    if wolf_live_before_run(p, self.live):
+                        self.toast("توقفت الترجمة أثناء اللعب لـ «%s»" % e.get("name", game_name(p)),
+                                   "أُغلقت اللعبة مرتين بعد فتحها. لإعادتها أوقف خيارها من قائمة اللعبة ثم فعّله.", "warn")
                 except Exception:  # noqa
                     pass
             if IS_LINUX:  # ستيم دك: Proton يحمّل ملفات الإضافات (UE4SS / BepInEx) — يُعاد كل تشغيل (أول تشغيل يُنشئ مجلده)
@@ -79895,6 +80359,8 @@ def qt_gui():
             box.exec()
             if box.clickedButton() is not close:
                 return False
+            for r in wolf_live_roots(p):  # أغلقناها نحن: ليست عطلاً
+                wolf_live_reset(r)
             try:
                 proc.terminate()
                 proc.wait(timeout=5)
@@ -85567,7 +86033,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 40), ('core/startup_guard.py', 1068), ('core/telemetry.py', 1351), ('core/outbox.py', 1618), ('core/safe_archive.py', 1828), ('core/arabic_text.py', 1975), ('engines/formats_basic.py', 2461), ('engines/renpy_qsp_formats.py', 3092), ('engines/rgss_formats.py', 3832), ('engines/twine_tyrano_godot_formats.py', 5047), ('engines/more_engines.py', 5436), ('engines/web_story.py', 6241), ('engines/gamemaker.py', 6466), ('engines/system4.py', 7046), ('engines/electron_js.py', 7528), ('engines/pgmmv.py', 8014), ('translation/translator.py', 8354), ('translation/speech_sounds.py', 9658), ('translation/misread_words.py', 10095), ('translation/google_lines.py', 10356), ('engines/presets_detect.py', 10438), ('engines/html_unreal_wolf.py', 10963), ('engines/wolf_archive3.py', 13040), ('engines/wolf_images.py', 13183), ('engines/godot_kirikiri.py', 13553), ('engines/artemis.py', 14421), ('engines/libgdx_java.py', 14747), ('platform/install_patches.py', 15434), ('platform/media_relay.py', 16948), ('engines/unity_infile.py', 17071), ('engines/fonts_live_hooks.py', 19062), ('engines/ue4ss_vtable_427.py', 21690), ('engines/ue4ss_compat.py', 22332), ('engines/ue_live_fonts.py', 22580), ('engines/ue_live_edit.py', 22838), ('engines/renpy_runtime.py', 23097), ('engines/renpy_web.py', 24687), ('translation/original_mode.py', 24791), ('translation/names_live_server.py', 24970), ('translation/controller.py', 25812), ('library/library.py', 27056), ('library/library_views.py', 28244), ('library/covers_sgdb.py', 28340), ('library/youtube.py', 29504), ('library/versions_discovery.py', 29646), ('library/store_secret.py', 30252), ('library/stores.py', 30333), ('library/settings_map.py', 31804), ('library/steam_agent.py', 31842), ('library/game_saves.py', 32072), ('library/game_envs.py', 32164), ('library/storage.py', 32500), ('library/storage_items.py', 33034), ('library/storage_tools.py', 33136), ('library/storage_copies.py', 33282), ('library/storage_prevent.py', 33516), ('library/downloads.py', 33557), ('library/steam_app.py', 34254), ('library/steamcmd.py', 34295), ('library/dl_engine.py', 34635), ('library/gog_files.py', 35077), ('library/epic_files.py', 35878), ('library/amazon_api.py', 36474), ('library/amazon_files.py', 36615), ('library/cloud_sync.py', 36948), ('library/gog_cloud.py', 37370), ('library/epic_cloud.py', 37556), ('library/gog_play.py', 37770), ('library/game_versions.py', 37848), ('library/shops.py', 38029), ('library/shop_front.py', 38610), ('runners/wine_nwjs.py', 38726), ('runners/rpgm_plugin_names.py', 39773), ('runners/wine_packages.py', 39880), ('runners/graphics.py', 40370), ('runners/wine_base.py', 40546), ('runners/steam_windows.py', 40691), ('runners/steam_library.py', 41546), ('runners/steam_verify.py', 41661), ('runners/steam_session.py', 41737), ('runners/steam_quiet.py', 42023), ('runners/steam_exit.py', 42068), ('runners/steam_offline.py', 42150), ('runners/steam_cloud.py', 42226), ('runners/steam_settings.py', 42320), ('library/steam_profile.py', 42548), ('library/store_card.py', 42729), ('library/itch_oauth.py', 42811), ('library/steam_local.py', 42890), ('library/install_options.py', 43046), ('library/game_facts.py', 43266), ('library/patch_fit.py', 43535), ('library/patch_index.py', 43627), ('library/steam_uninstall.py', 43714), ('runners/qsp_mkxp.py', 43806), ('runners/godot_runner.py', 45154), ('runners/love_nw_runner.py', 45296), ('runners/electron_runner.py', 45477), ('support/report_clean.py', 45643), ('support/report_digest.py', 45967), ('support/reports.py', 46121), ('support/report_send.py', 46996), ('support/fd_watch.py', 47299), ('launch/plan.py', 47387), ('launch/needs.py', 47616), ('launch/session.py', 47674), ('launch/profile.py', 47748), ('launch/fallback.py', 47861), ('engines/renpy_sdk_xunity.py', 47899), ('translation/arabize_game.py', 48351), ('translation/chat_refine.py', 49001), ('translation/faithful_lines.py', 49159), ('translation/game_card.py', 49395), ('translation/game_world.py', 49473), ('translation/game_glossary.py', 49555), ('screen/screen_core.py', 50051), ('screen/screen_lang.py', 53650), ('screen/anti_cheat.py', 53858), ('screen/screen_translate.py', 53918), ('screen/screen_context.py', 54097), ('screen/screen_scroll.py', 54370), ('ui/cli.py', 54524), ('ui/tk_gui.py', 54594), ('ui/design_tokens.py', 55159), ('ui/nav_map.py', 55208), ('ui/qt_config.py', 55238), ('ui/qt_start.py', 55808), ('ui/widgets_basic.py', 55997), ('ui/widgets_pages.py', 58130), ('ui/widgets_shop.py', 59771), ('ui/lib_cards.py', 60180), ('ui/lib_grid.py', 60610), ('ui/lib_list.py', 61227), ('ui/lib_recent.py', 61376), ('ui/lib_view_panel.py', 61637), ('ui/widgets_platform.py', 61704), ('bigscreen/big_shelf.py', 61863), ('ui/screen_overlay.py', 62179), ('ui/web_portal.py', 63715), ('ui/main_window.py', 63767), ('bigscreen/main_bigscreen.py', 64146), ('ui/main_library.py', 64342), ('ui/main_lib_owned.py', 65044), ('ui/main_lib_views.py', 65184), ('ui/main_game_page.py', 65313), ('ui/main_game_sections.py', 66004), ('ui/main_game_layouts.py', 66277), ('ui/main_game_settings.py', 66492), ('ui/main_game_quality.py', 66603), ('ui/main_operations.py', 66770), ('ui/main_downloads.py', 68247), ('ui/main_dl_library.py', 68993), ('ui/main_dl_app.py', 69161), ('ui/main_game_update.py', 69248), ('ui/main_play.py', 69522), ('ui/main_steam.py', 70518), ('ui/main_platform.py', 70668), ('ui/main_steam_settings.py', 71012), ('ui/main_steam_card.py', 71193), ('ui/main_store_card.py', 71423), ('ui/main_store_game.py', 71564), ('ui/main_store_cloud.py', 71734), ('ui/main_epic.py', 71994), ('ui/main_amazon.py', 72044), ('ui/main_store_play.py', 72073), ('ui/main_platform_settings.py', 72102), ('ui/main_store_settings.py', 72205), ('ui/main_steam_chat.py', 72268), ('ui/main_steam_exit.py', 72349), ('ui/main_steam_game.py', 72386), ('ui/main_game_addons.py', 72666), ('ui/main_game_patches.py', 72972), ('ui/launch_panel.py', 73123), ('ui/main_screen.py', 73214), ('update/main_update.py', 73919), ('ui/main_accounts_media.py', 74047), ('ui/main_stores.py', 74748), ('ui/main_shops.py', 75643), ('ui/main_shop_front.py', 76175), ('ui/main_shop_game.py', 76309), ('ui/install_dialog.py', 76488), ('ui/main_web.py', 76763), ('ui/main_store_login.py', 77054), ('ui/main_pages.py', 77330), ('ui/main_settings.py', 77846), ('ui/main_dialogs.py', 78508), ('ui/main_settings_extra.py', 78554), ('ui/main_reports.py', 78938), ('ui/main_storage.py', 79142), ('ui/main_nav.py', 79552), ('ui/main_jobs.py', 79839), ('ui/main_chat_refine.py', 80665), ('ui/main_glossary.py', 80838), ('ui/main_editor.py', 81128), ('ui/main_shared.py', 81524), ('bigscreen/gamepad.py', 81839), ('ui/qt_run.py', 83076), ('update/runtime_update.py', 83252), ('update/web_login_head.py', 83583), ('update/web_helper.py', 83695), ('update/steam_chat.py', 84275), ('update/sync.py', 84463), ('library/shared_library.py', 84693), ('update/icons.py', 85109), ('update/launch.py', 85571)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 40), ('core/startup_guard.py', 1074), ('core/telemetry.py', 1357), ('core/outbox.py', 1624), ('core/safe_archive.py', 1834), ('core/arabic_text.py', 1981), ('engines/formats_basic.py', 2482), ('engines/renpy_qsp_formats.py', 3113), ('engines/rgss_formats.py', 3853), ('engines/twine_tyrano_godot_formats.py', 5068), ('engines/more_engines.py', 5457), ('engines/web_story.py', 6262), ('engines/gamemaker.py', 6487), ('engines/system4.py', 7067), ('engines/electron_js.py', 7549), ('engines/pgmmv.py', 8035), ('translation/translator.py', 8375), ('translation/speech_sounds.py', 9679), ('translation/misread_words.py', 10116), ('translation/google_lines.py', 10377), ('engines/presets_detect.py', 10459), ('engines/html_unreal_wolf.py', 10984), ('engines/wolf_archive3.py', 13061), ('engines/wolf_images.py', 13204), ('engines/wolf_live.py', 13574), ('engines/godot_kirikiri.py', 13969), ('engines/artemis.py', 14837), ('engines/libgdx_java.py', 15163), ('platform/install_patches.py', 15850), ('platform/media_relay.py', 17368), ('engines/unity_infile.py', 17491), ('engines/fonts_live_hooks.py', 19482), ('engines/ue4ss_vtable_427.py', 22114), ('engines/ue4ss_compat.py', 22756), ('engines/ue_live_fonts.py', 23004), ('engines/ue_live_edit.py', 23262), ('engines/renpy_runtime.py', 23521), ('engines/renpy_web.py', 25113), ('translation/original_mode.py', 25217), ('translation/names_live_server.py', 25396), ('translation/controller.py', 26261), ('library/library.py', 27505), ('library/library_views.py', 28693), ('library/covers_sgdb.py', 28789), ('library/youtube.py', 29953), ('library/versions_discovery.py', 30095), ('library/store_secret.py', 30701), ('library/stores.py', 30782), ('library/settings_map.py', 32253), ('library/steam_agent.py', 32291), ('library/game_saves.py', 32521), ('library/game_envs.py', 32613), ('library/storage.py', 32949), ('library/storage_items.py', 33483), ('library/storage_tools.py', 33585), ('library/storage_copies.py', 33731), ('library/storage_prevent.py', 33965), ('library/downloads.py', 34006), ('library/steam_app.py', 34703), ('library/steamcmd.py', 34744), ('library/dl_engine.py', 35084), ('library/gog_files.py', 35526), ('library/epic_files.py', 36327), ('library/amazon_api.py', 36923), ('library/amazon_files.py', 37064), ('library/cloud_sync.py', 37397), ('library/gog_cloud.py', 37819), ('library/epic_cloud.py', 38005), ('library/gog_play.py', 38219), ('library/game_versions.py', 38297), ('library/shops.py', 38478), ('library/shop_front.py', 39059), ('runners/wine_nwjs.py', 39175), ('runners/rpgm_plugin_names.py', 40224), ('runners/wine_packages.py', 40331), ('runners/graphics.py', 40821), ('runners/wine_base.py', 40997), ('runners/steam_windows.py', 41142), ('runners/steam_library.py', 41997), ('runners/steam_verify.py', 42112), ('runners/steam_session.py', 42188), ('runners/steam_quiet.py', 42474), ('runners/steam_exit.py', 42519), ('runners/steam_offline.py', 42601), ('runners/steam_cloud.py', 42677), ('runners/steam_settings.py', 42771), ('library/steam_profile.py', 42999), ('library/store_card.py', 43180), ('library/itch_oauth.py', 43262), ('library/steam_local.py', 43341), ('library/install_options.py', 43497), ('library/game_facts.py', 43717), ('library/patch_fit.py', 43986), ('library/patch_index.py', 44078), ('library/steam_uninstall.py', 44165), ('runners/qsp_mkxp.py', 44257), ('runners/godot_runner.py', 45605), ('runners/love_nw_runner.py', 45747), ('runners/electron_runner.py', 45928), ('support/report_clean.py', 46094), ('support/report_digest.py', 46418), ('support/reports.py', 46572), ('support/report_send.py', 47447), ('support/fd_watch.py', 47750), ('launch/plan.py', 47838), ('launch/needs.py', 48067), ('launch/session.py', 48125), ('launch/profile.py', 48199), ('launch/fallback.py', 48312), ('engines/renpy_sdk_xunity.py', 48350), ('translation/arabize_game.py', 48806), ('translation/chat_refine.py', 49458), ('translation/faithful_lines.py', 49616), ('translation/game_card.py', 49852), ('translation/game_world.py', 49930), ('translation/game_glossary.py', 50012), ('screen/screen_core.py', 50508), ('screen/screen_lang.py', 54107), ('screen/anti_cheat.py', 54315), ('screen/screen_translate.py', 54375), ('screen/screen_context.py', 54554), ('screen/screen_scroll.py', 54827), ('ui/cli.py', 54981), ('ui/tk_gui.py', 55051), ('ui/design_tokens.py', 55616), ('ui/nav_map.py', 55665), ('ui/qt_config.py', 55695), ('ui/qt_start.py', 56265), ('ui/widgets_basic.py', 56454), ('ui/widgets_pages.py', 58587), ('ui/widgets_shop.py', 60228), ('ui/lib_cards.py', 60637), ('ui/lib_grid.py', 61067), ('ui/lib_list.py', 61684), ('ui/lib_recent.py', 61833), ('ui/lib_view_panel.py', 62094), ('ui/widgets_platform.py', 62161), ('bigscreen/big_shelf.py', 62320), ('ui/screen_overlay.py', 62636), ('ui/web_portal.py', 64172), ('ui/main_window.py', 64224), ('bigscreen/main_bigscreen.py', 64603), ('ui/main_library.py', 64799), ('ui/main_lib_owned.py', 65501), ('ui/main_lib_views.py', 65641), ('ui/main_game_page.py', 65770), ('ui/main_game_sections.py', 66461), ('ui/main_game_layouts.py', 66734), ('ui/main_game_settings.py', 66949), ('ui/main_game_quality.py', 67060), ('ui/main_operations.py', 67227), ('ui/main_downloads.py', 68704), ('ui/main_dl_library.py', 69450), ('ui/main_dl_app.py', 69618), ('ui/main_game_update.py', 69705), ('ui/main_play.py', 69979), ('ui/main_steam.py', 70982), ('ui/main_platform.py', 71132), ('ui/main_steam_settings.py', 71476), ('ui/main_steam_card.py', 71657), ('ui/main_store_card.py', 71887), ('ui/main_store_game.py', 72028), ('ui/main_store_cloud.py', 72198), ('ui/main_epic.py', 72458), ('ui/main_amazon.py', 72508), ('ui/main_store_play.py', 72537), ('ui/main_platform_settings.py', 72566), ('ui/main_store_settings.py', 72669), ('ui/main_steam_chat.py', 72732), ('ui/main_steam_exit.py', 72813), ('ui/main_steam_game.py', 72850), ('ui/main_game_addons.py', 73130), ('ui/main_game_patches.py', 73436), ('ui/launch_panel.py', 73587), ('ui/main_screen.py', 73678), ('update/main_update.py', 74383), ('ui/main_accounts_media.py', 74511), ('ui/main_stores.py', 75212), ('ui/main_shops.py', 76107), ('ui/main_shop_front.py', 76639), ('ui/main_shop_game.py', 76773), ('ui/install_dialog.py', 76952), ('ui/main_web.py', 77227), ('ui/main_store_login.py', 77518), ('ui/main_pages.py', 77794), ('ui/main_settings.py', 78310), ('ui/main_dialogs.py', 78972), ('ui/main_settings_extra.py', 79018), ('ui/main_reports.py', 79402), ('ui/main_storage.py', 79606), ('ui/main_nav.py', 80016), ('ui/main_jobs.py', 80303), ('ui/main_chat_refine.py', 81131), ('ui/main_glossary.py', 81304), ('ui/main_editor.py', 81594), ('ui/main_shared.py', 81990), ('bigscreen/gamepad.py', 82305), ('ui/qt_run.py', 83542), ('update/runtime_update.py', 83718), ('update/web_login_head.py', 84049), ('update/web_helper.py', 84161), ('update/steam_chat.py', 84741), ('update/sync.py', 84929), ('library/shared_library.py', 85159), ('update/icons.py', 85575), ('update/launch.py', 86037)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)
