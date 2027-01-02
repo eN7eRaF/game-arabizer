@@ -8376,6 +8376,31 @@ label start:
         self.assertEqual([(t[-10:], w) for t, w in APP.talk_rpgm(p) if w], [("I'm glad.", "Lena"), ("I'm tired.", "Mark")])
         self.assertIn("Mark", p.sources())
 
+    def test_wrapped_line_keeps_its_side(self):
+        """جملة في وسط الشاشة (\\\\ac) لُفّت إلى سطرين: الثاني في الوسط أيضاً، لا في اليسار."""
+        for code, n in (("\\ac", 3), ("\\fs[30]\\AC", 3), ("<center>", 3), ("\\c[3]", 0), ("", 0)):
+            out = APP.arabize(code + "هذه جملة طويلة في وسط الشاشة وتحتاج إلى أسطر", "reshape_reverse_lro", 18).split("\n")
+            self.assertEqual(len(out), 3, out)
+            if n:
+                self.assertEqual(sum(bool(re.match(r"(?i)(\\fs\[30\])?(\\ac|<center>)", x)) for x in out), n, out)
+            else:
+                self.assertFalse(any("\\ac" in x for x in out))
+
+    def test_marks_drawn_with_their_letter(self):
+        """RPG Maker MV يرسم حرفاً حرفاً: التنوين كان يُرسم وحده فوق الحرف التالي («عاًما»)."""
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("بلا node")
+        live = APP.RPGM_LIVE_JS.replace("__PORT__", "1").replace("__MODE__", "x").replace("__WRAP__", "0").replace("__NAMES__", "{}")
+        js = """var window=globalThis,drawn=[];setInterval=function(){};function Bitmap(){};Bitmap.prototype.drawText=function(t){drawn.push(t)};
+function Window_Base(){this.contents=new Bitmap()};Window_Base.prototype.processNormalCharacter=function(ts){this.contents.drawText(ts.text[ts.index++])};
+%s;var w=new Window_Base(),ts={text:%s,index:0};while(ts.index<ts.text.length)w.processNormalCharacter(ts);console.log(JSON.stringify(drawn));"""
+        text = APP.arabize("عامًا a", "reshape_reverse")
+        out = subprocess.run([node, "-e", js % (live, json.dumps(text))], capture_output=True, text=True, encoding="utf-8", timeout=60)
+        drawn = [x.replace("\u202d", "") for x in json.loads(out.stdout)]
+        self.assertEqual("".join(drawn), text)
+        self.assertEqual([x for x in drawn if "\u064b" in x], ["\ufee3\u064b"])
+
     def test_namebox_side_letter(self):
         """‎\\nl<Man>‎ صندوق اسم لا سطر جديد: كان الاسم يظهر وسط الجملة ولونه يمتد. واسمه يُترجم أثناء اللعب."""
         tag = "\\nl<\\fb\\cc[#ffdd46]Man>"
