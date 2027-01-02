@@ -2,8 +2,11 @@
 # ===================== اسم بقي بالإنجليزية في سطر وكُتب بالعربية في غيره: «{b}Diane{/b}» ← «{b}ديان{/b}» =====================
 # Google يترك الاسم أحياناً كما هو (بين وسمين، أو بعد كلمة لا يعرفها). كتابته العربية معروفة من بقية نصوص اللعبة نفسها، فيُكتب بها.
 _LEFT_NAME = r"(?<![A-Za-z0-9_\[{\\/.%%<=@#&:$'’-])%s(?:['’]s)?(?![A-Za-z0-9_\]=/(:-]|\.\w|\}(?!\}))"
+# اسم شخص: وسط الكلام بلا the ولا a قبله، ولا كلمة بحرف كبير بجانبه («told Grace that»)، أو له ملك («Grace's»)
+_LEFT_ALONE = re.compile(r"(?<!\bthe )(?<!\bThe )(?<!\ba )(?<!\ban )(?:(?<=[a-z,] )|(?<=[a-z,] \{b\}))([A-Z][a-z]{2,})(?=['’]s |\{/b\}|[,.!?]| (?:[a-z]))")
 _LEFT_KIN = {"Mom": "أمي", "Mum": "أمي", "Dad": "أبي", "Mommy": "ماما", "Daddy": "بابا", "Mama": "ماما", "Papa": "بابا", "Grandma": "جدتي", "Grandpa": "جدي"}
-_LEFT_KEEP = set("Windows Microsoft Nintendo Sony Steam Xbox PlayStation Switch Linux Android Google Discord Patreon Unity Unreal Python Mozilla Razer Logitech Saitek Hori Thrustmaster Mayflash Gamepad French".split())   # تبقى كما هي
+_LEFT_KEEP = set("Windows Microsoft Nintendo Sony Steam Xbox PlayStation Switch Linux Android Google Discord Patreon Unity Unreal Python Mozilla Razer Logitech Saitek Hori Thrustmaster Mayflash Gamepad French Mac Apache Sega Victrix Retrolink Gioteck Mad Inc Ltd Ren Futa Viewtube Kombat Monday Tuesday Wednesday Thursday Friday Saturday Sunday "
+                 "January February March April May July August September October November December English Japanese Chinese Russian German Spanish Christmas Halloween Regular Mrs Mr Dr Pro Wireless Foundation Arcade Shout Jab Teach".split())   # تبقى كما هي
 
 
 def names_written(mem):
@@ -15,6 +18,7 @@ def names_written(mem):
     want = {n for n in left if n not in _CAST_NOT and n not in _LEFT_KIN and n not in _LEFT_KEEP and n.lower() not in _PLAIN_WORDS and _cast_bones(n)}
     if not want:
         return {}
+    alone = collections.Counter()
     for k, v in paced(mem.items()):
         if not isinstance(k, str) or not isinstance(v, str) or len(k) >= 1500:
             continue
@@ -24,6 +28,7 @@ def names_written(mem):
         low.update(set(re.findall(r"\b[a-z]{3,}\b", k)))
         here = set(re.findall(r"\b[A-Z][a-z]{2,}\b", k))
         high.update(here)
+        alone.update(want & set(_LEFT_ALONE.findall(k)))
         for n in want & here:
             rows.setdefault(n, collections.Counter()).update(w for w in words if len(w) <= len(n) + 2 and (w[0] == "و" if n[0] == "W" else w[0] != "و" or n[0] in "VOU") and re.sub(r"(.)\1+", r"\1", w.translate(_CAST_AR)).rstrip("ه") == _cast_bones(n).rstrip("ه"))
     out = {}
@@ -35,7 +40,10 @@ def names_written(mem):
             x, w = max(good)
             if x * 2 >= sum(y for y, _ in good):   # كتابتان متقاربتان: لا يُعرف أيهما
                 out[n] = w
-    return out
+    for n in want - set(out):   # لم يكتبه المترجم بالعربية، أو كتبه مرات قليلة متفرقة
+        if left[n] >= 3 and alone[n] >= 4 and alone[n] * 3 >= high[n] and low[n.lower()] * 20 < high[n] and re.search("[aeiouy]", n) and not re.search(r"(.)\1\1", n) and not is_sound(n):
+            out[n] = english_name(n)
+    return {n: w for n, w in out.items() if w}
 
 
 def left_names_fix(src, tr, names):
@@ -65,9 +73,12 @@ def left_names_repair(mem, mine=None):
     return fixed
 
 
-def game_repair(mem, mine=None):
-    """ما لا يُعرف إلا من نصوص اللعبة كلها: أسماء بقيت بالإنجليزية، ثم جنس الشخصيات. يعيد {النص: ترجمته الجديدة}."""
+def game_repair(mem, mine=None, said=()):
+    """ما لا يُعرف إلا من نصوص اللعبة كلها: أسماء بقيت بالإنجليزية، ثم جنس الشخصيات، ومن يتكلم ومن يُخاطَب (said: talk_cast).
+    يعيد {النص: ترجمته الجديدة}."""
     fixed = left_names_repair(mem, mine)
-    fixed.update(cast_repair(mem, mine))
+    cast = cast_learn(mem)
+    fixed.update(cast_repair(mem, mine, cast))
+    fixed.update(talk_repair(mem, mine, said, cast))
     fixed.update(roman_repair(mem, mine))
     return fixed

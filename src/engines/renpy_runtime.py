@@ -129,9 +129,9 @@ def _renpy_scan_text(txt, add):
     renpy_code_texts("\n".join(block), add)
 
 
-def renpy_extract(game_dir, log=None, names=None):
+def renpy_extract(game_dir, log=None, names=None, said=None):
     """يستخرج نصوص الحوار والخيارات والواجهة من .rpy و .rpyc وأرشيفات .rpa — دون تعديل أي ملف.
-    names: قائمة تُضاف إليها أسماء المتحدثين (RenpySpeakers) من الملفات نفسها."""
+    names: قائمة تُضاف إليها أسماء المتحدثين (RenpySpeakers) من الملفات نفسها. said: قائمة تُضاف إليها أسطر الحوار وأصحابها."""
     who = RenpySpeakers()
     out, seen = [], set()
     stats = {"rpy": 0, "rpyc": 0, "rpa": 0, "fail": 0}
@@ -158,13 +158,14 @@ def renpy_extract(game_dir, log=None, names=None):
         loose_rpy.add(os.path.relpath(p, game_dir).replace("\\", "/"))
         _renpy_scan_text(txt, add_raw)
         who.feed(txt)
+        who.script(p, txt)
         stats["rpy"] += 1
     for p in _walk_files(game_dir, {".rpyc"}, skip=skipdirs):
         rel = os.path.relpath(p, game_dir).replace("\\", "/")
         if rel[:-1] in loose_rpy or os.path.basename(p).startswith(("zz_arabizer", "zz_arabic_rtl")):
             continue
         try:
-            rpyc_strings(rpyc_load(open(p, "rb").read()), add_exact, who.feed)
+            rpyc_strings(rpyc_load(open(p, "rb").read()), add_exact, who.feed, lambda *a, _p=p: who.lines.append((_p,) + a))
             stats["rpyc"] += 1
         except Exception:  # noqa
             stats["fail"] += 1
@@ -185,15 +186,18 @@ def renpy_extract(game_dir, log=None, names=None):
                     txt = rpa_read(p, ent).decode("utf-8", "replace")
                     _renpy_scan_text(txt, add_raw)
                     who.feed(txt)
+                    who.script(name, txt)
                     stats["rpy"] += 1
                 elif low.endswith(".rpyc") and name[:-1] not in packed and name[:-1] not in loose_rpy \
                         and not low.startswith(("renpy/", "tl/")):
-                    rpyc_strings(rpyc_load(rpa_read(p, ent)), add_exact, who.feed)
+                    rpyc_strings(rpyc_load(rpa_read(p, ent)), add_exact, who.feed, lambda *a, _p=name: who.lines.append((_p,) + a))
                     stats["rpyc"] += 1
             except Exception:  # noqa
                 stats["fail"] += 1
     if names is not None:
         names += who.names()
+    if said is not None:
+        said += who.said()
     out = list(dict.fromkeys(f for s in out for f in (renpy_gender_forms(s, who.values) or [s])))
     if log:
         log("Ren'Py: قُرئ %(rpy)d سكربت نصي و %(rpyc)d سكربت مُجهّز و %(rpa)d أرشيف (تعذر %(fail)d)" % stats)
@@ -342,12 +346,15 @@ class RenpySpeakers:
     _RET = re.compile(r"\breturn\s+(?:\w+\.)*\w*Character\s*\(")
     _CALL = re.compile(r"(?m)^[ \t]*(?:define[ \t]+|default[ \t]+|\$[ \t]*)?[\w.]+[ \t]*=[ \t]*(\w+)\(")
     _CHAR = re.compile(r"Character\(")
+    _VAR = re.compile(r"(?m)^[ \t]*(?:define[ \t]+|default[ \t]+|\$[ \t]*)?(?:-?\d+[ \t]+)?(\w+)[ \t]*=[ \t]*(?:\w+\.)*\w*Character\(")
+    _SAY = re.compile(r"""^[ \t]*(?:([A-Za-z_]\w*)(?:[ \t]+[\w@-]+)*[ \t]+)?("(?:\\.|[^"\\])+")[ \t]*(?:with[ \t]+\w+|\(.*\)|nointeract)?[ \t]*(?:\#.*)?$""")
     _SET = re.compile(r"""(?m)^[ \t]*(?:define[ \t]+|default[ \t]+|\$[ \t]*)?(?:store\.|persistent\.)?(\w+)[ \t]*=[ \t]*"""
                       r"""(?:[^"'=\n]*\bor[ \t]+)?(?:_\([ \t]*)?u?(["'])([^"'\[\]{}\n]{1,30})\2[ \t]*\)?[ \t]*(?:\#.*)?$""")
     _STR = re.compile(r"""(["'])((?:\\.|(?!\1).)*)\1""")
 
     def __init__(self):
         self.args, self.calls, self.values, self.wrappers = [], [], {}, set()
+        self.vars, self.lines = {}, []   # {متغير الشخصية: أول معامل}، و(الملف، السطر، المتغير، النص)
 
     def feed(self, code):
         defs = list(self._DEF.finditer(code))
@@ -358,11 +365,31 @@ class RenpySpeakers:
             inside = [d for d in defs if d.start() < m.start()]
             params = set(re.findall(r"\w+", inside[-1].group(2))) if inside else set()
             self.args.append((self._first_arg(code, m.end()), params))
+        for m in self._VAR.finditer(code):
+            self.vars.setdefault(m.group(1), self._first_arg(code, m.end()))
         for m in self._CALL.finditer(code):
             if m.group(1) != "Character":
                 self.calls.append((m.group(1), code[m.end():m.end() + 300]))
         for m in self._SET.finditer(code):
             self.values.setdefault(m.group(1), []).append(m.group(3))
+
+    def script(self, path, txt):
+        """أسطر الحوار في ‎.rpy: ‎l happy "I'm ready!"‎، والراوي بلا متغير."""
+        for n, line in enumerate(txt.splitlines()):
+            m = self._SAY.match(line)
+            if m and m.group(1) not in RENPY_SKIP:
+                self.lines.append((path, n, m.group(1), _renpy_unescape(m.group(2)[1:-1])))
+
+    def said(self):
+        """[(النص، اسم صاحبه أو None للراوي)] بترتيب اللعبة، لمعرفة جنس المتكلم والمخاطَب (talk_gender.py)."""
+        who = {}
+        for var, arg in self.vars.items():
+            lit = self._STR.search(arg)
+            name = lit.group(2) if lit else arg.strip()
+            name = re.sub(r"\{[^{}]*\}", "", name).strip("[] ")
+            known = self.values.get(name)
+            who[var] = known[0] if known else name[:1].upper() + name[1:] if lit else None   # «[claire]» بلا قيمة معروفة: Claire
+        return [(text, who.get(var) or (var if var in self.vars else None)) for _, _, var, text in sorted(self.lines, key=lambda x: (x[0], x[1]))]
 
     @staticmethod
     def _first_arg(code, start):
@@ -437,7 +464,7 @@ def renpy_gender_forms(text, values):
     return out
 
 
-def rpyc_strings(tree, add, code_seen=None):
+def rpyc_strings(tree, add, code_seen=None, say_seen=None):
     """يجمع نصوص العرض من شجرة Ren'Py: الحوارات، الخيارات، أسماء الشخصيات، نصوص الشاشات. code_seen لكل قطعة كود."""
     seen, stack, n = set(), [tree], 0
 
@@ -471,6 +498,9 @@ def rpyc_strings(tree, add, code_seen=None):
         d = o.__dict__
         if cls in ("Say", "TranslateSay") and isinstance(d.get("what"), str):
             add(d["what"])
+            if say_seen:
+                line = d.get("linenumber")
+                say_seen(line if isinstance(line, int) else 0, code_of(d.get("who")), d["what"])
         elif cls == "Menu":
             for it in d.get("items") or []:
                 if isinstance(it, (list, tuple)) and it and isinstance(it[0], str):
