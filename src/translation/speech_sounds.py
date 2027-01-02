@@ -375,7 +375,7 @@ def sounds_repair(mem, mine=None, names=(), one_game=True):
     """يصحح الأصوات والكلمات (saved_fix) في ذاكرة ترجمة في مكانها، إلا ما كتبه اللاعب بيده (mine). يعيد {النص: ترجمته الجديدة}.
     one_game=False: ذاكرة ألعاب كثيرة، فالاسم الواحد قد يكون لشخصيتين ولا يُصحَّح جنسه ولا كتابته (left_names.py)."""
     fixed = {}
-    for k, v in mem.items() if isinstance(mem, dict) else ():
+    for k, v in paced(mem.items() if isinstance(mem, dict) else ()):
         new = saved_fix(k, v, names) if isinstance(v, str) else v
         if new != v and (mine or {}).get(k) != v:
             fixed[k] = new
@@ -420,13 +420,15 @@ def unity_sounds(root):
     """ملفات XUnity في اللعبة تسبق الذاكرة المشتركة: تُصحَّح أصواتها قبل التشغيل. يعيد عدد ما تغيّر."""
     n, mine = 0, manual_all()
     for path in _xunity_files(root):
+        if files_fixed([path]):
+            continue
         try:
             with open(path, encoding="utf-8-sig", newline="") as f:
                 lines = f.read().split("\n")
         except (OSError, UnicodeDecodeError):
             continue
         ch = 0
-        for i, ln in enumerate(lines):
+        for i, ln in paced(enumerate(lines)):
             m = re.search(r"(?<!\\)=", ln)
             if not m or ln.startswith("//"):
                 continue
@@ -445,6 +447,7 @@ def unity_sounds(root):
                 n += ch
             except OSError:
                 continue
+        files_fixed_mark([path])
     return n
 
 

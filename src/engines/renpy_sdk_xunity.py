@@ -242,19 +242,47 @@ def _xunity_files(root):
 
 
 _LIVE_LOCK = threading.RLock()
+_LIVE_FIX_LOCK = threading.RLock()
+_LIVE_FIXED = []   # فيها شيء: المحفوظ مصحَّح بقواعد هذا الإصدار
 SOUNDS_DONE = "\x00sounds"  # في ملف الذاكرة المشتركة وحده: أصواتها مصححة (speech_sounds.py)، فلا تُفحص مع كل قراءة
-FIXES_REV = "10"  # يزيد مع كل إصلاح جديد في saved_fix، فتُصحَّح الذاكرة المحفوظة مرة أخرى
+FIXES_REV = "11"  # يزيد مع كل إصلاح جديد في saved_fix، فتُصحَّح الذاكرة المحفوظة مرة أخرى
 
 
-def _live_memory():
+def _live_read():
+    """(الذاكرة المشتركة، هل صُحّحت بآخر قواعد، بصمة ملفها)."""
+    p = os.path.join(CACHE_DIR, "live_memory.json")
+    with _LIVE_LOCK, open(p, encoding="utf-8") as f:
+        d, st = json.load(f), os.stat(p)
+    return d, d.pop(SOUNDS_DONE, None) == FIXES_REV, (st.st_mtime_ns, st.st_size)
+
+
+def _live_memory(now=False):
+    """حُفظت قبل آخر إصلاح (saved_fix): تُصحَّح مرة واحدة وتُكتب. من خيط خلفي على مهل، ومن يطلبها معه ينتظره ولا يعيد العمل.
+    now: من يمسك _LIVE_LOCK لا ينتظر خيطاً آخر (قد يكون ذاك ينتظر القفل نفسه)، فيصححها لنفسه."""
     try:
-        with _LIVE_LOCK, open(os.path.join(CACHE_DIR, "live_memory.json"), encoding="utf-8") as f:
-            d = json.load(f)
-        if d.pop(SOUNDS_DONE, None) != FIXES_REV:  # حُفظت قبل آخر إصلاح (saved_fix): تُصحَّح مرة، وتُكتب مع أول إضافة
+        d, ok, sig = _live_read()
+        if not ok and (now or threading.current_thread() is threading.main_thread()):
             sounds_repair(d, manual_all(), one_game=False)
+        elif not ok:
+            with _LIVE_FIX_LOCK, quiet_work():
+                d, ok, sig = _live_read()
+                if not ok:
+                    sounds_repair(d, manual_all(), one_game=False)
+                    with _LIVE_LOCK:
+                        ok = _live_read()[2] == sig   # أُضيف إليها أثناء ذلك: لا نكتب فوقه
+                        ok and _live_write(d)
+        if ok:
+            _LIVE_FIXED[:] = [FIXES_REV]
         return d
     except Exception:  # noqa
         return {}
+
+
+def _live_write(d):
+    p = os.path.join(CACHE_DIR, "live_memory.json")
+    with open(p + ".tmp", "w", encoding="utf-8") as f:
+        json.dump(dict(d, **{SOUNDS_DONE: FIXES_REV}), f, ensure_ascii=False)
+    replace_busy(p + ".tmp", p)
 
 
 def live_memory_add(new):
@@ -263,16 +291,16 @@ def live_memory_add(new):
     if not new:
         return None
     p = os.path.join(CACHE_DIR, "live_memory.json")
+    if not _LIVE_FIXED and threading.current_thread() is not threading.main_thread():
+        _live_memory()   # التصحيح الطويل قبل القفل لا داخله
     with _LIVE_LOCK:
-        d = _live_memory()
+        d = _live_memory(now=True)
         if not d and os.path.isfile(p) and os.path.getsize(p) > 2:  # تالفة: نحتفظ بها جانباً بدل الكتابة فوقها
             os.replace(p, p + ".bad")
         d.update(new)
         os.makedirs(CACHE_DIR, exist_ok=True)
-        with open(p + ".tmp", "w", encoding="utf-8") as f:
-            json.dump(dict(d, **{SOUNDS_DONE: FIXES_REV}), f, ensure_ascii=False)
+        _live_write(d)
         d.pop(SOUNDS_DONE, None)
-        replace_busy(p + ".tmp", p)
         st = os.stat(p)
         return d, (st.st_mtime_ns, st.st_size)
 

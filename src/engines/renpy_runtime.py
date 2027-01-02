@@ -1566,7 +1566,7 @@ def live_apply_flag(root, log=print):
 def renpy_upgrade_all(log=print):
     """يحدّث ملف التفعيل داخل كل ألعاب Ren'Py في المكتبة إن كان قديماً."""
     n = 0
-    for e in lib_load():
+    for e in sorted(lib_load(), key=lambda x: -(x.get("last_played") or 0)):  # ما تلعبه الآن أولاً
         if e.get("engine") != "renpy" or not os.path.exists(e.get("path", "")):
             continue
         try:
@@ -1579,6 +1579,7 @@ def renpy_upgrade_all(log=print):
             if ("Arabizer %s |" % VERSION) in cur and os.path.exists(os.path.join(g, "arabizer_font.ttf")):
                 continue
             renpy_install(info, renpy_load_memory(info), log)
+            files_fixed_mark([_game_cache_path(g), os.path.join(g, "arabizer_ar.json")])
             if not live_tr_on(e["path"]):
                 live_apply_flag(e["path"], log)
             n += 1

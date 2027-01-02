@@ -8257,6 +8257,16 @@ class MisreadWords(unittest.TestCase):
         for tr in ("المني الخاص بك", "ضرب الرجل الكرة الخاص به", "زي الخادمة الخاص بها", "الجزء الخاص بك", "الشاي الخاص بي", "حساب خاص بك", "المقهى الخاص بك", "المهندسين الخاصين بك", "على الأقل الخاص"):
             self.assertEqual(APP.own_fix("", tr), tr)
 
+    def test_titles(self):
+        """Your Highness ← «سموك» للأمير والأميرة، واللقب الذي ليس للمخاطَب والكلمة العادية يبقيان."""
+        for src, tr, new in (("Yes, Your Highness.", "نعم، صاحب السمو الخاص بك.", "نعم، سموك."), ("Your Highness ...", "صاحب السمو الخاص بك ...", "سموك ..."), ("Thank you, your Majesty!", "شكرا يا صاحب الجلالة!", "شكرا جلالتك!"),
+                             ("A gift for Your Excellency", "هدية لصاحب السعادة", "هدية لسعادتك"), ("Forgive me, Your Grace.", "سامحني يا نعمتك.", "سامحني سموك."), ("YOUR HIGHNESS!", "صاحبة السمو!", "سموك!"),
+                             ("His Majesty is here, Your Highness.", "صاحب الجلالة هنا، صاحب السمو الخاص بك.", "صاحب الجلالة هنا، سموك.")):
+            self.assertEqual(APP.own_fix(src, tr), new)
+            self.assertEqual(APP.saved_fix(src, new), new)
+        for src, tr in (("His Majesty is here.", "صاحب الجلالة هنا."), ("show your grace and charm", "أظهر نعمتك وسحرك"), ("Your Majesty and Your Highness", "صاحب الجلالة وصاحب السمو"), ("Your grace is fading", "نعمتك تتلاشى")):
+            self.assertEqual(APP.own_fix(src, tr), tr)
+
     def test_left_names(self):
         """اسم بقي لاتينياً وكُتب بالعربية في بقية اللعبة يُكتب بها، وما كتبه اللاعب يبقى، والملفات والمتغيرات لا تُمس."""
         mem = {"I saw Diane there %d" % i: "رأيت ديان هناك" for i in range(5)}
@@ -8458,6 +8468,67 @@ class SpeechSounds(unittest.TestCase):
         self.assertEqual(APP.unity_sounds(root), 1)
         self.assertEqual(_read(p).lstrip("\ufeff"), "Hm? What is it?=%s\nOkay.=%s\n" % (ar("همم؟ ما هذا؟"), ar("حسنًا.")))
         self.assertEqual(APP.unity_sounds(root), 0)
+
+    def test_fixed_files_are_not_read_again(self):
+        """ما صُحّح لا يُفحص حتى يتغيّر ملفه أو تأتي قواعد جديدة: ملف XUnity مع كل فتح، وذاكرة Ren'Py مع كل إصدار."""
+        root = tempfile.mkdtemp()
+        p = os.path.join(root, "BepInEx", "Translation", "ar", "Text", "a.txt")
+        os.makedirs(os.path.dirname(p))
+        bad = APP.arabize("جلالة الملك؟", "reshape_reverse", 0)
+        _write(p, "Hm?=%s\n" % bad)
+        self.assertEqual(APP.unity_sounds(root), 1)
+        with mock.patch.object(APP, "_shown_fix", side_effect=AssertionError):
+            self.assertEqual(APP.unity_sounds(root), 0)
+        _write(p, "Hm?=%s\nNew line=%s\n" % (bad, bad))  # أضافت اللعبة سطراً
+        self.assertEqual(APP.unity_sounds(root), 1)
+        with mock.patch.object(APP, "FIXES_REV", "next"), mock.patch.object(APP, "_shown_fix", return_value=None) as again:
+            APP.unity_sounds(root)
+            self.assertTrue(again.called)
+        g = tempfile.mkdtemp()
+        q = os.path.join(g, "arabizer_ar.json")
+        _write(q, json.dumps({"Hm?": "همم؟"}))
+        APP.files_fixed_mark([q])
+        with mock.patch.object(APP, "sounds_repair", side_effect=AssertionError):
+            self.assertEqual(APP.renpy_load_memory({"game_dir": g, "root": g}), {"Hm?": "همم؟"})
+        _write(q, json.dumps({"Hm?": "جلالة الملك؟"}))
+        self.assertEqual(APP.renpy_load_memory({"game_dir": g, "root": g}), {"Hm?": "همم؟"})
+
+    def test_quiet_work_rests(self):
+        """في الخلفية يترك التصحيح الدور للواجهة، وفي التعريب نفسه لا ينام. والنتيجة واحدة."""
+        mem = {"Hm? %d" % i: "جلالة الملك؟ %d" % i for i in range(300)}
+        a, b = dict(mem), dict(mem)
+        naps = []
+        with fake_sleep(naps.append):
+            APP.sounds_repair(a)
+            self.assertEqual(naps, [])
+            with mock.patch.object(APP, "QUIET_RUN", 0), APP.quiet_work():
+                APP.sounds_repair(b)
+            self.assertTrue(naps)
+            self.assertIs(APP.paced(mem), mem)
+        self.assertEqual(a, b)
+
+    def test_shared_memory_fixed_by_one_thread(self):
+        """خيطان يطلبان الذاكرة المشتركة بعد إصدار جديد، وثالث يضيف إليها: تُصحَّح مرة واحدة، ولا يضيع شيء ولا يعلق أحد."""
+        p = os.path.join(APP.CACHE_DIR, "live_memory.json")
+        old = _read(p) if os.path.isfile(p) else None
+        self.addCleanup(lambda: _write(p, old) if old is not None else os.remove(p))
+        os.makedirs(APP.CACHE_DIR, exist_ok=True)
+        _write(p, json.dumps({"Hm?": "جلالة الملك؟"}))
+        real, runs, got = APP.sounds_repair, [], []
+
+        def slow(*a, **k):
+            runs.append(1)
+            time.sleep(0.15)
+            return real(*a, **k)
+        with mock.patch.object(APP, "sounds_repair", slow), mock.patch.object(APP, "_LIVE_FIXED", []):
+            ts = [threading.Thread(target=lambda: got.append(APP._live_memory()), daemon=True) for _ in range(2)]
+            ts.append(threading.Thread(target=APP.live_memory_add, args=({"New": "جديد"},), daemon=True))
+            [t.start() for t in ts]
+            [t.join(10) for t in ts]
+        self.assertFalse(any(t.is_alive() for t in ts))
+        self.assertEqual(len(runs), 1)
+        self.assertEqual([x["Hm?"] for x in got], ["همم؟", "همم؟"])
+        self.assertEqual(json.loads(_read(p)), {"Hm?": "همم؟", "New": "جديد", APP.SOUNDS_DONE: APP.FIXES_REV})
 
     def test_shared_memory_fixed_once(self):
         p = os.path.join(APP.CACHE_DIR, "live_memory.json")
@@ -10499,9 +10570,9 @@ class UeLiveFirstScreen(unittest.TestCase):
         srv = APP.LiveServer(lambda: None)
         real, reads = APP._live_memory, []
 
-        def counted():
+        def counted(**k):
             reads.append(1)
-            return real()
+            return real(**k)
         with mock.patch.object(APP, "_live_memory", counted):
             srv.memory["Own line"] = srv.new["Own line"] = "سطر"
             srv.save()

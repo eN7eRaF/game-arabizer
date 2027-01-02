@@ -414,7 +414,7 @@ def name_spelling_in_game(name, game_dir):
 
 def renpy_safe_memory(memory):
     out = {}
-    for k, v in (memory or {}).items():
+    for k, v in paced((memory or {}).items()):
         r = repair_interp(k, v)
         if k[:1] == "\x01":  # مفتاح أسماء 5.150.3 (كتابة Google وحدها): أُبدل بـ \x02
             continue
@@ -493,9 +493,10 @@ def renpy_load_memory(info, extra_dirs=()):
         except Exception:  # noqa
             pass
     # الترجمات القديمة قد تكون مُعالجة (حروف متصلة معكوسة)؛ Ren'Py يحتاج النص الطبيعي
-    mem = {k: _drop_stray_tokens(k, v) for k, v in mem.items()}
-    mem = {k: _repair_pct(k, v) for k, v in mem.items() if v}  # تلفت متغيراتها: تُترجم من جديد
-    sounds_repair(mem, manual_load(info.get("root") or info["game_dir"]))
+    mem = {k: _drop_stray_tokens(k, v) for k, v in paced(mem.items())}
+    mem = {k: _repair_pct(k, v) for k, v in paced(mem.items()) if v}  # تلفت متغيراتها: تُترجم من جديد
+    if not files_fixed(srcs):
+        sounds_repair(mem, manual_load(info.get("root") or info["game_dir"]))
     return {k: v for k, v in mem.items() if v and not re.search(r"[\uFB50-\uFDFF\uFE70-\uFEFF]", v)}
 
 
