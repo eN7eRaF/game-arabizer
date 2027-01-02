@@ -85,6 +85,7 @@ def _wl_encode(text, codes):
 
 
 _WL_FONTS = {}
+_WL_LOCK = threading.Lock()  # ملفا المحفوظ: اللعبة تضيف وهي مفتوحة، والحفظ من «مراجعة الترجمة» يعيد كتابتهما
 
 
 def _wl_advances(path):
@@ -165,8 +166,8 @@ class WolfLive:
     """رد البرنامج على الإضافة، وما يحفظه بجانب كل لعبة."""
 
     def __init__(self, live):
-        self.live, self.lock = live, threading.Lock()
-        self.roots, self.places, self.casts, self.cast_lock = {}, {}, {}, threading.Lock()
+        self.live = live
+        self.roots, self.places, self.casts, self.cast_lock, self.texts = {}, {}, {}, threading.Lock(), {}
 
     def root(self, gid):
         if gid and gid not in self.roots:
@@ -194,8 +195,10 @@ class WolfLive:
         """دالة الترجمة ومعها أسماء شخصيات هذه اللعبة. اسم لم يُعرف بعد: translate ينتظر الشبكة لأجله، وpeek لا ينتظر."""
         wait = translate == self.live.translate
 
+        own = self.own(root) if root else {}
+
         def plain(t):
-            return translate(t, "none")
+            return own.get(t) or translate(t, "none")
 
         def ask(t):
             got = _wl_named(t, self.cast(root), plain) if root else plain(t)
@@ -203,6 +206,15 @@ class WolfLive:
                 got = _wl_named(t, self.cast(root, True), plain) or plain(t)
             return got
         return ask
+
+    def own(self, root):
+        """{النص: ترجمته} في هذه اللعبة نفسها: ما كتبه اللاعب، ثم ما عُرّب أو حُسّن فيها. قبل الذاكرة المشتركة بين الألعاب."""
+        files = (_wl_memory(root), manual_path(root))
+        sig = [os.path.getmtime(f) if os.path.isfile(f) else 0 for f in files]
+        if self.texts.get(root, [None])[0] != sig:
+            got = {s: t for s, t in tr_load(files[0]).items() if isinstance(t, str) and has_arabic(t)}
+            self.texts[root] = sig, dict(got, **manual_load(root))
+        return self.texts[root][1]
 
     def cast(self, root, ask=False):
         """أسماء اللعبة، تُقرأ مرة في كل تشغيل لها (rebuild ينساها). ask: يسأل المترجم عمّا لم يُعرف منها، مرة في الدقيقة."""
@@ -268,7 +280,7 @@ class WolfLive:
         lead = bytes.fromhex(lead) if re.fullmatch(r"(?:[0-9a-f]{2})*", lead or "") else b""
         ar, wide = self.reply(body, root, box, self.asker(root, self.live.translate), lead)
         if ar and root:
-            with self.lock:
+            with _WL_LOCK:
                 try:
                     with open(os.path.join(root, WOLF_LIVE_BOXES), "a", encoding="utf-8") as f:
                         f.write(json.dumps([body.hex()] + box + [lead.hex()]) + "\n")
@@ -295,7 +307,7 @@ class WolfLive:
                 n += 1
         if n:  # ذاكرة الترجمة مُسحت: يبقى المحفوظ كما هو
             p = os.path.join(root, WOLF_LIVE_DAT)
-            with self.lock:
+            with _WL_LOCK:
                 with open(p + ".tmp", "wb") as f:
                     f.write(b"".join(out))
                 os.replace(p + ".tmp", p)
@@ -354,10 +366,14 @@ def wolf_cast(root, ask=False):
     return {n: mine.get(n) or pairs.get(n) or ar for n, ar in saved.items()}
 
 
+def _wl_speaker(line):
+    return re.sub(r"\s*[:：]$", "", _WL_CODE.sub("", line).strip())
+
+
 def _wl_named(text, cast, ask):
     """الترجمة والاسم وحده في سطره (كل النص، أو السطر الأول فوق الحوار) يُكتب اسماً لا كلمة. None: اسم لم يُعرف بعد."""
     first, nl, rest = text.partition("\n")
-    name = re.sub(r"\s*[:：]$", "", _WL_CODE.sub("", first).strip())
+    name = _wl_speaker(first)
     if name not in cast or name not in first:
         return ask(text)
     if not cast[name]:
@@ -388,6 +404,99 @@ def _wl_boxes(root):
     except OSError:
         pass
     return out
+
+
+def _wl_memory(root):
+    return os.path.join(root, BACKUP_DIR, "memory.json")
+
+
+def wolf_live_texts(root):
+    """نصوص ظهرت أثناء اللعب كما طُلبت ترجمتها: [النص]، ومعها {اسم المتحدث: بالعربي}. الاسم فوق الحوار نص مستقل عنه."""
+    cast, seen, names = wolf_cast(root), {}, {}
+
+    def note(t):
+        if not live_skip_text(_WL_CODE.sub("", t)):
+            seen[t] = 1
+
+    def ask(text):
+        for n in map(_wl_speaker, text.split("\n")):
+            if cast.get(n):
+                names[n] = cast[n]
+        return _wl_named(text, cast, note)
+    w = WolfLive(None)
+    for key, *box, lead in _wl_boxes(root):
+        try:
+            w.reply(bytes.fromhex(key), None, box, ask, bytes.fromhex(lead))
+        except Exception:  # noqa
+            continue
+    return list(seen), names
+
+
+def wolf_live_add(info, proj):
+    """ما فات تعريب الملفات وظهر أثناء اللعب يدخل «مراجعة الترجمة» مع نصوص الملفات، فيصله القاموس والتحسين مثلها. ملفه بلا
+    handler: لا يُكتب في ملفات اللعبة، بل يُحفظ في memory.json ومنها يأخذ WolfLive."""
+    root = info["root"]
+    if not os.path.isfile(os.path.join(root, WOLF_LIVE_BOXES)):
+        return
+    if not proj.files:
+        proj.memory.update(tr_load(_wl_memory(root)))
+    have, mine, shared = set(proj.sources()), manual_load(root), None
+    texts, names = wolf_live_texts(root)
+    keep = []
+    for t in list(names) + [t for t in texts if t not in names]:
+        if t in have:
+            continue
+        ar = mine.get(t) or names.get(t) or proj.memory.get(t)
+        if not ar:
+            shared = _live_memory() if shared is None else shared
+            ar = live_saved(shared, t)
+        if ar:  # بلا ترجمة بعد (مُسحت الذاكرة المشتركة): تُطلب حين تظهر في اللعبة
+            keep.append(t)
+            proj.memory[t] = ar
+    if keep:
+        proj.files.append({"path": root, "root": root, "handler": None, "entries": [(str(i), t) for i, t in enumerate(keep)]})
+
+
+def wolf_live_settle(info, proj, cfg, cb, top):
+    """بعد إغلاق اللعبة: ما تُرجم أثناءها لأول مرة يمر بما تمر به ترجمة الملفات: «بلا تلطيف»، ثم دوره في تحسين الذكاء الاصطناعي إن
+    كان يعمل لهذه اللعبة. ثم يُحفظ معها. يعيد عدد الجديد.
+    top: مجلدها في المكتبة، وقد يكون أعلى من مجلد مشغّلها."""
+    root = info["root"]
+    live = [f for f in proj.files if f.get("handler") is None]
+    if info.get("engine") != "wolf" or not live:
+        return 0
+    saved, mine = tr_load(_wl_memory(root)), manual_load(root)
+    new = {t: proj.memory[t] for f in live for _i, t in f["entries"] if t not in saved and t not in mine}
+    if not new:
+        return 0
+    before = dict(proj.memory)
+    _strength_step(proj, cfg, cb, top, new)
+    saved.update({t: proj.memory[t] for t in new})
+    _wl_save(root, saved)
+    _glossary_write(top, cfg, {s: (before.get(s), t) for s, t in proj.memory.items() if s not in new and before.get(s) != t},
+                    Callbacks(log=lambda m: None, status=lambda m: None))
+    e, drafts = lib_get(top) or {}, drafts_load(top)
+    ai = e.get("refined_with") if e.get("refined_with") != "chat" else None
+    if refine_enabled(top) and (drafts or ai or e.get("refine_provider") or fast_first_enabled(cfg)):
+        drafts_save(top, drafts | (set(new) - refused_load(top) - set(wolf_cast(root))))
+        if ai and not e.get("refine_provider"):
+            lib_set(top, refine_provider=ai)
+    wolf_live_refresh(root)
+    return len(new)
+
+
+def _wl_save(root, memory):
+    proj = Project()
+    proj.memory = memory
+    os.makedirs(os.path.join(root, BACKUP_DIR), exist_ok=True)
+    proj.save_memory(_wl_memory(root))
+
+
+def wolf_live_refresh(root):
+    """بعد حفظ ترجمة اللعبة: يكتب المحفوظ بجانبها الآن، فيظهر التعديل حين تُفتح ولو من Steam والبرنامج مغلق."""
+    srv = LiveServer.current
+    if srv is not None and os.path.isfile(os.path.join(root, WOLF_LIVE_BOXES)):
+        srv.wolf.rebuild(root)
 
 
 def wolf_live_id(root):

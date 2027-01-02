@@ -1626,6 +1626,41 @@ def drive():
         while w.glossary_root or w.glossary_queue:
             assert time.time() < t_end, "القاموس لم ينتهِ: %s %s" % (w.glossary_root, w.glossary_queue)
             yield 200
+        # ما تُرجم أثناء لعب WOLF: في «مراجعة الترجمة»، وتعديله يصل اللعبة، وبعد إغلاقها يصله ما يصل بقية النصوص
+        wolf_ = os.path.join(home, "WolfGame")
+        os.makedirs(os.path.join(wolf_, "Data", "BasicData"))
+        for f_, b_ in (("Game.exe", b"MZ"), ("winmm.dll", b"MZ"), ("Data/BasicData/Game.dat", app_mod.WOLF_MAGIC + bytes(40))):
+            with open(os.path.join(wolf_, f_), "wb") as fh_:
+                fh_.write(b_)
+        app_mod._wl_write_ini(wolf_)
+        app_mod.lib_update({"root": wolf_, "engine": "wolf", "label": "WOLF"}, 1, 1)
+        w.live.remember({"Hello there": "مرحبا بك", "New line": "سطر جديد"})
+        w.live.save()
+        w.live.wolf.roots["g"] = wolf_
+        assert w.live.wolf.post(b"Hello there", "g", "110 20 1 2 1 0 20")[0]
+        w.open_editor(wolf_)
+        yield 200
+        assert w.model.rows == ["Hello there"], w.model.rows
+        w.table.setCurrentIndex(w.fmodel.index(0, 2))
+        w.d_tr.setPlainText("يا هلا")
+        w.detail_save()
+        w.save_to_game()
+        with open(os.path.join(wolf_, app_mod.WOLF_LIVE_DAT), "rb") as fh_:
+            assert app_mod.s4_encode(app_mod.arabize("يا هلا", "reshape_reverse", 0)) in fh_.read(), "التعديل لم يصل اللعبة"
+        w.live.wolf.post(b"New line", "g", "110 20 1 2 1 0 20")
+        w.wolf_session_done(wolf_, time.time() + 60)
+        assert not w.glossary_queue, "لا جديد في هذه الجلسة"
+        w.wolf_session_done(wolf_, time.time() - 60)
+        assert w.glossary_queue == [wolf_]
+        while w.glossary_root or w.glossary_queue:
+            assert time.time() < t_end, "ما تُرجم أثناء اللعب لم يُراجع"
+            yield 200
+        mem_ = app_mod.tr_load(app_mod.tr_memory_path(wolf_))
+        assert mem_ == {"Hello there": "يا هلا", "New line": "سطر جديد"}, mem_
+        assert not (app_mod.lib_get(wolf_) or {}).get("glossary_at"), "بُني قاموس لعبة سابقة وحده"
+        app_mod.lib_remove(wolf_)
+        w.refresh_library()
+        ok("✔ ما تُرجم أثناء لعب WOLF في المراجعة، وتعديله في اللعبة")
         cb_ = app_mod.Callbacks(log=lambda m: None, status=lambda m: None)
         inf_, pj_ = app_mod.load_project(renpy, cb_)
         src_ = [s_ for s_ in pj_.memory if len(s_.split()) > 3 and re.search("[A-Za-z]{4}", s_)][0]

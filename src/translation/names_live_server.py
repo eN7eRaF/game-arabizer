@@ -509,7 +509,24 @@ def _drop_stray_tokens(src, tr):
 
 
 # ---------------- خادم الترجمة المباشرة (يستقبل نصوص اللعبة من XUnity) ----------------
+def live_finish(text, t):
+    """ترجمة محفوظة كما تظهر في اللعبة."""
+    t = known_ui(text) or repair_translation(text, fix_latin_names(fix_name_tr(text, t)))
+    t = repair_interp(text, t) or text  # لا نُفسد كود Ren'Py بين [ ] أو الوسوم { }
+    return match_lines(text, t)  # نفس عدد أسطر الأصل (وإلا خرج النص عن الشاشة)
+
+
+def live_saved(memory, text):
+    """ترجمة النص من الذاكرة المشتركة memory، أو None إن لم تكن فيها أو كان فيها اسم خاطئ."""
+    if known_ui(text) or looks_like_name(text):
+        return live_finish(text, known_ui(text) or name_translit(text))
+    t = memory.get(text)
+    return live_finish(text, t) if t and not names_wrong(text, t) else None
+
+
 class LiveServer:
+    current = None  # الذي يعمل الآن في هذا البرنامج
+
     def __init__(self, get_translator, get_wrap=lambda: 0, on_event=None):
         self.get_translator = get_translator
         self.get_wrap = get_wrap
@@ -527,6 +544,7 @@ class LiveServer:
         self.pre = set()  # نصوص في صف الترجمة المسبقة لم تُطلب بعد
         self.pq = queue.Queue()  # ترجمة مسبقة لكل نصوص اللعبة (Godot: ملف الترجمة الإنجليزي كاملاً)
         self.wolf = WolfLive(self)
+        LiveServer.current = self
         self.inflight = {}  # نص -> حدث الانتظار (نص واحد لا يُترجم مرتين)
         threading.Thread(target=self._worker, daemon=True).start()
 
@@ -660,9 +678,7 @@ class LiveServer:
         return self._finish(text, t, mode, wrap)
 
     def _finish(self, text, t, mode, wrap):
-        t = known_ui(text) or repair_translation(text, fix_latin_names(fix_name_tr(text, t)))
-        t = repair_interp(text, t) or text  # لا نُفسد كود Ren'Py بين [ ] أو الوسوم { }
-        t = match_lines(text, t)  # نفس عدد أسطر الأصل (وإلا خرج النص عن الشاشة)
+        t = live_finish(text, t)
         if mode == "none":
             return t
         return arabize(t, mode if mode in MODES else "reshape_reverse", self.get_wrap() if wrap is None else wrap)
@@ -672,15 +688,9 @@ class LiveServer:
         prefill يضع النصوص في الصف، وهذه تسأل عمّا اكتمل."""
         if is_data_text(text):
             return text
-        if known_ui(text):
-            return self._finish(text, known_ui(text), mode, wrap)
-        if looks_like_name(text):
-            return self._finish(text, name_translit(text), mode, wrap)
         with self.lock:
-            t = self.memory.get(text)
-        if not t or names_wrong(text, t):
-            return None
-        return self._finish(text, t, mode, wrap)
+            t = live_saved(self.memory, text)
+        return None if t is None else self._finish(text, t, mode, wrap)
 
     def name(self, text, game_dir=None):
         """اسم شخصية (قيمة متغير في حوار Ren'Py، أو ما كتبه اللاعب) مكتوباً بالعربية، أو None إن لم نتأكد.

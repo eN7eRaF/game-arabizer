@@ -1,7 +1,20 @@
 # @arabizer-part indent=8
 # ================= قاموس اللعبة في الخلفية (المنطق في translation/game_glossary.py) =================
+def wolf_session_done(self, p, t0):
+    """أُغلقت اللعبة: ما تُرجم أثناءها لأول مرة يصله القاموس و«بلا تلطيف» والتحسين كبقية نصوصها."""
+    try:
+        new = (lib_get(p) or {}).get("engine") == "wolf" and \
+            any(os.path.getmtime(os.path.join(r, WOLF_LIVE_BOXES)) > t0 for r in wolf_live_roots(p))
+    except OSError:
+        return
+    if new and not (p in self.glossary_queue and p not in self.glossary_live):
+        self.glossary_queue_add(p)
+        self.glossary_live.add(p)
+
+
 def glossary_queue_add(self, p):
     """بعد التعريب أو بعد تعديل مصطلح: بلا سؤال ولا إشعار."""
+    self.glossary_live.discard(p)
     if p and p != self.glossary_root:
         if p in self.glossary_queue:
             self.glossary_queue.remove(p)
@@ -45,6 +58,8 @@ def _next_glossary(self):
     stop, snap = self.glossary_stop, dict(cfg)
     since = self.glossary_since.setdefault(root, time.time())
     e = lib_get(root) or {}
+    build = root not in self.glossary_live or bool(e.get("glossary_at"))  # لعبة سابقة لا يُبنى قاموسها وحده
+    self.glossary_live.discard(root)
     if drafts_load(root) and e.get("refine_on", True) is not False and (fast_first_enabled(snap) or e.get("refine_provider")):
         QtCore.QTimer.singleShot(int(max(1, GLOSSARY_WAIT - (time.time() - since)) * 1000), stop.set)
 
@@ -66,7 +81,7 @@ def _next_glossary(self):
     def job():
         r = None
         try:
-            r = glossary_run(root, snap, cb, stop)
+            r = glossary_run(root, snap, cb, stop, build)
         except Exception as ex:  # noqa
             _diag("glossary: %r" % ex)
 

@@ -122,12 +122,17 @@ def main():
         got = play(root)
         assert got[0] == EN[0].encode() and arabic(got), (name, got)
         print("✔ %s: الأصل ثم العربي" % name, flush=True)
-    assert not app.wolf_live_before_run(root, live)
+    live.save()
+    info, proj = app.load_project(root)  # «مراجعة الترجمة»
+    assert proj.sources() == EN, proj.sources()
+    proj.memory[EN[0]] = AR[EN[0]] = "أهلاً بك في المنارة"
+    app.save_project(info, proj, {})
+    want[0] = app.s4_encode(app._wl_visual(AR[EN[0]]))
     live.stop()
     scene(root, 300)  # لا شيء يتغير بعد الإطار الأول
     got = play(root)
     assert arabic(got) and want[0] in got[0], got
-    print("✔ والبرنامج مغلق: عربي من أول إطار")
+    print("✔ والبرنامج مغلق: عربي من أول إطار، وفيه ما عدّله اللاعب")
     app.restore_original(root)
     assert files(root) == before, files(root) ^ before
     print("✔ «استرجاع الأصل» أزال كل ما أُضيف")

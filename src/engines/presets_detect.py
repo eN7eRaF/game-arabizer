@@ -157,6 +157,8 @@ class Project:
         written = 0
         has_rpy = False
         for f in self.files:
+            if not f.get("handler"):  # نصوص ظهرت أثناء اللعب (wolf_live_add): ليست في ملف يُكتب
+                continue
             if f.get("out"):
                 out_path = f["out"]
             else:
@@ -194,7 +196,8 @@ class Project:
         return written
 
     def in_place(self):
-        return bool(self.files) and all(f.get("out") for f in self.files)
+        files = [f for f in self.files if f.get("handler")]
+        return bool(files) and all(f.get("out") for f in files)
 
 
 # =====================================================================

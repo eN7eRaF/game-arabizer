@@ -16850,6 +16850,96 @@ class WolfLiveServer(unittest.TestCase):
         after = {p: p.read_bytes() for p in Path(root).rglob("*") if p.is_file() and "_arabizer_backup" not in str(p)}
         self.assertEqual(after, before)
 
+    def played(self, tr, *bodies, names=()):
+        """لعبة لُعبت: ظهرت فيها هذه الجمل وتُرجمت أثناء اللعب."""
+        root = self.people(*names) if names else self.game()
+        self.tr = tr
+        self.w.roots["g"] = root
+        for b in bodies:
+            self.w.post(b, "g", "110 20 1 2 1 0 20")
+        return root
+
+    def reviewed(self, root, shared, files=()):
+        """ما يفتحه «مراجعة الترجمة» لهذه اللعبة."""
+        info = {"engine": "wolf", "root": root, "files": [], "label": "WOLF"}
+        proj = APP.Project()
+        if files:
+            proj.files = [{"path": "a.mps", "root": root, "handler": types.SimpleNamespace(), "out": "a.mps", "entries": [(str(i), t) for i, t in enumerate(files)]}]
+            proj.memory = APP.tr_load(APP._wl_memory(root))
+        with mock.patch.object(APP, "_live_memory", lambda *_a: dict(shared)):
+            APP.wolf_live_add(info, proj)
+        return info, proj
+
+    def test_missed_lines_reach_the_review(self):
+        said = {"Welcome back.": "مرحباً بعودتك.", "Open the \\c[1]red\\c[2] door": "افتح الباب \\c[1]الأحمر\\c[2]", "From a file": "من ملف"}
+        with self.cached(), self.google(self.SAID)[1]:
+            root = self.played(said, b"Master\nWelcome back.", b"Open the " + self.color(3) + b"red" + self.color(0) + b" door", b"From a file", names=["Master"])
+            _info, proj = self.reviewed(root, said, files=["From a file", "Never shown"])
+        self.assertEqual(proj.sources(), ["From a file", "Never shown", "Master", "Welcome back.", "Open the \\c[1]red\\c[2] door"])
+        self.assertEqual(proj.memory["Master"], "السيد")
+        self.assertEqual(proj.memory["Welcome back."], "مرحباً بعودتك.")
+        self.assertTrue(proj.in_place())  # والملفات وحدها تُكتب
+        self.assertFalse(self.reviewed(root, said)[1].in_place())
+        os.remove(os.path.join(root, APP.WOLF_LIVE_BOXES))
+        self.assertEqual(self.reviewed(root, said)[1].files, [])
+
+    def test_player_edit_shows_in_the_game(self):
+        """الشرط: تعديل اللاعب يظهر في اللعبة، ولو فُتحت بلا البرنامج."""
+        with self.cached(), self.google(self.SAID)[1], mock.patch.object(APP.LiveServer, "current", types.SimpleNamespace(wolf=self.w)), \
+                mock.patch.object(APP, "lib_update") as count:
+            root = self.played({"Hello there": "مرحبا بك", "Master": "يتقن"}, b"Hello there", b"Master", names=["Master"])
+            dat = Path(root, APP.WOLF_LIVE_DAT)
+            info, proj = self.reviewed(root, self.tr)
+            proj.memory["Hello there"] = "أهلاً يا صديقي"
+            APP.save_project(info, proj, {})
+            count.assert_not_called()
+            self.assertIn(self.enc("أهلاً يا صديقي"), dat.read_bytes())
+            self.assertNotIn(self.enc("مرحبا بك"), dat.read_bytes())
+            self.assertEqual(self.w.asker(root, self.live.translate)("Hello there"), "أهلاً يا صديقي")  # والبرنامج مفتوح
+            self.assertEqual(self.reviewed(root, self.tr)[1].memory["Hello there"], "أهلاً يا صديقي")
+            APP.manual_mark(root, {"Master": "المعلم", "Hello there": "يا هلا"})
+            APP.wolf_live_refresh(root)
+            self.assertIn(self.enc("المعلم"), dat.read_bytes())
+            self.assertIn(self.enc("يا هلا"), dat.read_bytes())  # ما كتبه اللاعب يغلب ما حُسّن
+
+    def test_edit_with_files_leaves_them_alone(self):
+        with self.cached(), mock.patch.object(APP.LiveServer, "current", types.SimpleNamespace(wolf=self.w)), \
+                mock.patch.object(APP, "install_engine_live"), mock.patch.object(APP, "engine_post_finish"), mock.patch.object(APP, "lib_update") as count:
+            root = self.played({"Hello there": "مرحبا بك"}, b"Hello there")
+            info, proj = self.reviewed(root, self.tr, files=["A", "B"])
+            wrote = proj.files[0]["handler"]
+            wrote.write, wrote.out_ext, wrote.one_line = mock.Mock(), None, ()
+            proj.memory.update({"A": "ألف", "Hello there": "أهلاً"})
+            APP.save_project(info, proj, {})
+            self.assertEqual(wrote.write.call_count, 1)
+            self.assertEqual(count.call_args[0][1:], (2, 1))  # عدد المكتبة للملفات كما كان
+            self.assertIn(self.enc("أهلاً"), Path(root, APP.WOLF_LIVE_DAT).read_bytes())
+
+    def test_new_lines_join_the_refining(self):
+        """ما تُرجم أثناء اللعب يدخل «بلا تلطيف» وتحسين الذكاء الاصطناعي مرة واحدة، لا بعد كل إغلاق."""
+        lib = {"refined_with": "gemini"}
+        with self.cached(), mock.patch.object(APP.LiveServer, "current", types.SimpleNamespace(wolf=self.w)), \
+                mock.patch.object(APP, "lib_get", lambda _r: lib), mock.patch.object(APP, "lib_set", lambda _r, **k: lib.update(k)), \
+                mock.patch.object(APP, "_strength_step") as strength:
+            root = self.played({"Hello there": "مرحبا بك", "Mine": "لي"}, b"Hello there", b"Mine")
+            APP.manual_mark(root, {"Mine": "ملكي"})
+            strength.side_effect = lambda proj, _c, _cb, _r, new: proj.memory.update({s: "تحية" for s in new})
+            cb = APP.Callbacks(log=lambda m: None, status=lambda m: None)
+            self.assertEqual(APP.wolf_live_settle(*self.reviewed(root, self.tr), {}, cb, root), 1)
+            self.assertEqual(APP.drafts_load(root), {"Hello there"})
+            self.assertEqual(lib["refine_provider"], "gemini")
+            self.assertEqual(APP.tr_load(APP._wl_memory(root)), {"Hello there": "تحية"})
+            self.assertIn(self.enc("تحية"), Path(root, APP.WOLF_LIVE_DAT).read_bytes())
+            self.assertEqual(APP.wolf_live_settle(*self.reviewed(root, self.tr), {}, cb, root), 0)
+
+    def test_japanese_quote(self):
+        """ردود Google كما وصلت (2027-01-02)."""
+        for src, tr, want in (("「お前か。\n『影』と呼ばれる男は。", "``هل أنت؟\nالرجل الذي يُدعى ``الظل''.", "«هل أنت؟\nالرجل الذي يُدعى «الظل»."),
+                              ("「はい。」", "``نعم.\"", "«نعم.»"), ("「鍵」と「扉」", "``مفتاح'' و\"باب\"", "«مفتاح» و\"باب\""),
+                              ("「あ『い』」", "``أ \"ب\"''", "«أ \"ب\"»"), ("「はい。」", "\"نعم.\"", "\"نعم.\""),
+                              ("use ``x``", "استخدم ``x``", "استخدم ``x``")):
+            self.assertEqual(APP.saved_fix(src, tr), want)
+
     def test_first_run_tip_on_linux(self):
         """Steam Deck: مجلد Proton لا يُنشأ قبل أول تشغيل، فلا مكان للإعداد."""
         steam = os.path.join(self.d, "steamapps", "common", "Game")
