@@ -79,8 +79,11 @@ def game_repair(mem, mine=None, said=()):
     fixed = left_names_repair(mem, mine)
     fixed.update(name_forms_repair(mem, mine))
     cast = cast_learn(mem)
+    cast.update(cast_near(mem, cast))
     fixed.update(cast_repair(mem, mine, cast))
+    fixed.update(cast_any_repair(mem, mine, cast))
     fixed.update(talk_repair(mem, mine, said, cast))
     fixed.update(roman_repair(mem, mine))
     fixed.update(labels_repair(mem, mine))
+    fixed.update(latin_repair(mem, mine))
     return fixed

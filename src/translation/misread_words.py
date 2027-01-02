@@ -37,7 +37,8 @@ _BRAND_ASK = [(re.compile(p, re.I), to) for p, to in (
 
 # اختصارات المحادثات، وتأتأة «Wh-»: المترجم يقرؤها أسماء مؤسسات أو يكتبها بحروفها
 _CHAT_ASK = {"wtf": "what the fuck", "stfu": "shut the fuck up", "jk": "just kidding", "pls": "please", "plz": "please", "thx": "thanks", "idk": "I don't know", "tbh": "to be honest",
-             "hmu": "text me", "nvm": "never mind", "rn": "right now", "bc": "because", "smh": "unbelievable"}
+             "hmu": "text me", "nvm": "never mind", "rn": "right now", "bc": "because", "smh": "unbelievable", "whaddaya": "what do you", "whaddya": "what do you", "shaddup": "shut up",
+             "lemme": "let me", "gimme": "give me", "dunno": "don't know"}
 _CHAT_RX = re.compile(r"(?<![\w'’.\-/])(?:%s)(?![\w'’\-/]|\.\w)" % "|".join(_CHAT_ASK), re.I)
 _WH_RX = re.compile(r"(?<![\w'’])(W|w)h-(?:[Ww]h-)*(?=[Ww]h)|(?<![\w'’])([Ww]h)(?=\s*(?:[-–—]|…|\.\.))")
 
@@ -524,4 +525,4 @@ def quote_fix(src, tr):
 
 def saved_fix(src, tr, names=()):
     """كل ما يُصحَّح في ترجمة رجعت أو حُفظت، بلا ترجمة جديدة: الأصوات (speech_sounds.py) ثم الكلمات."""
-    return line_mark_fix(src, menu_fix(src, short_fix(src, roman_fix(src, quote_fix(src, stray_fix(src, own_fix(src, russian_fix(src, words_fix(src, sound_left(src, sound_fix(src, tr, names), names))))))))))
+    return line_mark_fix(src, latin_fix(src, menu_fix(src, idiom_fix(src, short_fix(src, roman_fix(src, quote_fix(src, stray_fix(src, own_fix(src, russian_fix(src, words_fix(src, sound_left(src, sound_fix(src, tr, names), names))))))))))))

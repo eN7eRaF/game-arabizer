@@ -26,12 +26,15 @@ translation/short_lines.py
 translation/roman_numbers.py
 translation/own_words.py
 translation/cast_gender.py
+translation/cast_anywhere.py
 translation/talk_gender.py
 translation/talk_files.py
 translation/russian_words.py
 translation/english_left.py
 translation/left_names.py
 translation/menu_words.py
+translation/latin_left.py
+translation/idioms.py
 translation/name_forms.py
 translation/google_lines.py
 engines/presets_detect.py

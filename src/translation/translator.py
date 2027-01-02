@@ -488,7 +488,7 @@ def label_checked_add(pairs):
     c, n = _label_checked(), 0
     for src, tr in pairs:
         k = "%s\t%s" % (src, (tr or "").strip())
-        if tr and k not in c:
+        if tr and k not in c and not marks_only(tr):   # «Get up،»: ليست ترجمة، فلا تُحسب مراجَعة
             c.add(k)
             n += 1
     if n:
@@ -1185,6 +1185,7 @@ class Translator:
             out.update({k: color_put(v, said) for k, v in out.items() if color_left(k, v)})
         out.update({k: v for k, v in names.items() if v})
         out.update(exact)
+        out.update({k: k for k, v in out.items() if k not in exact and marks_only(v)})   # لم يُترجم إلا فاصلته: النص كما كان، فيُطلب ثانية
         return out, errs
 
     def _translate(self, texts, progress=None, stop=None):

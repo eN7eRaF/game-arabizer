@@ -8,6 +8,12 @@ _FORM_PRE = r"(?<![ء-ي])([وف]?(?:[بلك]?ال|لل|[بلك])?)"
 _FORM_NAME = re.compile(r"(?<![A-Za-z\\\[{<])[A-Z][a-z]+(?:[A-Z][a-z]+)*(?![A-Za-z\]}>])")
 
 
+def _form_names(s):
+    """أسماء النص، ومعها الاسم داخل المركب: «MetalGreymon» فيه «Greymon» أيضاً."""
+    names = set(_FORM_NAME.findall(s))
+    return names | {p for n in names for p in re.findall("[A-Z][a-z]{3,}", n)}
+
+
 def _form_en(n):
     n = n.lower()
     for a, b in _FORM_EN:
@@ -50,7 +56,7 @@ def name_forms(mem, known=None):
         if not isinstance(k, str) or not isinstance(v, str) or len(k) >= 1500 or not re.search("[ء-ي]", v):
             continue
         low.update(set(re.findall(r"\b[a-z]{3,}\b", k)))
-        names = {n for n in _FORM_NAME.findall(k) if len(n) > 2}
+        names = {n for n in _form_names(k) if len(n) > 2}
         high.update(names)
         words = {s for w in set(re.findall("[ء-ي]{3,}", v)) for s in _form_stems(w)}
         total.update(words)
@@ -97,10 +103,12 @@ def name_forms(mem, known=None):
 
 def name_forms_fix(src, tr, forms):
     """الأسماء في سطر واحد بكتابة واحدة، بسوابقها («وأجومون» ← «وآغومون»)."""
-    for n in set(_FORM_NAME.findall(src)) & set(forms):
+    for n in _form_names(src) & set(forms):
         best, others = forms[n]
         if src.strip() == n and len(tr.split()) < 4 and not any(s in tr for s in [best] + others) and has_arabic(tr):
             return best
+        if re.search("[A-Za-z]%s|%s[A-Z]" % (n, n), src):   # «WarGreymon» كله في كلمة واحدة: لا يُختصر إلى جزئه
+            others = [o for o in others if _form_ar(o) == _form_en(n)]
         if not others:
             continue
         tr = re.sub(_FORM_PRE + "(%s)(?![ء-ي])" % "|".join(map(re.escape, others)), lambda m: m.group(0) if best in _form_stems(m.group(0)) else m.group(1) + best, tr)
