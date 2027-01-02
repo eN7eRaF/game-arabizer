@@ -129,14 +129,6 @@ static DWORD WINAPI my_ranges(HDC d, LPGLYPHSET g) {
     return size + n * sizeof *add;
 }
 
-/* دالة رسم: مستوردة في محرك 2.20 إلى 2.24، ومنذ 2.255 يأخذ المحرك عنوانها وقت التشغيل ويحفظه في بياناته */
-static void *hook_gdi(const char *name, void *to) {
-    void *was = hook_import("GDI32.dll", name, to);
-    if (was) return was;
-    was = (void *)GetProcAddress(GetModuleHandleW(L"gdi32.dll"), name);
-    return was && hook_data(was, to) ? was : 0;
-}
-
 static FARPROC WINAPI my_address(HMODULE h, LPCSTR name) {
     FARPROC p = real_address(h, name);
     return p && p == (FARPROC)(void *)real_ranges ? (FARPROC)(void *)my_ranges : p;
@@ -148,9 +140,9 @@ int font_start(const WCHAR *file, const WCHAR *face) {
     path_near_game(p, file);
     if (!*face || !AddFontResourceExW(p, FR_PRIVATE, 0)) { logf_("font file %lu", GetLastError()); return 0; }
     lstrcpynW(our_face, face, LF_FACESIZE);
-    real_outline = hook_gdi("GetGlyphOutlineW", my_outline);
-    real_text = hook_gdi("TextOutW", my_text);
-    real_extent = hook_gdi("GetTextExtentPoint32W", my_extent);
+    real_outline = hook_api("GDI32.dll", "GetGlyphOutlineW", my_outline);
+    real_text = hook_api("GDI32.dll", "TextOutW", my_text);
+    real_extent = hook_api("GDI32.dll", "GetTextExtentPoint32W", my_extent);
     /* المحرك يأخذ عنوانها وقت التشغيل: قد يكون أخذه قبلنا فنبدّله في بياناته، أو يأخذه بعدنا */
     real_ranges = (void *)GetProcAddress(GetModuleHandleW(L"gdi32.dll"), "GetFontUnicodeRanges");
     real_address = GetProcAddress;

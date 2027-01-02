@@ -68,7 +68,7 @@ static void start(void) {
     GetPrivateProfileStringW(L"live", L"face", L"", face, LF_FACESIZE, ini);
     if (!engine_find()) { logf_("off: unknown engine"); return; }
     if (crashed_before()) { logf_("off: crashed"); return; }
-    real_quit = hook_import("USER32.dll", "PostQuitMessage", my_quit);
+    real_quit = hook_api("USER32.dll", "PostQuitMessage", my_quit);
     if (!font_start(font, face)) { logf_("off: font"); return; }
     GetPrivateProfileStringW(L"live", L"game", L"", id, 40, ini);
     for (i = 0; i < 39 && id[i]; i++) game[i] = (id[i] >= '0' && id[i] <= '9') || ((id[i] | 32) >= 'a' && (id[i] | 32) <= 'z') ? (char)id[i] : '_';

@@ -316,7 +316,7 @@ def t_unknown_engine(_game):
 def main():
     if os.name != "nt":
         subprocess.run(["wineboot", "-i"], env=wine_env(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=300)
-    tests = [(game, v) for game in ("fake224.exe", "fake220.exe") for k, v in globals().items() if k.startswith("t_")]
+    tests = [(game, v) for game in ("fake224.exe", "fake220.exe", "fake2255.exe") for k, v in globals().items() if k.startswith("t_")]
 
     def one(job):
         game, t = job

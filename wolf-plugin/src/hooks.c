@@ -52,3 +52,12 @@ int hook_data(void *was, void *to) {
     }
     return n;
 }
+
+/* دالة من Windows: مستوردة في محرك 2.20 إلى 2.24، ومنذ 2.255 يأخذ المحرك عنوانها وقت التشغيل ويحفظه في بياناته */
+void *hook_api(const char *dll, const char *fn, void *to) {
+    void *was = hook_import(dll, fn, to);
+    HMODULE h = GetModuleHandleA(dll);
+    if (was || !h) return was;
+    was = (void *)GetProcAddress(h, fn);
+    return was && hook_data(was, to) ? was : 0;
+}

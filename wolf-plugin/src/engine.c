@@ -194,10 +194,10 @@ static int THISCALL my_draw_220(DWORD o, DWORD paint, double x, double y) { retu
 static void find_measure(BYTE *t, BYTE *end) {
     BYTE *p, *q;
     DWORD at = 0, to[2], n;
-    for (p = t + 64; p < end; p++) {
+    for (p = t + 128; p < end; p++) {
         if (*p != 0xe8 || (DWORD)p + 5 + *(int *)(p + 1) != at_draw || memcmp(p - 5, "\x6a\x00\x8b\x4d", 4)
             || memcmp(p + 5, "\x8b\x45\x0c\xc7\x00\0\0\0\0\x8b\x4d\x08\xc7\x01\0\0\0\0", 18)) continue;
-        for (q = p; q > p - 64 && memcmp(q, "\x55\x8b\xec", 3); q--) ;
+        for (q = p; q > p - 128 && memcmp(q, "\x55\x8b\xec", 3); q--) ;
         if (at || memcmp(q, "\x55\x8b\xec", 3)) return;
         at = (DWORD)q;
     }
@@ -266,8 +266,8 @@ int engine_find(void) {
     find_measure(t, end);
     /* الرسم يتوقف عند موضعين: انتظار يعمل (wait > 0)، وموضع حرف زاد على (int)typed + بدايته */
     for (p = (BYTE *)at_draw; p < (BYTE *)at_draw + 0x1800 && p < end; p++) {
-        if (p[0] == 0x83 && p[1] >= 0xb8 && p[1] <= 0xbb && !p[6] && p[7] == 0x7e && p[15] == 0x8b
-            && *(DWORD *)(p + 17) == *(DWORD *)(p + 2) - 4) wait_at = *(DWORD *)(p + 2);
+        if (p[0] == 0x83 && p[1] >= 0xb8 && p[1] <= 0xbb && !p[6] && p[7] == 0x7e)
+            for (q = p + 12; q <= p + 15; q += 3) if (*q == 0x8b && *(DWORD *)(q + 2) == *(DWORD *)(p + 2) - 4) wait_at = *(DWORD *)(p + 2);
         if (wait_at && p[0] == 0xdd && p[1] >> 3 == 0x10 && p[6] == 0xe8 && *(DWORD *)(p + 2) < wait_at)
             for (q = p + 11; q < p + 24; q++) if (q[0] == 3 && q[1] >> 6 == 2 && *(DWORD *)(q + 2) == wait_at + 0x10) typed_at = *(DWORD *)(p + 2);
     }
