@@ -6,11 +6,23 @@ on:
     paths: [".github/workflows/wolf-try.yml", "wolf-plugin/tools/try_windows.py"]
 permissions:
   contents: read
+env:
+  PYTHONUTF8: "1"
 jobs:
-  look:
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
+  try:
+    strategy:
+      fail-fast: false
+      matrix:
+        ver: ["220", "221", "224", "2255", "2264", "2271", "2281", "22961"]
+    runs-on: windows-latest
+    timeout-minutes: 8
     steps:
-      - run: |
-          curl -sSL https://silversecond.com/WolfRPGEditor/Download.shtml -o p.html; file p.html; wc -c p.html
-          (iconv -f cp932 -t utf-8 -c p.html; cat p.html) | grep -iE 'zip|exe|Ver ?[23]|2\.2[0-9]|freem|vector|form|drive' | cut -c1-400 | sort -u | head -90
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: python -m pip install -q fonttools pillow
+      - run: python wolf-plugin/tools/try_windows.py ${{ matrix.ver }} 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: "shots-${{ matrix.ver }}", path: shots, retention-days: 1}
