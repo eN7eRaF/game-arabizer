@@ -8204,6 +8204,14 @@ class MisreadWords(unittest.TestCase):
                         ("He practices his job, fuck", "يمارس عمله، اللعنة"), ("Fuck off, kid", "مارس الجنس، يا طفل")):
             self.assertEqual(APP.saved_fix(src, tr), tr, src)
 
+    def test_load(self):
+        for src, old, new in (("So good you'll shoot a big fat load...", "ستطلق كمية كبيرة من الدهون...", "ستطلق كمية كبيرة من المني..."), ("Ready for my load, slut?", "على استعداد لتحميل بلدي، وقحة؟", "على استعداد لسائلي، وقحة؟"),
+                              ("It’s a fat stack.", "فهي كومة من الدهون.", "فهي كومة كبيرة."), ("Swallow my load.", "ابتلع حملي.", "ابتلع سائلي.")):
+            self.assertEqual(APP.saved_fix(src, old), new, src)
+            self.assertEqual(APP.saved_fix(src, new), new, src)
+        for src, tr in (("Too much fat in food", "كمية كبيرة من الدهون"), ("Lighten your load", "خفف حملك"), ("Ready to load the game", "مستعد لتحميلي"), ("My pregnancy", "حملي"), ("The child will swallow my load", "حملي")):
+            self.assertEqual(APP.saved_fix(src, tr), tr, src)
+
     def test_party(self):
         for src, old, new in (("Remove from Party", "إزالة من الحفلة", "إزالة من الفريق"), ("The party lost 5 HP!", "فقدت الحفلة 5 HP!", "فقد الفريق 5 HP!"),
                               ("{0} joined the party!", "{0} انضم للحفلة!", "{0} انضم للفريق!"), ("The Monster has joined your party.", "لقد انضم الوحش إلى حفلتك.", "لقد انضم الوحش إلى فريقك."),

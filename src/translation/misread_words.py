@@ -279,7 +279,7 @@ def _body_fix(src, tr):
     return tr
 
 
-_WORDS_BAD = re.compile("سخيف|جنس|ضاجع|اللعنة|موظر|[cC]+[uU]+[mM]|حفل|حزب|مشاغب|شقي|مولودية|ترينيداد|وتف|ستفو|الميلاد|الخمسية|بكالوريوس|الصحة العالمية|الماجستير|تجارية|القادم|التالي|المقبل|بعد ذلك|دي[كو]|هرة|حمار|عسل|حصان|تش بي|نائب|نواب|ميجابكسل|م\\.ب|م بي|ميينيكو|ليرة|س بي|الاستشاري|جيل|[جغ]رام|[\\d\\]}]\\s*[زجغ](?![ء-ي])|كومينغ|بلدي")
+_WORDS_BAD = re.compile("الدهون|دهني|تحميل بلدي|تحميلي|حمل[يك]|سخيف|جنس|ضاجع|اللعنة|موظر|[cC]+[uU]+[mM]|حفل|حزب|مشاغب|شقي|مولودية|ترينيداد|وتف|ستفو|الميلاد|الخمسية|بكالوريوس|الصحة العالمية|الماجستير|تجارية|القادم|التالي|المقبل|بعد ذلك|دي[كو]|هرة|حمار|عسل|حصان|تش بي|نائب|نواب|ميجابكسل|م\\.ب|م بي|ميينيكو|ليرة|س بي|الاستشاري|جيل|[جغ]رام|[\\d\\]}]\\s*[زجغ](?![ء-ي])|كومينغ|بلدي")
 
 
 # عدّاد الخبرة في القوائم: «Next 50» و«50 Next» ليست «50 القادمة». العدد رقم أو متغير لعبة
@@ -424,6 +424,25 @@ def _party_fix(src, tr):
     return re.sub(r"(فريق(?:ك|ي|نا|ها|ه)?) ([ء-ي]+)" + _AR_OUT, lambda m: m.group(1) + " " + _PARTY_ADJ.get(m.group(2), m.group(2)), tr) if fem else tr
 
 
+# load وfat load ← «الدهون» و«التحميل» و«الحمل»: هي المني حين يكون السطر جنسياً، وfat stack كومة كبيرة
+_LOAD = re.compile(r"\bloads?\b", re.I)
+_LOAD_SEX = re.compile(r"\bfat load|\b(?:shoot\w*|shot|blow\w*|dump\w*|swallow\w*|spurt\w*|releas\w*|pump\w*|burst\w*|take|taking|ready for)\b(?: \S+){0,4} loads?\b(?! of (?!cum|semen|jizz))", re.I)
+_LOAD_WORK = re.compile(r"\b(?:truck|cargo|ship|laundry|gun|rifle|ammo|bullets?|crates?|game|file|save|screen|carry|wagon|cart|boxes)\b", re.I)
+_LOAD_FIX = [(re.compile(_AR_IN + p + _AR_OUT), to) for p, to in (
+    (r"(كمية|حمولة|دفعة|كتلة)((?: [ء-ي]+ة){0,2}) من (?:الدهون|الدهن|الشحم)", r"\1\2 من المني"), (r"(?:ال)?(?:حمل|حمولة) (?:ال)?دهنية?", "المني الغزير"),
+    (r"([وف]?)لتحميل(?: بلدي|ي)", r"\1لسائلي"), (r"([وف]?[بل]?)حمل(ي|ك)", r"\1سائل\2"))]
+
+
+def _load_fix(src, tr):
+    if "الدهون" in tr and re.search(r"\bfat (?:stack|wad|pile|roll)", src, re.I):
+        tr = re.sub(r"(كومة|رزمة|حزمة)(?: سميكة)? من الدهون", r"\1 كبيرة", tr)
+    if not _LOAD.search(src) or _FUCK_YOUNG.search(src) or _LOAD_WORK.search(src) or not (_LOAD_SEX.search(src) or _NAUGHTY_SEX.search(src)):
+        return tr
+    for rx, to in _LOAD_FIX:
+        tr = rx.sub(to, tr)
+    return tr
+
+
 def words_fix(src, tr):
     """الترجمة وقد صُحّح فيها ما قرأه المترجم معنى آخر، والباقي كما هو."""
     if not isinstance(tr, str) or not isinstance(src, str):
@@ -443,6 +462,7 @@ def words_fix(src, tr):
     if _G_SRC.search(src) and not _G_NOT.search(src):
         out = re.sub(r"(⟧)(\s*)(?:[جغ]رام(?:ًا|اً|ا)?|[زجغ])(?![%s])" % _AR_L, r"\1\2G", _G_BAD.sub(r"\1G", out))
     out = _body_fix(src, _my_fix(src, _brand_fix(src, _cum_fix(src, out))))
+    out = _load_fix(src, out)
     out = fuck_fix(src, _party_fix(src, _naughty_fix(src, out)))
     out = _order_fix(protect(src)[0], out) if order else out
     out = _stammer_fix(src, out) if stammer else out
