@@ -448,7 +448,7 @@ def words_fix(src, tr):
     if not isinstance(tr, str) or not isinstance(src, str):
         return tr
     order, stammer = "ي" in tr and _ORDER_SRC.search(src), "الخوذات" in tr or "-" in tr and _STAMMER.search(src)
-    if not order and not stammer and not _WORDS_BAD.search(tr):
+    if not order and not stammer and not _WORDS_BAD.search(tr) and not _SL_BAD.search(tr) and "يو" not in tr:
         return tr
     if next_count(src):
         return next_count(src)
@@ -463,7 +463,7 @@ def words_fix(src, tr):
         out = re.sub(r"(⟧)(\s*)(?:[جغ]رام(?:ًا|اً|ا)?|[زجغ])(?![%s])" % _AR_L, r"\1\2G", _G_BAD.sub(r"\1G", out))
     out = _body_fix(src, _my_fix(src, _brand_fix(src, _cum_fix(src, out))))
     out = _load_fix(src, out)
-    out = fuck_fix(src, _party_fix(src, _naughty_fix(src, out)))
+    out = slang_fix(src, fuck_fix(src, _party_fix(src, _naughty_fix(src, out))))
     out = _order_fix(protect(src)[0], out) if order else out
     out = _stammer_fix(src, out) if stammer else out
     return tr if out == masked else _sound_back(out, toks)
